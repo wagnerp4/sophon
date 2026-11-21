@@ -258,7 +258,7 @@ A PR is merged only when every item holds, with evidence linked in the PR's vaul
 1. **Authority.** Either the item's blueprint is `approved` (G2 + human), or the PR implements an explicit human instruction recorded in the session or an idea note. PRs from forks, or from anyone but the maintainer or the pipeline, are **never** merged by agents.
 2. **No veto.** No `hold` label, no "changes requested" review, and no unresolved human comment on the PR.
 3. **G5.** Conventional title, and a body with Summary, Item, Gate report, Test evidence, and Risks and rollback. Sensitive-path changes are named at the top.
-4. **G4 on this head.** For pipeline items, G4 passed for the current head SHA. If the head changed after G4, the changed commits get a G4 delta review first.
+4. **G4 on this head.** For pipeline items, G4 passed for the current head SHA. If the head changed after G4, the changed commits get a G4 delta review first. An unchanged `git range-diff` after a rebase only proves the rebase changed nothing. It does not cover commits that were added after G4: each of those needs its own G4 delta review. (Human decision 2026-11-21, after sophon-011's last commit reached G6 without one.)
 5. **PR review.** The PR reviewer's verdict is `pass` for the current head SHA: the description matches the diff; the base is correct; no unrelated files; no secrets; the commit messages follow the git rules.
 6. **G3 on the merge result.** The repo checks (repo layer, "Repo checks") pass on the **base merged with the head**, run locally in a clean worktree. Until CI exists (sophon-001, sophon-018), the merge agent runs them and posts the output as a PR comment.
 7. **Order.** Every `depends_on` item and every stacked base PR is already merged. The PR's base is the default branch.
@@ -272,7 +272,7 @@ A PR is merged only when every item holds, with evidence linked in the PR's vaul
    - `git rebase --onto origin/<default> <old-base> <branch>` (this drops the commits that were squashed);
    - `git push --force-with-lease`;
    - `gh pr edit <n> --base <default>`;
-   - redo G6 items 4–6 for the new head;
+   - redo G6 items 4–6 for the new head (a clean `range-diff` carries G4 over only for commits that G4 actually reviewed);
    - merge.
 4. Delete the merged head branch, on the remote and locally.
 5. **Post-merge check.** Fetch, check out the default branch in a clean worktree, and run the repo checks.
