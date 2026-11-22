@@ -94,6 +94,7 @@ def build_messages_for_model(
     memory_pack: "MemoryPack | None" = None,
     skills_block: str | None = None,
     system_text: str | None = None,
+    rules_block: str | None = None,
     max_retrieval_chunks: int = 5,
     max_retrieval_chars: int = 800,
     max_memory_turns: int = 6,
@@ -109,6 +110,11 @@ def build_messages_for_model(
     injected: list[str] = []
     if system_text is not None and str(system_text).strip():
         out.append({"role": "system", "content": str(system_text).strip()})
+    if rules_block and str(rules_block).strip():
+        # sophon-004: repo AGENTS.md right after the system prompt; it changes rarely,
+        # so a stable position helps prefix caching.
+        out.append({"role": "system", "content": str(rules_block).strip()})
+        injected.append("rules")
 
     retrieval_block = render_retrieval_block(
         retrieval,

@@ -78,6 +78,11 @@ from processing.text.memory import (
     open_memory_store,
 )
 from processing.text.retrieval import RagRetriever, RetrievalQuery, RetrievalResult, load_rag_retriever, rag_retriever_ids
+from processing.text.context.rules import (
+    RulesLoader,
+    rules_cap_from_env,
+    rules_enabled_from_env,
+)
 from processing.text.skills import SkillCatalog, open_skill_catalog
 from processing.text.retrieval.adaptive import AdaptiveDecision, RetrievalDecision, decide_retrieval
 from processing.text.retrieval.types import empty_result
@@ -585,6 +590,12 @@ class _SessionState:
     compact_failed: bool = False
     seen_injected: list[str] = field(default_factory=list)
     _energy_purpose: str = "chat"
+    # sophon-004: repo AGENTS.md injection (state read in cli.rules_commands)
+    rules_enabled: bool = field(default_factory=rules_enabled_from_env)
+    rules_loader: RulesLoader = field(default_factory=lambda: RulesLoader(rules_cap_from_env()))
+    last_rules: object | None = None
+    rules_notified: set[str] = field(default_factory=set)
+    rules_trust_codes: dict[str, tuple[str, float]] = field(default_factory=dict)
 
 
 def _format_tool_max_rounds(value: int | None) -> str:
@@ -740,7 +751,7 @@ _HELP_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     (
         "skills",
-        ("skill",),
+        ("skill", "rules"),
     ),
     (
         "eval",
@@ -2045,6 +2056,16 @@ def _cmd_model(state: _SessionState, arg: str) -> bool:
     except ValueError as exc:
         _emit(str(exc))
     return False
+
+
+@_register(
+    "rules",
+    "Repo AGENTS.md in chat: /rules [show | on | off | trust [code] | untrust].",
+)
+def _cmd_rules(state: _SessionState, arg: str) -> bool:
+    from cli.rules_commands import handle_rules
+
+    return handle_rules(state, arg)
 
 
 @_register(
@@ -4838,7 +4859,16 @@ def _build_call_messages(
     memory_turns = [] if memory_pack is not None else _load_memory_turns(state)
     pack_has_content = memory_pack is not None and not memory_pack.is_empty()
     skills_block = _build_skills_block(state)
-    if retrieval is None and not memory_turns and not pack_has_content and not skills_block:
+    from cli.rules_commands import build_rules_block
+
+    rules_block = build_rules_block(state)
+    if (
+        retrieval is None
+        and not memory_turns
+        and not pack_has_content
+        and not skills_block
+        and not rules_block
+    ):
         return list(state.messages), ContextBuildResult(messages=list(state.messages))
     base = [m for m in state.messages if m.get("role") != "system"]
     built = build_messages_for_model(
@@ -4848,6 +4878,7 @@ def _build_call_messages(
         memory_pack=memory_pack,
         skills_block=skills_block,
         system_text=state.system_text,
+        rules_block=rules_block,
         max_retrieval_chunks=state.retrieval_top_k,
     )
     return built.messages, built

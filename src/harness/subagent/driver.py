@@ -95,6 +95,10 @@ def run_in_process(
     call_messages = [dict(m) for m in list(getattr(child, "messages", None) or [])]
     call_messages.append({"role": "user", "content": request.prompt})
     extras = [DELEGATION_SCOPE]
+    # sophon-004: the parent's repo rules go first, so the child follows the same AGENTS.md.
+    parent_rules = getattr(getattr(parent_state, "last_rules", None), "text", "")
+    if getattr(parent_state, "rules_enabled", False) and parent_rules:
+        extras.insert(0, parent_rules)
     if extra:
         extras.append(extra)
     call_messages = inject_system_extra(call_messages, "\n\n".join(extras))
