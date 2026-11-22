@@ -146,11 +146,21 @@ def append_allow_rules(path: Path, rules: list[str]) -> list[str]:
     return added
 
 
+def trusted_rules_path() -> Path:
+    """User-level list of repos whose AGENTS.md may be injected (sophon-004); call-time HOME."""
+    return Path.home() / ".sophon" / "trusted-rules.txt"
+
+
 def is_policy_path(path: Path, project_root: Path) -> bool:
     try:
         resolved = path.expanduser().resolve()
     except OSError:
         resolved = path.expanduser()
+    try:
+        if resolved == trusted_rules_path().resolve():
+            return True  # models must never edit the rules trust list
+    except (OSError, RuntimeError):
+        pass  # no resolvable HOME: nothing to protect at that path
     protected = []
     for candidate in policy_file_paths(project_root):
         try:
