@@ -72,10 +72,14 @@ def rules_cap_from_env() -> int:
 
 
 def _resolve(path: Path) -> Path:
+    # ValueError: CPython raises on embedded NUL in the path string.
     try:
         return path.resolve()
-    except (OSError, RuntimeError):
-        return path.absolute()
+    except (OSError, RuntimeError, ValueError):
+        try:
+            return path.absolute()
+        except (OSError, RuntimeError, ValueError):
+            return path
 
 
 def _has_git(directory: Path) -> bool:
@@ -88,7 +92,11 @@ def _has_git(directory: Path) -> bool:
 def repo_root(start: Path) -> Path:
     """Nearest ancestor of start (inclusive) containing .git (dir or file); else start."""
     begin = _resolve(start)
-    for candidate in (begin, *begin.parents):
+    try:
+        parents = begin.parents
+    except (OSError, RuntimeError, ValueError):
+        return begin
+    for candidate in (begin, *parents):
         if _has_git(candidate):
             return candidate
     return begin
@@ -119,14 +127,21 @@ def discover(root: Path, open_path: str | None) -> list[Path]:
         return candidates
     # Lexical path first, so a symlinked directory inside the repo is still discovered and
     # then rejected by the safe read as "outside root" (and reported); resolved path second,
-    # for repos reached through a symlinked root.
-    target = Path(os.path.abspath(open_path))
+    # for repos reached through a symlinked root. Hostile paths (NUL, etc.) stay outside.
+    try:
+        target = Path(os.path.abspath(open_path))
+    except (OSError, ValueError):
+        return candidates
     if not _is_inside(target, root):
         target = _resolve(Path(open_path))
     if not _is_inside(target, root) or target == root:
         return candidates
+    try:
+        parts = target.parent.relative_to(root).parts
+    except ValueError:
+        return candidates
     current = root
-    for part in target.parent.relative_to(root).parts:
+    for part in parts:
         current = current / part
         if _stops_descent(current):
             break
@@ -180,13 +195,35 @@ class RulesLoader:
         trusted: Callable[[Path], bool],
     ) -> RulesBlock:
         """Build the rules block for start/open_path; text is "" unless the root is trusted."""
+        try:
+            return self._build(start, open_path, trusted)
+        except Exception:  # noqa: BLE001 — boundary: never abort a chat turn
+            # Hostile paths or a broken callback must never abort a chat turn.
+            try:
+                fallback = Path(start)
+            except (OSError, RuntimeError, ValueError, TypeError):
+                fallback = Path(".")
+            return RulesBlock(
+                root=fallback,
+                trusted=False,
+                text="",
+                files=(),
+                skipped=(),
+                omitted=(),
+                cap=self.cap_chars,
+                cap_too_small=False,
+            )
+
+    def _build(
+        self,
+        start: Path,
+        open_path: str | None,
+        trusted: Callable[[Path], bool],
+    ) -> RulesBlock:
         root = repo_root(start)
         try:
             is_trusted = bool(trusted(root))
-        except (
-            OSError,
-            ValueError,
-        ):  # a broken trust store means untrusted, never a crash
+        except Exception:  # noqa: BLE001 — boundary: broken trust → untrusted
             is_trusted = False
         files: list[RulesFile] = []
         skipped: list[tuple[Path, str]] = []

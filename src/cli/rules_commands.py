@@ -84,9 +84,15 @@ def is_trusted(root: Path) -> bool:
     return _key(root) in read_trusted_roots()
 
 
-def _write_trusted_roots(entries: set[str]) -> str:
-    """Atomically rewrite the trust file. Returns "" or an error message."""
+def _write_trusted_roots(*, add: str | None = None, remove: str | None = None) -> str:
+    """Re-read, apply add/remove, then atomically rewrite. Returns "" or an error message."""
     path = _trust_path()
+    # Re-read right before writing so a concurrent trust/untrust is less likely to be lost.
+    entries = read_trusted_roots()
+    if add is not None:
+        entries.add(add)
+    if remove is not None:
+        entries.discard(remove)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(
@@ -206,9 +212,7 @@ def _confirm_trust(state: Any, root: Path, code: str) -> None:
             "rules: no matching trust request (codes are single-use and expire after 10 min)"
         )
         return
-    entries = read_trusted_roots()
-    entries.add(key)
-    error = _write_trusted_roots(entries)
+    error = _write_trusted_roots(add=key)
     if error:
         _emit(f"rules: {error}")
         return
@@ -246,13 +250,11 @@ def handle_rules(state: Any, arg: str) -> bool:
             _confirm_trust(state, block.root, parts[1])
         return False
     if sub == "untrust":
-        entries = read_trusted_roots()
         key = _key(block.root)
-        if key not in entries:
+        if key not in read_trusted_roots():
             _emit("rules: this repo was not trusted")
             return False
-        entries.discard(key)
-        error = _write_trusted_roots(entries)
+        error = _write_trusted_roots(remove=key)
         _emit(f"rules: {error}" if error else f"rules: untrusted {_shown(block.root)}")
         return False
     _emit("usage: /rules [show | on | off | trust [code] | untrust]")

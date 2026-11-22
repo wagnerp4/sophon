@@ -72,6 +72,6 @@ sophon-cli finetune --recipe config/finetune/qa-chain.yaml
 | VM sandbox | `shell_exec` inside a disposable QEMU Ubuntu VM | `/sandbox vm`, `/vm status\|up\|down\|reset\|exec` |
 | Harness | Plan / chat / agent modes, allow/ask/deny rules | `/mode`, `/permissions`, `.sophon/harness.yaml` |
 | Agent rules | `AGENTS.md` compiled from an Obsidian rules vault (repo layer, then across-repo layer); `CLAUDE.md` imports it | `sophon-cli rules sync\|check\|list`, vault path `SOPHON_AGENT_VAULT` (default `~/Linux-PC/Agents`) |
-| Repo rules in chat | The current repo's `AGENTS.md` (and nested ones for the open editor file) is injected into each chat turn, capped by size, only after you trust the repo | `/rules`, `/rules trust`, `/rules show`, `/rules off`, `SOPHON_RULES`, `SOPHON_RULES_CHARS` |
+| Repo rules in chat | The current repo's `AGENTS.md` (and nested ones for the open editor file) is injected into each chat turn, capped by size, only after you trust the repo (`~/.sophon/trusted-rules.txt`; separate per OS user, so WSL ≠ Windows) | `/rules`, `/rules trust`, `/rules show`, `/rules off`, `SOPHON_RULES`, `SOPHON_RULES_CHARS` |
 
 Environment reference: [docs/reference/setup.md](docs/reference/setup.md). Integrations: [obsidian](docs/integrations/obsidian/README.md), [zotero](docs/integrations/zotero/README.md), [search](docs/integrations/search/README.md), [mcp](docs/integrations/mcp/README.md), [github](docs/integrations/github/README.md).

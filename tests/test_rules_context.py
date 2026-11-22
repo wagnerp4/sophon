@@ -270,6 +270,30 @@ class HostileFileTests(_Repo):
         self.assertEqual(block.files[0].note, "truncated")
         self.assertTrue(set(block.files[0].text) == {"é"})
 
+    def test_nul_in_start_or_open_path_does_not_raise(self) -> None:
+        self.write("AGENTS.md", "ok")
+        loader = RulesLoader(12000)
+        # Must not raise (build contract). Relative NUL may walk into cwd; keep trust off.
+        for start in (Path("a\x00b"), self.root / "a\x00b"):
+            block = loader.build(start, None, lambda _p: False)
+            self.assertIsInstance(block.text, str)
+            self.assertEqual(block.text, "")
+        block = loader.build(self.root, "\x00", _trusted)
+        self.assertIn("ok", block.text)
+        block = loader.build(self.root, "a\x00b", _trusted)
+        self.assertIn("ok", block.text)
+        self.assertEqual(discover(self.root, "a\x00b"), [self.root / "AGENTS.md"])
+
+    def test_trust_callback_exception_means_untrusted(self) -> None:
+        self.write("AGENTS.md", "secret rules")
+
+        def boom(_path: Path) -> bool:
+            raise RuntimeError("broken trust store")
+
+        block = RulesLoader(12000).build(self.root, None, boom)
+        self.assertFalse(block.trusted)
+        self.assertEqual(block.text, "")
+
 
 if __name__ == "__main__":
     unittest.main()
