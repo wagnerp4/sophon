@@ -115,6 +115,49 @@ class PlanTests(unittest.TestCase):
         self.assertNotIn("/", rules)
 
 
+class FilesystemTypeTests(unittest.TestCase):
+    MOUNTINFO = (
+        "29 1 8:48 / / rw - ext4 /dev/sdd rw\n"
+        "248 94 0:72 / /mnt/c rw,noatime - 9p C:\\134 rw,aname=drvfs\n"
+        "250 29 0:80 / /home/me/my\\040disk rw - xfs /dev/sde rw\n"
+    )
+
+    def test_longest_mount_point_wins(self) -> None:
+        self.assertEqual(
+            landlock.filesystem_type("/mnt/c/Users/x", self.MOUNTINFO), "9p"
+        )
+        self.assertEqual(landlock.filesystem_type("/mnt/cdrom", self.MOUNTINFO), "ext4")
+        self.assertEqual(
+            landlock.filesystem_type("/home/me/my disk/a", self.MOUNTINFO), "xfs"
+        )
+
+    @unittest.skipUnless(
+        _HAS_LANDLOCK and landlock.filesystem_type("/mnt/c") == "9p",
+        "needs WSL with C: mounted",
+    )
+    def test_launcher_refuses_a_windows_drive_even_from_inside_it(self) -> None:
+        folder = "/mnt/c/Windows/System32/drivers/etc"
+        argv = [
+            sys.executable,
+            "-I",
+            "-S",
+            str(_LAUNCHER),
+            "--mode",
+            "read-only",
+            "--workspace",
+            folder,
+        ]
+        result = subprocess.run(
+            [*argv, "--", "/bin/sh", "-c", "echo ran"],
+            cwd=folder,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, landlock.EXIT_REFUSED)
+        self.assertNotIn("ran", result.stdout)
+
+
 @unittest.skipUnless(_HAS_LANDLOCK, "needs a kernel with Landlock")
 class RestrictTests(unittest.TestCase):
     def setUp(self) -> None:
