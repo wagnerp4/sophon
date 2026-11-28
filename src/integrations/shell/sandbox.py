@@ -122,7 +122,7 @@ def landlock_supported() -> bool:
     if cached is None:
         from integrations.shell.landlock import abi_version
 
-        cached = abi_version() >= 1
+        cached = abi_version() >= 4  # ABI 3 for truncate, ABI 4 for the TCP rules
         setattr(landlock_supported, "cached", cached)
     return bool(cached)
 
