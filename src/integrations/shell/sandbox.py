@@ -29,16 +29,6 @@ def normalize_sandbox(value: object) -> str:
     return "full"
 
 
-def protected_paths(workspace: Path) -> list[Path]:
-    root = workspace / ".sophon"
-    names = (
-        root / "harness.yaml",
-        root / "harness.local.yaml",
-        workspace / ".env",
-    )
-    return [path for path in names if path.exists()]
-
-
 def to_wsl_path(path: Path) -> str:
     text = str(path.resolve())
     if len(text) >= 2 and text[1] == ":":
@@ -51,23 +41,42 @@ def to_wsl_path(path: Path) -> str:
 
 
 def bwrap_argv(
-    command: str,
+    inner: list[str],
     *,
     workspace: Path,
     cwd: Path,
     mode: str,
     path_map,
+    binds: tuple[str, ...] = (),
+    ro_binds: tuple[str, ...] = (),
 ) -> list[str]:
+    """bubblewrap prefix followed by the command to run inside it.
+
+    Everything is read-only except the workspace in workspace-write. /dev, /proc, /tmp and /run
+    are fresh: device files work, the command sees only its own processes, and the sockets
+    under /run (docker, agents, WSL interop to Windows programs) are not there.
+    """
+    from integrations.shell.landlock import READONLY_NAMES, is_hidden_name
+
+    writable = mode == "workspace-write"
+    if writable:
+        # The policy folder has to exist to be bound read-only, else harness.local.yaml could be created.
+        (workspace / ".sophon").mkdir(exist_ok=True)
     ws = path_map(workspace)
-    here = path_map(cwd)
-    argv = ["bwrap", "--die-with-parent", "--unshare-net", "--ro-bind", "/", "/"]
-    if mode == "workspace-write":
-        argv.extend(["--bind", ws, ws])
-        for path in protected_paths(workspace):
-            mapped = path_map(path)
-            argv.extend(["--ro-bind", mapped, mapped])
-    argv.extend(["--chdir", here, "bash", "-lc", command])
-    return argv
+    argv = ["bwrap", "--die-with-parent", "--new-session", "--unshare-all", "--ro-bind", "/", "/"]
+    argv += ["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run"]
+    argv += ["--bind" if writable else "--ro-bind", ws, ws]
+    for entry in sorted(workspace.iterdir()):
+        mapped = path_map(entry)
+        if is_hidden_name(entry.name) and entry.is_file():
+            argv += ["--ro-bind", "/dev/null", mapped]
+        elif writable and entry.name in READONLY_NAMES:
+            argv += ["--ro-bind", mapped, mapped]
+    for path in binds:
+        argv += ["--bind", path, path]
+    for path in ro_binds:
+        argv += ["--ro-bind", path, path]
+    return [*argv, "--chdir", path_map(cwd), *inner]
 
 
 def _which_bwrap_wsl() -> bool:
@@ -92,7 +101,7 @@ def _which_bwrap_wsl() -> bool:
 def windows_confined_argv(command: str, *, workspace: Path, cwd: Path, mode: str) -> list[str] | str:
     if not _which_bwrap_wsl():
         return "error: sandbox unavailable"
-    inner = bwrap_argv(command, workspace=workspace, cwd=cwd, mode=mode, path_map=to_wsl_path)
+    inner = bwrap_argv(["bash", "-lc", command], workspace=workspace, cwd=cwd, mode=mode, path_map=to_wsl_path)
     script = " ".join(_sh_quote(part) for part in inner)
     return ["wsl.exe", "-d", "Debian", "--", "bash", "-lc", script]
 
@@ -122,7 +131,7 @@ def linux_confined_argv(
     if not bwrap:
         return "error: sandbox unavailable"
     argv = bwrap_argv(
-        command,
+        ["bash", "-lc", command],
         workspace=workspace,
         cwd=cwd,
         mode=mode,
