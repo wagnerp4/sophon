@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -288,7 +289,62 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(_in_child(body), landlock.EXIT_REFUSED)
 
 
-@unittest.skipUnless(_HAS_LANDLOCK, "needs a kernel with Landlock")
+class NetworkAndScopeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.workspace = Path(tempfile.mkdtemp())
+
+    @unittest.skipUnless(landlock.abi_version() >= 4, "needs Landlock ABI 4")
+    def test_tcp_is_denied_unless_the_port_is_named(self) -> None:
+        server = socket.socket()
+        self.addCleanup(server.close)
+        server.bind(("127.0.0.1", 0))
+        server.listen(2)
+        port = server.getsockname()[1]
+        probe = [
+            sys.executable,
+            "-c",
+            f"import socket; socket.create_connection(('127.0.0.1', {port}), 3)",
+        ]
+        base = [
+            sys.executable,
+            "-I",
+            "-S",
+            str(_LAUNCHER),
+            "--mode",
+            "read-only",
+            "--workspace",
+            str(self.workspace),
+        ]
+        denied = subprocess.run(
+            [*base, "--", *probe],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        allowed = subprocess.run(
+            [*base, "--connect", str(port), "--", *probe],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertIn("PermissionError", denied.stderr)
+        self.assertEqual(allowed.returncode, 0, allowed.stderr)
+
+    @unittest.skipUnless(landlock.abi_version() >= 6, "needs Landlock ABI 6")
+    def test_cannot_signal_a_process_outside(self) -> None:
+        victim = subprocess.Popen(["sleep", "30"])
+        self.addCleanup(victim.wait)
+        self.addCleanup(victim.kill)
+        result = _launch(
+            "read-only", self.workspace, f"kill -9 {victim.pid}; echo done"
+        )
+        self.assertIn("done", result.stdout)
+        self.assertIsNone(victim.poll())
+
+
+@unittest.skipUnless(landlock.abi_version() >= 4, "the runner uses Landlock from ABI 4")
 class RunnerTests(unittest.TestCase):
     def setUp(self) -> None:
         tmp = Path(tempfile.mkdtemp())
