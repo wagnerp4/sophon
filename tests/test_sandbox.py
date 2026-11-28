@@ -5,6 +5,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -260,11 +261,27 @@ class RunnerTests(unittest.TestCase):
         (self.workspace / "src").mkdir(parents=True)
         self.outside.mkdir()
 
-    def _run(self, mode: str, command: str):
+    def _run(self, mode: str, command: str, timeout_s: float = 30):
         session = ShellSession(cwd=self.workspace)
         session.sandbox_mode = mode
         session.sandbox_workspace = self.workspace
-        return session.run(command, timeout_s=30)
+        return session.run(command, timeout_s=timeout_s)
+
+    def test_scratch_directory_is_writable_and_removed(self) -> None:
+        result = self._run("read-only", 'echo x > "$TMPDIR/t" && echo "scratch=$TMPDIR"')
+        scratch = result.output.strip().rpartition("scratch=")[2]
+        self.assertTrue(scratch.startswith(tempfile.gettempdir()), result.output)
+        self.assertFalse(Path(scratch).exists())
+
+    def test_timeout_takes_background_children_down(self) -> None:
+        result = self._run("workspace-write", "sleep 30 & echo $! > src/pid; wait", timeout_s=1.5)
+        self.assertEqual(result.exit_code, 124)
+        pid = int((self.workspace / "src" / "pid").read_text(encoding="utf-8"))
+        for _ in range(20):
+            if not Path(f"/proc/{pid}").exists():
+                break
+            time.sleep(0.1)
+        self.assertFalse(Path(f"/proc/{pid}").exists())
 
     def test_read_only_session_runs_but_cannot_write(self) -> None:
         result = self._run("read-only", "echo x > src/in.txt; echo ran")

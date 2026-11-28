@@ -105,15 +105,16 @@ class ShellSession:
         return ShellResult(exit_code=code, output=truncate_output(output), cwd=self.cwd)
 
     def _run_sandboxed(self, command: str, *, timeout_s: float, mode: str) -> ShellResult:
-        from integrations.shell.sandbox import linux_confined_argv, popen_captured, windows_confined_argv
+        from integrations.shell.sandbox import popen_captured, run_confined, windows_confined_argv
 
         workspace = Path(getattr(self, "sandbox_workspace", self.cwd) or self.cwd)
-        windows = sys.platform == "win32"
-        build = windows_confined_argv if windows else linux_confined_argv
-        argv = build(command, workspace=workspace, cwd=self.cwd, mode=mode)
-        if isinstance(argv, str):
-            return ShellResult(exit_code=1, output=argv, cwd=self.cwd)
-        code, output = popen_captured(argv, cwd=self.cwd, timeout_s=timeout_s, job=windows)
+        if sys.platform == "win32":
+            argv = windows_confined_argv(command, workspace=workspace, cwd=self.cwd, mode=mode)
+            if isinstance(argv, str):
+                return ShellResult(exit_code=1, output=argv, cwd=self.cwd)
+            code, output = popen_captured(argv, cwd=self.cwd, timeout_s=timeout_s, job=True)
+        else:
+            code, output = run_confined(command, workspace=workspace, cwd=self.cwd, mode=mode, timeout_s=timeout_s)
         return ShellResult(exit_code=code, output=truncate_output(output), cwd=self.cwd)
 
     def _run_windows(self, command: str, *, timeout_s: float) -> ShellResult:
