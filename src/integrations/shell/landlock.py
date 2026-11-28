@@ -48,17 +48,10 @@ DEVICES = ("/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom")
 SYSTEM_ROOTS = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/opt")
 INFO_ROOTS = ("/etc", "/proc", "/sys")  # readable, not executable
 TOOL_HOMES = (
-    ".local/bin",
-    ".local/lib",
-    ".local/share/uv",
-    ".cargo",
-    ".rustup",
-    ".nvm",
-    ".pyenv",
-    ".bun",
-    ".deno",
-    "go",
-)
+    ".local/bin", ".local/lib", ".local/share/uv", ".cargo/bin", ".cargo/registry", ".cargo/git",
+    ".rustup", ".nvm", ".pyenv", ".bun", ".deno", "go",
+)  # fmt: skip
+HOME_CONFIG = (".gitconfig", ".config/git")  # git dies on a config file it may not read
 # Workspace entries a confined command may read but never change: harness policy and state,
 # and places where a write would run code outside the sandbox later (git hooks, agent settings).
 READONLY_NAMES = (".sophon", ".git", ".claude", ".cursor", ".codex")
@@ -120,8 +113,12 @@ def is_hidden_name(name: str) -> bool:
     )
 
 
+def _home() -> str:
+    return os.path.realpath(os.path.expanduser("~"))
+
+
 def _tool_dirs() -> list[str]:
-    home = os.path.realpath(os.path.expanduser("~"))
+    home = _home()
     dirs = [os.path.join(home, rel) for rel in TOOL_HOMES] + [sys.base_prefix]
     for entry in os.environ.get("PATH", "").split(os.pathsep):
         real = os.path.realpath(entry) if entry else ""
@@ -140,7 +137,8 @@ def plan(
 ) -> list[tuple[str, int]]:
     rules = [(dev, READ_FILE | WRITE_FILE | TRUNCATE) for dev in DEVICES]
     rules += [(root, READ) for root in (*SYSTEM_ROOTS, *_tool_dirs(), *extra_read)]
-    rules += [(root, READ_FILE | READ_DIR) for root in INFO_ROOTS]
+    info = (*INFO_ROOTS, *(os.path.join(_home(), rel) for rel in HOME_CONFIG))
+    rules += [(root, READ_FILE | READ_DIR) for root in info]
     rules.append((workspace, READ_DIR))
     for name in sorted(os.listdir(workspace)):
         path = os.path.join(workspace, name)
@@ -232,6 +230,11 @@ def main(argv: list[str] | None = None) -> int:
         restrict(
             plan(mode, workspace, tmp=tmp, extra_read=tuple(options.get("--read", [])))
         )
+        try:
+            os.listdir(workspace)
+        except OSError:
+            # Seen on WSL drvfs (9p): a rule below the mount root never matches. Refuse, do not run blind.
+            raise OSError("rules do not hold on the workspace filesystem") from None
     except (KeyError, ValueError, OSError) as exc:
         print(f"error: sandbox unavailable (landlock: {exc})", file=sys.stderr)
         return EXIT_REFUSED

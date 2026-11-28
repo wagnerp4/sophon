@@ -206,6 +206,89 @@ class LauncherTests(unittest.TestCase):
 
 
 @unittest.skipUnless(_HAS_LANDLOCK, "needs a kernel with Landlock")
+class PolicyTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        self.workspace = tmp / "ws"
+        self.home = tmp / "home"
+        self.scratch = tmp / "scratch"
+        for folder in ("src", ".sophon", ".git/hooks"):
+            (self.workspace / folder).mkdir(parents=True)
+        for folder in (".ssh", ".local/bin", ".cargo"):
+            (self.home / folder).mkdir(parents=True)
+        (self.home / ".cargo" / "credentials.toml").write_text(
+            "PRIVATE\n", encoding="utf-8"
+        )
+        (self.home / ".gitconfig").write_text(
+            "[user]\n\tname = GITNAME\n", encoding="utf-8"
+        )
+        self.scratch.mkdir()
+        self.policy = self.workspace / ".sophon" / "harness.yaml"
+        self.policy.write_text("sandbox: read-only\n", encoding="utf-8")
+        (self.workspace / ".env").write_text("SECRET=1\n", encoding="utf-8")
+        (self.workspace / ".env.example").write_text("EXAMPLE=\n", encoding="utf-8")
+        (self.home / ".ssh" / "id_test").write_text("PRIVATE\n", encoding="utf-8")
+        (self.home / ".local" / "bin" / "tool").write_text("TOOL\n", encoding="utf-8")
+
+    def _launch(self, script: str):
+        env = {**os.environ, "HOME": str(self.home)}
+        return _launch(
+            "workspace-write", self.workspace, script, tmp=self.scratch, env=env
+        )
+
+    def test_secrets_and_the_rest_of_home_are_unreadable(self) -> None:
+        hidden = "cat .env; cat $HOME/.ssh/id_test; cat $HOME/.cargo/credentials.toml"
+        result = self._launch(
+            hidden
+            + "; cat .env.example; cat $HOME/.local/bin/tool; grep -c GITNAME $HOME/.gitconfig"
+        )
+        self.assertNotIn("SECRET", result.stdout)
+        self.assertNotIn("PRIVATE", result.stdout)
+        self.assertEqual(result.stdout.split(), ["EXAMPLE=", "TOOL", "1"])
+
+    def test_policy_and_git_are_readable_but_never_writable(self) -> None:
+        script = (
+            "echo 'sandbox: full' > .sophon/harness.yaml; echo x > .sophon/harness.local.yaml;"
+            " echo x > .git/hooks/pre-commit; rm -rf .sophon; cat .sophon/harness.yaml"
+        )
+        result = self._launch(script)
+        self.assertEqual(result.stdout.strip(), "sandbox: read-only")
+        self.assertEqual(
+            self.policy.read_text(encoding="utf-8"), "sandbox: read-only\n"
+        )
+        self.assertFalse((self.workspace / ".sophon" / "harness.local.yaml").exists())
+        self.assertFalse((self.workspace / ".git" / "hooks" / "pre-commit").exists())
+
+    def test_no_new_entry_at_the_root_but_subfolders_and_scratch_work(self) -> None:
+        script = f"echo x > top.txt; mkdir build; echo x > src/ok.txt; echo x > {self.scratch}/t && echo scratch-ok"
+        result = self._launch(script)
+        self.assertFalse((self.workspace / "top.txt").exists())
+        self.assertFalse((self.workspace / "build").exists())
+        self.assertTrue((self.workspace / "src" / "ok.txt").exists())
+        self.assertIn("scratch-ok", result.stdout)
+
+    def test_refuses_when_the_rules_do_not_reach_the_workspace(self) -> None:
+        def body() -> int:
+            os.dup2(
+                os.open(os.devnull, os.O_WRONLY), 2
+            )  # the refusal message is expected
+            landlock.plan = lambda *args, **kwargs: [("/usr", landlock.READ)]
+            argv = [
+                "--mode",
+                "read-only",
+                "--workspace",
+                str(self.workspace),
+                "--",
+                "/bin/sh",
+                "-c",
+                "exit 0",
+            ]
+            return landlock.main(argv)
+
+        self.assertEqual(_in_child(body), landlock.EXIT_REFUSED)
+
+
+@unittest.skipUnless(_HAS_LANDLOCK, "needs a kernel with Landlock")
 class RunnerTests(unittest.TestCase):
     def setUp(self) -> None:
         tmp = Path(tempfile.mkdtemp())
