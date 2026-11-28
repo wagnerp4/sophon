@@ -15,7 +15,7 @@ _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from integrations.shell import landlock
+from integrations.shell import landlock, sandbox
 from integrations.shell.runner import ShellSession
 from integrations.shell.sandbox import bwrap_argv, confined_env
 
@@ -374,6 +374,45 @@ class BwrapTests(unittest.TestCase):
     def test_windows_programs_cannot_be_started_from_wsl(self) -> None:
         result = self._run("read-only", f"{_CMD_EXE} /c echo ESCAPED")
         self.assertNotIn("ESCAPED", result.stdout)
+
+
+class BackendChoiceTests(unittest.TestCase):
+    def _choose(self, *, bwrap: str | None, layered: bool, interop: bool = False):
+        workspace = Path(tempfile.mkdtemp())
+        with (
+            patch.object(sandbox.shutil, "which", return_value=bwrap),
+            patch.object(sandbox, "landlock_usable", return_value=layered),
+            patch.object(sandbox, "wsl_interop_enabled", return_value=interop),
+        ):
+            return sandbox.linux_confined_argv(
+                "true", workspace=workspace, cwd=workspace, mode="read-only"
+            )
+
+    def test_bubblewrap_wraps_the_landlock_launcher(self) -> None:
+        argv = self._choose(bwrap="/usr/bin/bwrap", layered=True)
+        self.assertEqual(argv[0], "/usr/bin/bwrap")
+        self.assertIn(str(_LAUNCHER), argv[argv.index("--chdir") :])
+
+    def test_each_backend_runs_alone_when_the_other_is_missing(self) -> None:
+        self.assertEqual(self._choose(bwrap=None, layered=True)[3], str(_LAUNCHER))
+        alone = self._choose(bwrap="/usr/bin/bwrap", layered=False)
+        self.assertEqual(alone[-3:], ["bash", "-lc", "true"])
+        self.assertNotIn(str(_LAUNCHER), alone)
+
+    def test_fails_closed_without_a_backend_or_with_wsl_interop_and_no_bubblewrap(
+        self,
+    ) -> None:
+        for kwargs in (
+            {"bwrap": None, "layered": False},
+            {"bwrap": None, "layered": True, "interop": True},
+        ):
+            result = self._choose(**kwargs)
+            self.assertIsInstance(result, str)
+            self.assertTrue(result.startswith("error: sandbox unavailable"), result)
+
+    @unittest.skipUnless(landlock.abi_version() >= 4, "needs Landlock ABI 4")
+    def test_usable_probe_accepts_a_local_workspace(self) -> None:
+        self.assertTrue(sandbox.landlock_usable(Path(tempfile.mkdtemp())))
 
 
 class ConfinedEnvTests(unittest.TestCase):
