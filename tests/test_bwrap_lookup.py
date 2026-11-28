@@ -47,7 +47,8 @@ class BwrapLookupTests(unittest.TestCase):
         ):
             for mode in ("read-only", "workspace-write"):
                 session.sandbox_mode = mode
-                self.assertEqual(session.run("true").output, UNAVAILABLE)
+                output = session.run("true").output
+                self.assertTrue(output.startswith(UNAVAILABLE), output)
         self.assertFalse(self.marker.exists())
 
     @unittest.skipIf(os.name == "posix" and os.geteuid() == 0, "files belong to root")
@@ -144,7 +145,7 @@ class BwrapLookupTests(unittest.TestCase):
             argv = sandbox.linux_confined_argv(
                 "true", workspace=self.dir, cwd=self.dir, mode="read-only"
             )
-        self.assertEqual(argv, UNAVAILABLE)
+        self.assertTrue(argv.startswith(UNAVAILABLE), argv)
         syscall.assert_not_called()
 
     def test_wsl_route_names_the_full_path(self) -> None:

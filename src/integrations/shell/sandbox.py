@@ -184,19 +184,58 @@ def landlock_argv(command: str, *, workspace: Path, mode: str, tmp: str = "") ->
 def linux_confined_argv(
     command: str, *, workspace: Path, cwd: Path, mode: str, tmp: str = ""
 ) -> list[str] | str:
-    if landlock_supported():
-        return landlock_argv(command, workspace=workspace, mode=mode, tmp=tmp)
+    """The strongest confinement this host offers: bubblewrap namespaces with Landlock inside.
+
+    bubblewrap hides what Landlock cannot (pathname sockets, UDP, WSL interop). Landlock adds
+    the read allow-list bubblewrap lacks. Either one alone is used when the other is missing.
+    """
     bwrap = trusted_bwrap() if sys.platform.startswith("linux") else None
+    layered = landlock_usable(workspace)
+    if not bwrap and not layered:
+        return (
+            "error: sandbox unavailable (needs bubblewrap, or Landlock ABI 4 with the workspace"
+            " on a local filesystem)"
+        )
+    if not bwrap and wsl_interop_enabled():
+        return (
+            "error: sandbox unavailable (this WSL distro can start Windows programs and Landlock"
+            " alone cannot stop that: install bubblewrap or set [interop] enabled=false in /etc/wsl.conf)"
+        )
+    inner = landlock_argv(command, workspace=workspace, mode=mode, tmp=tmp) if layered else ["bash", "-lc", command]
     if not bwrap:
-        return "error: sandbox unavailable"
+        return inner
     return bwrap_argv(
-        ["bash", "-lc", command],
+        inner,
         program=bwrap,
         workspace=workspace,
         cwd=cwd,
         mode=mode,
         path_map=lambda path: str(path.resolve()),
+        binds=(tmp,) if tmp else (),
+        ro_binds=(str(_LANDLOCK_LAUNCHER),) if layered else (),
     )
+
+
+def wsl_interop_enabled() -> bool:
+    for name in ("WSLInterop", "WSLInterop-late"):
+        try:
+            if Path("/proc/sys/fs/binfmt_misc", name).read_text(encoding="utf-8").startswith("enabled"):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def landlock_usable(workspace: Path) -> bool:
+    """Landlock is there and its rules reach this workspace. They do not on WSL drvfs (9p)."""
+    if not landlock_supported():
+        return False
+    cache: dict[str, bool] = landlock_usable.__dict__.setdefault("cache", {})
+    key = str(workspace.resolve())
+    if key not in cache:
+        probe = landlock_argv("exit 0", workspace=workspace, mode="read-only")
+        cache[key] = popen_captured(probe, cwd=workspace, timeout_s=20)[0] == 0
+    return cache[key]
 
 
 def landlock_supported() -> bool:
