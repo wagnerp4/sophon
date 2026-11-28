@@ -10,6 +10,12 @@ from pathlib import Path
 
 SANDBOX_MODES = ("read-only", "workspace-write", "full", "vm")
 _LANDLOCK_LAUNCHER = Path(__file__).with_name("landlock.py")
+_SECRET_WORDS = frozenset(
+    {"KEY", "KEYS", "TOKEN", "TOKENS", "SECRET", "SECRETS", "PASSWORD", "PASSWD", "CREDENTIAL", "CREDENTIALS", "AUTH", "COOKIE"}
+)  # fmt: skip
+_SECRET_NAMES = frozenset(
+    {"XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "GPG_AGENT_INFO", "WSL_INTEROP", "DOCKER_HOST", "KUBECONFIG", "XDG_RUNTIME_DIR"}
+)  # fmt: skip
 
 
 def normalize_sandbox(value: object) -> str:
@@ -136,13 +142,46 @@ def landlock_supported() -> bool:
     return bool(cached)
 
 
+def _dotenv_keys(workspace: Path) -> set[str]:
+    from integrations.shell.landlock import is_hidden_name
+    from utils.device import env_bootstrap
+
+    files = [entry for entry in workspace.iterdir() if is_hidden_name(entry.name)] if workspace.is_dir() else []
+    if env_bootstrap.DOTENV_LOAD_PATH is not None:
+        files.append(Path(env_bootstrap.DOTENV_LOAD_PATH))
+    keys: set[str] = set()
+    for path in files:
+        try:
+            keys.update(env_bootstrap.parse_dotenv_assignments(path.read_text(encoding="utf-8-sig", errors="replace")))
+        except OSError:
+            continue
+    return keys
+
+
+def confined_env(workspace: Path, *, tmp: str = "") -> dict[str, str]:
+    """Environment for a confined command.
+
+    Hiding .env on disk is pointless while its values sit in the environment the command
+    inherits. Drops what .env defines, names that look like credentials, and agent sockets.
+    """
+    dropped = _SECRET_NAMES | _dotenv_keys(workspace)
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in dropped and not key.startswith("SSH_") and not _SECRET_WORDS & set(key.upper().split("_"))
+    }
+    if tmp:
+        env.update(TMPDIR=tmp, TMP=tmp, TEMP=tmp)
+    return env
+
+
 def run_confined(command: str, *, workspace: Path, cwd: Path, mode: str, timeout_s: float) -> tuple[int, str]:
     """Run a shell command confined on Linux. Its scratch directory lives as long as the command."""
     with tempfile.TemporaryDirectory(prefix="sophon-sbx-") as scratch:
         argv = linux_confined_argv(command, workspace=workspace, cwd=cwd, mode=mode, tmp=scratch)
         if isinstance(argv, str):
             return 1, argv
-        env = {**os.environ, "TMPDIR": scratch, "TMP": scratch, "TEMP": scratch}
+        env = confined_env(workspace, tmp=scratch)
         return popen_captured(argv, cwd=cwd, timeout_s=timeout_s, env=env, isolate=True)
 
 
