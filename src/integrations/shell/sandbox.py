@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import os
+import shutil
+import signal
 import stat
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 SANDBOX_MODES = ("read-only", "workspace-write", "full", "vm")
@@ -146,16 +149,23 @@ def _sh_quote(part: str) -> str:
     return "'" + part.replace("'", "'\"'\"'") + "'"
 
 
-def landlock_argv(command: str, *, workspace: Path, mode: str) -> list[str]:
+def landlock_argv(command: str, *, workspace: Path, mode: str, tmp: str = "") -> list[str]:
     """Launcher argv. It restricts itself and then execs the shell, so no preexec_fn is involved."""
     shell = os.environ.get("SHELL") or shutil.which("bash") or "/bin/sh"
-    launcher = [sys.executable, "-I", "-S", str(_LANDLOCK_LAUNCHER)]
-    return [*launcher, "--mode", mode, "--workspace", str(workspace.resolve()), "--", shell, "-c", command]
+    argv = [sys.executable, "-I", "-S", str(_LANDLOCK_LAUNCHER), "--mode", mode, "--workspace", str(workspace.resolve())]
+    if tmp:
+        argv += ["--tmp", tmp]
+    for extra in os.environ.get("SOPHON_SANDBOX_READ", "").split(os.pathsep):
+        if extra.strip():
+            argv += ["--read", extra.strip()]
+    return [*argv, "--", shell, "-c", command]
 
 
-def linux_confined_argv(command: str, *, workspace: Path, cwd: Path, mode: str) -> list[str] | str:
+def linux_confined_argv(
+    command: str, *, workspace: Path, cwd: Path, mode: str, tmp: str = ""
+) -> list[str] | str:
     if landlock_supported():
-        return landlock_argv(command, workspace=workspace, mode=mode)
+        return landlock_argv(command, workspace=workspace, mode=mode, tmp=tmp)
     bwrap = trusted_bwrap() if sys.platform.startswith("linux") else None
     if not bwrap:
         return "error: sandbox unavailable"
@@ -181,27 +191,61 @@ def landlock_supported() -> bool:
     return bool(cached)
 
 
-def popen_captured(argv: list[str], *, cwd: Path, timeout_s: float, job: bool = False) -> tuple[int, str]:
+def run_confined(command: str, *, workspace: Path, cwd: Path, mode: str, timeout_s: float) -> tuple[int, str]:
+    """Run a shell command confined on Linux. Its scratch directory lives as long as the command."""
+    with tempfile.TemporaryDirectory(prefix="sophon-sbx-") as scratch:
+        argv = linux_confined_argv(command, workspace=workspace, cwd=cwd, mode=mode, tmp=scratch)
+        if isinstance(argv, str):
+            return 1, argv
+        env = {**os.environ, "TMPDIR": scratch, "TMP": scratch, "TEMP": scratch}
+        return popen_captured(argv, cwd=cwd, timeout_s=timeout_s, env=env, isolate=True)
+
+
+def popen_captured(
+    argv: list[str],
+    *,
+    cwd: Path,
+    timeout_s: float,
+    job: bool = False,
+    env: dict[str, str] | None = None,
+    isolate: bool = False,
+) -> tuple[int, str]:
     if job and sys.platform == "win32":
         return _run_windows_job(argv, cwd=cwd, timeout_s=timeout_s)
+    options: dict = {"env": env}
+    if isolate:
+        # Own session and no terminal on stdin: a confined command must not reach the TUI's tty,
+        # and a timeout has to take its children down with it.
+        options.update(stdin=subprocess.DEVNULL, start_new_session=True)
     try:
-        proc = subprocess.run(
-            argv,
-            cwd=str(cwd),
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            capture_output=True,
-            check=False,
-            timeout=timeout_s,
-        )
-    except subprocess.TimeoutExpired:
-        return 124, f"error: command timed out after {timeout_s:.0f}s"
+        proc = subprocess.Popen(
+            argv, cwd=str(cwd), text=True, encoding="utf-8", errors="replace",
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options,
+        )  # fmt: skip
     except Exception as exc:
         return 1, f"error: {exc}"
-    output = (proc.stdout or "") + (proc.stderr or "")
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        _kill(proc, group=isolate)
+        return 124, f"error: command timed out after {timeout_s:.0f}s"
+    output = (stdout or "") + (stderr or "")
     text = output.rstrip() if output.strip() else f"(exit {proc.returncode})"
     return int(proc.returncode), text
+
+
+def _kill(proc: subprocess.Popen, *, group: bool) -> None:
+    try:
+        if group and hasattr(os, "killpg"):
+            os.killpg(proc.pid, signal.SIGKILL)
+        else:
+            proc.kill()
+    except OSError:
+        pass
+    try:
+        proc.communicate(timeout=5)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pass  # it was killed above; a process that still does not answer is left to the OS
 
 
 def _run_windows_job(argv: list[str], *, cwd: Path, timeout_s: float) -> tuple[int, str]:
