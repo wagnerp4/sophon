@@ -181,80 +181,6 @@ def landlock_supported() -> bool:
     return bool(cached)
 
 
-def _probe_landlock() -> bool:
-    try:
-        fd = _landlock_create(handled=_READ_BITS)
-    except OSError:
-        return False
-    if fd < 0:
-        return False
-    os.close(fd)
-    return True
-
-
-_READ_BITS = (1 << 0) | (1 << 2) | (1 << 3)
-_WRITE_BITS = _READ_BITS | (1 << 1) | (1 << 4) | (1 << 5) | (1 << 7) | (1 << 8) | (1 << 12)
-
-
-def _syscall(number: int, *args: int) -> int:
-    libc = __import__("ctypes").CDLL(None, use_errno=True)
-    syscall = libc.syscall
-    syscall.restype = __import__("ctypes").c_long
-    result = int(syscall(number, *args))
-    if result < 0:
-        err = __import__("ctypes").get_errno()
-        raise OSError(err, os.strerror(err))
-    return result
-
-
-def _landlock_numbers() -> tuple[int, int, int]:
-    machine = os.uname().machine
-    if machine in ("x86_64", "amd64"):
-        return 444, 445, 446
-    if machine in ("aarch64", "arm64"):
-        return 444, 445, 446
-    return 444, 445, 446
-
-
-def _landlock_create(handled: int) -> int:
-    import ctypes
-
-    class Attr(ctypes.Structure):
-        _fields_ = [("handled_access_fs", ctypes.c_uint64)]
-
-    create, _add, _restrict = _landlock_numbers()
-    attr = Attr(handled)
-    return _syscall(create, ctypes.addressof(attr), ctypes.sizeof(attr), 0)
-
-
-def apply_landlock(workspace: Path, mode: str) -> None:
-    import ctypes
-
-    class PathAttr(ctypes.Structure):
-        _fields_ = [("allowed_access", ctypes.c_uint64), ("parent_fd", ctypes.c_int32)]
-
-    _create, add_rule, restrict_self = _landlock_numbers()
-    handled = _WRITE_BITS if mode == "workspace-write" else _READ_BITS
-    ruleset = _landlock_create(handled=handled)
-    try:
-        root_fd = os.open("/", os.O_PATH | os.O_CLOEXEC)
-        try:
-            attr = PathAttr(_READ_BITS, root_fd)
-            _syscall(add_rule, ruleset, 1, ctypes.addressof(attr), 0)
-        finally:
-            os.close(root_fd)
-        if mode == "workspace-write":
-            ws_fd = os.open(str(workspace), os.O_PATH | os.O_CLOEXEC)
-            try:
-                attr = PathAttr(_WRITE_BITS, ws_fd)
-                _syscall(add_rule, ruleset, 1, ctypes.addressof(attr), 0)
-            finally:
-                os.close(ws_fd)
-        _syscall(restrict_self, ruleset, 0)
-    finally:
-        os.close(ruleset)
-
-
 def popen_captured(argv: list[str], *, cwd: Path, timeout_s: float, job: bool = False) -> tuple[int, str]:
     if job and sys.platform == "win32":
         return _run_windows_job(argv, cwd=cwd, timeout_s=timeout_s)
@@ -311,10 +237,3 @@ def _run_windows_job(argv: list[str], *, cwd: Path, timeout_s: float) -> tuple[i
     finally:
         if job:
             kernel32.CloseHandle(job)
-
-
-def confined_preexec(workspace: Path, mode: str):
-    def _inner() -> None:
-        apply_landlock(workspace, mode)
-
-    return _inner

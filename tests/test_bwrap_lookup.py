@@ -14,7 +14,7 @@ _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from integrations.shell import sandbox
+from integrations.shell import landlock, sandbox
 from integrations.shell.runner import ShellSession
 
 UNAVAILABLE = "error: sandbox unavailable"
@@ -138,7 +138,7 @@ class BwrapLookupTests(unittest.TestCase):
     @unittest.skipIf(sys.platform.startswith("linux"), "hosts without bubblewrap")
     def test_other_systems_never_probe(self) -> None:
         with (
-            mock.patch.object(sandbox, "_syscall") as syscall,
+            mock.patch.object(landlock, "_syscall") as syscall,
             mock.patch.object(sandbox, "trusted_bwrap", return_value="/bin/ls"),
         ):
             argv = sandbox.linux_confined_argv(
