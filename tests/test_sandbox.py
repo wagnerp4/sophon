@@ -12,6 +12,7 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from integrations.shell import landlock
+from integrations.shell.runner import ShellSession
 
 _LAUNCHER = _SRC / "integrations" / "shell" / "landlock.py"
 _HAS_LANDLOCK = landlock.abi_version() >= 1
@@ -171,6 +172,35 @@ class LauncherTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(int(out.stdout), landlock.abi_version())
+
+
+@unittest.skipUnless(_HAS_LANDLOCK, "needs a kernel with Landlock")
+class RunnerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        self.workspace = tmp / "ws"
+        self.outside = tmp / "outside"
+        self.workspace.mkdir()
+        self.outside.mkdir()
+
+    def _run(self, mode: str, command: str):
+        session = ShellSession(cwd=self.workspace)
+        session.sandbox_mode = mode
+        session.sandbox_workspace = self.workspace
+        return session.run(command, timeout_s=30)
+
+    def test_read_only_session_runs_but_cannot_write(self) -> None:
+        result = self._run("read-only", "echo x > in.txt; echo ran")
+        self.assertIn("ran", result.output)
+        self.assertFalse((self.workspace / "in.txt").exists())
+
+    def test_workspace_write_session_writes_inside_only(self) -> None:
+        result = self._run(
+            "workspace-write", f"echo x > in.txt && echo x > {self.outside}/out.txt"
+        )
+        self.assertNotEqual(result.exit_code, 0)
+        self.assertTrue((self.workspace / "in.txt").exists())
+        self.assertFalse((self.outside / "out.txt").exists())
 
 
 if __name__ == "__main__":
