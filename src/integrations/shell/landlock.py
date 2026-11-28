@@ -2,6 +2,9 @@
 
 Stdlib only, so a bare python3 can run it without the package on sys.path.
 A command never starts unless the ruleset is in force.
+
+usage: landlock.py --mode read-only|workspace-write --workspace DIR -- ARGV...
+       landlock.py --abi
 """
 
 from __future__ import annotations
@@ -36,6 +39,9 @@ WRITE = (
     | TRUNCATE
 )
 _FILE_RIGHTS = EXECUTE | WRITE_FILE | READ_FILE | TRUNCATE
+DEVICES = ("/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom")
+MODES = ("read-only", "workspace-write")
+EXIT_REFUSED = 126
 
 
 class _RulesetAttr(ctypes.Structure):
@@ -83,6 +89,15 @@ def handled_fs(abi: int) -> int:
     return rights
 
 
+def plan(mode: str, workspace: str) -> list[tuple[str, int]]:
+    rules = [("/", READ)] + [
+        (dev, READ_FILE | WRITE_FILE | TRUNCATE) for dev in DEVICES
+    ]
+    if mode == "workspace-write":
+        rules.append((workspace, READ | WRITE))
+    return rules
+
+
 def _add_path_rule(ruleset: int, path: str, access: int) -> None:
     try:
         fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
@@ -128,3 +143,42 @@ def restrict(rules: list[tuple[str, int]]) -> None:
         _syscall(_SYS_RESTRICT_SELF, ctypes.c_int(ruleset), ctypes.c_uint32(0))
     finally:
         os.close(ruleset)
+
+
+def _parse(args: list[str]) -> tuple[dict[str, list[str]], list[str]]:
+    split = args.index("--")
+    options: dict[str, list[str]] = {}
+    for flag, value in zip(args[0:split:2], args[1:split:2]):
+        options.setdefault(flag, []).append(value)
+    return options, args[split + 1 :]
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args == ["--abi"]:
+        print(abi_version())
+        return 0
+    try:
+        options, command = _parse(args)
+        mode, workspace = (
+            options["--mode"][-1],
+            os.path.realpath(options["--workspace"][-1]),
+        )
+        if mode not in MODES or not command or not os.path.isdir(workspace):
+            raise ValueError(
+                f"need --mode {'|'.join(MODES)}, --workspace DIR and a command"
+            )
+        restrict(plan(mode, workspace))
+    except (KeyError, ValueError, OSError) as exc:
+        print(f"error: sandbox unavailable (landlock: {exc})", file=sys.stderr)
+        return EXIT_REFUSED
+    try:
+        os.execvp(command[0], command)
+    except OSError as exc:
+        print(f"error: cannot run {command[0]}: {exc}", file=sys.stderr)
+        return 127
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

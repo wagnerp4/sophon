@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -12,7 +13,29 @@ if str(_SRC) not in sys.path:
 
 from integrations.shell import landlock
 
+_LAUNCHER = _SRC / "integrations" / "shell" / "landlock.py"
 _HAS_LANDLOCK = landlock.abi_version() >= 1
+
+
+def _launch(mode: str, workspace: Path, script: str) -> subprocess.CompletedProcess:
+    argv = [
+        sys.executable,
+        "-I",
+        "-S",
+        str(_LAUNCHER),
+        "--mode",
+        mode,
+        "--workspace",
+        str(workspace),
+    ]
+    return subprocess.run(
+        [*argv, "--", "/bin/sh", "-c", script],
+        cwd=workspace,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
 
 
 def _in_child(body) -> int:
@@ -96,6 +119,58 @@ class RestrictTests(unittest.TestCase):
             )
 
         self.assertEqual(_in_child(body), 0)
+
+
+@unittest.skipUnless(_HAS_LANDLOCK, "needs a kernel with Landlock")
+class LauncherTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        self.workspace = tmp / "ws"
+        self.outside = tmp / "outside"
+        self.workspace.mkdir()
+        self.outside.mkdir()
+        self.victim = self.outside / "victim.txt"
+        self.victim.write_text("original\n", encoding="utf-8")
+
+    def test_read_only_blocks_every_write(self) -> None:
+        result = _launch(
+            "read-only",
+            self.workspace,
+            f"echo x > in.txt; echo x > {self.outside}/new.txt; echo ran",
+        )
+        self.assertIn("ran", result.stdout)
+        self.assertFalse((self.workspace / "in.txt").exists())
+        self.assertFalse((self.outside / "new.txt").exists())
+
+    def test_workspace_write_stops_at_the_workspace(self) -> None:
+        script = f"echo x > in.txt; echo x > {self.outside}/new.txt; truncate -s 0 {self.victim}; : > {self.victim}"
+        _launch("workspace-write", self.workspace, script)
+        self.assertTrue((self.workspace / "in.txt").exists())
+        self.assertFalse((self.outside / "new.txt").exists())
+        self.assertEqual(self.victim.read_text(encoding="utf-8"), "original\n")
+
+    def test_reads_and_dev_null_keep_working(self) -> None:
+        result = _launch(
+            "read-only",
+            self.workspace,
+            f"cat {self.victim} 2>/dev/null && echo x > /dev/null && echo ok",
+        )
+        self.assertEqual(result.stdout.split(), ["original", "ok"])
+
+    def test_bad_arguments_refuse_without_running(self) -> None:
+        result = _launch("full", self.workspace, f"touch {self.outside}/ran")
+        self.assertEqual(result.returncode, landlock.EXIT_REFUSED)
+        self.assertIn("sandbox unavailable", result.stderr)
+        self.assertFalse((self.outside / "ran").exists())
+
+    def test_abi_flag_reports_the_probe(self) -> None:
+        out = subprocess.run(
+            [sys.executable, "-I", "-S", str(_LAUNCHER), "--abi"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(int(out.stdout), landlock.abi_version())
 
 
 if __name__ == "__main__":
