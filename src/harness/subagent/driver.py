@@ -32,11 +32,14 @@ def clone_child_session(
             policy=Policy(
                 workspace=policy.workspace,
                 mode=policy.mode,
+                sandbox=policy.sandbox,
                 allow=list(policy.allow),
                 ask=list(policy.ask),
                 deny=list(policy.deny),
             ),
             mode_override=parent_harness.mode_override,
+            # Without these the child ran as `full`: allow-listed shell_exec left the parent's sandbox.
+            sandbox_override=parent_harness.sandbox_override,
             session_allow=list(parent_harness.session_allow),
         )
     return child
