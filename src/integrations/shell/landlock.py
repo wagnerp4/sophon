@@ -3,13 +3,19 @@
 Stdlib only, so a bare python3 can run it without the package on sys.path.
 A command never starts unless the ruleset is in force.
 
-usage: landlock.py --mode read-only|workspace-write --workspace DIR [--tmp DIR] [--read DIR]... -- ARGV...
+usage: landlock.py --mode read-only|workspace-write --workspace DIR [--tmp DIR] [--read DIR]...
+                   [--connect PORT]... -- ARGV...
        landlock.py --abi
 
 Reads are an allow-list: system directories, tool directories, the workspace. The rest of the
 home directory is not readable. Rules attach to each top-level workspace entry, because Landlock
 cannot carve a protected path out of a granted directory. The cost: a confined command cannot
 create a new entry at the workspace root.
+
+From ABI 4, TCP connect and bind are denied and --connect opens one port. UDP is not covered.
+From ABI 6, the command cannot signal processes outside, nor reach their abstract unix sockets.
+Pathname unix sockets (docker.sock, an ssh agent, WSL interop) stay reachable: hide them with a
+mount namespace.
 """
 
 from __future__ import annotations
@@ -21,7 +27,7 @@ import sys
 
 _SYS_CREATE_RULESET, _SYS_ADD_RULE, _SYS_RESTRICT_SELF = 444, 445, 446
 _CREATE_RULESET_VERSION = 1
-_RULE_PATH_BENEATH = 1
+_RULE_PATH_BENEATH, _RULE_NET_PORT = 1, 2
 _PR_SET_NO_NEW_PRIVS = 38
 
 EXECUTE, WRITE_FILE, READ_FILE, READ_DIR = 1 << 0, 1 << 1, 1 << 2, 1 << 3
@@ -29,6 +35,8 @@ REMOVE_DIR, REMOVE_FILE, MAKE_DIR, MAKE_REG = 1 << 4, 1 << 5, 1 << 7, 1 << 8
 MAKE_SOCK, MAKE_FIFO, MAKE_SYM = 1 << 9, 1 << 10, 1 << 12
 REFER, TRUNCATE = 1 << 13, 1 << 14  # ABI 2, ABI 3
 _ABI1_RIGHTS = (1 << 13) - 1
+NET_BIND_TCP, NET_CONNECT_TCP = 1 << 0, 1 << 1  # ABI 4
+SCOPE_ABSTRACT_UNIX_SOCKET, SCOPE_SIGNAL = 1 << 0, 1 << 1  # ABI 6
 
 READ = EXECUTE | READ_FILE | READ_DIR
 WRITE = (
@@ -60,7 +68,15 @@ EXIT_REFUSED = 126
 
 
 class _RulesetAttr(ctypes.Structure):
-    _fields_ = [("handled_access_fs", ctypes.c_uint64)]
+    _fields_ = [
+        ("handled_access_fs", ctypes.c_uint64),
+        ("handled_access_net", ctypes.c_uint64),
+        ("scoped", ctypes.c_uint64),
+    ]
+
+
+class _NetPortAttr(ctypes.Structure):
+    _fields_ = [("allowed_access", ctypes.c_uint64), ("port", ctypes.c_uint64)]
 
 
 class _PathBeneathAttr(ctypes.Structure):
@@ -177,22 +193,36 @@ def _add_path_rule(ruleset: int, path: str, access: int) -> None:
         os.close(fd)
 
 
-def restrict(rules: list[tuple[str, int]]) -> None:
+def restrict(rules: list[tuple[str, int]], *, connect: tuple[int, ...] = ()) -> None:
     """Apply the rules to this process and everything it starts. Irreversible."""
     abi = abi_version()
     if abi < 1:
         raise OSError("not supported by this kernel")
     handled = handled_fs(abi)
-    attr = _RulesetAttr(handled)
+    net = NET_BIND_TCP | NET_CONNECT_TCP if abi >= 4 else 0
+    scoped = SCOPE_ABSTRACT_UNIX_SOCKET | SCOPE_SIGNAL if abi >= 6 else 0
+    attr = _RulesetAttr(handled, net, scoped)
+    size = (
+        8 if abi < 4 else 16 if abi < 6 else 24
+    )  # a kernel rejects fields it does not know
     ruleset = _syscall(
         _SYS_CREATE_RULESET,
         ctypes.byref(attr),
-        ctypes.c_size_t(ctypes.sizeof(attr)),
+        ctypes.c_size_t(size),
         ctypes.c_uint32(0),
     )
     try:
         for path, access in rules:
             _add_path_rule(ruleset, path, access & handled)
+        for port in connect if net else ():
+            port_attr = _NetPortAttr(NET_CONNECT_TCP, port)
+            _syscall(
+                _SYS_ADD_RULE,
+                ctypes.c_int(ruleset),
+                ctypes.c_int(_RULE_NET_PORT),
+                ctypes.byref(port_attr),
+                ctypes.c_uint32(0),
+            )
         if (
             ctypes.CDLL(None, use_errno=True).prctl(_PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
             != 0
@@ -227,8 +257,10 @@ def main(argv: list[str] | None = None) -> int:
                 f"need --mode {'|'.join(MODES)}, --workspace DIR and a command"
             )
         tmp = options.get("--tmp", [""])[-1]
+        connect = tuple(int(port) for port in options.get("--connect", []))
         restrict(
-            plan(mode, workspace, tmp=tmp, extra_read=tuple(options.get("--read", [])))
+            plan(mode, workspace, tmp=tmp, extra_read=tuple(options.get("--read", []))),
+            connect=connect,
         )
         try:
             os.listdir(workspace)
