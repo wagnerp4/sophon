@@ -233,6 +233,35 @@ def restrict(rules: list[tuple[str, int]], *, connect: tuple[int, ...] = ()) -> 
         os.close(ruleset)
 
 
+UNRULY_FILESYSTEMS = frozenset({"9p", "drvfs"})
+
+
+def filesystem_type(path: str, mountinfo: str | None = None) -> str:
+    """Filesystem type of the mount holding path, from /proc/self/mountinfo. "" when unknown."""
+    if mountinfo is None:
+        try:
+            with open("/proc/self/mountinfo", encoding="utf-8") as handle:
+                mountinfo = handle.read()
+        except OSError:
+            return ""
+    target = os.path.realpath(path).rstrip("/") + "/"
+    best, fstype = "", ""
+    for line in mountinfo.splitlines():
+        fields = line.split()
+        if "-" not in fields or len(fields) < 5:
+            continue
+        point = (
+            fields[4]
+            .replace("\\040", " ")
+            .replace("\\011", "\t")
+            .replace("\\134", "\\")
+        )
+        prefix = point.rstrip("/") + "/"
+        if target.startswith(prefix) and len(prefix) >= len(best):
+            best, fstype = prefix, fields[fields.index("-") + 1]
+    return fstype
+
+
 def _parse(args: list[str]) -> tuple[dict[str, list[str]], list[str]]:
     split = args.index("--")
     options: dict[str, list[str]] = {}
@@ -256,6 +285,11 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError(
                 f"need --mode {'|'.join(MODES)}, --workspace DIR and a command"
             )
+        fstype = filesystem_type(workspace)
+        if fstype in UNRULY_FILESYSTEMS:
+            # WSL drvfs (9p): a rule below the mount root never matches. A listing can still succeed
+            # when the command starts inside the folder, so this is checked up front, not probed.
+            raise OSError(f"rules do not hold on {fstype} (a Windows drive under WSL)")
         tmp = options.get("--tmp", [""])[-1]
         connect = tuple(int(port) for port in options.get("--connect", []))
         restrict(
@@ -265,7 +299,6 @@ def main(argv: list[str] | None = None) -> int:
         try:
             os.listdir(workspace)
         except OSError:
-            # Seen on WSL drvfs (9p): a rule below the mount root never matches. Refuse, do not run blind.
             raise OSError("rules do not hold on the workspace filesystem") from None
     except (KeyError, ValueError, OSError) as exc:
         print(f"error: sandbox unavailable (landlock: {exc})", file=sys.stderr)
