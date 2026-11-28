@@ -79,13 +79,17 @@ def bwrap_argv(
     return [*argv, "--chdir", path_map(cwd), *inner]
 
 
+def wsl_distro() -> str:
+    return os.environ.get("SOPHON_WSL_DISTRO", "").strip() or "Debian"
+
+
 def _which_bwrap_wsl() -> bool:
     cached = getattr(_which_bwrap_wsl, "cached", None)
     if cached is not None:
         return bool(cached)
     try:
         proc = subprocess.run(
-            ["wsl.exe", "-d", "Debian", "--", "which", "bwrap"],
+            ["wsl.exe", "-d", wsl_distro(), "--", "which", "bwrap"],
             capture_output=True,
             text=True,
             timeout=8,
@@ -99,11 +103,15 @@ def _which_bwrap_wsl() -> bool:
 
 
 def windows_confined_argv(command: str, *, workspace: Path, cwd: Path, mode: str) -> list[str] | str:
+    distro = wsl_distro()
     if not _which_bwrap_wsl():
-        return "error: sandbox unavailable"
+        return (
+            f"error: sandbox unavailable (no bubblewrap in WSL distro {distro!r}:"
+            f" wsl -d {distro} -- sudo apt install bubblewrap, or set SOPHON_WSL_DISTRO)"
+        )
     inner = bwrap_argv(["bash", "-lc", command], workspace=workspace, cwd=cwd, mode=mode, path_map=to_wsl_path)
     script = " ".join(_sh_quote(part) for part in inner)
-    return ["wsl.exe", "-d", "Debian", "--", "bash", "-lc", script]
+    return ["wsl.exe", "-d", distro, "--", "bash", "-lc", script]
 
 
 def _sh_quote(part: str) -> str:

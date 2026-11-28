@@ -415,6 +415,33 @@ class BackendChoiceTests(unittest.TestCase):
         self.assertTrue(sandbox.landlock_usable(Path(tempfile.mkdtemp())))
 
 
+class WindowsRouteTests(unittest.TestCase):
+    def test_wsl_distro_comes_from_the_environment(self) -> None:
+        workspace = Path(tempfile.mkdtemp())
+        with (
+            patch.object(sandbox, "_which_bwrap_wsl", return_value=True),
+            patch.dict(os.environ, {"SOPHON_WSL_DISTRO": "Arch"}),
+        ):
+            argv = sandbox.windows_confined_argv(
+                "ls", workspace=workspace, cwd=workspace, mode="read-only"
+            )
+        self.assertEqual(argv[:6], ["wsl.exe", "-d", "Arch", "--", "bash", "-lc"])
+        self.assertIn("'--unshare-all'", argv[6])
+        self.assertIn("'--tmpfs' '/run'", argv[6])
+
+    def test_missing_bubblewrap_names_the_distro_and_the_fix(self) -> None:
+        workspace = Path(tempfile.mkdtemp())
+        with (
+            patch.object(sandbox, "_which_bwrap_wsl", return_value=False),
+            patch.dict(os.environ, {"SOPHON_WSL_DISTRO": ""}),
+        ):
+            message = sandbox.windows_confined_argv(
+                "ls", workspace=workspace, cwd=workspace, mode="read-only"
+            )
+        self.assertIn("sandbox unavailable", message)
+        self.assertIn("'Debian'", message)
+
+
 class ConfinedEnvTests(unittest.TestCase):
     def test_drops_dotenv_keys_credentials_and_agent_sockets(self) -> None:
         workspace = Path(tempfile.mkdtemp())
