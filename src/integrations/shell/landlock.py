@@ -3,8 +3,13 @@
 Stdlib only, so a bare python3 can run it without the package on sys.path.
 A command never starts unless the ruleset is in force.
 
-usage: landlock.py --mode read-only|workspace-write --workspace DIR -- ARGV...
+usage: landlock.py --mode read-only|workspace-write --workspace DIR [--tmp DIR] [--read DIR]... -- ARGV...
        landlock.py --abi
+
+Reads are an allow-list: system directories, tool directories, the workspace. The rest of the
+home directory is not readable. Rules attach to each top-level workspace entry, because Landlock
+cannot carve a protected path out of a granted directory. The cost: a confined command cannot
+create a new entry at the workspace root.
 """
 from __future__ import annotations
 
@@ -28,6 +33,12 @@ READ = EXECUTE | READ_FILE | READ_DIR
 WRITE = WRITE_FILE | REMOVE_DIR | REMOVE_FILE | MAKE_DIR | MAKE_REG | MAKE_SOCK | MAKE_FIFO | MAKE_SYM | REFER | TRUNCATE
 _FILE_RIGHTS = EXECUTE | WRITE_FILE | READ_FILE | TRUNCATE
 DEVICES = ("/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom")
+SYSTEM_ROOTS = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/opt")
+INFO_ROOTS = ("/etc", "/proc", "/sys")  # readable, not executable
+TOOL_HOMES = (".local/bin", ".local/lib", ".local/share/uv", ".cargo", ".rustup", ".nvm", ".pyenv", ".bun", ".deno", "go")
+# Workspace entries a confined command may read but never change: harness policy and state,
+# and places where a write would run code outside the sandbox later (git hooks, agent settings).
+READONLY_NAMES = (".sophon", ".git", ".claude", ".cursor", ".codex")
 MODES = ("read-only", "workspace-write")
 EXIT_REFUSED = 126
 
@@ -74,10 +85,38 @@ def handled_fs(abi: int) -> int:
     return rights
 
 
-def plan(mode: str, workspace: str) -> list[tuple[str, int]]:
-    rules = [("/", READ)] + [(dev, READ_FILE | WRITE_FILE | TRUNCATE) for dev in DEVICES]
-    if mode == "workspace-write":
-        rules.append((workspace, READ | WRITE))
+def is_hidden_name(name: str) -> bool:
+    """Secret files (.env, .env.local). Example and template files stay visible."""
+    if name == ".env":
+        return True
+    return name.startswith(".env.") and not name.endswith((".example", ".sample", ".template"))
+
+
+def _tool_dirs() -> list[str]:
+    home = os.path.realpath(os.path.expanduser("~"))
+    dirs = [os.path.join(home, rel) for rel in TOOL_HOMES] + [sys.base_prefix]
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        real = os.path.realpath(entry) if entry else ""
+        # Not Windows drives under WSL, and nothing that would expose the home directory itself.
+        if real and not real.startswith("/mnt/") and not (home + "/").startswith(real.rstrip("/") + "/"):
+            dirs.append(real)
+    return dirs
+
+
+def plan(mode: str, workspace: str, *, tmp: str = "", extra_read: tuple[str, ...] = ()) -> list[tuple[str, int]]:
+    rules = [(dev, READ_FILE | WRITE_FILE | TRUNCATE) for dev in DEVICES]
+    rules += [(root, READ) for root in (*SYSTEM_ROOTS, *_tool_dirs(), *extra_read)]
+    rules += [(root, READ_FILE | READ_DIR) for root in INFO_ROOTS]
+    rules.append((workspace, READ_DIR))
+    for name in sorted(os.listdir(workspace)):
+        path = os.path.join(workspace, name)
+        if is_hidden_name(name) and not os.path.isdir(path):
+            continue
+        # A symlinked entry is granted through its target, so it stays read-only.
+        writable = mode == "workspace-write" and name not in READONLY_NAMES and not os.path.islink(path)
+        rules.append((path, READ | WRITE if writable else READ))
+    if tmp:
+        rules.append((tmp, READ | WRITE))
     return rules
 
 
@@ -137,7 +176,8 @@ def main(argv: list[str] | None = None) -> int:
         mode, workspace = options["--mode"][-1], os.path.realpath(options["--workspace"][-1])
         if mode not in MODES or not command or not os.path.isdir(workspace):
             raise ValueError(f"need --mode {'|'.join(MODES)}, --workspace DIR and a command")
-        restrict(plan(mode, workspace))
+        tmp = options.get("--tmp", [""])[-1]
+        restrict(plan(mode, workspace, tmp=tmp, extra_read=tuple(options.get("--read", []))))
     except (KeyError, ValueError, OSError) as exc:
         print(f"error: sandbox unavailable (landlock: {exc})", file=sys.stderr)
         return EXIT_REFUSED

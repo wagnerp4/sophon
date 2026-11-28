@@ -18,10 +18,12 @@ _LAUNCHER = _SRC / "integrations" / "shell" / "landlock.py"
 _HAS_LANDLOCK = landlock.abi_version() >= 1
 
 
-def _launch(mode: str, workspace: Path, script: str) -> subprocess.CompletedProcess:
+def _launch(mode: str, workspace: Path, script: str, *, tmp: Path | None = None, env: dict | None = None):
     argv = [sys.executable, "-I", "-S", str(_LAUNCHER), "--mode", mode, "--workspace", str(workspace)]
+    if tmp is not None:
+        argv += ["--tmp", str(tmp)]
     return subprocess.run(
-        [*argv, "--", "/bin/sh", "-c", script], cwd=workspace, capture_output=True, text=True, timeout=30
+        [*argv, "--", "/bin/sh", "-c", script], cwd=workspace, env=env, capture_output=True, text=True, timeout=30
     )
 
 
@@ -50,6 +52,30 @@ class HandledRightsTests(unittest.TestCase):
         self.assertTrue(landlock.handled_fs(2) & landlock.REFER)
         self.assertTrue(landlock.handled_fs(3) & landlock.TRUNCATE)
         self.assertTrue(landlock.handled_fs(1) & landlock.WRITE_FILE)
+
+
+class PlanTests(unittest.TestCase):
+    def test_secret_file_names(self) -> None:
+        self.assertTrue(landlock.is_hidden_name(".env"))
+        self.assertTrue(landlock.is_hidden_name(".env.local"))
+        for visible in (".env.example", ".envrc", "env", "a.env"):
+            self.assertFalse(landlock.is_hidden_name(visible), visible)
+
+    def test_rules_attach_to_entries_not_to_the_workspace_root(self) -> None:
+        workspace = Path(tempfile.mkdtemp())
+        (workspace / "a.txt").write_text("x", encoding="utf-8")
+        (workspace / ".env").write_text("SECRET=1", encoding="utf-8")
+        (workspace / ".sophon").mkdir()
+        (workspace / "link").symlink_to(tempfile.mkdtemp())
+        rules = dict(landlock.plan("workspace-write", str(workspace)))
+        self.assertEqual(rules[str(workspace)], landlock.READ_DIR)
+        self.assertNotIn(str(workspace / ".env"), rules)
+        self.assertEqual(rules[str(workspace / ".sophon")], landlock.READ)
+        self.assertEqual(rules[str(workspace / "link")], landlock.READ)
+        self.assertEqual(rules[str(workspace / "a.txt")], landlock.READ | landlock.WRITE)
+        read_only = dict(landlock.plan("read-only", str(workspace)))
+        self.assertEqual(read_only[str(workspace / "a.txt")], landlock.READ)
+        self.assertNotIn("/", rules)
 
 
 @unittest.skipUnless(_HAS_LANDLOCK, "needs a kernel with Landlock")
@@ -99,27 +125,30 @@ class LauncherTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp())
         self.workspace = tmp / "ws"
         self.outside = tmp / "outside"
-        self.workspace.mkdir()
+        (self.workspace / "src").mkdir(parents=True)
         self.outside.mkdir()
         self.victim = self.outside / "victim.txt"
         self.victim.write_text("original\n", encoding="utf-8")
 
     def test_read_only_blocks_every_write(self) -> None:
-        result = _launch("read-only", self.workspace, f"echo x > in.txt; echo x > {self.outside}/new.txt; echo ran")
+        script = f"echo x > src/in.txt; echo x > {self.outside}/new.txt; echo ran"
+        result = _launch("read-only", self.workspace, script)
         self.assertIn("ran", result.stdout)
-        self.assertFalse((self.workspace / "in.txt").exists())
+        self.assertFalse((self.workspace / "src" / "in.txt").exists())
         self.assertFalse((self.outside / "new.txt").exists())
 
     def test_workspace_write_stops_at_the_workspace(self) -> None:
-        script = f"echo x > in.txt; echo x > {self.outside}/new.txt; truncate -s 0 {self.victim}; : > {self.victim}"
+        script = f"echo x > src/in.txt; echo x > {self.outside}/new.txt; truncate -s 0 {self.victim}; : > {self.victim}"
         _launch("workspace-write", self.workspace, script)
-        self.assertTrue((self.workspace / "in.txt").exists())
+        self.assertTrue((self.workspace / "src" / "in.txt").exists())
         self.assertFalse((self.outside / "new.txt").exists())
         self.assertEqual(self.victim.read_text(encoding="utf-8"), "original\n")
 
-    def test_reads_and_dev_null_keep_working(self) -> None:
-        result = _launch("read-only", self.workspace, f"cat {self.victim} 2>/dev/null && echo x > /dev/null && echo ok")
-        self.assertEqual(result.stdout.split(), ["original", "ok"])
+    def test_workspace_reads_and_dev_null_keep_working(self) -> None:
+        (self.workspace / "src" / "a.txt").write_text("hello\n", encoding="utf-8")
+        script = f"cat src/a.txt && echo x > /dev/null && echo ok; cat {self.victim}"
+        result = _launch("read-only", self.workspace, script)
+        self.assertEqual(result.stdout.split(), ["hello", "ok"])
 
     def test_bad_arguments_refuse_without_running(self) -> None:
         result = _launch("full", self.workspace, f"touch {self.outside}/ran")
@@ -138,7 +167,7 @@ class RunnerTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp())
         self.workspace = tmp / "ws"
         self.outside = tmp / "outside"
-        self.workspace.mkdir()
+        (self.workspace / "src").mkdir(parents=True)
         self.outside.mkdir()
 
     def _run(self, mode: str, command: str):
@@ -148,14 +177,14 @@ class RunnerTests(unittest.TestCase):
         return session.run(command, timeout_s=30)
 
     def test_read_only_session_runs_but_cannot_write(self) -> None:
-        result = self._run("read-only", "echo x > in.txt; echo ran")
+        result = self._run("read-only", "echo x > src/in.txt; echo ran")
         self.assertIn("ran", result.output)
-        self.assertFalse((self.workspace / "in.txt").exists())
+        self.assertFalse((self.workspace / "src" / "in.txt").exists())
 
     def test_workspace_write_session_writes_inside_only(self) -> None:
-        result = self._run("workspace-write", f"echo x > in.txt && echo x > {self.outside}/out.txt")
+        result = self._run("workspace-write", f"echo x > src/in.txt && echo x > {self.outside}/out.txt")
         self.assertNotEqual(result.exit_code, 0)
-        self.assertTrue((self.workspace / "in.txt").exists())
+        self.assertTrue((self.workspace / "src" / "in.txt").exists())
         self.assertFalse((self.outside / "out.txt").exists())
 
 
