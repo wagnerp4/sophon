@@ -105,52 +105,15 @@ class ShellSession:
         return ShellResult(exit_code=code, output=truncate_output(output), cwd=self.cwd)
 
     def _run_sandboxed(self, command: str, *, timeout_s: float, mode: str) -> ShellResult:
-        from integrations.shell.sandbox import (
-            confined_preexec,
-            landlock_supported,
-            linux_confined_argv,
-            popen_captured,
-            windows_confined_argv,
-        )
+        from integrations.shell.sandbox import linux_confined_argv, popen_captured, windows_confined_argv
 
         workspace = Path(getattr(self, "sandbox_workspace", self.cwd) or self.cwd)
-        if sys.platform == "win32":
-            argv = windows_confined_argv(command, workspace=workspace, cwd=self.cwd, mode=mode)
-            if isinstance(argv, str):
-                return ShellResult(exit_code=1, output=argv, cwd=self.cwd)
-            code, output = popen_captured(argv, cwd=self.cwd, timeout_s=timeout_s, job=True)
-            return ShellResult(exit_code=code, output=truncate_output(output), cwd=self.cwd)
-        if landlock_supported():
-            shell = os.environ.get("SHELL") or shutil.which("bash") or "/bin/sh"
-            try:
-                proc = subprocess.run(
-                    [shell, "-lc", command],
-                    cwd=str(self.cwd),
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    capture_output=True,
-                    check=False,
-                    timeout=timeout_s,
-                    preexec_fn=confined_preexec(workspace, mode),
-                )
-            except subprocess.TimeoutExpired:
-                return ShellResult(
-                    exit_code=124,
-                    output=truncate_output(f"error: command timed out after {timeout_s:.0f}s"),
-                    cwd=self.cwd,
-                )
-            except Exception as exc:
-                return ShellResult(exit_code=1, output=truncate_output(f"error: {exc}"), cwd=self.cwd)
-            output = (proc.stdout or "") + (proc.stderr or "")
-            text = output.rstrip() if output.strip() else f"(exit {proc.returncode})"
-            return ShellResult(exit_code=int(proc.returncode), output=truncate_output(text), cwd=self.cwd)
-        argv = linux_confined_argv(command, workspace=workspace, cwd=self.cwd, mode=mode)
+        windows = sys.platform == "win32"
+        build = windows_confined_argv if windows else linux_confined_argv
+        argv = build(command, workspace=workspace, cwd=self.cwd, mode=mode)
         if isinstance(argv, str):
             return ShellResult(exit_code=1, output=argv, cwd=self.cwd)
-        if argv and argv[0] == "__landlock__":
-            return ShellResult(exit_code=1, output="error: sandbox unavailable", cwd=self.cwd)
-        code, output = popen_captured(argv, cwd=self.cwd, timeout_s=timeout_s, job=False)
+        code, output = popen_captured(argv, cwd=self.cwd, timeout_s=timeout_s, job=windows)
         return ShellResult(exit_code=code, output=truncate_output(output), cwd=self.cwd)
 
     def _run_windows(self, command: str, *, timeout_s: float) -> ShellResult:

@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 SANDBOX_MODES = ("read-only", "workspace-write", "full", "vm")
+_LANDLOCK_LAUNCHER = Path(__file__).with_name("landlock.py")
 
 
 def normalize_sandbox(value: object) -> str:
@@ -92,9 +93,16 @@ def _sh_quote(part: str) -> str:
     return "'" + part.replace("'", "'\"'\"'") + "'"
 
 
+def landlock_argv(command: str, *, workspace: Path, mode: str) -> list[str]:
+    """Launcher argv. It restricts itself and then execs the shell, so no preexec_fn is involved."""
+    shell = os.environ.get("SHELL") or shutil.which("bash") or "/bin/sh"
+    launcher = [sys.executable, "-I", "-S", str(_LANDLOCK_LAUNCHER)]
+    return [*launcher, "--mode", mode, "--workspace", str(workspace.resolve()), "--", shell, "-c", command]
+
+
 def linux_confined_argv(command: str, *, workspace: Path, cwd: Path, mode: str) -> list[str] | str:
     if landlock_supported():
-        return ["__landlock__", command]
+        return landlock_argv(command, workspace=workspace, mode=mode)
     bwrap = shutil.which("bwrap")
     if not bwrap:
         return "error: sandbox unavailable"
@@ -110,14 +118,13 @@ def linux_confined_argv(command: str, *, workspace: Path, cwd: Path, mode: str) 
 
 
 def landlock_supported() -> bool:
-    if sys.platform == "win32":
-        return False
     cached = getattr(landlock_supported, "cached", None)
-    if cached is not None:
-        return bool(cached)
-    ok = _probe_landlock()
-    setattr(landlock_supported, "cached", ok)
-    return ok
+    if cached is None:
+        from integrations.shell.landlock import abi_version
+
+        cached = abi_version() >= 1
+        setattr(landlock_supported, "cached", cached)
+    return bool(cached)
 
 
 def _probe_landlock() -> bool:
