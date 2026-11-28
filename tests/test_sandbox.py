@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -16,10 +17,18 @@ if str(_SRC) not in sys.path:
 
 from integrations.shell import landlock
 from integrations.shell.runner import ShellSession
-from integrations.shell.sandbox import confined_env
+from integrations.shell.sandbox import bwrap_argv, confined_env
 
 _LAUNCHER = _SRC / "integrations" / "shell" / "landlock.py"
 _HAS_LANDLOCK = landlock.abi_version() >= 1
+_CMD_EXE = Path("/mnt/c/Windows/System32/cmd.exe")
+
+
+def _bwrap_works() -> bool:
+    if not shutil.which("bwrap"):
+        return False
+    probe = ["bwrap", "--unshare-all", "--ro-bind", "/", "/", "true"]
+    return subprocess.run(probe, capture_output=True, check=False).returncode == 0
 
 
 def _launch(
@@ -290,6 +299,82 @@ class PolicyTests(unittest.TestCase):
             return landlock.main(argv)
 
         self.assertEqual(_in_child(body), landlock.EXIT_REFUSED)
+
+
+class BwrapTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.workspace = Path(tempfile.mkdtemp()) / "ws"
+        for folder in ("src", ".git/hooks"):
+            (self.workspace / folder).mkdir(parents=True)
+        (self.workspace / ".env").write_text("SECRET=1\n", encoding="utf-8")
+        (self.workspace / ".env.example").write_text("EXAMPLE=\n", encoding="utf-8")
+
+    def _argv(self, mode: str, script: str = "true") -> list[str]:
+        return bwrap_argv(
+            ["/bin/sh", "-c", script],
+            program="bwrap",
+            workspace=self.workspace,
+            cwd=self.workspace,
+            mode=mode,
+            path_map=str,
+        )
+
+    def _run(self, mode: str, script: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            self._argv(mode, script),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+
+    def test_argv_isolates_and_binds_policy_and_secrets(self) -> None:
+        ws = str(self.workspace)
+        joined = " ".join(self._argv("workspace-write"))
+        for expected in (
+            "--new-session --unshare-all --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs /run",
+            f"--bind {ws} {ws}",
+            f"--ro-bind /dev/null {ws}/.env ",
+            f"--ro-bind {ws}/.sophon {ws}/.sophon",
+            f"--ro-bind {ws}/.git {ws}/.git",
+        ):
+            self.assertIn(expected, joined)
+        self.assertNotIn(".env.example", joined)
+        read_only = " ".join(self._argv("read-only"))
+        self.assertIn(f"--ro-bind {ws} {ws}", read_only)
+        self.assertIn(f"--ro-bind /dev/null {ws}/.env ", read_only)
+
+    @unittest.skipUnless(_bwrap_works(), "needs bubblewrap with user namespaces")
+    def test_devices_work_while_policy_and_secrets_hold(self) -> None:
+        script = (
+            "echo x > /dev/null && echo dev-ok; echo t > /tmp/t && echo tmp-ok; cat .env; echo z > src/ok.txt;"
+            " echo y > .sophon/harness.local.yaml; echo h > .git/hooks/pre-commit"
+        )
+        result = self._run("workspace-write", script)
+        self.assertEqual(result.stdout.split(), ["dev-ok", "tmp-ok"])
+        self.assertTrue((self.workspace / "src" / "ok.txt").exists())
+        self.assertFalse((self.workspace / ".sophon" / "harness.local.yaml").exists())
+        self.assertFalse((self.workspace / ".git" / "hooks" / "pre-commit").exists())
+
+    @unittest.skipUnless(_bwrap_works(), "needs bubblewrap with user namespaces")
+    def test_processes_outside_are_out_of_reach(self) -> None:
+        victim = subprocess.Popen(["sleep", "30"])
+        self.addCleanup(victim.wait)
+        self.addCleanup(victim.kill)
+        result = self._run(
+            "read-only",
+            f"kill -9 {victim.pid}; ls /proc | grep -c '^[0-9]'; echo x > src/no.txt",
+        )
+        self.assertIsNone(victim.poll())
+        self.assertLess(int(result.stdout.split()[0]), 10)
+        self.assertFalse((self.workspace / "src" / "no.txt").exists())
+
+    @unittest.skipUnless(
+        _bwrap_works() and _CMD_EXE.is_file(), "needs bubblewrap on WSL"
+    )
+    def test_windows_programs_cannot_be_started_from_wsl(self) -> None:
+        result = self._run("read-only", f"{_CMD_EXE} /c echo ESCAPED")
+        self.assertNotIn("ESCAPED", result.stdout)
 
 
 class ConfinedEnvTests(unittest.TestCase):
