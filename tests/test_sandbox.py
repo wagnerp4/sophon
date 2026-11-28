@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
@@ -15,6 +16,7 @@ if str(_SRC) not in sys.path:
 
 from integrations.shell import landlock
 from integrations.shell.runner import ShellSession
+from integrations.shell.sandbox import confined_env
 
 _LAUNCHER = _SRC / "integrations" / "shell" / "landlock.py"
 _HAS_LANDLOCK = landlock.abi_version() >= 1
@@ -290,6 +292,29 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(_in_child(body), landlock.EXIT_REFUSED)
 
 
+class ConfinedEnvTests(unittest.TestCase):
+    def test_drops_dotenv_keys_credentials_and_agent_sockets(self) -> None:
+        workspace = Path(tempfile.mkdtemp())
+        (workspace / ".env").write_text(
+            "PLAIN_NAME=1\nexport OTHER = 2\n# NOT_A_KEY=3\n", encoding="utf-8"
+        )
+        kept = {
+            "PATH": "/usr/bin",
+            "HOME": "/h",
+            "GIT_AUTHOR_NAME": "me",
+            "KEYBOARD": "us",
+            "PWD": "/w",
+        }
+        dropped = {
+            "HF_TOKEN": "t", "SOPHON_OPENAI_API_KEY": "k", "AWS_SECRET_ACCESS_KEY": "a", "SSH_AUTH_SOCK": "/s",
+            "XAUTHORITY": "/x", "WSL_INTEROP": "/run/WSL/1_interop", "PLAIN_NAME": "1", "OTHER": "2",
+        }  # fmt: skip
+        with patch.dict(os.environ, {**kept, **dropped}, clear=True):
+            env = confined_env(workspace, tmp="/scratch")
+        self.assertEqual(set(env), set(kept) | {"TMPDIR", "TMP", "TEMP"})
+        self.assertEqual(env["TMPDIR"], "/scratch")
+
+
 class NetworkAndScopeTests(unittest.TestCase):
     def setUp(self) -> None:
         self.workspace = Path(tempfile.mkdtemp())
@@ -359,6 +384,20 @@ class RunnerTests(unittest.TestCase):
         session.sandbox_mode = mode
         session.sandbox_workspace = self.workspace
         return session.run(command, timeout_s=timeout_s)
+
+    def test_secrets_do_not_reach_the_command_through_the_environment(self) -> None:
+        (self.workspace / ".env").write_text("PLAIN_FROM_DOTENV=1\n", encoding="utf-8")
+        leaked = {
+            "SOPHON_PROBE_API_KEY": "leak",
+            "PLAIN_FROM_DOTENV": "leak",
+            "SOPHON_PROBE_PLAIN": "kept",
+        }
+        with patch.dict(os.environ, leaked):
+            result = self._run(
+                "read-only",
+                'echo "[$SOPHON_PROBE_API_KEY$PLAIN_FROM_DOTENV][$SOPHON_PROBE_PLAIN]"',
+            )
+        self.assertIn("[][kept]", result.output)
 
     def test_scratch_directory_is_writable_and_removed(self) -> None:
         result = self._run(
