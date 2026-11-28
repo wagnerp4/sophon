@@ -1,0 +1,148 @@
+# Sandbox profiles and assignment (`/sandbox`)
+
+Umbrella: [next-sandbox-engine.md](next-sandbox-engine.md). Policy: [harness.md](harness.md). Children: [subagents.md](subagents.md). Model runtime: [engine.md](engine.md).
+
+A sandbox is the world a model acts in. Today it is one session flag that reroutes `shell_exec`. Intended: a named profile, bound to a model route or an agent type, that every side-effecting tool runs through.
+
+```text
+Profile   = (backend, fs, net, tools, limits)       a named world
+Binding   = model route | agent type -> profile     who lives in it
+Guarantee = what a backend can enforce              a missing one fails closed
+```
+
+Two things can be assigned. The vault note keeps them apart, and so does this plan.
+
+| Assigned | Meaning | Spec |
+| --- | --- | --- |
+| Actions | Where a model's tool calls land | this file |
+| Runtime | Where the weights and model code execute | [engine.md](engine.md) step 9 |
+
+## Current behavior
+
+After steps 1 to 3 (branch `sandbox-fixes`, 2026-11-28). WSL checkout: Debian 12, kernel 6.18, Landlock ABI 7, bubblewrap 0.8.
+
+- `/sandbox full|workspace-write|read-only|vm` sets one session-wide mode. `sandbox:` in `harness.yaml` is the default. Nothing binds it to a model yet.
+- Only `shell_exec` is rerouted. `shell_ls`, `shell_read`, `shell_cd` and every other pack act on the host in all modes.
+- Linux: bubblewrap outside, the Landlock launcher (`src/integrations/shell/landlock.py`) inside. Either runs alone when the other is missing. No bubblewrap on a WSL distro with interop on, or neither backend: `error: sandbox unavailable`.
+- Windows TUI: bubblewrap through `wsl.exe -d $SOPHON_WSL_DISTRO`, no Landlock layer.
+- A workspace on a Windows drive (9p) skips Landlock: its rules do not match below the mount root. bubblewrap alone handles it.
+- Children inherit the parent's sandbox and session override.
+
+| Probe | Linux (bwrap + Landlock) | Windows TUI (bwrap) |
+| --- | --- | --- |
+| Write outside workspace, truncate outside | denied | denied |
+| Write `.sophon/*`, `.git/*`, create `harness.local.yaml` | denied | denied |
+| New entry at the workspace root | denied | allowed |
+| Read `.env` (file and inherited env vars) | denied | file denied |
+| Read rest of home, `~/.ssh` | denied | allowed |
+| Read Windows profile under `/mnt/c` | denied | allowed |
+| Start Windows programs | denied | denied |
+| Signal outside processes | denied | denied |
+| TCP / UDP | denied | denied |
+| `/dev/null`, private `/tmp` | work | work |
+| Overhead per command | about 20 ms | about 130 ms |
+
+vm, unchanged: KVM is loaded but `/dev/kvm` is root-only, so QEMU still runs TCG. `-nic user` gives the guest unrestricted egress. No workspace share. Every exec pays a fresh ssh handshake. `shell_exec` is auto-allowed.
+
+## Locks
+
+1. Fail closed. A profile names the guarantees it needs. If no available backend provides them, the call errors with the missing piece and the install hint. Never fall back to `full`.
+2. Profiles and bindings are human-written (yaml or slash). No tool can change them. Policy files stay unwritable from inside every backend.
+3. The sandbox is the tool world. In a confined profile, a tool that touches files, processes, or sockets runs through the executor or leaves the schema.
+4. A child never gets a looser profile than its parent.
+5. Existing mode names stay valid as built-in profiles. Old yaml keeps working.
+6. The Review gate stays. Project writes from a vm profile still arrive as `editor_propose_edit` unless the profile shares the workspace `rw`.
+7. Docker stays out until it has its own spec. Landlock, bwrap and QEMU cover this machine without a daemon.
+8. Each substep is one commit of about 150 changed lines, test included.
+
+## Shape
+
+```yaml
+sandbox: workspace-write          # default profile
+sandboxes:
+  scratch:
+    backend: vm
+    workspace: ro                 # none | ro | rw
+    net: engine                   # none | engine | full
+    tools: [shell_*, editor_*, memory_*]
+    limits: {mem_mb: 4096, cpus: 4, timeout_s: 120}
+  reader:
+    backend: auto                 # landlock, then bwrap
+    write: []
+    net: none
+assign:
+  - model: "hf:*"                 # backend:model glob, first match wins
+    sandbox: scratch
+    lock: true                    # /sandbox cannot change it this session
+  - agent: research
+    sandbox: reader
+```
+
+Resolution order: locked binding, `/sandbox NAME` session override, first matching binding, `sandbox:`. Re-resolved on `/model`, `/backend`, `/energy` and subagent start.
+
+```text
+/sandbox                     profile, backend, guarantees, source (binding | session | default)
+/sandbox NAME                session override. Refused under a locked binding
+/sandbox list                profiles and bindings
+/sandbox assign ROUTE NAME   session binding. /sandbox persist writes harness.local.yaml
+/sandbox check               confinement self-test for the active profile
+```
+
+| Backend | Write confine | Read confine | Policy files | Net | Limits | Needs |
+| --- | --- | --- | --- | --- | --- | --- |
+| `landlock` | yes | allow-list of roots | per-entry rules, no new top-level entries | TCP ports, not UDP | rlimit | ABI 4+, nothing to install |
+| `bwrap` | yes | tmpfs over home | ro-bind | none or host | rlimit, cgroup when a user systemd exists | `bubblewrap` |
+| `vm` | own disk | sees only the share | not shared | `restrict=on` plus one forwarded port | hard mem, cpu, disk | QEMU, KVM for speed |
+| `full` | none | none | harness rule only | host | timeout | nothing |
+
+Landlock port rules were probed here: connect to the allowed port succeeds, any other TCP connect or bind gets EACCES, UDP still leaves. `net: none` therefore needs a network namespace (bwrap, or `unshare --net`, which works rootless on this kernel).
+
+Windows TUI: confined backends run inside WSL through `SOPHON_WSL_DISTRO`, as they do today. Native Windows confinement is out.
+
+`net: engine` means the one reachable socket is the local model endpoint. landlock: a connect rule for that port. bwrap: `--unshare-net` plus the engine's unix socket bound in. vm: `restrict=on` and a reverse forward over one persistent ssh control connection, which also removes the per-command handshake.
+
+## Substeps
+
+1. Done. Landlock correctness. Typed syscall arguments, ABI probe, `no_new_privs`, handled set chosen by ABI (write rights, TRUNCATE, REFER). `read-only` handles write rights. Forked-child tests, skipped when the ABI is 0.
+2. Done. Read confinement and policy files under Landlock. Readable-roots allow-list (system dirs, workspace entries). Write rules per top-level workspace entry, skipping `.env`, read-only for `.sophon`, `.git`, `.claude`, `.cursor`, `.codex`. TCP rules from ABI 4, signal scope from ABI 6. Also shipped: bubblewrap hardening (all namespaces, fresh `/dev`, `/proc`, `/tmp`, `/run`, which removes WSL interop), secret env vars dropped, own session and scratch dir per command, group kill on timeout.
+3. Done. Inheritance. `clone_child_session` carries `sandbox` and the override. `SOPHON_WSL_DISTRO` in `sandbox.py`. Test: the child of a `read-only` parent is `read-only`.
+4. `SandboxProfile`, yaml parser, built-ins, `resolve_backend(profile, host)` over the table above. Pure functions. Table tests include the fail-closed rows.
+5. Bindings. `assign:` parser, `resolve_profile(route, agent_type, session)`, the `/sandbox` verbs, re-resolve on model switch, HUD `sbx=NAME`.
+6. Executor seam. `SandboxExecutor.run / read_text / list_dir / chdir` with host, landlock, bwrap and vm implementations. All `shell_*` tools go through it. Removes the vm split view and its system-hint caveat.
+7. Tool filter and net policy. `tools:` globs filter the schema and deny at execute. `net: none` drops the network packs (`web_search`, arXiv, GitHub, Google). Reuses `filter_child_tools`.
+8. VM hardening in `sandbox-vm.sh`. `restrict=on`, ssh control connection with the engine reverse forward, workspace share `ro|rw` (9p first, rsync over ssh if the guest kernel lacks it), per-session qcow2 overlay so reset is instant, KVM hint in `/vm status`.
+9. bwrap refresh. tmpfs over home and `/mnt/*` with tool dirs bound back (closes the Windows TUI read gap in the table), engine unix socket, optional `systemd-run --user --scope` memory cap.
+10. Trace and self-test. `sandbox=profile/backend` on `ToolCallTrace`. `/sandbox check` runs the probe set (write outside, truncate outside, read `~/.ssh`, overwrite policy, connect out) and prints pass or fail per guarantee.
+
+Steps 1 to 3 are done. Steps 4 and 5 are the assignment itself. Step 6 is the largest and may split in two commits.
+
+## Done when
+
+- `/sandbox check` passes here for `read-only`, `workspace-write` and one vm profile.
+- `/model` to a bound route switches the profile and the HUD shows it.
+- In a vm profile `shell_ls` and `shell_exec ls` show the same tree.
+- A locked binding cannot be loosened from chat. A child cannot run looser than its parent.
+- Unit tests cover resolution, fail-closed, inheritance and the Landlock probes.
+
+## Out
+
+- Docker / Podman backend. The CLI is installed, the daemon is not running, and it needs its own spec.
+- Host allow-list egress proxy (`net: allowlist`). After step 8.
+- Native Windows confinement (restricted tokens, AppContainer).
+- Firecracker, VM pools, multi-machine. Tiers 2 and 3 of the vault brainstorm.
+- MCP stdio servers inside a profile. Lands with [next-mcp-stdio-scrape.md](next-mcp-stdio-scrape.md).
+
+## Host setup (human, once)
+
+```bash
+sudo apt install -y bubblewrap        # done 2026-11-28
+sudo modprobe kvm_intel               # done, lost on wsl --shutdown
+sudo chmod 666 /dev/kvm               # still needed: the device is root-only
+```
+
+To keep KVM across restarts, under `[boot]` in `/etc/wsl.conf` (untested): `command = /bin/sh -c 'modprobe kvm_intel && chmod 666 /dev/kvm'`.
+
+## Relation to vault notes
+
+- `Systems Engineering/Sandboxing`: model server on the host, agent in a box that reaches one port. That is `net: engine`.
+- `Sophon/Harness/Sandbox` (agent VM brainstorm): Option C, one VM per session, is the vm backend. Its Tier 1 is steps 6 and 8.
