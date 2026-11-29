@@ -82,6 +82,13 @@ class ShellSession:
             return ShellResult(exit_code=1, output=f"error: sandbox unavailable (mode {mode!r})", cwd=self.cwd)
         if mode == "vm":
             return self._run_vm(command, timeout_s=timeout)
+        if mode in ("read-only", "workspace-write"):
+            parts = command.strip().split(maxsplit=1)
+            if parts and parts[0] == "cd" and not any(op in command for op in ("&&", "||", ";", "|")):
+                from integrations.shell.executor import confined_cd
+
+                ok, message = confined_cd(self, parts[1] if len(parts) > 1 else None)
+                return ShellResult(exit_code=0 if ok else 1, output=message, cwd=self.cwd, handled_as_cd=True)
         cd = self.handle_cd_command(command)
         if cd is not None:
             return cd
