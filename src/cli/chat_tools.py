@@ -9,6 +9,7 @@ from integrations.google.tools import GOOGLE_TOOL_SYSTEM_HINT, google_chat_tools
 from integrations.obsidian.tools import OBSIDIAN_TOOL_SYSTEM_HINT, obsidian_chat_tools
 from integrations.overleaf.tools import OVERLEAF_TOOL_SYSTEM_HINT, overleaf_chat_tools
 from integrations.shell.tools import SHELL_TOOL_SYSTEM_HINT, shell_chat_tools
+from integrations.shell.vm_tools import vm_chat_tools
 from integrations.zotero.tools import ZOTERO_TOOL_SYSTEM_HINT, zotero_chat_tools
 from processing.audio.speech.tools import SPEAK_TOOL, SST_TOOL_SYSTEM_HINT, TRANSCRIBE_TOOL, TTS_TOOL_SYSTEM_HINT
 from processing.text.memory.tools import MEMORY_TOOL_SYSTEM_HINT, memory_chat_tools
@@ -49,6 +50,7 @@ def default_chat_tools(
         tools.extend(overleaf_chat_tools())
     if shell_tool:
         tools.extend(shell_chat_tools())
+        tools.extend(vm_chat_tools())  # the harness drops them outside a vm profile
     if github_tool:
         tools.extend(github_chat_tools())
     if editor_tool:
