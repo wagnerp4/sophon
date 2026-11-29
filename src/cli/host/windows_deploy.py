@@ -33,6 +33,17 @@ RSYNC_EXCLUDES = (
     "data/chat_audio/",
     "data/memory/",
     "evaluation_runs/",
+    # State the Windows TUI writes. Excluded paths are also safe from --delete, so a deploy no
+    # longer wipes local policy grants, durable memory or trained adapters that exist only there.
+    ".sophon/harness.local.yaml",
+    ".sophon/energy.local.yaml",
+    ".sophon/memory/facts.md",
+    ".sophon/memory/MEMORY-STATE.md",
+    ".sophon/memory/memory-constraints.md",
+    ".sophon/memory/scratch/",
+    "data/training/",
+    "data/dashboard/",
+    "data/energy/",
 )
 
 
