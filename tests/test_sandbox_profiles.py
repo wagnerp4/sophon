@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -8,9 +9,11 @@ _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
+from harness.policy import load_policy
 from harness.sandbox_profile import (
     BUILTINS,
     ProfileError,
+    parse_bindings,
     parse_profile,
     parse_profiles,
 )
@@ -58,6 +61,56 @@ class ProfileTests(unittest.TestCase):
         self.assertIn("full", profiles)
         self.assertNotIn("broken", profiles)
         self.assertIn("backend must be one of", errors["broken"])
+
+
+class BindingTests(unittest.TestCase):
+    def test_parse_and_match(self) -> None:
+        rows = [
+            {"model": "hf:*", "sandbox": "Scratch", "lock": True},
+            {"agent": "research", "sandbox": "read_only"},
+            {"model": "x", "agent": "y", "sandbox": "vm"},
+            {"model": "lmstudio:*"},
+            "nope",
+        ]
+        bindings, errors = parse_bindings(rows)
+        self.assertEqual(
+            [(b.kind, b.sandbox, b.lock) for b in bindings],
+            [("model", "scratch", True), ("agent", "read-only", False)],
+        )
+        self.assertEqual(len(errors), 3)
+        self.assertTrue(bindings[0].matches("hf:gemma4_12b_it", ""))
+        self.assertTrue(bindings[0].matches("HF:Gemma", ""))
+        self.assertFalse(bindings[0].matches("lmstudio:hf-model", ""))
+        self.assertTrue(bindings[1].matches("hf:x", "research"))
+        self.assertFalse(bindings[1].matches("research", ""))
+
+
+class PolicyFileTests(unittest.TestCase):
+    def test_profiles_and_bindings_load_and_local_bindings_come_first(self) -> None:
+        root = Path(tempfile.mkdtemp())
+        (root / ".sophon").mkdir()
+        (root / ".sophon" / "harness.yaml").write_text(
+            "sandbox: scratch\nsandboxes:\n  scratch: {backend: vm}\nassign:\n  - {model: 'hf:*', sandbox: read-only}\n",
+            encoding="utf-8",
+        )
+        (root / ".sophon" / "harness.local.yaml").write_text(
+            "sandboxes:\n  scratch: {backend: bwrap, workspace: rw}\nassign:\n  - {model: 'hf:gemma*', sandbox: scratch}\n",
+            encoding="utf-8",
+        )
+        policy = load_policy(root)
+        self.assertEqual(policy.sandbox, "scratch")
+        self.assertEqual(
+            policy.sandboxes["scratch"], {"backend": "bwrap", "workspace": "rw"}
+        )
+        self.assertEqual([row["model"] for row in policy.assign], ["hf:gemma*", "hf:*"])
+
+    def test_unknown_sandbox_name_is_kept_not_turned_into_full(self) -> None:
+        root = Path(tempfile.mkdtemp())
+        (root / ".sophon").mkdir()
+        (root / ".sophon" / "harness.yaml").write_text(
+            "sandbox: typo-box\n", encoding="utf-8"
+        )
+        self.assertEqual(load_policy(root).sandbox, "typo-box")
 
 
 if __name__ == "__main__":
