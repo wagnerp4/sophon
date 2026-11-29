@@ -61,6 +61,11 @@ class Harness:
     mode_override: str | None = None
     sandbox_override: str | None = None
     session_allow: list[str] = field(default_factory=list)
+    # Set by ensure_harness on every use, so a /model or /backend switch re-resolves the profile.
+    route: str = ""
+    agent_type: str = ""
+    sandbox_floor: object | None = None  # parent's profile for a subagent child
+    session_bindings: list = field(default_factory=list)
 
     @property
     def mode(self) -> str:
@@ -68,23 +73,44 @@ class Harness:
             return self.mode_override
         return self.policy.mode if self.policy.mode in ("plan", "chat", "agent") else "agent"
 
+    def resolve_sandbox(self):
+        from harness.sandbox_profile import parse_bindings, resolve
+
+        bindings, _errors = parse_bindings(self.policy.assign)
+        return resolve(
+            default=self.policy.sandbox or "full",
+            raw_profiles=self.policy.sandboxes,
+            bindings=[*self.session_bindings, *bindings],
+            override=self.sandbox_override,
+            route=self.route,
+            agent_type=self.agent_type,
+            floor=self.sandbox_floor,
+        )
+
     @property
     def sandbox(self) -> str:
-        from integrations.shell.sandbox import normalize_sandbox
+        """Runner mode of the active profile. "invalid" when it does not resolve; the runner refuses that."""
+        resolution = self.resolve_sandbox()
+        return resolution.profile.mode if resolution.profile is not None else "invalid"
 
-        if self.sandbox_override:
-            return self.sandbox_override
-        return normalize_sandbox(getattr(self.policy, "sandbox", "full"))
+    @property
+    def sandbox_profile(self):
+        return self.resolve_sandbox().profile
 
     def set_sandbox(self, sandbox: str) -> str:
-        from integrations.shell.sandbox import SANDBOX_MODES, normalize_sandbox
+        from harness.sandbox_profile import canonical_name, parse_profiles
 
-        token = str(sandbox or "").strip().lower()
-        value = normalize_sandbox(token)
-        if value != token and token not in ("readonly", "workspace", "qemu"):
-            raise ValueError(f"sandbox must be one of: {', '.join(SANDBOX_MODES)}")
-        self.sandbox_override = value
-        return value
+        name = canonical_name(sandbox)
+        profiles, errors = parse_profiles(self.policy.sandboxes)
+        if name in errors:
+            raise ValueError(errors[name])
+        if name not in profiles:
+            raise ValueError(f"sandbox must be one of: {', '.join(sorted(profiles))}")
+        locked = self.resolve_sandbox().locked_by
+        if locked is not None:
+            raise ValueError(f"locked by binding {locked.kind}={locked.pattern} -> {locked.sandbox}")
+        self.sandbox_override = name
+        return name
 
     def set_mode(self, mode: str) -> str:
         token = str(mode or "").strip().lower()
@@ -115,7 +141,7 @@ class Harness:
         shared, local = policy_file_paths(self.project_root)
         lines = [
             f"mode: {self.mode}",
-            f"sandbox: {self.sandbox}",
+            f"sandbox: {_describe_sandbox(self)}",
             f"workspace: {workspace}",
             f"policy: {shared} ({'yes' if shared.is_file() else 'missing'})",
             f"local: {local} ({'yes' if local.is_file() else 'missing'})",
@@ -199,6 +225,8 @@ class Harness:
             return AuthResult.ask(request, reason="ask rule")
         if _matches_allow(self.policy.allow + self.session_allow, tool, command=command, target=target):
             return AuthResult.allow("allow rule")
+        if tool == "shell_exec" and self.resolve_sandbox().error:
+            return AuthResult.deny(self.resolve_sandbox().error.removeprefix("error: "))
         if tool == "shell_exec" and self.sandbox == "vm":
             return AuthResult.allow("vm sandbox")
         if tool == "shell_exec":
@@ -221,12 +249,33 @@ def load_harness(project_root: Path) -> Harness:
 
 def ensure_harness(state: object) -> Harness:
     current = getattr(state, "harness", None)
-    if isinstance(current, Harness):
-        return current
-    root = getattr(state, "project_root", None)
-    harness = load_harness(Path(root) if root is not None else Path.cwd())
-    setattr(state, "harness", harness)
-    return harness
+    if not isinstance(current, Harness):
+        root = getattr(state, "project_root", None)
+        current = load_harness(Path(root) if root is not None else Path.cwd())
+        setattr(state, "harness", current)
+    current.route = route_of(state)
+    current.agent_type = str(getattr(state, "subagent_agent_type", "") or "")
+    return current
+
+
+def route_of(state: object) -> str:
+    """backend:model, the key `assign: - model:` globs match. hf uses the preset or the folder name."""
+    backend = str(getattr(state, "backend_id", "") or "")
+    if not backend:
+        return ""
+    if backend == "hf":
+        model = getattr(state, "preset_key", None) or Path(str(getattr(state, "model_path", "") or "")).name
+    else:
+        model = getattr(state, "server_model", None) or ""
+    return f"{backend}:{model}"
+
+
+def _describe_sandbox(harness: Harness) -> str:
+    resolution = harness.resolve_sandbox()
+    if resolution.profile is None:
+        return f"{resolution.error} [{resolution.source}]"
+    profile = resolution.profile
+    return f"{profile.name} (mode {profile.mode}, backend {profile.backend}) [{resolution.source}]"
 
 
 def _is_gated(tool: str, target: Path | None, workspace: Path) -> bool:
