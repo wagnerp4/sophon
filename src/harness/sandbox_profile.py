@@ -127,3 +127,42 @@ def parse_bindings(raw: object) -> tuple[list[Binding], list[str]]:
             continue
         bindings.append(Binding(kinds[0], pattern, target, bool(row.get("lock", False))))
     return bindings, errors
+
+
+@dataclass(frozen=True)
+class Resolution:
+    profile: SandboxProfile | None
+    source: str  # locked binding | session | binding | default, maybe "raised to parent"
+    error: str = ""
+    locked_by: Binding | None = None
+
+
+def resolve(
+    *,
+    default: str,
+    raw_profiles: object,
+    bindings: list[Binding],
+    override: str | None,
+    route: str,
+    agent_type: str = "",
+    floor: SandboxProfile | None = None,
+) -> Resolution:
+    """Which profile applies: locked binding, session override, first binding, default."""
+    profiles, errors = parse_profiles(raw_profiles)
+    matching = [binding for binding in bindings if binding.matches(route, agent_type)]
+    locked = next((binding for binding in matching if binding.lock), None)
+    if locked is not None:
+        name, source = locked.sandbox, f"binding {locked.kind}={locked.pattern} (locked)"
+    elif override:
+        name, source = canonical_name(override), "session"
+    elif matching:
+        name, source = matching[0].sandbox, f"binding {matching[0].kind}={matching[0].pattern}"
+    else:
+        name, source = canonical_name(default) or "full", "default"
+    profile = profiles.get(name)
+    if profile is None:
+        reason = errors.get(name) or f"unknown sandbox profile {name!r} (known: {', '.join(sorted(profiles))})"
+        return Resolution(None, source, f"error: sandbox unavailable ({reason})", locked)
+    if floor is not None and profile.rank < floor.rank:
+        profile, source = floor, f"{source}, raised to parent {floor.name}"
+    return Resolution(profile, source, "", locked)

@@ -10,7 +10,7 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from harness.policy import load_policy
-from harness.sandbox_profile import BUILTINS, ProfileError, parse_bindings, parse_profile, parse_profiles
+from harness.sandbox_profile import BUILTINS, ProfileError, parse_bindings, parse_profile, parse_profiles, resolve
 
 
 class ProfileTests(unittest.TestCase):
@@ -87,6 +87,33 @@ class PolicyFileTests(unittest.TestCase):
         (root / ".sophon").mkdir()
         (root / ".sophon" / "harness.yaml").write_text("sandbox: typo-box\n", encoding="utf-8")
         self.assertEqual(load_policy(root).sandbox, "typo-box")
+
+
+PROFILES = {"scratch": {"backend": "bwrap", "workspace": "rw"}, "broken": {"backend": "docker"}}
+ASSIGN = [
+    {"model": "hf:*", "sandbox": "read-only", "lock": True},
+    {"model": "lmstudio:qwen*", "sandbox": "scratch"},
+    {"model": "ollama:*", "sandbox": "broken"},
+    {"agent": "research", "sandbox": "workspace-write"},
+]
+
+
+class ResolveFunctionTests(unittest.TestCase):
+    def test_order_lock_override_binding_default_and_floor(self) -> None:
+        bindings, _ = parse_bindings(ASSIGN)
+
+        def name(route: str, override: str | None = None, floor=None, agent: str = "") -> str:
+            got = resolve(default="workspace-write", raw_profiles=PROFILES, bindings=bindings, override=override,
+                          route=route, agent_type=agent, floor=floor)  # fmt: skip
+            return got.profile.name if got.profile else got.error
+
+        self.assertEqual(name("hf:x", override="full"), "read-only")
+        self.assertEqual(name("lmstudio:qwen3", override="vm"), "vm")
+        self.assertEqual(name("lmstudio:qwen3"), "scratch")
+        self.assertEqual(name("lmstudio:gemma"), "workspace-write")
+        self.assertIn("backend must be one of", name("ollama:llama3"))
+        self.assertEqual(name("lmstudio:gemma", floor=BUILTINS["vm"]), "vm")
+        self.assertEqual(name("lmstudio:gemma", agent="research", floor=BUILTINS["full"]), "workspace-write")
 
 
 if __name__ == "__main__":
