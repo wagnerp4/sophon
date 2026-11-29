@@ -11,9 +11,9 @@ from collections.abc import Callable
 
 Emit = Callable[[str], None]
 
-VM_USAGE = "usage: /vm [status|up|wait|down|reset|setup|ssh|exec CMD]"
+VM_USAGE = "usage: /vm [status|up|wait|down|reset|setup|ssh|exec CMD|provision RECIPE]"
 # The first up of a VM downloads its base image, so it gets the long limit too.
-_VM_TIMEOUTS = {"setup": 900.0, "up": 900.0, "wait": 960.0, "down": 60.0, "reset": 90.0}
+_VM_TIMEOUTS = {"setup": 900.0, "up": 900.0, "wait": 960.0, "down": 60.0, "reset": 90.0, "provision": 3600.0}
 
 
 def run_sandbox(state: object, arg: str, emit: Emit) -> None:
@@ -74,16 +74,18 @@ def run_vm(state: object, arg: str, emit: Emit) -> None:
         emit(output)
         emit(f"(exit {code})")
         return
-    if action not in ("status", "up", "wait", "down", "reset", "setup", "ssh"):
+    if action not in ("status", "up", "wait", "down", "reset", "setup", "ssh", "provision"):
         emit(VM_USAGE)
         return
-    if action in ("setup", "wait"):
+    if action in ("setup", "wait", "provision"):
         emit(f"(vm {action}: this can take several minutes)")
     extra: list[str] = []
     if action == "up":
         extra = vm_up_args(
             profile if profile is not None and profile.mode == "vm" else None
         )
+    if action == "provision":
+        extra = [rest.strip()]  # scripts/vm-provision/RECIPE.sh, run inside the guest
     code, output = vm_control(
         action, *extra, name=name, timeout_s=_VM_TIMEOUTS.get(action, 120.0)
     )

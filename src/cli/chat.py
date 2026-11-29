@@ -3542,7 +3542,7 @@ def _leave_sandbox_shell(state: _SessionState) -> None:
     leave_sandbox(state, _emit)
 
 
-@_register("vm", "Sandbox VM: /vm [status|up|wait|down|reset|setup|ssh|exec CMD].")
+@_register("vm", "Sandbox VM of the active profile: /vm [status|up|wait|down|reset|setup|ssh|exec CMD|provision RECIPE].")
 def _cmd_vm(state: _SessionState, arg: str) -> bool:
     from cli.chat_sandbox import run_vm
 
