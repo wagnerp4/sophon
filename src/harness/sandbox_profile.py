@@ -5,6 +5,7 @@ User profiles come from `sandboxes:` in harness.yaml and may not reuse a built-i
 """
 from __future__ import annotations
 
+import fnmatch
 from dataclasses import dataclass
 
 BACKENDS = ("auto", "bwrap", "landlock", "vm", "full")
@@ -90,3 +91,39 @@ def parse_profiles(raw: object) -> tuple[dict[str, SandboxProfile], dict[str, st
             continue
         profiles[profile.name] = profile
     return profiles, errors
+
+
+@dataclass(frozen=True)
+class Binding:
+    """`assign:` row. kind is model (a backend:model route glob) or agent (an agent type glob)."""
+
+    kind: str
+    pattern: str
+    sandbox: str
+    lock: bool = False
+
+    def matches(self, route: str, agent_type: str) -> bool:
+        subject = route if self.kind == "model" else agent_type
+        return bool(subject) and fnmatch.fnmatchcase(subject.lower(), self.pattern.lower())
+
+
+def parse_bindings(raw: object) -> tuple[list[Binding], list[str]]:
+    rows = raw if isinstance(raw, list) else []
+    bindings: list[Binding] = []
+    errors: list[str] = []
+    for index, row in enumerate(rows, 1):
+        if not isinstance(row, dict):
+            errors.append(f"assign #{index}: must be a mapping")
+            continue
+        kinds = [kind for kind in ("model", "agent") if kind in row]
+        unknown = sorted(set(row) - {"model", "agent", "sandbox", "lock"})
+        target = canonical_name(row.get("sandbox"))
+        if len(kinds) != 1 or unknown or not target:
+            errors.append(f"assign #{index}: needs exactly one of model/agent, a sandbox, optional lock")
+            continue
+        pattern = str(row[kinds[0]] or "").strip()
+        if not pattern:
+            errors.append(f"assign #{index}: empty {kinds[0]} pattern")
+            continue
+        bindings.append(Binding(kinds[0], pattern, target, bool(row.get("lock", False))))
+    return bindings, errors
