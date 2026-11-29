@@ -196,7 +196,7 @@ class RoutingTests(unittest.TestCase):
         self.session.sandbox_mode = "vm"
         sent: list[str] = []
 
-        def vm_exec(command, *, cwd, timeout_s, net=""):
+        def vm_exec(command, *, cwd, timeout_s, net="", name=""):
             sent.append(command)
             return 0, "/home/sophon\n"
 

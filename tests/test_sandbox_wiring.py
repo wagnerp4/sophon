@@ -150,6 +150,7 @@ class VmWiringTests(unittest.TestCase):
     def test_the_profiles_network_reaches_the_vm_script(self) -> None:
         session = ShellSession(cwd=Path(tempfile.mkdtemp()))
         session.sandbox_mode, session.sandbox_net = "vm", "none"
+        session.sandbox_vm = "desk"
         argvs: list[list[str]] = []
 
         def popen(argv, *, cwd, timeout_s):
@@ -158,11 +159,12 @@ class VmWiringTests(unittest.TestCase):
 
         with (
             mock.patch.object(vm, "popen_captured", popen),
-            mock.patch.object(vm, "_argv", lambda *a: list(a)),
+            mock.patch.object(vm, "_argv", lambda *a, name="": [name, *a]),
         ):
             session.run("true")
             session.run("cd /tmp")
         self.assertEqual([argv[-1] for argv in argvs], ["none", "none"])
+        self.assertEqual([argv[0] for argv in argvs], ["desk", "desk"])
 
 
 class VmCommandTests(unittest.TestCase):
