@@ -19,7 +19,7 @@ Two things can be assigned. The vault note keeps them apart, and so does this pl
 
 ## Current behavior
 
-After steps 1 to 7 (branches `sandbox-fixes`, `sandbox-profiles`, 2026-11-29). WSL checkout: Debian 12, kernel 6.18, Landlock ABI 7, bubblewrap 0.8.
+After steps 1 to 8 (branches `sandbox-fixes`, `sandbox-profiles`, 2026-11-29). WSL checkout: Debian 12, kernel 6.18, Landlock ABI 7, bubblewrap 0.8.
 
 - Named profiles (`sandboxes:`) and bindings (`assign:`) in `harness.yaml`. The profile follows the model route and is re-resolved on every tool call, so `/model`, `/backend` and `/energy` switches apply at once. The status line shows `sbx=NAME`.
 - All `shell_*` tools run inside the active profile. In full mode the read tools stay host-side Python. Other packs (editor, vault, search) act on the host as before: editor writes still go through Review.
@@ -45,7 +45,7 @@ After steps 1 to 7 (branches `sandbox-fixes`, `sandbox-profiles`, 2026-11-29). W
 | `/dev/null`, private `/tmp` | work | work |
 | Overhead per command | about 20 ms | about 130 ms |
 
-vm: KVM works (boot to ssh in 30 s), and every shell tool sees the VM's disk. About 330 ms per call, one ssh handshake each. `-nic user` gives the guest unrestricted egress. No workspace share. Every exec pays a fresh ssh handshake. `shell_exec` is auto-allowed.
+vm: KVM works (boot to ssh in 25 s), every shell tool sees the VM's disk, and one reused ssh connection makes a call about 22 ms. `net: none` boots the guest with no route or DNS. The port moves up from 2222 when that is taken. No workspace share yet. `-nic user` gives the guest unrestricted egress. No workspace share. Every exec pays a fresh ssh handshake. `shell_exec` is auto-allowed.
 
 ## Locks
 
@@ -71,6 +71,8 @@ sandboxes:
     tools: ["shell_*", "editor_read", "vault_*"]   # glob allow-list, empty = all
   scratch:
     backend: vm
+    net: none                     # vm: the guest itself is offline
+    limits: {mem_mb: 4096, cpus: 4, timeout_s: 120}   # mem_mb and cpus need backend vm
 assign:
   - model: "hf:*"                 # backend:model glob, case-insensitive
     sandbox: reader
@@ -79,7 +81,7 @@ assign:
     sandbox: read-only
 ```
 
-Built-in profiles: `full`, `workspace-write`, `read-only`, `vm`. They cannot be redefined. The route is `backend:model`: the server model name, or the preset (else the folder name) for `hf`. `limits` is rejected until step 8, `net: engine` until the engine exists. The shell is offline in every confined backend whatever `net` says; `net` governs the tool packs.
+Built-in profiles: `full`, `workspace-write`, `read-only`, `vm`. They cannot be redefined. The route is `backend:model`: the server model name, or the preset (else the folder name) for `hf`. `net: engine` is rejected until the engine exists. The shell is offline in every confined backend whatever `net` says; `net` governs the tool packs.
 
 Resolution order: locked binding, `/sandbox NAME` session override, first matching binding (session bindings first, then `harness.local.yaml`, then `harness.yaml`), `sandbox:`. A child takes its parent's active profile as a floor.
 
@@ -117,11 +119,11 @@ Windows TUI: confined backends run inside WSL through `SOPHON_WSL_DISTRO`, as th
 5. Done. Bindings. `assign:` parser, `resolve_profile(route, agent_type, session)`, the `/sandbox` verbs, re-resolve on model switch, HUD `sbx=NAME`. Also `/sandbox default` and the child floor.
 6. Done. Executor seam. `SandboxExecutor.run / read_text / list_dir / chdir` with host, landlock, bwrap and vm implementations. All `shell_*` tools go through it. Removes the vm split view and its system-hint caveat. Shipped as command execution through the runner (`integrations/shell/executor.py`) rather than one class per backend, so each backend's guarantees apply unchanged.
 7. Done. Tool filter and net policy. `tools:` globs filter the schema and deny at execute. `net: none` drops the network packs (`web_search`, arXiv, GitHub, Google). Reuses `filter_child_tools`.
-8. VM hardening in `sandbox-vm.sh`. `restrict=on`, ssh control connection with the engine reverse forward, workspace share `ro|rw` (9p first, rsync over ssh if the guest kernel lacks it), per-session qcow2 overlay so reset is instant, KVM hint in `/vm status`.
+8. Done, except the share. VM hardening in `sandbox-vm.sh`. `restrict=on`, ssh control connection with the engine reverse forward, workspace share `ro|rw` (9p first, rsync over ssh if the guest kernel lacks it), per-session qcow2 overlay so reset is instant, KVM hint in `/vm status`. Shipped: restrict=on via `net: none`, the ssh control connection (no engine forward until the engine exists), limits, free-port choice, net mismatch refusal. The overlay reset and KVM hint already existed. Deferred: the workspace share. A 9p share would expose `.env` inside the VM, so it needs a copy-in that skips secrets.
 9. bwrap refresh. tmpfs over home and `/mnt/*` with tool dirs bound back (closes the Windows TUI read gap in the table), engine unix socket, optional `systemd-run --user --scope` memory cap.
 10. Trace and self-test. `sandbox=profile/backend` on `ToolCallTrace`. `/sandbox check` runs the probe set (write outside, truncate outside, read `~/.ssh`, overwrite policy, connect out) and prints pass or fail per guarantee.
 
-Steps 1 to 7 are done. Step 6 is the largest and may split in two commits.
+Steps 1 to 8 are done, apart from the VM workspace share. Step 6 is the largest and may split in two commits.
 
 ## Done when
 
