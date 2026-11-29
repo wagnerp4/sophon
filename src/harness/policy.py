@@ -22,6 +22,8 @@ class Policy:
     allow: list[str] = field(default_factory=list)
     ask: list[str] = field(default_factory=list)
     deny: list[str] = field(default_factory=list)
+    sandboxes: dict[str, Any] = field(default_factory=dict)  # raw; parsed by harness.sandbox_profile
+    assign: list[Any] = field(default_factory=list)
     # Set when a policy file is there but cannot be used. The gate then refuses gated tools.
     problem: str = ""
 
@@ -89,7 +91,13 @@ def merge_policy(base: Policy, overlay: Policy, *, replace_lists: bool = False) 
     mode = overlay.mode if overlay.mode in MODES else base.mode
     workspace = overlay.workspace if overlay.workspace else base.workspace
     sandbox = overlay.sandbox if overlay.sandbox else base.sandbox
-    return Policy(workspace=workspace, mode=mode, sandbox=sandbox, allow=allow, ask=ask, deny=deny)
+    # Profiles merge by name. Overlay bindings go first, because the first match wins.
+    sandboxes = {**base.sandboxes, **overlay.sandboxes}
+    assign = list(overlay.assign) + list(base.assign)
+    return Policy(
+        workspace=workspace, mode=mode, sandbox=sandbox, allow=allow, ask=ask, deny=deny,
+        sandboxes=sandboxes, assign=assign,
+    )  # fmt: skip
 
 
 def policy_from_mapping(data: dict[str, Any] | None) -> Policy:
@@ -100,9 +108,12 @@ def policy_from_mapping(data: dict[str, Any] | None) -> Policy:
     mode = str(payload.get("mode") or "agent").strip().lower()
     if mode not in MODES:
         mode = "agent"
-    from integrations.shell.sandbox import normalize_sandbox
+    from harness.sandbox_profile import canonical_name
 
-    sandbox = normalize_sandbox(payload.get("sandbox")) if "sandbox" in payload else ""
+    # Not normalize_sandbox: that maps unknown names to full, which would turn a profile name into no sandbox.
+    sandbox = canonical_name(payload.get("sandbox")) if "sandbox" in payload else ""
+    sandboxes = payload.get("sandboxes") if isinstance(payload.get("sandboxes"), dict) else {}
+    assign = payload.get("assign") if isinstance(payload.get("assign"), list) else []
     workspace = str(payload.get("workspace") or ".").strip() or "."
     return Policy(
         workspace=workspace,
@@ -111,6 +122,8 @@ def policy_from_mapping(data: dict[str, Any] | None) -> Policy:
         allow=_string_list(perms.get("allow")),
         ask=_string_list(perms.get("ask")),
         deny=_string_list(perms.get("deny")),
+        sandboxes=dict(sandboxes),
+        assign=list(assign),
     )
 
 
@@ -124,6 +137,8 @@ def policy_to_mapping(policy: Policy) -> dict[str, Any]:
             "ask": list(policy.ask),
             "deny": list(policy.deny),
         },
+        **({"sandboxes": dict(policy.sandboxes)} if policy.sandboxes else {}),
+        **({"assign": list(policy.assign)} if policy.assign else {}),
     }
 
 
