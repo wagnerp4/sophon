@@ -52,11 +52,28 @@ class ProfileTests(unittest.TestCase):
             "y": {"workspace": "none"},
             "z": {"backend": "vm", "workspace": "rw"},
             "w": {"net": "engine"},
+            "u": {"net": "lan"},
+            "s": {"tools": "shell_*"},
             "v": ["not", "a", "mapping"],
         }
         for name, data in bad.items():
             with self.assertRaises(ProfileError, msg=name):
                 parse_profile(name, data)
+
+    def test_tool_allow_list_and_net(self) -> None:
+        offline = parse_profile("offline", {"net": "none"})
+        self.assertTrue(offline.allows_tool("zotero_search"))
+        self.assertFalse(offline.allows_tool("web_search"))
+        self.assertFalse(offline.allows_tool("github_create"))
+        shell_only = parse_profile(
+            "shell", {"tools": ["shell_*", "editor_read"], "net": "none"}
+        )
+        self.assertTrue(shell_only.allows_tool("shell_exec"))
+        self.assertTrue(shell_only.allows_tool("editor_read"))
+        self.assertFalse(shell_only.allows_tool("editor_propose_edit"))
+        self.assertTrue(
+            all(profile.allows_tool("web_search") for profile in BUILTINS.values())
+        )
 
     def test_parse_profiles_keeps_errors_instead_of_dropping_them(self) -> None:
         profiles, errors = parse_profiles(

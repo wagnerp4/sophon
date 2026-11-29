@@ -10,7 +10,16 @@ import fnmatch
 from dataclasses import dataclass
 
 BACKENDS = ("auto", "bwrap", "landlock", "vm", "full")
-_KEYS = frozenset({"backend", "workspace", "description"})
+_KEYS = frozenset({"backend", "workspace", "description", "tools", "net"})
+# Tools that leave the machine. Zotero and Obsidian talk to localhost and are not listed.
+NETWORK_TOOLS = (
+    "web_search",
+    "gmail_*",
+    "drive_*",
+    "arxiv_*",
+    "github_*",
+    "overleaf_*",
+)
 # How far a profile keeps the host out of reach. A child never runs below its parent.
 _RANK = {"full": 0, "workspace-write": 1, "read-only": 2, "vm": 3}
 
@@ -25,6 +34,8 @@ class SandboxProfile:
     backend: str = "auto"
     workspace: str = "ro"  # ro | rw for confined backends
     description: str = ""
+    tools: tuple[str, ...] = ()  # glob allow-list of tool names; empty means every tool
+    net: str = "full"  # none drops the tool packs that reach the network
 
     @property
     def mode(self) -> str:
@@ -36,6 +47,17 @@ class SandboxProfile:
     @property
     def rank(self) -> int:
         return _RANK[self.mode]
+
+    def allows_tool(self, name: str) -> bool:
+        if self.net == "none" and is_network_tool(name):
+            return False
+        return not self.tools or any(
+            fnmatch.fnmatchcase(name, pattern) for pattern in self.tools
+        )
+
+
+def is_network_tool(name: str) -> bool:
+    return any(fnmatch.fnmatchcase(name, pattern) for pattern in NETWORK_TOOLS)
 
 
 BUILTINS: dict[str, SandboxProfile] = {
@@ -82,7 +104,22 @@ def parse_profile(name: str, data: object) -> SandboxProfile:
         workspace = str(data.get("workspace") or "ro").strip().lower()
         if workspace not in ("ro", "rw"):
             raise ProfileError(f"profile {key!r}: workspace must be ro or rw")
-    return SandboxProfile(key, backend, workspace, str(data.get("description") or ""))
+    tools = data.get("tools", [])
+    if not isinstance(tools, list) or not all(
+        isinstance(item, str) and item.strip() for item in tools
+    ):
+        raise ProfileError(f"profile {key!r}: tools must be a list of tool name globs")
+    net = str(data.get("net") or "full").strip().lower()
+    if net == "engine":
+        raise ProfileError(
+            f"profile {key!r}: net: engine needs the local engine (engine.md step 9); use none or full"
+        )
+    if net not in ("none", "full"):
+        raise ProfileError(f"profile {key!r}: net must be none or full")
+    description = str(data.get("description") or "")
+    return SandboxProfile(
+        key, backend, workspace, description, tuple(item.strip() for item in tools), net
+    )
 
 
 def parse_profiles(raw: object) -> tuple[dict[str, SandboxProfile], dict[str, str]]:
