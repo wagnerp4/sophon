@@ -183,6 +183,9 @@ def landlock_argv(command: str, *, workspace: Path, mode: str, tmp: str = "") ->
     argv = [sys.executable, "-I", "-S", str(_LANDLOCK_LAUNCHER), "--mode", mode, "--workspace", str(workspace.resolve())]
     if tmp:
         argv += ["--tmp", tmp]
+    if sys.prefix != sys.base_prefix:
+        # The launcher runs with -S and cannot see this venv. Without it, the venv's python fails inside.
+        argv += ["--read", sys.prefix]
     for extra in os.environ.get("SOPHON_SANDBOX_READ", "").split(os.pathsep):
         if extra.strip():
             argv += ["--read", extra.strip()]
