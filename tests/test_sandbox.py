@@ -436,6 +436,16 @@ class BackendChoiceTests(unittest.TestCase):
         self.assertEqual(argv[0], "/usr/bin/bwrap")
         self.assertIn(str(_LAUNCHER), argv[argv.index("--chdir") :])
 
+    def test_launcher_can_read_the_running_venv(self) -> None:
+        with (
+            patch.object(sandbox.sys, "prefix", "/opt/venv"),
+            patch.object(sandbox.sys, "base_prefix", "/usr"),
+        ):
+            argv = sandbox.landlock_argv(
+                "true", workspace=Path(tempfile.mkdtemp()), mode="read-only"
+            )
+        self.assertIn("/opt/venv", argv[argv.index("--read") + 1])
+
     def test_each_backend_runs_alone_when_the_other_is_missing(self) -> None:
         self.assertEqual(self._choose(bwrap=None, layered=True)[3], str(_LAUNCHER))
         alone = self._choose(bwrap="/usr/bin/bwrap", layered=False)
@@ -534,6 +544,10 @@ class NetworkAndScopeTests(unittest.TestCase):
             "--workspace",
             str(self.workspace),
         ]
+        base += [
+            "--read",
+            sys.prefix,
+        ]  # the probe runs this interpreter, which may live in a venv
         denied = subprocess.run(
             [*base, "--", *probe],
             capture_output=True,
