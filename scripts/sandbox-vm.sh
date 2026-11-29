@@ -1,26 +1,46 @@
 #!/usr/bin/env bash
-# Disposable QEMU VM used by sophon's `vm` sandbox mode. Runs inside WSL/Linux.
+# Disposable QEMU VMs used by sophon's `vm` sandbox mode. Runs inside WSL/Linux.
+# `--name NAME` before the action picks a VM of its own (disk, port, sockets). No name is the default VM.
 set -euo pipefail
 
-VM_DIR="${SOPHON_VM_DIR:-$HOME/.local/share/sophon/vm}"
+die() { echo "error: $*" >&2; exit 1; }
+
+VM_NAME=""
+if [[ "${1:-}" == "--name" ]]; then VM_NAME="${2:-}"; shift 2; fi
+[[ -z "$VM_NAME" || "$VM_NAME" =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]] || die "VM name must be lowercase letters, digits, hyphens"
+VM_ROOT="${SOPHON_VM_DIR:-$HOME/.local/share/sophon/vm}"
+VM_DIR="$VM_ROOT${VM_NAME:+-$VM_NAME}"
+IMAGES="$VM_ROOT-images"   # base images, shared by every VM
 SSH_PORT="${SOPHON_VM_SSH_PORT:-2222}"
 MEM_MB="${SOPHON_VM_MEM_MB:-2048}"
 CPUS="${SOPHON_VM_CPUS:-2}"
 DISK_SIZE="${SOPHON_VM_DISK:-20G}"
-IMAGE_URL="${SOPHON_VM_IMAGE_URL:-https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img}"
 LOCAL_BASE_CANDIDATES=("$HOME/vms/qemu-lab/jammy-server-cloudimg-amd64.img")
 VM_USER="sophon"
+IMAGE="ubuntu"
+DISPLAY_ON=0
 
-BASE="$VM_DIR/base.img"
 DISK="$VM_DIR/disk.qcow2"
 SEED="$VM_DIR/seed.iso"
 KEY="$VM_DIR/id_ed25519"
 PIDFILE="$VM_DIR/qemu.pid"
 SERIAL="$VM_DIR/serial.log"
-BOOTED="$VM_DIR/booted"   # "port net mem cpus" of the running VM
+BOOTED="$VM_DIR/booted"   # "port net mem cpus display image" of the running VM
 CTL="$VM_DIR/ctl.sock"    # ssh control connection: one handshake, then reused
+QMP="$VM_DIR/qmp.sock"    # QEMU control socket: screenshots, input and reset from outside the guest
 
-die() { echo "error: $*" >&2; exit 1; }
+image_url() {
+  case "$1" in
+    ubuntu) echo "${SOPHON_VM_IMAGE_URL:-https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img}" ;;
+    # "generic", not "genericcloud": the cloud kernel is built without graphics drivers.
+    debian) echo "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2" ;;
+    *) die "image must be ubuntu or debian" ;;
+  esac
+}
+
+# The default VM keeps its own base.img from before images were shared.
+base_image() { if [[ -f "$VM_DIR/base.img" ]]; then echo "$VM_DIR/base.img"; else echo "$IMAGES/$1.img"; fi; }
+vm_image() { cat "$VM_DIR/image" 2>/dev/null || echo ubuntu; }
 
 need() {
   command -v "$1" >/dev/null 2>&1 || die "$1 not found (sudo apt install -y $2)"
@@ -57,7 +77,7 @@ write_seed() {
   tmp="$(mktemp -d)"
   cat >"$tmp/meta-data" <<EOF
 instance-id: sophon-$(date +%s)
-local-hostname: sophon-sandbox
+local-hostname: sophon-${VM_NAME:-sandbox}
 EOF
   cat >"$tmp/user-data" <<EOF
 #cloud-config
@@ -77,7 +97,7 @@ EOF
 
 new_disk() {
   rm -f "$DISK"
-  qemu-img create -q -f qcow2 -F qcow2 -b "$BASE" "$DISK" "$DISK_SIZE"
+  qemu-img create -q -f qcow2 -F qcow2 -b "$(base_image "$(vm_image)")" "$DISK" "$DISK_SIZE"
   write_seed
 }
 
@@ -86,20 +106,25 @@ cmd_setup() {
   need qemu-img qemu-utils
   need xorriso xorriso
   need ssh openssh-client
-  mkdir -p "$VM_DIR"
+  mkdir -p "$VM_DIR" "$IMAGES"
   [[ -f "$KEY" ]] || ssh-keygen -q -t ed25519 -N "" -C sophon-sandbox -f "$KEY"
-  if [[ ! -f "$BASE" ]]; then
-    local found=""
-    for cand in "${LOCAL_BASE_CANDIDATES[@]}"; do
-      [[ -f "$cand" ]] && found="$cand" && break
-    done
+  [[ -f "$VM_DIR/image" || -f "$DISK" ]] || echo "$IMAGE" >"$VM_DIR/image"
+  local base url found=""
+  base="$(base_image "$(vm_image)")"
+  if [[ ! -f "$base" ]]; then
+    url="$(image_url "$(vm_image)")"
+    if [[ "$(vm_image)" == ubuntu ]]; then
+      for cand in "${LOCAL_BASE_CANDIDATES[@]}"; do
+        [[ -f "$cand" ]] && found="$cand" && break
+      done
+    fi
     if [[ -n "$found" ]]; then
       echo "base image: linking $found"
-      ln "$found" "$BASE" 2>/dev/null || cp "$found" "$BASE"
+      ln "$found" "$base" 2>/dev/null || cp "$found" "$base"
     else
-      echo "base image: downloading $IMAGE_URL"
-      curl -fL --progress-bar -o "$BASE.part" "$IMAGE_URL"
-      mv "$BASE.part" "$BASE"
+      echo "base image: downloading $url"
+      curl -fL --progress-bar -o "$base.part" "$url"
+      mv "$base.part" "$base"
     fi
   fi
   [[ -f "$DISK" ]] || new_disk
@@ -109,20 +134,25 @@ cmd_setup() {
 
 has_value() { [[ $# -ge 2 ]] || die "up: $1 needs a value"; }
 
-# up [--net none|full] [--mem MB] [--cpus N] [--wait [s]]
+# up [--net none|full] [--mem MB] [--cpus N] [--disk SIZE] [--image ubuntu|debian] [--display] [--wait [s]]
 cmd_up() {
-  local net="full" wait_s="" mem="" cpus=""
+  local net="full" wait_s="" mem="" cpus="" gpu=()
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --net) has_value "$@"; net="$2"; shift 2 ;;
       --mem) has_value "$@"; mem="$2"; MEM_MB="$2"; shift 2 ;;
       --cpus) has_value "$@"; cpus="$2"; CPUS="$2"; shift 2 ;;
+      --disk) has_value "$@"; DISK_SIZE="$2"; shift 2 ;;
+      --image) has_value "$@"; IMAGE="$2"; shift 2 ;;
+      --display) DISPLAY_ON=1; shift ;;
       --wait) shift; if [[ $# -gt 0 && "$1" =~ ^[0-9]+$ ]]; then wait_s="$1"; shift; else wait_s=900; fi ;;
       *) die "up: unknown option $1" ;;
     esac
   done
   [[ "$net" == none || "$net" == full ]] || die "up: --net must be none or full"
+  image_url "$IMAGE" >/dev/null
   [[ -f "$DISK" ]] || cmd_setup
+  [[ "$(vm_image)" == "$IMAGE" ]] || die "this VM was built from $(vm_image), not $IMAGE: use another --name, or reset it"
   if running; then
     [[ "$(booted 2)" == "$net" ]] || die "VM runs with net=$(booted 2), wanted $net: /vm down first"
     # Limits apply at boot only: a running VM with others would ignore them.
@@ -136,19 +166,23 @@ cmd_up() {
   if kvm_usable; then accel="kvm"; cpu="host"; fi
   [[ "$net" == none ]] && restrict=on   # guest reaches nothing; the ssh forward still works
   port="$(free_port)"
-  rm -f "$CTL"
+  rm -f "$CTL" "$QMP"
   : >"$SERIAL"
+  qemu-img resize -q "$DISK" "$DISK_SIZE" 2>/dev/null || true   # grows only; the guest expands its root at boot
+  # A virtual GPU with a KMS driver in the guest, and an absolute pointer so clicks land where asked.
+  if [[ "$DISPLAY_ON" == 1 ]]; then gpu=(-vga virtio -device usb-ehci -device usb-tablet); fi
   qemu-system-x86_64 \
-    -name sophon-sandbox \
+    -name "sophon-${VM_NAME:-sandbox}" \
     -machine q35,accel="$accel" -cpu "$cpu" \
     -m "$MEM_MB" -smp "$CPUS" \
     -drive file="$DISK",format=qcow2,if=virtio \
     -drive file="$SEED",format=raw,media=cdrom,readonly=on \
     -nic user,model=virtio-net-pci,restrict="$restrict",hostfwd=tcp:127.0.0.1:"$port"-:22 \
-    -display none -serial file:"$SERIAL" \
+    -display none -serial file:"$SERIAL" "${gpu[@]}" \
+    -qmp unix:"$QMP",server=on,wait=off \
     -daemonize -pidfile "$PIDFILE"
-  echo "$port $net $MEM_MB $CPUS" >"$BOOTED"
-  echo "started (pid $(cat "$PIDFILE"), accel=$accel, net=$net, mem=${MEM_MB}M, cpus=$CPUS, ssh port $port)"
+  echo "$port $net $MEM_MB $CPUS $DISPLAY_ON $IMAGE" >"$BOOTED"
+  echo "started (pid $(cat "$PIDFILE"), accel=$accel, image=$IMAGE, display=$DISPLAY_ON, net=$net, mem=${MEM_MB}M, cpus=$CPUS, ssh port $port)"
   if [[ -n "$wait_s" ]]; then cmd_wait "$wait_s"; fi
 }
 
@@ -169,7 +203,7 @@ cmd_status() {
     return 0
   fi
   if ssh_ready; then
-    echo "state: ready (pid $(cat "$PIDFILE"), ssh 127.0.0.1:$(booted 1), net=$(booted 2), mem=$(booted 3)M, cpus=$(booted 4))"
+    echo "state: ready (pid $(cat "$PIDFILE"), ssh 127.0.0.1:$(booted 1), net=$(booted 2), mem=$(booted 3)M, cpus=$(booted 4), display=$(booted 5), image=$(booted 6))"
     ssh_base 'echo "guest: $(. /etc/os-release; echo $PRETTY_NAME), kernel $(uname -r), up $(uptime -p)"'
   else
     echo "state: booting (pid $(cat "$PIDFILE")); tail: $(tail -c 300 "$SERIAL" | tr -d '\r' | tail -n 1)"
@@ -184,7 +218,7 @@ cmd_down() {
   ssh -O exit -o ControlPath="$CTL" x >/dev/null 2>&1 || true
   for _ in $(seq 1 20); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
   kill -0 "$pid" 2>/dev/null && kill "$pid" 2>/dev/null || true
-  rm -f "$PIDFILE" "$BOOTED" "$CTL"
+  rm -f "$PIDFILE" "$BOOTED" "$CTL" "$QMP"
   echo "stopped"
 }
 
@@ -219,5 +253,5 @@ case "${1:-status}" in
   reset) cmd_reset ;;
   exec-b64) shift; cmd_exec_b64 "$@" ;;
   ssh) shift; if [[ $# -gt 0 ]]; then ssh_base "$@"; else cmd_ssh_hint; fi ;;
-  *) die "usage: sandbox-vm.sh setup|up [--net none|full] [--mem MB] [--cpus N] [--wait [s]]|wait [s]|status|down|reset|ssh [cmd]|exec-b64 T CWD CMD [NET]" ;;
+  *) die "usage: sandbox-vm.sh [--name NAME] setup|up [--net none|full] [--mem MB] [--cpus N] [--disk SIZE] [--image ubuntu|debian] [--display] [--wait [s]]|wait [s]|status|down|reset|ssh [cmd]|exec-b64 T CWD CMD [NET]" ;;
 esac
