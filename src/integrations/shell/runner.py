@@ -78,6 +78,8 @@ class ShellSession:
     def run(self, command: str, *, timeout_s: float | None = None) -> ShellResult:
         timeout = shell_timeout_s() if timeout_s is None else max(1.0, float(timeout_s))
         mode = str(getattr(self, "sandbox_mode", "full") or "full")
+        if mode not in ("full", "vm", "read-only", "workspace-write"):
+            return ShellResult(exit_code=1, output=f"error: sandbox unavailable (mode {mode!r})", cwd=self.cwd)
         if mode == "vm":
             return self._run_vm(command, timeout_s=timeout)
         cd = self.handle_cd_command(command)
