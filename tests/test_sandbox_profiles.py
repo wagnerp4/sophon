@@ -138,6 +138,7 @@ class PolicyFileTests(unittest.TestCase):
 PROFILES = {
     "scratch": {"backend": "bwrap", "workspace": "rw"},
     "broken": {"backend": "docker"},
+    "offline": {"tools": ["shell_*", "vault_*", "web_search"], "net": "none"},
 }
 ASSIGN = [
     {"model": "hf:*", "sandbox": "read-only", "lock": True},
@@ -251,11 +252,47 @@ class ResolutionTests(unittest.TestCase):
         state = _state(backend="ollama", model="llama3")
         harness = ensure_harness(state)
         self.assertEqual(harness.sandbox, "invalid")
-        verdict = harness.authorize(
-            "shell_exec", {"command": "ls"}, cwd=harness.project_root, ask=None
+        for tool, args in (
+            ("shell_exec", {"command": "ls"}),
+            ("vault_read", {"path": "a.md"}),
+        ):
+            verdict = harness.authorize(tool, args, cwd=harness.project_root, ask=None)
+            self.assertFalse(verdict.allowed)
+            self.assertIn("backend must be one of", verdict.message)
+
+    def test_profile_filters_the_schema_and_denies_at_execute(self) -> None:
+        from harness.tools.registry import ListedTool
+
+        harness = ensure_harness(_state(model="gemma-4-12b"))
+        harness.set_sandbox("offline")
+        rows = [ListedTool(name, origin, "x", {}) for name, origin in (
+            ("shell_exec", "nexus"), ("vault_read", "mcp"), ("web_search", "nexus"),
+            ("editor_propose_edit", "nexus"), ("lms_plugin", "injected"),
+        )]  # fmt: skip
+        self.assertEqual(
+            [row.name for row in harness.filter_schema(rows)],
+            ["shell_exec", "vault_read"],
         )
-        self.assertFalse(verdict.allowed)
-        self.assertIn("backend must be one of", verdict.message)
+        verdict = harness.authorize(
+            "editor_propose_edit", {}, cwd=harness.project_root, ask=None
+        )
+        self.assertEqual(
+            (verdict.allowed, verdict.message),
+            (
+                False,
+                "error: permission denied (sandbox profile offline does not allow editor_propose_edit)",
+            ),
+        )
+        self.assertFalse(
+            harness.authorize(
+                "web_search", {"query": "x"}, cwd=harness.project_root, ask=None
+            ).allowed
+        )
+        self.assertTrue(
+            harness.authorize(
+                "vault_read", {"path": "a.md"}, cwd=harness.project_root, ask=None
+            ).allowed
+        )
 
     def test_child_agent_binding_cannot_loosen_the_parent(self) -> None:
         parent = _state(model="gemma-4-12b")

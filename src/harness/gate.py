@@ -97,6 +97,17 @@ class Harness:
     def sandbox_profile(self):
         return self.resolve_sandbox().profile
 
+    def filter_schema(self, rows: list) -> list:
+        """Inventory rows the active profile lets the model see. Injected tools go under net: none."""
+        profile = self.sandbox_profile
+        if profile is None:
+            return rows
+        return [
+            row
+            for row in rows
+            if profile.allows_tool(row.name) and not (profile.net == "none" and row.origin == "injected")
+        ]
+
     def set_sandbox(self, sandbox: str) -> str:
         from harness.sandbox_profile import canonical_name, parse_profiles
 
@@ -175,6 +186,12 @@ class Harness:
             confined = resolution.profile is not None and resolution.profile.mode != "full"
             if confined and not _matches_deny(self.policy.deny, tool, command=command, target=target):
                 return AuthResult.allow("human in sandbox")
+        resolution = self.resolve_sandbox()
+        if resolution.error:
+            # Without a valid profile nothing says what the model may touch, so no tool runs.
+            return AuthResult.deny(resolution.error.removeprefix("error: "))
+        if not resolution.profile.allows_tool(tool):
+            return AuthResult.deny(f"sandbox profile {resolution.profile.name} does not allow {tool}")
         result = self._evaluate(
             tool,
             command=command,
@@ -238,8 +255,6 @@ class Harness:
             return AuthResult.ask(request, reason="ask rule")
         if _matches_allow(self.policy.allow + self.session_allow, tool, command=command, target=target):
             return AuthResult.allow("allow rule")
-        if tool == "shell_exec" and self.resolve_sandbox().error:
-            return AuthResult.deny(self.resolve_sandbox().error.removeprefix("error: "))
         if tool == "shell_exec" and self.sandbox == "vm":
             return AuthResult.allow("vm sandbox")
         if tool == "shell_exec":
