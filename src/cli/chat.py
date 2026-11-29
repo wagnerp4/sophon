@@ -3548,10 +3548,14 @@ def _leave_sandbox_shell(state: _SessionState) -> None:
         _emit(line)
 
 
-@_register("vm", "Sandbox VM of the active profile: /vm [status|up|wait|down|reset|setup|ssh|exec CMD|provision RECIPE].")
+@_register(
+    "vm",
+    "Sandbox VM of the active profile: /vm [status|up|wait|down|reset|setup|ssh|exec CMD|provision RECIPE"
+    "|screenshot [FILE]|type TEXT|key COMBO|click X Y|reboot [--hard]|snapshot NAME|restore NAME|snapshots|forget NAME].",
+)
 def _cmd_vm(state: _SessionState, arg: str) -> bool:
     from harness import ensure_harness
-    from integrations.shell.vm import VM_HOME, vm_control, vm_exec, vm_name, vm_up_args
+    from integrations.shell.vm import DESKTOP_VERBS, VM_HOME, vm_control, vm_desktop, vm_exec, vm_name, vm_up_args
 
     # Every verb acts on the VM of the active profile: a named one, or the default VM.
     profile = ensure_harness(state).sandbox_profile
@@ -3568,10 +3572,15 @@ def _cmd_vm(state: _SessionState, arg: str) -> bool:
         _emit(output)
         _emit(f"(exit {code})")
         return False
+    if action in DESKTOP_VERBS:  # screen, input, reboot and snapshots, from outside the guest
+        _code, output = vm_desktop(action, rest, name=name)
+        _emit(output)
+        return False
     # The first up of a VM downloads its base image, so it gets the long limit too.
     timeouts = {"setup": 900.0, "up": 900.0, "wait": 960.0, "down": 60.0, "reset": 90.0, "provision": 3600.0}
     if action not in ("status", "up", "wait", "down", "reset", "setup", "ssh", "provision"):
         _emit("usage: /vm [status|up|wait|down|reset|setup|ssh|exec CMD|provision RECIPE]")
+        _emit("       /vm " + " | ".join(usage.split("  ")[0] for usage, _limit in DESKTOP_VERBS.values()))
         return False
     if action in ("setup", "wait", "provision"):
         _emit(f"(vm {action}: this can take several minutes)")
