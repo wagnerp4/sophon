@@ -10,7 +10,8 @@ import fnmatch
 from dataclasses import dataclass
 
 BACKENDS = ("auto", "bwrap", "landlock", "vm", "full")
-_KEYS = frozenset({"backend", "workspace", "description", "tools", "net"})
+_KEYS = frozenset({"backend", "workspace", "description", "tools", "net", "limits"})
+_LIMIT_KEYS = {"timeout_s": 3600, "mem_mb": 65536, "cpus": 64}  # upper bounds
 # Tools that leave the machine. Zotero and Obsidian talk to localhost and are not listed.
 NETWORK_TOOLS = (
     "web_search",
@@ -35,7 +36,10 @@ class SandboxProfile:
     workspace: str = "ro"  # ro | rw for confined backends
     description: str = ""
     tools: tuple[str, ...] = ()  # glob allow-list of tool names; empty means every tool
-    net: str = "full"  # none drops the tool packs that reach the network
+    net: str = "full"  # none drops the tool packs that reach the network, and cuts a VM's egress
+    timeout_s: int | None = None  # per command, every backend
+    mem_mb: int | None = None  # vm only
+    cpus: int | None = None  # vm only
 
     @property
     def mode(self) -> str:
@@ -116,10 +120,41 @@ def parse_profile(name: str, data: object) -> SandboxProfile:
         )
     if net not in ("none", "full"):
         raise ProfileError(f"profile {key!r}: net must be none or full")
+    limits = _parse_limits(key, backend, data.get("limits", {}))
     description = str(data.get("description") or "")
     return SandboxProfile(
-        key, backend, workspace, description, tuple(item.strip() for item in tools), net
+        key,
+        backend,
+        workspace,
+        description,
+        tuple(item.strip() for item in tools),
+        net,
+        **limits,
     )
+
+
+def _parse_limits(key: str, backend: str, raw: object) -> dict[str, int]:
+    if not isinstance(raw, dict):
+        raise ProfileError(f"profile {key!r}: limits must be a mapping")
+    unknown = sorted(set(raw) - set(_LIMIT_KEYS))
+    if unknown:
+        raise ProfileError(
+            f"profile {key!r}: unknown limits {unknown} (allowed: {sorted(_LIMIT_KEYS)})"
+        )
+    out: dict[str, int] = {}
+    for name, value in raw.items():
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or not 0 < value <= _LIMIT_KEYS[name]
+        ):
+            raise ProfileError(
+                f"profile {key!r}: limits.{name} must be an integer in 1..{_LIMIT_KEYS[name]}"
+            )
+        if name in ("mem_mb", "cpus") and backend != "vm":
+            raise ProfileError(f"profile {key!r}: limits.{name} needs backend vm")
+        out[name] = value
+    return out
 
 
 def parse_profiles(raw: object) -> tuple[dict[str, SandboxProfile], dict[str, str]]:

@@ -3592,7 +3592,14 @@ def _cmd_vm(state: _SessionState, arg: str) -> bool:
         return False
     if action in ("setup", "wait"):
         _emit(f"(vm {action}: this can take several minutes)")
-    _code, output = vm_control(action, timeout_s=timeouts.get(action, 120.0))
+    extra: list[str] = []
+    if action == "up":
+        from harness import ensure_harness
+        from integrations.shell.vm import vm_up_args
+
+        profile = ensure_harness(state).sandbox_profile
+        extra = vm_up_args(profile if profile is not None and profile.mode == "vm" else None)
+    _code, output = vm_control(action, *extra, timeout_s=timeouts.get(action, 120.0))
     _emit(output)
     if action == "up":
         _emit("(booting in the background; /vm status shows when ssh is ready)")
@@ -5607,6 +5614,8 @@ def _execute_one_tool(state: _SessionState, call) -> str:
         profile = harness.sandbox_profile
         session.sandbox_mode = harness.sandbox
         session.sandbox_backend = profile.backend if profile is not None else "auto"
+        session.sandbox_net = profile.net if profile is not None and profile.mode == "vm" else ""
+        session.sandbox_timeout_s = profile.timeout_s if profile is not None else None
         session.sandbox_workspace = harness.workspace_path()
         preview = args.get("command") or args.get("path") or ""
         progress(name, preview)
