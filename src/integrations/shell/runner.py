@@ -108,16 +108,17 @@ class ShellSession:
         parts = command.strip().split(maxsplit=1)
         if parts and parts[0] == "cd":
             target = parts[1] if len(parts) > 1 else "~"
-            code, output = vm_exec(f"cd {target} && pwd", cwd=vm_cwd, timeout_s=15, net=self._vm_net())
+            code, output = vm_exec(f"cd {target} && pwd", cwd=vm_cwd, timeout_s=15, **self._vm_target())
             if code == 0 and output.strip():
                 self.vm_cwd = output.strip().splitlines()[-1]
                 return ShellResult(exit_code=0, output=f"vm cwd -> {self.vm_cwd}", cwd=self.cwd, handled_as_cd=True)
             return ShellResult(exit_code=code or 1, output=truncate_output(output), cwd=self.cwd, handled_as_cd=True)
-        code, output = vm_exec(command, cwd=vm_cwd, timeout_s=timeout_s, net=self._vm_net())
+        code, output = vm_exec(command, cwd=vm_cwd, timeout_s=timeout_s, **self._vm_target())
         return ShellResult(exit_code=code, output=truncate_output(output), cwd=self.cwd)
 
-    def _vm_net(self) -> str:
-        return str(getattr(self, "sandbox_net", "") or "")
+    def _vm_target(self) -> dict[str, str]:
+        """Which VM the profile runs in, and the network it must have been booted with."""
+        return {"net": str(getattr(self, "sandbox_net", "") or ""), "name": str(getattr(self, "sandbox_vm", "") or "")}
 
     def _run_sandboxed(self, command: str, *, timeout_s: float, mode: str) -> ShellResult:
         from integrations.shell.sandbox import popen_captured, run_confined, windows_confined_argv
