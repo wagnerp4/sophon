@@ -3500,23 +3500,19 @@ def _cmd_permissions(state: _SessionState, arg: str) -> bool:
     return False
 
 
-@_register("sandbox", "Shell sandbox: /sandbox [full|workspace-write|read-only|vm]. vm runs shell_exec in a QEMU VM.")
+@_register(
+    "sandbox",
+    "Sandbox profile: /sandbox [NAME | list | assign [ROUTE] NAME | persist]. Profiles and model bindings: .sophon/harness.yaml.",
+)
 def _cmd_sandbox(state: _SessionState, arg: str) -> bool:
     from harness import ensure_harness
+    from harness.sandbox_commands import sandbox_command
 
     harness = ensure_harness(state)
-    token = arg.strip().lower()
-    if not token:
-        _emit(f"sandbox: {harness.sandbox}")
-        _emit("usage: /sandbox [full|workspace-write|read-only|vm]")
-        return False
-    try:
-        value = harness.set_sandbox(token)
-    except ValueError as exc:
-        _emit(f"error: {exc}")
-        return False
-    _emit(f"(sandbox = {value})")
-    if value == "vm":
+    lines, switched = sandbox_command(harness, arg)
+    for line in lines:
+        _emit(line)
+    if switched and harness.sandbox == "vm":
         os.environ["SOPHON_SHELL_TOOLS"] = "1"
         _emit("shell tools: on for this session; shell_exec runs inside the VM without permission prompts")
         _cmd_vm(state, "up")
@@ -5541,7 +5537,9 @@ def _execute_one_tool(state: _SessionState, call) -> str:
         from harness import ensure_harness
 
         harness = ensure_harness(state)
+        profile = harness.sandbox_profile
         session.sandbox_mode = harness.sandbox
+        session.sandbox_backend = profile.backend if profile is not None else "auto"
         session.sandbox_workspace = harness.workspace_path()
         preview = args.get("command") or args.get("path") or ""
         progress(name, preview)
