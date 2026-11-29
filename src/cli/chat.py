@@ -3548,7 +3548,7 @@ def _leave_sandbox_shell(state: _SessionState) -> None:
         _emit(line)
 
 
-@_register("vm", "Sandbox VM: /vm [status|up|wait|down|reset|setup|ssh|exec CMD].")
+@_register("vm", "Sandbox VM of the active profile: /vm [status|up|wait|down|reset|setup|ssh|exec CMD|provision RECIPE].")
 def _cmd_vm(state: _SessionState, arg: str) -> bool:
     from harness import ensure_harness
     from integrations.shell.vm import VM_HOME, vm_control, vm_exec, vm_name, vm_up_args
@@ -3569,13 +3569,15 @@ def _cmd_vm(state: _SessionState, arg: str) -> bool:
         _emit(f"(exit {code})")
         return False
     # The first up of a VM downloads its base image, so it gets the long limit too.
-    timeouts = {"setup": 900.0, "up": 900.0, "wait": 960.0, "down": 60.0, "reset": 90.0}
-    if action not in ("status", "up", "wait", "down", "reset", "setup", "ssh"):
-        _emit("usage: /vm [status|up|wait|down|reset|setup|ssh|exec CMD]")
+    timeouts = {"setup": 900.0, "up": 900.0, "wait": 960.0, "down": 60.0, "reset": 90.0, "provision": 3600.0}
+    if action not in ("status", "up", "wait", "down", "reset", "setup", "ssh", "provision"):
+        _emit("usage: /vm [status|up|wait|down|reset|setup|ssh|exec CMD|provision RECIPE]")
         return False
-    if action in ("setup", "wait"):
+    if action in ("setup", "wait", "provision"):
         _emit(f"(vm {action}: this can take several minutes)")
     extra = vm_up_args(profile if profile is not None and profile.mode == "vm" else None) if action == "up" else []
+    if action == "provision":
+        extra = [rest.strip()]  # scripts/vm-provision/RECIPE.sh, run inside the guest
     _code, output = vm_control(action, *extra, name=name, timeout_s=timeouts.get(action, 120.0))
     if name:
         _emit(f"(vm {name})")
