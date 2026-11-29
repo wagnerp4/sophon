@@ -161,11 +161,19 @@ class Harness:
         cwd: Path | None = None,
         target: Path | None = None,
         ask: AskFn | None = None,
+        human: bool = False,
     ) -> AuthResult:
         args = arguments if isinstance(arguments, dict) else {}
         command = str(args.get("command") or "").strip()
         cwd_path = Path(cwd) if cwd is not None else Path.cwd()
         workspace = self.workspace_path()
+        if human and tool == "shell_exec":
+            # Typed by the human in shell mode. Inside a confined profile the sandbox is the guard,
+            # so no 1/2/3 prompt. Deny rules still hold, and in full mode the prompt stays.
+            resolution = self.resolve_sandbox()
+            confined = resolution.profile is not None and resolution.profile.mode != "full"
+            if confined and not _matches_deny(self.policy.deny, tool, command=command, target=target):
+                return AuthResult.allow("human in sandbox")
         result = self._evaluate(
             tool,
             command=command,
