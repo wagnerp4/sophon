@@ -55,6 +55,8 @@ class SandboxProfile:
     def allows_tool(self, name: str) -> bool:
         if self.net == "none" and is_network_tool(name):
             return False
+        if name.startswith("vm_") and self.mode != "vm":
+            return False  # a VM's screen, keyboard and checkpoints exist only in a vm profile
         return not self.tools or any(fnmatch.fnmatchcase(name, pattern) for pattern in self.tools)
 
 

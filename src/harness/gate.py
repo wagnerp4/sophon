@@ -32,6 +32,7 @@ from harness.policy import (
 
 GATED_TOOLS = frozenset(
     {"shell_exec", "editor_propose_edit", "memory_propose", "subagent", "subagent_fork", "github_create"}
+    | {"vm_type", "vm_key", "vm_click", "vm_reboot", "vm_snapshot", "vm_restore"}  # they change the VM
 )
 PLAN_LIKE_MODES = frozenset({"plan", "chat"})
 # TODO: net allow-list is separate from the filesystem sandbox.
