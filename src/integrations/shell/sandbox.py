@@ -220,7 +220,11 @@ def _wsl_bwrap_available() -> bool:
     return ok
 
 
-def windows_confined_argv(command: str, *, workspace: Path, cwd: Path, mode: str) -> list[str] | str:
+def windows_confined_argv(
+    command: str, *, workspace: Path, cwd: Path, mode: str, backend: str = "auto"
+) -> list[str] | str:
+    if backend not in ("auto", "bwrap"):
+        return f"error: sandbox unavailable (backend {backend!r} is not available from Windows; use auto or bwrap)"
     distro = wsl_distro()
     if not _wsl_bwrap_available():
         return (
@@ -275,32 +279,62 @@ def landlock_argv(command: str, *, workspace: Path, mode: str, tmp: str = "") ->
     return [*argv, "--", shell, "-c", command]
 
 
+def choose_layers(
+    want: str, *, bwrap: bool, landlock: bool, interop: bool, why_not: str = ""
+) -> tuple[str, ...] | str:
+    """Which confinement layers to stack for a profile backend, or why none can be used.
+
+    auto and bwrap stack Landlock inside bubblewrap when both are there. landlock runs alone.
+    A wanted backend that is missing is an error, never a quiet downgrade. why_not says why
+    Landlock cannot run, when that is known.
+    """
+    if want == "bwrap" or (want == "auto" and bwrap):
+        if not bwrap:
+            return "error: sandbox unavailable (profile wants bubblewrap: sudo apt install bubblewrap)"
+        return ("bwrap", "landlock") if landlock else ("bwrap",)
+    if want not in ("auto", "landlock"):
+        return f"error: sandbox unavailable (backend {want!r} is not a confined shell backend)"
+    if not landlock:
+        if want == "landlock":
+            return f"error: sandbox unavailable (profile wants Landlock: {why_not or 'needs ABI 4 and a local filesystem'})"
+        return f"error: sandbox unavailable ({why_not or _NO_BACKEND})"
+    if interop:
+        return (
+            "error: sandbox unavailable (this WSL distro can start Windows programs and Landlock"
+            " alone cannot stop that: install bubblewrap or set [interop] enabled=false in /etc/wsl.conf)"
+        )
+    return ("landlock",)
+
+
 def linux_confined_argv(
-    command: str, *, workspace: Path, cwd: Path, mode: str, tmp: str = ""
+    command: str, *, workspace: Path, cwd: Path, mode: str, tmp: str = "", backend: str = "auto"
 ) -> list[str] | str:
-    """The strongest confinement this host offers: bubblewrap namespaces with Landlock inside.
+    """bubblewrap namespaces with Landlock inside, or what the profile's backend asks for.
 
     bubblewrap hides what Landlock cannot (pathname sockets, UDP, WSL interop). Landlock adds
-    the read allow-list bubblewrap lacks. Either one alone is used when the other is missing.
+    the read allow-list bubblewrap lacks.
     """
     bwrap = trusted_bwrap() if sys.platform.startswith("linux") else None
     problem = launcher_problem(workspace)
     try:
-        layered = not problem and landlock_usable(workspace)
+        usable = not problem and landlock_usable(workspace)
     except SandboxRefused as exc:
         return f"error: sandbox unavailable ({exc})"
     if problem and (not bwrap or landlock_supported()):
         # Not bubblewrap alone in silence: that drops the read allow-list, and ~/.ssh with it.
         return f"error: sandbox unavailable ({problem})"
-    if not bwrap and not layered:
-        return f"error: sandbox unavailable ({_NO_BACKEND})"
-    if not bwrap and wsl_interop_enabled():
-        return (
-            "error: sandbox unavailable (this WSL distro can start Windows programs and Landlock"
-            " alone cannot stop that: install bubblewrap or set [interop] enabled=false in /etc/wsl.conf)"
-        )
+    layers = choose_layers(
+        backend,
+        bwrap=bool(bwrap),
+        landlock=usable,
+        interop=wsl_interop_enabled(),
+        why_not=problem,
+    )
+    if isinstance(layers, str):
+        return layers
+    layered = "landlock" in layers
     inner = landlock_argv(command, workspace=workspace, mode=mode, tmp=tmp) if layered else ["bash", "-lc", command]
-    if not bwrap:
+    if "bwrap" not in layers:
         return inner
     try:
         return bwrap_argv(
@@ -450,10 +484,12 @@ def _looks_secret(key: str, value: str) -> bool:
     return bool(_SECRET_VALUE.search(value))
 
 
-def run_confined(command: str, *, workspace: Path, cwd: Path, mode: str, timeout_s: float) -> tuple[int, str]:
+def run_confined(
+    command: str, *, workspace: Path, cwd: Path, mode: str, timeout_s: float, backend: str = "auto"
+) -> tuple[int, str]:
     """Run a shell command confined on Linux. Its scratch directory lives as long as the command."""
     with tempfile.TemporaryDirectory(prefix="sophon-sbx-") as scratch:
-        argv = linux_confined_argv(command, workspace=workspace, cwd=cwd, mode=mode, tmp=scratch)
+        argv = linux_confined_argv(command, workspace=workspace, cwd=cwd, mode=mode, tmp=scratch, backend=backend)
         if isinstance(argv, str):
             return 1, argv
         env = confined_env(workspace, tmp=scratch)

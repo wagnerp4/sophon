@@ -699,6 +699,47 @@ class BwrapTests(unittest.TestCase):
         self.assertNotIn("ESCAPED", result.stdout)
 
 
+class ChooseLayersTests(unittest.TestCase):
+    def test_table(self) -> None:
+        both, only_bwrap, only_landlock, none = (
+            (True, True),
+            (True, False),
+            (False, True),
+            (False, False),
+        )
+        cases = [
+            ("auto", both, False, ("bwrap", "landlock")),
+            ("auto", only_bwrap, False, ("bwrap",)),
+            ("auto", only_landlock, False, ("landlock",)),
+            ("auto", only_landlock, True, "interop"),
+            ("auto", none, False, "needs bubblewrap"),
+            ("bwrap", both, False, ("bwrap", "landlock")),
+            ("bwrap", only_landlock, False, "wants bubblewrap"),
+            ("landlock", both, True, "interop"),
+            ("landlock", both, False, ("landlock",)),
+            ("landlock", only_bwrap, False, "wants Landlock"),
+            ("vm", both, False, "not a confined shell backend"),
+        ]
+        for want, (bwrap, ll), interop, expected in cases:
+            got = sandbox.choose_layers(want, bwrap=bwrap, landlock=ll, interop=interop)
+            if isinstance(expected, tuple):
+                self.assertEqual(got, expected, (want, bwrap, ll, interop))
+            else:
+                self.assertIsInstance(got, str)
+                self.assertIn(expected, got)
+
+    def test_windows_route_refuses_landlock_only(self) -> None:
+        workspace = Path(tempfile.mkdtemp())
+        message = sandbox.windows_confined_argv(
+            "ls",
+            workspace=workspace,
+            cwd=workspace,
+            mode="read-only",
+            backend="landlock",
+        )
+        self.assertTrue(message.startswith("error: sandbox unavailable"))
+
+
 class BackendChoiceTests(unittest.TestCase):
     def _choose(
         self,
