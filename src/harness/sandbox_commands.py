@@ -1,8 +1,13 @@
 """`/sandbox` verbs. Human-only: no tool reaches these."""
 from __future__ import annotations
 
+from typing import Any
+
+import yaml
+
 from harness.gate import Harness
-from harness.sandbox_profile import parse_bindings, parse_profiles
+from harness.policy import harness_local_path
+from harness.sandbox_profile import Binding, canonical_name, parse_bindings, parse_profiles
 
 USAGE = "usage: /sandbox [NAME | default | list | assign [ROUTE] NAME | persist]"
 
@@ -15,6 +20,10 @@ def sandbox_command(harness: Harness, arg: str) -> tuple[list[str], str]:
         return [_status(harness), USAGE], ""
     if verb == "list":
         return _list(harness), ""
+    if verb == "assign":
+        return _assign(harness, parts[1:]), ""
+    if verb == "persist":
+        return _persist(harness), ""
     if verb == "default":
         harness.sandbox_override = None
         return ["(session override cleared; bindings and the sandbox: default apply)", _status(harness)], ""
@@ -53,3 +62,46 @@ def _list(harness: Harness) -> list[str]:
         lines.append("   (none)")
     lines += [f"   INVALID: {reason}" for reason in binding_errors]
     return lines
+
+
+def _assign(harness: Harness, args: list[str]) -> list[str]:
+    if len(args) not in (1, 2):
+        return [USAGE]
+    route, name = (args[0], args[1]) if len(args) == 2 else (harness.route, args[0])
+    name = canonical_name(name)
+    profiles, errors = parse_profiles(harness.policy.sandboxes)
+    if name not in profiles:
+        return [f"error: {errors.get(name) or f'unknown sandbox profile {name!r}'}"]
+    if not route:
+        return ["error: no model route yet; name one: /sandbox assign hf:* NAME"]
+    binding = Binding("model", route, name)
+    harness.session_bindings.insert(0, binding)
+    lines = [f"(model={route} -> {name} for this session; /sandbox persist keeps it)"]
+    if harness.sandbox_override and binding.matches(harness.route, harness.agent_type):
+        lines.append(f"note: the session override {harness.sandbox_override!r} still wins; /sandbox default clears it")
+    return [*lines, _status(harness)]
+
+
+def _persist(harness: Harness) -> list[str]:
+    path = harness_local_path(harness.project_root)
+    data: dict[str, Any] = {}
+    if path.is_file():
+        loaded = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        data = loaded if isinstance(loaded, dict) else {}
+    written: list[str] = []
+    if harness.sandbox_override:
+        data["sandbox"] = harness.sandbox_override
+        written.append(f"sandbox: {harness.sandbox_override}")
+    rows = [{"model": b.pattern, "sandbox": b.sandbox} for b in harness.session_bindings]
+    if rows:
+        existing = data.get("assign") if isinstance(data.get("assign"), list) else []
+        data["assign"] = rows + [row for row in existing if row not in rows]
+        written += [f"assign: model={row['model']} -> {row['sandbox']}" for row in rows]
+    if not written:
+        return ["(nothing to persist: no session override or session binding)"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    harness.reload()
+    harness.sandbox_override = None
+    harness.session_bindings.clear()
+    return [f"(wrote {path})", *(f"  {line}" for line in written)]
