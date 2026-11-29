@@ -4,6 +4,7 @@
 set -euo pipefail
 
 die() { echo "error: $*" >&2; exit 1; }
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 VM_NAME=""
 if [[ "${1:-}" == "--name" ]]; then VM_NAME="${2:-}"; shift 2; fi
@@ -62,6 +63,7 @@ ssh_base() {
   ssh -i "$KEY" -p "$(booted 1 || echo "$SSH_PORT")" \
     -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
     -o LogLevel=ERROR -o BatchMode=yes -o ConnectTimeout=5 \
+    -o ServerAliveInterval=5 -o ServerAliveCountMax=3 \
     -o ControlMaster=auto -o ControlPath="$CTL" -o ControlPersist=600 \
     "$VM_USER@127.0.0.1" "$@"
 }
@@ -75,6 +77,15 @@ free_port() {
 }
 
 ssh_ready() { ssh_base true >/dev/null 2>&1; }
+# The reused connection belongs to one boot of the guest: drop it when the guest restarts or is rolled back.
+drop_ssh() { ssh -O exit -o ControlPath="$CTL" x >/dev/null 2>&1 || true; rm -f "$CTL"; }
+
+# QEMU's control socket: works whatever state the guest is in. Client: src/integrations/shell/qmp.py.
+qmp() {
+  running || die "VM is not running (/vm up)"
+  need python3 python3
+  python3 "$HERE/../src/integrations/shell/qmp.py" "$QMP" "$@"
+}
 
 write_seed() {
   local tmp
@@ -213,7 +224,7 @@ cmd_down() {
   running || { echo "not running"; rm -f "$PIDFILE"; return 0; }
   local pid; pid="$(cat "$PIDFILE")"
   ssh_base 'sudo poweroff' >/dev/null 2>&1 || true
-  ssh -O exit -o ControlPath="$CTL" x >/dev/null 2>&1 || true
+  drop_ssh
   for _ in $(seq 1 20); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
   kill -0 "$pid" 2>/dev/null && kill "$pid" 2>/dev/null || true
   rm -f "$PIDFILE" "$BOOTED" "$CTL" "$QMP"
@@ -242,11 +253,58 @@ cmd_exec_b64() {
 cmd_provision() {
   local recipe="${1:-}" file
   [[ "$recipe" =~ ^[a-z0-9-]+$ ]] || die "usage: provision RECIPE"
-  file="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/vm-provision/$recipe.sh"
+  file="$HERE/vm-provision/$recipe.sh"
   [[ -f "$file" ]] || die "no recipe '$recipe' in scripts/vm-provision"
   running || die "VM is not running (/vm up)"
   ssh_ready || die "VM is still booting (/vm status)"
   ssh_base 'bash -s' <"$file"
+}
+
+cmd_click() {
+  [[ "$(booted 5)" == 1 ]] || die "this VM has no pointer device: boot a profile with display: true"
+  qmp click "$@"
+}
+
+# Wait until a boot other than $1 answers ssh. If none does within $2 s: a screenshot to $3,
+# the end of the boot log, and what to do next.
+await_guest() {
+  local old="$1" limit="$2" shot="$3" start=$SECONDS now
+  drop_ssh
+  while (( SECONDS - start < limit )); do
+    sleep 2
+    running || die "VM exited; see $SERIAL"
+    now="$(ssh_base 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null)" || continue
+    if [[ -n "$now" && "$now" != "$old" ]]; then echo "guest answers after $((SECONDS - start))s"; return 0; fi
+  done
+  echo "error: the guest did not answer ssh within ${limit}s" >&2
+  if qmp screenshot "$shot" >/dev/null 2>&1; then echo "screen: $shot" >&2; fi
+  echo "boot log, last lines:" >&2
+  tail -c 2000 "$SERIAL" | tr -d '\r' | sed 's/\x1b\[[0-9;]*m//g' | tail -n 8 >&2
+  echo "next: /vm restore NAME rolls back, /vm reboot --hard resets, /vm reset gives a clean disk" >&2
+  exit 1
+}
+
+# reboot [--hard] [--wait S] [--shot FILE]: restart the guest and wait for it. --hard does not ask the guest.
+cmd_reboot() {
+  local hard=0 limit=90 shot="$VM_DIR/watchdog.png" old
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --hard) hard=1; shift ;;
+      --wait) limit="$2"; shift 2 ;;
+      --shot) shot="$2"; shift 2 ;;
+      *) die "reboot: unknown option $1" ;;
+    esac
+  done
+  running || die "VM is not running (/vm up)"
+  old="$(ssh_base 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null || true)"
+  if [[ "$hard" == 0 && -n "$old" ]]; then
+    ssh_base 'sudo systemctl reboot' >/dev/null 2>&1 || true
+    echo "reboot requested in the guest"
+  else
+    qmp reset >/dev/null
+    echo "reset from outside, the guest was not asked"
+  fi
+  await_guest "$old" "$limit" "$shot"
 }
 
 cmd_ssh_hint() {
@@ -262,6 +320,9 @@ case "${1:-status}" in
   reset) cmd_reset ;;
   exec-b64) shift; cmd_exec_b64 "$@" ;;
   provision) shift; cmd_provision "$@" ;;
+  screenshot|type-b64|key) [[ $# -eq 2 ]] || die "usage: $1 ARG"; qmp "$@" ;;
+  click) shift; cmd_click "$@" ;;
+  reboot) shift; cmd_reboot "$@" ;;
   ssh) shift; if [[ $# -gt 0 ]]; then ssh_base "$@"; else cmd_ssh_hint; fi ;;
-  *) die "usage: sandbox-vm.sh [--name NAME] setup|up [--net none|full] [--mem MB] [--cpus N] [--disk SIZE] [--image ubuntu|debian] [--display] [--wait [s]]|wait [s]|status|down|reset|ssh [cmd]|provision RECIPE|exec-b64 T CWD CMD [NET]" ;;
+  *) die "usage: sandbox-vm.sh [--name NAME] setup|up [--net none|full] [--mem MB] [--cpus N] [--disk SIZE] [--image ubuntu|debian] [--display] [--wait [s]]|wait [s]|status|down|reset|ssh [cmd]|provision RECIPE|exec-b64 T CWD CMD [NET]|screenshot FILE|type-b64 TEXT|key COMBO|click X Y [BUTTON]|reboot [--hard] [--wait S] [--shot FILE]" ;;
 esac
