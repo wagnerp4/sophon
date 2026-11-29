@@ -34,7 +34,8 @@ User-Agent is `Sophon/0.1 (search; CONTACT; +https://github.com/wagnerp4/sophon)
 | `ddg` | DuckDuckGo Instant Answer JSON. Abstracts and related topics. Often empty. Not a web SERP. |
 | `arxiv` | Atom API. 3s minimum interval. Sends `Accept-Encoding: gzip` (urllib `identity` often yields HTTP 406). |
 | `crossref` | Works query. |
-| `openalex` | Works search. |
+| `openalex` | Works search. Hits carry `cited_by`, `fwci`, `venue`, `type` and an open-access link. |
+| `venues` | Journal or conference by name: `h_index`, 2-year mean citedness (OpenAlex sources). |
 | `pubmed` | E-utilities esearch then esummary. |
 | `europepmc` | Europe PMC REST. |
 | `semanticscholar` | Graph `paper/search`. Unauthenticated pool. |

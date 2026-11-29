@@ -69,4 +69,5 @@ def ensure_loaded() -> None:
         zenodo,
     ):
         register(module.SOURCE)
+    register(openalex.VENUES_SOURCE)
     _LOADED = True

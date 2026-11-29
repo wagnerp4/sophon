@@ -17,7 +17,7 @@ class SemanticScholarSource(SearchSource):
                 {
                     "query": query,
                     "limit": limit,
-                    "fields": "title,url,abstract,year,authors,externalIds",
+                    "fields": "title,url,abstract,year,authors,externalIds,venue,citationCount,influentialCitationCount",
                 },
             ),
             source=self.name,
@@ -47,6 +47,9 @@ class SemanticScholarSource(SearchSource):
                     extras["doi"] = doi
             if paper_id:
                 extras["id"] = paper_id
+            for key, field in (("cited_by", "citationCount"), ("influential", "influentialCitationCount"), ("venue", "venue")):
+                if row.get(field) not in (None, ""):
+                    extras[key] = str(row[field])
             snippet = str(row.get("abstract") or "").strip()
             snippet = " ".join(snippet.split())[:800]
             if url:

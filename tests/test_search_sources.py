@@ -16,7 +16,7 @@ if str(_SRC) not in sys.path:
 from integrations.search.arxiv import parse_arxiv_atom
 from integrations.search.dispatch import format_search_results, search_web, source_names_for_tool
 from integrations.search.github import parse_github_repos
-from integrations.search.openalex import parse_openalex_works
+from integrations.search.openalex import parse_openalex_sources, parse_openalex_works
 from integrations.search.registry import names
 from integrations.search.types import SearchHit
 from integrations.search.wikipedia import WikipediaSource, parse_wikipedia_opensearch
@@ -38,6 +38,7 @@ _EXPECTED_SOURCES = frozenset(
         "searxng",
         "semanticscholar",
         "stackexchange",
+        "venues",
         "wikidata",
         "wikipedia",
         "zenodo",
@@ -70,6 +71,11 @@ _OPENALEX_WORK = {
     "publication_year": 2024,
     "authorships": [{"author": {"display_name": "Ada Lovelace"}}],
     "abstract_inverted_index": {"Hello": [0], "world": [1]},
+    "cited_by_count": 35,
+    "fwci": 5.1159,
+    "type": "conference-paper",
+    "primary_location": {"source": {"display_name": "EMNLP"}},
+    "open_access": {"oa_url": "https://example.org/sed.pdf"},
 }
 
 _GITHUB_PAYLOAD = {
@@ -166,6 +172,21 @@ class SearchParseTests(unittest.TestCase):
         self.assertEqual(hits[0].snippet, "Hello world")
         self.assertEqual(hits[0].extras.get("year"), "2024")
         self.assertEqual(hits[0].extras.get("authors"), "Ada Lovelace")
+
+    def test_openalex_hits_carry_ranking_signals(self) -> None:
+        extras = parse_openalex_works([_OPENALEX_WORK], limit=5)[0].extras
+        picked = {key: extras.get(key) for key in ("cited_by", "fwci", "venue", "type", "oa")}
+        self.assertEqual(picked, {"cited_by": "35", "fwci": "5.12", "venue": "EMNLP", "type": "conference-paper",
+                                  "oa": "https://example.org/sed.pdf"})  # fmt: skip
+        bare = parse_openalex_works([{"id": "https://openalex.org/W1", "title": "x", "fwci": None}], limit=5)[0]
+        self.assertNotIn("fwci", bare.extras)
+
+    def test_venue_lookup_maps_quality_numbers(self) -> None:
+        row = {"display_name": "USENIX Security Symposium", "type": "conference", "works_count": 4000,
+               "homepage_url": "https://usenix.org", "summary_stats": {"h_index": 166, "2yr_mean_citedness": 0.0}}  # fmt: skip
+        hit = parse_openalex_sources([row, {"no": "name"}], limit=5)[0]
+        self.assertEqual((hit.title, hit.url), ("USENIX Security Symposium", "https://usenix.org"))
+        self.assertEqual(hit.extras, {"type": "conference", "works": "4000", "h_index": "166"})
 
     def test_github_json_maps_title_url_snippet(self) -> None:
         hits = parse_github_repos(_GITHUB_PAYLOAD, limit=5)
