@@ -9,7 +9,7 @@ from harness.gate import Harness
 from harness.policy import harness_local_path
 from harness.sandbox_profile import Binding, canonical_name, parse_bindings, parse_profiles
 
-USAGE = "usage: /sandbox [NAME | default | list | assign [ROUTE] NAME | persist]"
+USAGE = "usage: /sandbox [NAME | default | list | assign [ROUTE] NAME | persist | enter [NAME] | leave]"
 
 
 def sandbox_command(harness: Harness, arg: str) -> tuple[list[str], str]:
@@ -105,3 +105,35 @@ def _persist(harness: Harness) -> list[str]:
     harness.sandbox_override = None
     harness.session_bindings.clear()
     return [f"(wrote {path})", *(f"  {line}" for line in written)]
+
+
+def enter_shell(state: object, harness: Harness, name: str) -> tuple[list[str], object]:
+    """Shell mode inside a sandbox: what the human types runs where the model's shell_exec runs.
+
+    A NAME applies only until leave_shell, which restores the previous session override.
+    """
+    previous = harness.sandbox_override
+    if name:
+        try:
+            harness.set_sandbox(name)
+        except ValueError as exc:
+            return [f"error: {exc}"], None
+    profile = harness.sandbox_profile
+    if profile is None:
+        harness.sandbox_override = previous
+        return [harness.resolve_sandbox().error], None
+    if not getattr(state, "sandbox_shell_previous", (False, None))[0]:
+        state.sandbox_shell_previous = (True, previous)
+    state.shell_mode = True
+    return [f"(in sandbox {profile.name}: what you type runs inside it. /sandbox leave or ! returns to chat)"], profile
+
+
+def leave_shell(state: object, harness: Harness) -> list[str]:
+    state.shell_mode = False
+    entered, previous = getattr(state, "sandbox_shell_previous", (False, None))
+    state.sandbox_shell_previous = (False, None)
+    if not entered:
+        return ["(shell mode off)"]
+    harness.sandbox_override = previous
+    profile = harness.sandbox_profile
+    return [f"(left the sandbox; sbx={profile.name if profile is not None else 'invalid'})"]
