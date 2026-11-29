@@ -151,6 +151,23 @@ class ResolutionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             _state().harness.set_sandbox("no-such-profile")
 
+    def test_human_commands_skip_the_prompt_only_inside_a_confined_profile(self) -> None:
+        asked: list[str] = []
+        harness = ensure_harness(_state(model="gemma-4-12b"))
+        harness.policy.deny.append("shell_exec(curl *)")
+
+        def ask(request) -> str:
+            asked.append(request.summary)
+            return "deny"
+
+        cwd = harness.project_root
+        self.assertTrue(harness.authorize("shell_exec", {"command": "make"}, cwd=cwd, ask=ask, human=True).allowed)
+        self.assertFalse(harness.authorize("shell_exec", {"command": "curl x"}, cwd=cwd, ask=ask, human=True).allowed)
+        self.assertFalse(harness.authorize("shell_exec", {"command": "make"}, cwd=cwd, ask=ask).allowed)
+        harness.set_sandbox("full")
+        self.assertFalse(harness.authorize("shell_exec", {"command": "make"}, cwd=cwd, ask=ask, human=True).allowed)
+        self.assertEqual(asked, ["make", "make"])
+
     def test_broken_profile_fails_closed(self) -> None:
         state = _state(backend="ollama", model="llama3")
         harness = ensure_harness(state)
