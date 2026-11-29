@@ -43,4 +43,4 @@ assign:
   - {model: "hf:*", sandbox: reader, lock: true}
 ```
 
-`/sandbox` shows the active profile and why it applies, `/sandbox list` all profiles and bindings. Full contract: [direction/sandbox.md](../../direction/sandbox.md).
+`/sandbox` shows the active profile and why it applies, `/sandbox list` all profiles and bindings. `/sandbox enter [NAME]` lets you type commands inside a sandbox yourself; `/sandbox leave` or `!` returns to chat. Full contract: [direction/sandbox.md](../../direction/sandbox.md).
