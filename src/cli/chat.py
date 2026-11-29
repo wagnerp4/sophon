@@ -3523,13 +3523,20 @@ def _cmd_permissions(state: _SessionState, arg: str) -> bool:
 
 @_register(
     "sandbox",
-    "Sandbox profile: /sandbox [NAME | list | assign [ROUTE] NAME | persist]. Profiles and model bindings: .sophon/harness.yaml.",
+    "Sandbox profile: /sandbox [NAME | default | list | assign [ROUTE] NAME | persist | enter [NAME] | leave]."
+    " Profiles and model bindings: .sophon/harness.yaml.",
 )
 def _cmd_sandbox(state: _SessionState, arg: str) -> bool:
     from harness import ensure_harness
     from harness.sandbox_commands import sandbox_command
 
     harness = ensure_harness(state)
+    verb, _, rest = arg.strip().partition(" ")
+    if verb.lower() == "enter":
+        return _enter_sandbox_shell(state, rest.strip())
+    if verb.lower() == "leave":
+        _leave_sandbox_shell(state)
+        return False
     lines, switched = sandbox_command(harness, arg)
     for line in lines:
         _emit(line)
@@ -3538,6 +3545,28 @@ def _cmd_sandbox(state: _SessionState, arg: str) -> bool:
         _emit("shell tools: on for this session; shell_exec runs inside the VM without permission prompts")
         _cmd_vm(state, "up")
     return False
+
+
+def _enter_sandbox_shell(state: _SessionState, name: str) -> bool:
+    from harness import ensure_harness
+    from harness.sandbox_commands import enter_shell
+
+    lines, profile = enter_shell(state, ensure_harness(state), name)
+    if profile is not None:
+        os.environ["SOPHON_SHELL_TOOLS"] = "1"
+        if profile.mode == "vm":
+            _cmd_vm(state, "up")
+    for line in lines:
+        _emit(line)
+    return False
+
+
+def _leave_sandbox_shell(state: _SessionState) -> None:
+    from harness import ensure_harness
+    from harness.sandbox_commands import leave_shell
+
+    for line in leave_shell(state, ensure_harness(state)):
+        _emit(line)
 
 
 @_register("vm", "Sandbox VM: /vm [status|up|wait|down|reset|setup|ssh|exec CMD].")
@@ -4464,8 +4493,7 @@ def _cmd_unlimited(state: _SessionState, _arg: str) -> bool:
 @_register("chat", "Leave shell mode and return to chat.")
 def _cmd_chat_mode(state: _SessionState, _arg: str) -> bool:
     _ = _arg
-    state.shell_mode = False
-    _emit("(shell mode off)")
+    _leave_sandbox_shell(state)
     return False
 
 
@@ -4544,8 +4572,11 @@ def _dispatch_command(state: _SessionState, line: str) -> tuple[bool, bool]:
         return True, False
 
     if stripped == "!":
-        state.shell_mode = not bool(getattr(state, "shell_mode", False))
-        _emit("(shell mode on)" if state.shell_mode else "(shell mode off)")
+        if getattr(state, "shell_mode", False):
+            _leave_sandbox_shell(state)
+        else:
+            state.shell_mode = True
+            _emit("(shell mode on)")
         return True, False
 
     if len(stripped) == 1 and stripped in _SHORTCUTS:
