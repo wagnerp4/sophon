@@ -108,13 +108,16 @@ class ShellSession:
         from integrations.shell.sandbox import popen_captured, run_confined, windows_confined_argv
 
         workspace = Path(getattr(self, "sandbox_workspace", self.cwd) or self.cwd)
+        backend = str(getattr(self, "sandbox_backend", "auto") or "auto")
         if sys.platform == "win32":
-            argv = windows_confined_argv(command, workspace=workspace, cwd=self.cwd, mode=mode)
+            argv = windows_confined_argv(command, workspace=workspace, cwd=self.cwd, mode=mode, backend=backend)
             if isinstance(argv, str):
                 return ShellResult(exit_code=1, output=argv, cwd=self.cwd)
             code, output = popen_captured(argv, cwd=self.cwd, timeout_s=timeout_s, job=True)
         else:
-            code, output = run_confined(command, workspace=workspace, cwd=self.cwd, mode=mode, timeout_s=timeout_s)
+            code, output = run_confined(
+                command, workspace=workspace, cwd=self.cwd, mode=mode, timeout_s=timeout_s, backend=backend
+            )
         return ShellResult(exit_code=code, output=truncate_output(output), cwd=self.cwd)
 
     def _run_windows(self, command: str, *, timeout_s: float) -> ShellResult:
