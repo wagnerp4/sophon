@@ -363,6 +363,16 @@ def _harness_mode_name(state: _SessionState) -> str:
     return "agent"
 
 
+def _sandbox_name(state: _SessionState) -> str:
+    from harness import ensure_harness
+
+    try:
+        profile = ensure_harness(state).sandbox_profile
+    except Exception:
+        return "invalid"
+    return profile.name if profile is not None else "invalid"
+
+
 def _mode_banner_plain(mode: str) -> str:
     return f" mode {mode}"
 
@@ -425,10 +435,13 @@ def chat_session_header_lines(
     from backend.energy.regime import ensure_energy, status_line
 
     energy = status_line(ensure_energy(state), spent_today=sum_today(ensure_energy(state)))
-    mode_plain = f"mode {mode} · {energy}"
+    sandbox = _sandbox_name(state)
+    mode_plain = f"mode {mode} · sbx={sandbox} · {energy}"
     mode_color = _MODE_COLORS.get(mode, _BLUE_DIM)
+    sandbox_color = "red" if sandbox in ("full", "invalid") else "green"
     mode_markup = (
-        f"[dim]mode [/][bold {mode_color}]{_escape_markup(mode)}[/] [dim]{_escape_markup(energy)}[/]"
+        f"[dim]mode [/][bold {mode_color}]{_escape_markup(mode)}[/] [dim]·[/] "
+        f"[dim]sbx=[/][{sandbox_color}]{_escape_markup(sandbox)}[/] [dim]{_escape_markup(energy)}[/]"
         if for_markup
         else None
     )
