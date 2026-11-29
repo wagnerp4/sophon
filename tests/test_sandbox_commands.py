@@ -9,10 +9,12 @@ _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
+from types import SimpleNamespace
+
 import yaml
 
 from harness.gate import load_harness
-from harness.sandbox_commands import sandbox_command
+from harness.sandbox_commands import enter_shell, leave_shell, sandbox_command
 
 
 def _harness(yaml_text: str = ""):
@@ -83,6 +85,40 @@ class SandboxCommandTests(unittest.TestCase):
             sandbox_command(harness, "assign hf:* ghost")[0][0].startswith("error:")
         )
         self.assertEqual(harness.session_bindings, [])
+
+
+class EnterLeaveTests(unittest.TestCase):
+    def test_enter_named_sandbox_then_leave_restores_the_previous_override(
+        self,
+    ) -> None:
+        harness = _harness()
+        state = SimpleNamespace(shell_mode=False)
+        sandbox_command(harness, "vm")
+        _lines, profile = enter_shell(state, harness, "read-only")
+        self.assertEqual(
+            (profile.name, state.shell_mode, harness.sandbox),
+            ("read-only", True, "read-only"),
+        )
+        enter_shell(state, harness, "full")
+        leave_shell(state, harness)
+        self.assertEqual((state.shell_mode, harness.sandbox_override), (False, "vm"))
+
+    def test_enter_refuses_unknown_and_locked(self) -> None:
+        harness = _harness(
+            "assign:\n  - {model: 'lmstudio:*', sandbox: read-only, lock: true}\n"
+        )
+        state = SimpleNamespace(shell_mode=False)
+        self.assertEqual(enter_shell(state, harness, "full")[1], None)
+        self.assertFalse(state.shell_mode)
+        _lines, profile = enter_shell(state, harness, "")
+        self.assertEqual(profile.name, "read-only")
+        self.assertEqual(
+            leave_shell(state, harness), ["(left the sandbox; sbx=read-only)"]
+        )
+
+    def test_leave_without_enter_is_plain_shell_off(self) -> None:
+        state = SimpleNamespace(shell_mode=True)
+        self.assertEqual(leave_shell(state, _harness()), ["(shell mode off)"])
 
 
 if __name__ == "__main__":
