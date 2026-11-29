@@ -19,7 +19,7 @@ Two things can be assigned. The vault note keeps them apart, and so does this pl
 
 ## Current behavior
 
-After steps 1 to 6 (PRs #7 and #8). Measured on the WSL checkout: Debian 12, kernel 6.18, Landlock ABI 7, bubblewrap 0.8.
+After steps 1 to 7 (PRs #7 and #8). Measured on the WSL checkout: Debian 12, kernel 6.18, Landlock ABI 7, bubblewrap 0.8.
 
 - Named profiles (`sandboxes:`) and bindings (`assign:`) in `harness.yaml`. The profile follows the model route and is re-resolved on every tool call, so `/model`, `/backend` and `/energy` switches apply at once. The status line shows `sbx=NAME`.
 - All `shell_*` tools run inside the active profile. In full mode the read tools stay host-side Python. Other packs (editor, vault, search) act on the host as before: editor writes still go through Review.
@@ -38,7 +38,8 @@ After steps 1 to 6 (PRs #7 and #8). Measured on the WSL checkout: Debian 12, ker
 - A policy file that is there but unusable (unreadable, not UTF-8, not YAML, not a mapping, not a regular file, a `.sophon` folder that cannot be read) closes the gate: plan mode, `read-only`, and every gated tool is refused until the file is fixed and `/permissions reload` runs.
 - A workspace on a Windows drive (9p) skips Landlock: its rules do not match below the mount root. bubblewrap alone handles it.
 - Children inherit the parent's profiles, bindings and override, and never run looser than the parent.
-- A broken profile, or a name that is not a profile, denies `shell_exec` with the reason. It never falls back to `full`.
+- A broken profile, or a name that is not a profile, denies every tool with the reason. It never falls back to `full`.
+- `tools:` and `net: none` remove tools from the model's schema and deny them at execution. Commands the human types in shell mode skip the 1/2/3 prompt inside a confined profile; deny rules still apply.
 
 | Probe | Linux (bwrap + Landlock) | Windows TUI (bwrap) |
 | --- | --- | --- |
@@ -89,6 +90,8 @@ sandboxes:
     backend: auto                 # auto | bwrap | landlock | vm | full
     workspace: ro                 # ro | rw (confined backends only)
     description: local models read only
+    net: none                     # none | full: drop web_search, Gmail, Drive, arXiv, GitHub, Overleaf
+    tools: ["shell_*", "editor_read", "vault_*"]   # glob allow-list, empty = all
   scratch:
     backend: vm
 assign:
@@ -99,7 +102,7 @@ assign:
     sandbox: read-only
 ```
 
-Built-in profiles: `full`, `workspace-write`, `read-only`, `vm`. They cannot be redefined. The route is `backend:model`: the server model name, or the preset (else the folder name) for `hf`. Keys `net`, `tools` and `limits` are rejected until steps 7 and 8 enforce them.
+Built-in profiles: `full`, `workspace-write`, `read-only`, `vm`. They cannot be redefined. The route is `backend:model`: the server model name, or the preset (else the folder name) for `hf`. `limits` is rejected until step 8, `net: engine` until the engine exists. The shell is offline in every confined backend whatever `net` says; `net` governs the tool packs.
 
 Resolution order: locked binding, `/sandbox NAME` session override, first matching binding (session bindings first, then `harness.local.yaml`, then `harness.yaml`), `sandbox:`. A child takes its parent's active profile as a floor.
 
@@ -136,12 +139,12 @@ Windows TUI: confined backends run inside WSL through `SOPHON_WSL_DISTRO`, as th
 4. Done. `SandboxProfile`, yaml parser, built-ins, `choose_layers(backend, host)`. Pure functions. Table tests include the fail-closed rows.
 5. Done. Bindings. `assign:` parser, `resolve_profile(route, agent_type, session)`, the `/sandbox` verbs, re-resolve on model switch, HUD `sbx=NAME`. Also `/sandbox default` and the child floor.
 6. Done. Executor seam. `SandboxExecutor.run / read_text / list_dir / chdir` with host, landlock, bwrap and vm implementations. All `shell_*` tools go through it. Removes the vm split view and its system-hint caveat. Shipped as command execution through the runner (`integrations/shell/executor.py`) rather than one class per backend, so each backend's guarantees apply unchanged.
-7. Tool filter and net policy. `tools:` globs filter the schema and deny at execute. `net: none` drops the network packs (`web_search`, arXiv, GitHub, Google). Reuses `filter_child_tools`.
+7. Done. Tool filter and net policy. `tools:` globs filter the schema and deny at execute. `net: none` drops the network packs (`web_search`, arXiv, GitHub, Google). Reuses `filter_child_tools`.
 8. VM hardening in `sandbox-vm.sh`. `restrict=on`, ssh control connection with the engine reverse forward, workspace share `ro|rw` (9p first, rsync over ssh if the guest kernel lacks it), per-session qcow2 overlay so reset is instant, KVM hint in `/vm status`.
 9. bwrap refresh. tmpfs over home and `/mnt/*` with tool dirs bound back (closes the Windows TUI read gap in the table), engine unix socket, optional `systemd-run --user --scope` memory cap.
 10. Trace and self-test. `sandbox=profile/backend` on `ToolCallTrace`. `/sandbox check` runs the probe set (write outside, truncate outside, read `~/.ssh`, overwrite policy, connect out) and prints pass or fail per guarantee.
 
-Steps 1 to 6 are done. Step 6 is the largest and may split in two commits.
+Steps 1 to 7 are done. Step 6 is the largest and may split in two commits.
 
 ## Done when
 
