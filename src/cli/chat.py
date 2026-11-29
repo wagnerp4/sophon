@@ -5660,7 +5660,7 @@ def _session_tool_bundle(state: _SessionState) -> tuple[list[dict], str | None]:
     spawn_on = _spawn_tools_in_schema(state)
     from harness.tools.registry import model_schemas
 
-    tools = model_schemas(_listed_tools(state))
+    tools = model_schemas(ensure_harness(state).filter_schema(_listed_tools(state)))
     hint = chat_tools_system_hint(
         tts_tool=tts_on,
         sst_tool=sst_on,
