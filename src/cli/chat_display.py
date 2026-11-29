@@ -700,7 +700,9 @@ def fluent_assistant_display(text: str) -> str:
 
 def chat_prompt_placeholder(state: object | None) -> str:
     if state is not None and bool(getattr(state, "shell_mode", False)):
-        return "Shell command (! or /chat to leave)"
+        if getattr(state, "sandbox_shell_previous", (False, None))[0]:
+            return f"Command in sandbox {_sandbox_name(state)} (/sandbox leave or ! to return)"
+        return f"Shell command, sbx={_sandbox_name(state)} (! or /chat to leave)"
     return "Message, /command, @path, or ! for shell"
 
 
