@@ -177,5 +177,6 @@ To keep KVM across restarts, under `[boot]` in `/etc/wsl.conf` (untested): `comm
 
 ## Relation to vault notes
 
+- `Sophon/Harness/Desktop Sandbox`: design for a VM with a display (screenshots, input, reboot, snapshots, allow-list egress, credential handover). Not scheduled yet. Runnable workflows: [../reference/sandbox-workflows.md](../reference/sandbox-workflows.md).
 - `Systems Engineering/Sandboxing`: model server on the host, agent in a box that reaches one port. That is `net: engine`.
 - `Sophon/Harness/Sandbox` (agent VM brainstorm): Option C, one VM per session, is the vm backend. Its Tier 1 is steps 6 and 8.
