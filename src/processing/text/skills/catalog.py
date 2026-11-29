@@ -152,7 +152,9 @@ class SkillCatalog:
         lines: list[str] = []
         used = 0
         dropped = 0
-        for entry in self.entries:
+        # Sophon's own skills (project, then user) before the Cursor and Claude trees, so a
+        # machine with many editor skills does not push the project's skills out of the budget.
+        for entry in sorted(self.entries, key=lambda e: (not e.writable, e.name)):
             desc = " ".join(entry.description.split())
             line = f"- {entry.name} (root={entry.root_label}): {desc}"
             cost = len(line) + 1
