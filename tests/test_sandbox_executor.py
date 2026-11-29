@@ -61,6 +61,14 @@ class ConfinedToolTests(unittest.TestCase):
         self.assertNotIn("PRIVATE", read)
         self.assertNotIn("private.txt", listing if not listing.startswith("error") else "")
 
+    def test_cd_follows_the_sandbox(self) -> None:
+        self.assertEqual(self._tool("shell_cd", path="src"), str((self.workspace / "src").resolve()))
+        self.assertEqual(self._tool("shell_pwd"), str((self.workspace / "src").resolve()))
+        self.assertTrue(self._tool("shell_cd", path="missing").startswith("error:"))
+        result = self.session.run("cd ..", timeout_s=30)
+        self.assertTrue(result.handled_as_cd)
+        self.assertEqual(self.session.cwd, self.workspace.resolve())
+
     def test_full_mode_keeps_host_side_tools(self) -> None:
         self.session.sandbox_mode = "full"
         self.assertEqual(self._tool("shell_read", path=str(self.outside / "private.txt")), "PRIVATE\n")
