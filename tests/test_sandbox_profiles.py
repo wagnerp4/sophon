@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shutil
 import sys
 import tempfile
 import unittest
@@ -152,6 +153,27 @@ class ProfileTests(unittest.TestCase):
         for data in bad:
             with self.assertRaises(ProfileError, msg=str(data)):
                 parse_profile("x", data)
+
+    @unittest.skipIf(
+        sys.platform == "win32" or shutil.which("bash") is None, "needs bash"
+    )
+    def test_provision_checks_the_recipe_before_touching_a_vm(self) -> None:
+        from integrations.shell.vm import vm_control
+
+        expected = {
+            "../x": "usage: provision RECIPE",
+            "nope": "no recipe 'nope'",
+            "desktop": "VM is not running",
+        }
+        for recipe, message in expected.items():
+            code, output = vm_control(
+                "provision", recipe, name="unit-test-absent", timeout_s=30
+            )
+            self.assertEqual(code, 1, output)
+            self.assertIn(message, output)
+        self.assertFalse(
+            (Path.home() / ".local/share/sophon/vm-unit-test-absent").exists()
+        )
 
     def test_parse_profiles_keeps_errors_instead_of_dropping_them(self) -> None:
         profiles, errors = parse_profiles(

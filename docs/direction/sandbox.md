@@ -45,7 +45,7 @@ After steps 1 to 8 (branches `sandbox-fixes`, `sandbox-profiles`, 2026-11-29). W
 | `/dev/null`, private `/tmp` | work | work |
 | Overhead per command | about 20 ms | about 130 ms |
 
-vm: KVM works (boot to ssh in 25 s), every shell tool sees the VM's disk, and one reused ssh connection makes a call about 22 ms. `net: none` boots the guest with no route or DNS. The port moves up from 2222 when that is taken. No workspace share yet. `-nic user` gives the guest unrestricted egress. No workspace share. Every exec pays a fresh ssh handshake. `shell_exec` is auto-allowed.
+vm: KVM works (boot to ssh in 25 s), every shell tool sees the VM's disk, and one reused ssh connection makes a call about 22 ms. `net: none` boots the guest with no route or DNS. The port moves up from 2222 when that is taken. No workspace share yet. `net: full` gives the guest unrestricted egress, the host's loopback services included. `shell_exec` is auto-allowed.
 
 ## Locks
 
@@ -109,6 +109,8 @@ Landlock port rules were probed here: connect to the allowed port succeeds, any 
 Windows TUI: confined backends run inside WSL through `SOPHON_WSL_DISTRO`, as they do today. Native Windows confinement is out.
 
 `net: engine` means the one reachable socket is the local model endpoint. landlock: a connect rule for that port. bwrap: `--unshare-net` plus the engine's unix socket bound in. vm: `restrict=on` and a reverse forward over one persistent ssh control connection, which also removes the per-command handshake.
+
+Desktop VM (branch `desktop-vm`, step D1 of the vault note `Harness/Desktop Sandbox`): a profile can name its own VM (`vm:`), pick `image: debian` (Debian 13, the full "generic" image, whose kernel has the virtio GPU driver), ask for a `display` and set `limits.disk_gb`. Every VM has a QEMU control socket (`qmp.sock`) for screenshots, input and reset from the host. `/vm provision desktop` installs sway, wlroots 0.18 headers and a toolchain, and a `sophon-desktop` service that cannot start at boot. Checked: sway on the virtual display, a host-side screenshot of it, and a reboot from inside after which the ssh control connection came back by itself in about 25 s. VM disks run with `cache=unsafe` (`SOPHON_VM_DISK_CACHE` overrides): synced writes through the WSL disk image were below 1 MB/s. Not built: `/vm screenshot|type|key|click|reboot`, snapshots, `net: allowlist`.
 
 ## Substeps
 
