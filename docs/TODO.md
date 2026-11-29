@@ -11,7 +11,8 @@ Product constraints and intended architecture: [VISION.md](VISION.md), [directio
     - TODO: MCP host + NexusTools origins (`integrations/mcp/README.md`)
     - TODO: OS sandbox, net allowlist, ResearchAgent clone, plan-mode schema filter
     - DONE: sandbox steps 1-3 (Landlock launcher, bwrap hardening, child inherits sandbox)
-    - NEXT: sandbox profiles + model bindings (`direction/sandbox.md` steps 4-5)
+    - DONE: sandbox profiles + model bindings (`direction/sandbox.md` steps 4-5)
+    - NEXT: sandbox executor seam for all shell_* tools, then tool filter and net policy (steps 6-7)
     - Plan: `direction/next-sandbox-engine.md`
     - Plan: `direction/next-energy-mcp-compact.md`
     - NEXT: stdio MCP + one scrape server (`direction/next-mcp-stdio-scrape.md`)
