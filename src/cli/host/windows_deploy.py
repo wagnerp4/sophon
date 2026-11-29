@@ -44,6 +44,7 @@ RSYNC_EXCLUDES = (
     "data/training/",
     "data/dashboard/",
     "data/energy/",
+    "data/vm/",
 )
 
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import socket
 import sys
@@ -7,12 +9,13 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from integrations.shell import qmp
+from integrations.shell import qmp, vm
 
 _PNG = (
     b"\x89PNG\r\n\x1a\n"
@@ -155,9 +158,108 @@ class ClientTests(unittest.TestCase):
             client.cmd("system_reset")
         with self.assertRaisesRegex(qmp.QmpError, "no control socket"):
             qmp.Qmp(str(Path(self.folder.name) / "absent.sock"))
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertEqual(
+                qmp.main([str(Path(self.folder.name) / "absent.sock"), "reset"]), 1
+            )
+        self.assertIn("error: no control socket", said.getvalue())
+
+
+class DesktopVerbTests(unittest.TestCase):
+    """vm_desktop turns a /vm verb into script arguments. The script itself is not run here."""
+
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name).resolve()
+        self.calls: list[tuple] = []
+
+    def run_verb(
+        self, verb: str, rest: str = "", reply: tuple[int, str] = (0, "ok")
+    ) -> tuple[int, str]:
+        def control(
+            *args: str, name: str = "", timeout_s: float = 0.0
+        ) -> tuple[int, str]:
+            self.calls.append((args, name, timeout_s))
+            return reply[0], reply[1].replace("SHOT", args[-1])
+
+        def shot(name: str = "", label: str = "") -> Path:
+            return self.folder / "shots" / f"{name}-{label}.png"
+
+        with (
+            mock.patch.object(vm, "vm_control", control),
+            mock.patch.object(vm, "shot_path", shot),
+        ):
+            return vm.vm_desktop(verb, rest, name="desk")
+
+    def test_verbs_become_script_arguments(self) -> None:
+        table = {
+            ("type", "echo  hi > x"): ("type-b64", "ZWNobyAgaGkgPiB4"),
+            ("key", "ctrl+alt+f2"): ("key", "ctrl+alt+f2"),
+            ("click", "10 20"): ("click", "10", "20"),
+            ("click", "10 20 right"): ("click", "10", "20", "right"),
+            ("snapshot", "good"): ("snapshot", "good"),
+            ("forget", "good"): ("forget", "good"),
+            ("snapshots", ""): ("snapshots",),
+        }
+        for (verb, rest), args in table.items():
+            self.assertEqual(self.run_verb(verb, rest), (0, "ok"))
+            self.assertEqual(self.calls[-1], (args, "desk", vm.DESKTOP_VERBS[verb][1]))
+
+    def test_screenshot_names_the_file_and_reports_its_size(self) -> None:
         self.assertEqual(
-            qmp.main([str(Path(self.folder.name) / "absent.sock"), "reset"]), 1
+            self.run_verb("screenshot", reply=(0, "1280x800 SHOT"))[1],
+            f"screenshot 1280x800: {self.folder / 'shots' / 'desk-.png'}",
         )
+        self.assertTrue((self.folder / "shots").is_dir())
+        code, output = self.run_verb(
+            "screenshot", str(self.folder / "my shot"), reply=(0, "640x480 SHOT")
+        )
+        self.assertEqual(
+            (code, output), (0, f"screenshot 640x480: {self.folder / 'my shot.png'}")
+        )
+        self.assertEqual(
+            self.run_verb("screenshot", reply=(1, "error: VM is not running")),
+            (1, "error: VM is not running"),
+        )
+
+    def test_reboot_and_restore_say_where_the_watchdog_screenshot_goes(self) -> None:
+        shot = str(self.folder / "shots" / "desk-watchdog.png")
+        self.assertEqual(
+            self.run_verb("reboot", "--hard", reply=(1, "screen: SHOT")),
+            (1, f"screen: {shot}"),
+        )
+        self.assertEqual(self.calls[-1][0], ("reboot", "--hard", "--shot", shot))
+        self.run_verb("restore", "good")
+        self.assertEqual(self.calls[-1][0], ("restore", "good", "--shot", shot))
+
+    def test_bad_arguments_never_reach_the_script(self) -> None:
+        bad = (
+            ("key", ""),
+            ("key", "a b"),
+            ("click", "a b"),
+            ("click", "1"),
+            ("type", ""),
+            ("restore", ""),
+        )
+        for verb, rest in bad + (
+            ("reboot", "now"),
+            ("snapshots", "x"),
+            ("snapshot", "a b"),
+            ("explode", ""),
+        ):
+            code, output = self.run_verb(verb, rest)
+            self.assertEqual(code, 2, (verb, rest))
+            self.assertTrue(
+                output.startswith(("usage: /vm " + verb, "unknown verb")), output
+            )
+        self.assertEqual(self.calls, [])
+
+    def test_screenshots_default_to_the_untracked_data_folder(self) -> None:
+        path = vm.shot_path("desk", "watchdog")
+        self.assertEqual(path.parent.parts[-2:], ("data", "vm"))
+        self.assertRegex(path.name, r"^desk-watchdog-\d{8}-\d{6}\.png$")
+        self.assertRegex(vm.shot_path().name, r"^vm-\d{8}-\d{6}\.png$")
 
 
 if __name__ == "__main__":

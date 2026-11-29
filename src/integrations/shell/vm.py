@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import sys
+import time
 from pathlib import Path
 
 from integrations.shell.sandbox import popen_captured, to_wsl_path, wsl_distro
@@ -51,6 +52,70 @@ def vm_up_args(profile: object | None) -> list[str]:
     if getattr(profile, "display", False):
         args.append("--display")
     return args
+
+
+# Verbs that see and drive a VM from outside the guest: usage after /vm, and how long each may take.
+DESKTOP_VERBS: dict[str, tuple[str, float]] = {
+    "screenshot": ("screenshot [FILE]", 30.0),
+    "type": ("type TEXT", 150.0),
+    "key": ("key COMBO   (ctrl+alt+f2, super+ret, esc)", 30.0),
+    "click": ("click X Y [left|right|middle]", 30.0),
+    "reboot": ("reboot [--hard]", 150.0),
+    "snapshot": ("snapshot NAME", 300.0),
+    "restore": ("restore NAME", 300.0),
+    "snapshots": ("snapshots", 30.0),
+    "forget": ("forget NAME", 60.0),
+}
+
+
+def shot_path(name: str = "", label: str = "") -> Path:
+    """data/vm/NAME[-LABEL]-DATE-TIME.png under the project root. data/ is not tracked by git."""
+    from utils.device.env_bootstrap import sophon_project_root
+
+    stem = "-".join(part for part in (name or "vm", label, time.strftime("%Y%m%d-%H%M%S")) if part)
+    return Path(sophon_project_root()) / "data" / "vm" / f"{stem}.png"
+
+
+def _for_script(path: Path) -> str:
+    """The path as the VM script sees it: QEMU runs in WSL when sophon runs on Windows."""
+    return to_wsl_path(path) if sys.platform == "win32" else str(path)
+
+
+def vm_desktop(verb: str, rest: str = "", *, name: str = "") -> tuple[int, str]:
+    """Screen, input, reboot and snapshots of a VM, from outside the guest. Behind /vm and the vm_* tools."""
+    words = rest.split()
+    shot: Path | None = None  # a file QEMU writes: the screenshot, or the watchdog's when the guest stays away
+    if verb == "screenshot":
+        shot = Path(rest.strip()).expanduser().resolve() if rest.strip() else shot_path(name)
+        if shot.suffix.lower() != ".png":
+            shot = shot.with_name(shot.name + ".png")
+        args = ["screenshot", _for_script(shot)]
+    elif verb == "type" and rest:
+        args = ["type-b64", _b64(rest)]
+    elif verb == "key" and len(words) == 1:
+        args = ["key", words[0]]
+    elif verb == "click" and len(words) in (2, 3) and all(word.isdigit() for word in words[:2]):
+        args = ["click", *words]
+    elif verb == "reboot" and words in ([], ["--hard"]):
+        shot = shot_path(name, "watchdog")
+        args = ["reboot", *words, "--shot", _for_script(shot)]
+    elif verb == "restore" and len(words) == 1:
+        shot = shot_path(name, "watchdog")
+        args = ["restore", words[0], "--shot", _for_script(shot)]
+    elif verb in ("snapshot", "forget") and len(words) == 1:
+        args = [verb, words[0]]
+    elif verb == "snapshots" and not words:
+        args = ["snapshots"]
+    else:
+        return 2, f"usage: /vm {DESKTOP_VERBS[verb][0]}" if verb in DESKTOP_VERBS else f"unknown verb {verb!r}"
+    if shot is not None:
+        shot.parent.mkdir(parents=True, exist_ok=True)
+    code, output = vm_control(*args, name=name, timeout_s=DESKTOP_VERBS[verb][1])
+    if shot is not None:
+        output = output.replace(_for_script(shot), str(shot))
+    if verb == "screenshot" and code == 0:
+        output = f"screenshot {output.split(' ', 1)[0]}: {shot}"
+    return code, output.strip()
 
 
 def vm_exec(
