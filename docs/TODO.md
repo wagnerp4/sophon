@@ -16,6 +16,8 @@ Product constraints and intended architecture: [VISION.md](VISION.md), [directio
     - DONE: profile tools/net filter, no prompt for typed commands in a sandbox (step 7)
     - DONE: VM control connection, net none, limits, free port (step 8)
     - TODO: VM workspace copy-in that skips secrets; bwrap tmpfs over home (step 9); /sandbox check (step 10)
+    - DONE: desktop VM profile (Debian 13, display, control socket, `/vm provision desktop`), D1
+    - TODO: `/vm screenshot|type|key|click|reboot` (D2), snapshots and watchdog (D3), `net: allowlist` (D4)
     - NEXT: engine bench (`direction/engine.md` step 1)
     - Plan: `direction/next-sandbox-engine.md`
     - Plan: `direction/next-energy-mcp-compact.md`
