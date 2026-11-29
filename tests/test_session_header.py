@@ -134,7 +134,7 @@ class SessionHeaderTests(unittest.TestCase):
         self.assertIn(">_ sophon nexus (v0.1.0)", lines[1])
         self.assertIn("model:     lmstudio · gemma · max=2048 · ctx: server", lines[2])
         self.assertIn("directory: ~/proj", lines[3])
-        self.assertIn("mode:      agent · energy=local", lines[4])
+        self.assertIn("mode:      agent · sbx=full · energy=local", lines[4])
         self.assertEqual(lines[6], chat_display._HEADER_HINT)
         self.assertEqual(lines[7], "google on · Skills: 1 · shell on · mem s1")
         self.assertEqual(len({len(row) for row in lines[:6]}), 1)
