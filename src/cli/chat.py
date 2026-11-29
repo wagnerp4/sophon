@@ -5503,6 +5503,7 @@ def _execute_one_tool(state: _SessionState, call) -> str:
     from integrations.zotero.tools import ZOTERO_TOOL_NAMES, execute_zotero_tool
     from integrations.shell.runner import ShellSession
     from integrations.shell.tools import SHELL_TOOL_NAMES, execute_shell_tool
+    from integrations.shell.vm_tools import VM_TOOL_NAMES, execute_vm_tool
     from processing.audio.speech.tools import SPEAK_TOOL_NAME, TRANSCRIBE_TOOL_NAME
     from processing.text.memory.tools import (
         MEMORY_PROPOSE,
@@ -5633,6 +5634,15 @@ def _execute_one_tool(state: _SessionState, call) -> str:
         progress(name, preview)
         try:
             return execute_shell_tool(session, str(name), args)
+        except Exception as exc:
+            return f"error: {exc}"
+    if name in VM_TOOL_NAMES:
+        from harness import ensure_harness
+        from integrations.shell.vm import vm_name
+
+        progress(name, args.get("text") or args.get("combo") or args.get("name") or "")
+        try:
+            return execute_vm_tool(str(name), args, vm=vm_name(ensure_harness(state).sandbox_profile))
         except Exception as exc:
             return f"error: {exc}"
     if name in EDITOR_TOOL_NAMES:

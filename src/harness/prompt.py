@@ -100,13 +100,17 @@ def harness_system_hint(harness: "Harness") -> str:
             "Answer from context and read tools. Do not run shell_exec or propose edits."
         )
     if harness.sandbox == "vm":
+        guest = "Debian 13" if getattr(harness.sandbox_profile, "image", "") == "debian" else "Ubuntu 22.04"
         return (
             f"Harness sandbox is vm. Workspace is {workspace}. "
-            "shell_exec runs inside a disposable Ubuntu 22.04 VM as user sophon (passwordless sudo, "
+            f"shell_exec runs inside a disposable {guest} VM as user sophon (passwordless sudo, "
             "starting in /home/sophon/work), not on the user's machine. Use bash syntax there. "
             "You may install packages, write files and run programs inside the VM freely; the user can reset it. "
             "shell_ls, shell_read, shell_cd and shell_pwd act inside the VM too. The VM cannot see the host "
-            "workspace: read the project with editor_read, and change it through editor_propose_edit."
+            "workspace: read the project with editor_read, and change it through editor_propose_edit. "
+            "The vm_* tools work from outside the guest: vm_screenshot, vm_type, vm_key and vm_click see and "
+            "drive its display, vm_snapshot saves a checkpoint, vm_restore rolls back to one, and vm_reboot "
+            "restarts the VM and waits for it."
         )
     return (
         f"Harness policy is in effect. Workspace is {workspace}. "
