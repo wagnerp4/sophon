@@ -4552,7 +4552,7 @@ def _run_shell_mode_command(state: _SessionState, command: str) -> None:
 
     from integrations.shell.tools import SHELL_EXEC
 
-    call = SimpleNamespace(name=SHELL_EXEC, arguments={"command": command})
+    call = SimpleNamespace(name=SHELL_EXEC, arguments={"command": command}, human=True)
     result = _execute_one_tool(state, call)
     _emit(result)
 
@@ -5457,7 +5457,7 @@ def _tool_target_path(state: _SessionState, name: str, args: dict) -> Path | Non
     return None
 
 
-def _authorize_tool(state: _SessionState, name: str, args: dict) -> str | None:
+def _authorize_tool(state: _SessionState, name: str, args: dict, *, human: bool = False) -> str | None:
     from harness import ensure_harness
 
     harness = ensure_harness(state)
@@ -5468,7 +5468,7 @@ def _authorize_tool(state: _SessionState, name: str, args: dict) -> str | None:
         cwd = Path(session_cwd)
     target = _tool_target_path(state, name, args)
     ask = None if int(getattr(state, "delegation_depth", 0) or 0) > 0 else _ask_permission
-    result = harness.authorize(name, args, cwd=cwd, target=target, ask=ask)
+    result = harness.authorize(name, args, cwd=cwd, target=target, ask=ask, human=human)
     state.last_permission = result.permission
     if result.allowed:
         return None
@@ -5516,7 +5516,7 @@ def _execute_one_tool(state: _SessionState, call) -> str:
 
     if name in SHELL_TOOL_NAMES and state.shell_session is None:
         state.shell_session = ShellSession(cwd=Path(state.project_root).resolve())
-    denied = _authorize_tool(state, str(name), args)
+    denied = _authorize_tool(state, str(name), args, human=bool(getattr(call, "human", False)))
     if denied:
         return denied
     if name in SUBAGENT_TOOL_NAMES:
