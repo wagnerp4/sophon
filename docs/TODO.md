@@ -13,7 +13,8 @@ Product constraints and intended architecture: [VISION.md](VISION.md), [directio
     - DONE: sandbox steps 1-3 (Landlock launcher, bwrap hardening, child inherits sandbox)
     - DONE: sandbox profiles + model bindings (`direction/sandbox.md` steps 4-5)
     - DONE: all shell_* tools inside the sandbox, /sandbox enter|leave (step 6)
-    - NEXT: tool filter and net policy (step 7), VM ssh control connection (step 8)
+    - DONE: profile tools/net filter, no prompt for typed commands in a sandbox (step 7)
+    - NEXT: VM ssh control connection and limits (step 8), then engine bench
     - Plan: `direction/next-sandbox-engine.md`
     - Plan: `direction/next-energy-mcp-compact.md`
     - NEXT: stdio MCP + one scrape server (`direction/next-mcp-stdio-scrape.md`)
