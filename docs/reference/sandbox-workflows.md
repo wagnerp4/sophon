@@ -98,6 +98,69 @@ sandboxes:
 
 Expect: internet works. So do services on the host's own loopback (reachable from the guest as `10.0.2.2`) and the local network. Use it for throwaway machines and reset afterwards.
 
+## 5. Step inside yourself
+
+See and do exactly what the model's shell would.
+
+| Command | Does |
+| --- | --- |
+| `/sandbox enter` | Shell mode inside the active profile |
+| `/sandbox enter reviewer` | Inside a named profile, only until you leave |
+| type `cat .env`, `ls ~`, `echo x > src/x` | Run inside it, without the 1/2/3 prompt. Deny rules still apply |
+| `/sandbox leave` or `!` | Back to chat, previous profile restored |
+
+Expect: the input line names the sandbox. On the Windows TUI you are in bash inside WSL, not PowerShell.
+
+## 6. One policy per model
+
+A local model is confined, a hosted model you trust more is not, and the choice follows `/model`.
+
+```yaml
+sandbox: workspace-write
+assign:
+  - {model: "hf:*", sandbox: read-only, lock: true}
+  - {model: "anthropic:*", sandbox: full}
+```
+
+| Command | Does |
+| --- | --- |
+| `/model anthropic:NAME` then `/model gemma4_12b_it` | `sbx=` in the status line follows each switch |
+| `/sandbox assign vm` | Binds the current model to `vm` for this session |
+| `/sandbox assign ollama:* read-only` | Binds another route for this session. No quotes: slash arguments are not shell-parsed |
+| `/sandbox persist` | Writes the session's choices to `harness.local.yaml` |
+
+Expect: resolution order is locked binding, session switch, first matching binding, `sandbox:`.
+
+## 7. Read-only research children
+
+Subagents that search and read, and cannot act. Used by the `research-scout` skill.
+
+```yaml
+assign:
+  - {agent: research, sandbox: read-only}
+```
+
+| Command | Does |
+| --- | --- |
+| `/skill attach research-scout` | Loads the procedure for a ranked literature search |
+| Ask: "find the strongest papers on sandboxing approaches" | The model spawns one `research` child per facet, one at a time |
+| `/subagents` | The last child run |
+
+Expect: a child never runs looser than its parent, whatever the binding says.
+
+## 8. Desktop development VM (planned)
+
+An agent builds a window manager inside a VM with a display, takes screenshots of the whole desktop, reboots, and is rolled back when the desktop breaks. Not built yet. The control path was proven by hand: screenshot, typing and reset from the host work through QEMU's control socket.
+
+| Planned command | Would do |
+| --- | --- |
+| `/vm screenshot [FILE]` | Whole display to a PNG |
+| `/vm type TEXT`, `/vm key COMBO`, `/vm click X Y` | Keyboard and mouse from outside |
+| `/vm reboot` | Reboot and wait for ssh |
+| `/vm snapshot NAME`, `/vm restore NAME` | Checkpoint and roll back |
+
+It also needs `net: allowlist` and a way to hand over credentials without copying them into the guest. Design: vault note `Projects/Selfmade/Sophon/Harness/Desktop Sandbox`.
+
 ## Adding a workflow
 
 1. Start from the entry with the nearest profile.
