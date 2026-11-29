@@ -9,7 +9,10 @@ _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from harness.policy import load_policy
+from types import SimpleNamespace
+
+from harness.gate import Harness, ensure_harness
+from harness.policy import Policy, load_policy
 from harness.sandbox_profile import (
     BUILTINS,
     ProfileError,
@@ -126,6 +129,25 @@ ASSIGN = [
 ]
 
 
+def _state(
+    backend: str = "lmstudio", model: str = "qwen3.8-27b", **extra: object
+) -> SimpleNamespace:
+    harness = Harness(
+        project_root=Path(tempfile.mkdtemp()),
+        policy=Policy(
+            sandbox="workspace-write", sandboxes=dict(PROFILES), assign=list(ASSIGN)
+        ),
+    )
+    return SimpleNamespace(
+        harness=harness,
+        backend_id=backend,
+        server_model=model,
+        preset_key=None,
+        model_path="",
+        **extra,
+    )
+
+
 class ResolveFunctionTests(unittest.TestCase):
     def test_order_lock_override_binding_default_and_floor(self) -> None:
         bindings, _ = parse_bindings(ASSIGN)
@@ -147,6 +169,40 @@ class ResolveFunctionTests(unittest.TestCase):
             name("lmstudio:gemma", agent="research", floor=BUILTINS["full"]),
             "workspace-write",
         )
+
+
+class ResolutionTests(unittest.TestCase):
+    def test_binding_follows_the_model_route(self) -> None:
+        state = _state()
+        self.assertEqual(ensure_harness(state).sandbox_profile.name, "scratch")
+        state.server_model = "gemma-4-12b"
+        self.assertEqual(ensure_harness(state).sandbox_profile.name, "workspace-write")
+        state.backend_id, state.preset_key = "hf", "gemma4_12b_it"
+        harness = ensure_harness(state)
+        self.assertEqual(harness.route, "hf:gemma4_12b_it")
+        self.assertEqual(harness.sandbox, "read-only")
+
+    def test_session_override_beats_a_binding_but_not_a_lock(self) -> None:
+        state = _state()
+        harness = ensure_harness(state)
+        harness.set_sandbox("vm")
+        self.assertEqual(harness.sandbox, "vm")
+        state.backend_id, state.preset_key = "hf", "llama2_7b_chat"
+        self.assertEqual(ensure_harness(state).sandbox, "read-only")
+        with self.assertRaises(ValueError):
+            harness.set_sandbox("full")
+        with self.assertRaises(ValueError):
+            _state().harness.set_sandbox("no-such-profile")
+
+    def test_broken_profile_fails_closed(self) -> None:
+        state = _state(backend="ollama", model="llama3")
+        harness = ensure_harness(state)
+        self.assertEqual(harness.sandbox, "invalid")
+        verdict = harness.authorize(
+            "shell_exec", {"command": "ls"}, cwd=harness.project_root, ask=None
+        )
+        self.assertFalse(verdict.allowed)
+        self.assertIn("backend must be one of", verdict.message)
 
 
 if __name__ == "__main__":
