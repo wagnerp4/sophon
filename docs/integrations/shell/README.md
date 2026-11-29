@@ -28,3 +28,19 @@ If Obsidian tools are also enabled, vault_* and shell_* are available in the sam
 Interactive shell typing lives in the Editor Terminal tab. Chat uses tool calls through the model.
 
 The LM Studio tool loop is unlimited by default. Cap or uncap in chat with `/tool-rounds 6` or `/unlimited`. Persist with `SOPHON_TOOL_MAX_ROUNDS` in `.env`.
+
+## Sandbox
+
+`shell_exec` runs inside the active sandbox profile. On Linux and WSL that is bubblewrap with Landlock inside; the Windows TUI goes through WSL. Install bubblewrap once: `sudo apt install bubblewrap`.
+
+Bind a local model to a sandbox in `.sophon/harness.yaml`:
+
+```yaml
+sandbox: workspace-write
+sandboxes:
+  reader: {backend: bwrap, workspace: ro}
+assign:
+  - {model: "hf:*", sandbox: reader, lock: true}
+```
+
+`/sandbox` shows the active profile and why it applies, `/sandbox list` all profiles and bindings. Full contract: [direction/sandbox.md](../../direction/sandbox.md).
