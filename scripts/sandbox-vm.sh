@@ -15,6 +15,10 @@ SSH_PORT="${SOPHON_VM_SSH_PORT:-2222}"
 MEM_MB="${SOPHON_VM_MEM_MB:-2048}"
 CPUS="${SOPHON_VM_CPUS:-2}"
 DISK_SIZE="${SOPHON_VM_DISK:-20G}"
+# unsafe: guest flushes are not forwarded to the host disk. A host crash can then cost this VM's
+# disk, which a disposable sandbox can afford. With the WSL image on a hard drive, synced writes
+# ran below 1 MB/s and a package install took over an hour. Set to writeback to forward flushes.
+DISK_CACHE="${SOPHON_VM_DISK_CACHE:-unsafe}"
 LOCAL_BASE_CANDIDATES=("$HOME/vms/qemu-lab/jammy-server-cloudimg-amd64.img")
 VM_USER="sophon"
 IMAGE="ubuntu"
@@ -175,7 +179,7 @@ cmd_up() {
     -name "sophon-${VM_NAME:-sandbox}" \
     -machine q35,accel="$accel" -cpu "$cpu" \
     -m "$MEM_MB" -smp "$CPUS" \
-    -drive file="$DISK",format=qcow2,if=virtio \
+    -drive file="$DISK",format=qcow2,if=virtio,cache="$DISK_CACHE" \
     -drive file="$SEED",format=raw,media=cdrom,readonly=on \
     -nic user,model=virtio-net-pci,restrict="$restrict",hostfwd=tcp:127.0.0.1:"$port"-:22 \
     -display none -serial file:"$SERIAL" "${gpu[@]}" \
@@ -240,6 +244,17 @@ cmd_exec_b64() {
   ssh_base "mkdir -p ~/work; cd -- \"\$(echo $cwd_b64 | base64 -d)\" 2>/dev/null || cd ~; timeout -k 5 ${timeout_s} bash -lc \"\$(echo $cmd_b64 | base64 -d)\""
 }
 
+# provision RECIPE: run scripts/vm-provision/RECIPE.sh inside the guest.
+cmd_provision() {
+  local recipe="${1:-}" file
+  [[ "$recipe" =~ ^[a-z0-9-]+$ ]] || die "usage: provision RECIPE"
+  file="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/vm-provision/$recipe.sh"
+  [[ -f "$file" ]] || die "no recipe '$recipe' in scripts/vm-provision"
+  running || die "VM is not running (/vm up)"
+  ssh_ready || die "VM is still booting (/vm status)"
+  ssh_base 'bash -s' <"$file"
+}
+
 cmd_ssh_hint() {
   echo "ssh -i $KEY -p $(booted 1 || echo "$SSH_PORT") -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null $VM_USER@127.0.0.1"
 }
@@ -252,6 +267,7 @@ case "${1:-status}" in
   down) cmd_down ;;
   reset) cmd_reset ;;
   exec-b64) shift; cmd_exec_b64 "$@" ;;
+  provision) shift; cmd_provision "$@" ;;
   ssh) shift; if [[ $# -gt 0 ]]; then ssh_base "$@"; else cmd_ssh_hint; fi ;;
-  *) die "usage: sandbox-vm.sh [--name NAME] setup|up [--net none|full] [--mem MB] [--cpus N] [--disk SIZE] [--image ubuntu|debian] [--display] [--wait [s]]|wait [s]|status|down|reset|ssh [cmd]|exec-b64 T CWD CMD [NET]" ;;
+  *) die "usage: sandbox-vm.sh [--name NAME] setup|up [--net none|full] [--mem MB] [--cpus N] [--disk SIZE] [--image ubuntu|debian] [--display] [--wait [s]]|wait [s]|status|down|reset|ssh [cmd]|provision RECIPE|exec-b64 T CWD CMD [NET]" ;;
 esac
