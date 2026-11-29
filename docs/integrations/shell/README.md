@@ -38,7 +38,7 @@ Bind a local model to a sandbox in `.sophon/harness.yaml`:
 ```yaml
 sandbox: workspace-write
 sandboxes:
-  reader: {backend: bwrap, workspace: ro}
+  reader: {backend: bwrap, workspace: ro, net: none, tools: ["shell_*", "editor_read"]}
 assign:
   - {model: "hf:*", sandbox: reader, lock: true}
 ```
