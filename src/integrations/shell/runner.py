@@ -77,6 +77,9 @@ class ShellSession:
 
     def run(self, command: str, *, timeout_s: float | None = None) -> ShellResult:
         timeout = shell_timeout_s() if timeout_s is None else max(1.0, float(timeout_s))
+        limit = getattr(self, "sandbox_timeout_s", None)
+        if limit:
+            timeout = min(timeout, float(limit))  # a profile's limit caps every caller
         mode = str(getattr(self, "sandbox_mode", "full") or "full")
         if mode not in ("full", "vm", "read-only", "workspace-write"):
             return ShellResult(exit_code=1, output=f"error: sandbox unavailable (mode {mode!r})", cwd=self.cwd)
@@ -105,13 +108,16 @@ class ShellSession:
         parts = command.strip().split(maxsplit=1)
         if parts and parts[0] == "cd":
             target = parts[1] if len(parts) > 1 else "~"
-            code, output = vm_exec(f"cd {target} && pwd", cwd=vm_cwd, timeout_s=15)
+            code, output = vm_exec(f"cd {target} && pwd", cwd=vm_cwd, timeout_s=15, net=self._vm_net())
             if code == 0 and output.strip():
                 self.vm_cwd = output.strip().splitlines()[-1]
                 return ShellResult(exit_code=0, output=f"vm cwd -> {self.vm_cwd}", cwd=self.cwd, handled_as_cd=True)
             return ShellResult(exit_code=code or 1, output=truncate_output(output), cwd=self.cwd, handled_as_cd=True)
-        code, output = vm_exec(command, cwd=vm_cwd, timeout_s=timeout_s)
+        code, output = vm_exec(command, cwd=vm_cwd, timeout_s=timeout_s, net=self._vm_net())
         return ShellResult(exit_code=code, output=truncate_output(output), cwd=self.cwd)
+
+    def _vm_net(self) -> str:
+        return str(getattr(self, "sandbox_net", "") or "")
 
     def _run_sandboxed(self, command: str, *, timeout_s: float, mode: str) -> ShellResult:
         from integrations.shell.sandbox import popen_captured, run_confined, windows_confined_argv
