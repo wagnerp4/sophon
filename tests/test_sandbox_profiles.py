@@ -21,6 +21,7 @@ from harness.sandbox_profile import (
     parse_profiles,
     resolve,
 )
+from harness.subagent.driver import clone_child_session
 
 
 class ProfileTests(unittest.TestCase):
@@ -203,6 +204,26 @@ class ResolutionTests(unittest.TestCase):
         )
         self.assertFalse(verdict.allowed)
         self.assertIn("backend must be one of", verdict.message)
+
+    def test_child_agent_binding_cannot_loosen_the_parent(self) -> None:
+        parent = _state(model="gemma-4-12b")
+        ensure_harness(parent).set_sandbox("read-only")
+        parent.harness.sandbox_override = None
+        parent.harness.policy.sandbox = "read-only"
+        child = ensure_harness(
+            clone_child_session(parent, depth=1, seed=[], agent_type="research")
+        )
+        self.assertEqual(child.sandbox, "read-only")
+        self.assertIn("raised to parent read-only", child.resolve_sandbox().source)
+        loose = _state(model="gemma-4-12b", subagent_agent_type="")
+        ensure_harness(loose).policy.sandbox = "full"
+        relaxed = ensure_harness(
+            clone_child_session(loose, depth=1, seed=[], agent_type="research")
+        )
+        self.assertEqual(
+            (relaxed.sandbox, relaxed.resolve_sandbox().source),
+            ("workspace-write", "binding agent=research"),
+        )
 
 
 if __name__ == "__main__":
