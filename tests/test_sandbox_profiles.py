@@ -67,9 +67,34 @@ class ProfileTests(unittest.TestCase):
         from integrations.shell.vm import vm_up_args
 
         box = parse_profile("box", {"backend": "vm", "net": "none", "limits": {"mem_mb": 4096, "cpus": 4}})
-        self.assertEqual(vm_up_args(box), ["--net", "none", "--mem", "4096", "--cpus", "4"])
-        self.assertEqual(vm_up_args(BUILTINS["vm"]), ["--net", "full"])
+        self.assertEqual(vm_up_args(box), ["--net", "none", "--mem", "4096", "--cpus", "4", "--image", "ubuntu"])
+        self.assertEqual(vm_up_args(BUILTINS["vm"]), ["--net", "full", "--image", "ubuntu"])
         self.assertEqual(vm_up_args(None), [])
+
+    def test_desktop_machine_keys(self) -> None:
+        from integrations.shell import vm
+
+        desk = parse_profile(
+            "desktop",
+            {"backend": "vm", "vm": "desk", "image": "debian", "display": True, "limits": {"disk_gb": 30}},
+        )
+        self.assertEqual((desk.vm, desk.image, desk.display, desk.disk_gb), ("desk", "debian", True, 30))
+        self.assertEqual(vm.vm_up_args(desk), ["--net", "full", "--disk", "30G", "--image", "debian", "--display"])
+        self.assertEqual(vm.vm_name(desk), "desk")
+        self.assertEqual(vm.vm_name(BUILTINS["vm"]), "")
+        self.assertEqual(vm.vm_name(BUILTINS["read-only"]), "")
+        self.assertEqual(vm._argv("status", name="desk")[-3:], ["--name", "desk", "status"])
+        self.assertNotIn("--name", vm._argv("status"))
+        bad = (
+            {"vm": "desk"},
+            {"backend": "vm", "vm": "Desk One"},
+            {"backend": "vm", "image": "arch"},
+            {"backend": "vm", "display": "yes"},
+            {"limits": {"disk_gb": 30}},
+        )
+        for data in bad:
+            with self.assertRaises(ProfileError, msg=str(data)):
+                parse_profile("x", data)
 
     def test_parse_profiles_keeps_errors_instead_of_dropping_them(self) -> None:
         profiles, errors = parse_profiles({"scratch": {"backend": "vm"}, "broken": {"backend": "docker"}})

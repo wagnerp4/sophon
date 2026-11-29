@@ -3550,8 +3550,12 @@ def _leave_sandbox_shell(state: _SessionState) -> None:
 
 @_register("vm", "Sandbox VM: /vm [status|up|wait|down|reset|setup|ssh|exec CMD].")
 def _cmd_vm(state: _SessionState, arg: str) -> bool:
-    from integrations.shell.vm import VM_HOME, vm_control, vm_exec
+    from harness import ensure_harness
+    from integrations.shell.vm import VM_HOME, vm_control, vm_exec, vm_name, vm_up_args
 
+    # Every verb acts on the VM of the active profile: a named one, or the default VM.
+    profile = ensure_harness(state).sandbox_profile
+    name = vm_name(profile)
     action, _, rest = arg.strip().partition(" ")
     action = action.lower() or "status"
     if action == "exec":
@@ -3560,24 +3564,21 @@ def _cmd_vm(state: _SessionState, arg: str) -> bool:
             return False
         session = state.shell_session
         cwd = str(getattr(session, "vm_cwd", "") or VM_HOME)
-        code, output = vm_exec(rest, cwd=cwd, timeout_s=120)
+        code, output = vm_exec(rest, cwd=cwd, timeout_s=120, name=name)
         _emit(output)
         _emit(f"(exit {code})")
         return False
-    timeouts = {"setup": 900.0, "wait": 960.0, "down": 60.0, "reset": 90.0}
+    # The first up of a VM downloads its base image, so it gets the long limit too.
+    timeouts = {"setup": 900.0, "up": 900.0, "wait": 960.0, "down": 60.0, "reset": 90.0}
     if action not in ("status", "up", "wait", "down", "reset", "setup", "ssh"):
         _emit("usage: /vm [status|up|wait|down|reset|setup|ssh|exec CMD]")
         return False
     if action in ("setup", "wait"):
         _emit(f"(vm {action}: this can take several minutes)")
-    extra: list[str] = []
-    if action == "up":
-        from harness import ensure_harness
-        from integrations.shell.vm import vm_up_args
-
-        profile = ensure_harness(state).sandbox_profile
-        extra = vm_up_args(profile if profile is not None and profile.mode == "vm" else None)
-    _code, output = vm_control(action, *extra, timeout_s=timeouts.get(action, 120.0))
+    extra = vm_up_args(profile if profile is not None and profile.mode == "vm" else None) if action == "up" else []
+    _code, output = vm_control(action, *extra, name=name, timeout_s=timeouts.get(action, 120.0))
+    if name:
+        _emit(f"(vm {name})")
     _emit(output)
     if action == "up":
         _emit("(booting in the background; /vm status shows when ssh is ready)")
@@ -5579,6 +5580,7 @@ def _execute_one_tool(state: _SessionState, call) -> str:
         session.sandbox_mode = harness.sandbox
         session.sandbox_backend = profile.backend if profile is not None else "auto"
         session.sandbox_net = profile.net if profile is not None and profile.mode == "vm" else ""
+        session.sandbox_vm = profile.vm if profile is not None and profile.mode == "vm" else ""
         session.sandbox_timeout_s = profile.timeout_s if profile is not None else None
         session.sandbox_workspace = harness.workspace_path()
         preview = args.get("command") or args.get("path") or ""
