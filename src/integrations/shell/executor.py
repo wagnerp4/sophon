@@ -1,0 +1,100 @@
+"""shell_ls, shell_read, shell_cd and shell_pwd inside the active sandbox.
+
+In a confined or vm profile these run as commands through the same runner as shell_exec, so
+the model sees exactly what its sandbox sees: no host file the sandbox hides, and the VM's own
+disk in vm mode. In full mode the tools stay host-side Python (tools.py), as before.
+"""
+
+from __future__ import annotations
+
+import shlex
+import sys
+from pathlib import Path
+
+from integrations.shell.runner import ShellSession, truncate_output
+
+CONFINED_MODES = ("read-only", "workspace-write", "vm")
+_READ_BYTES = 64_000
+_TIMEOUT_S = 30.0
+
+
+def is_confined(session: ShellSession) -> bool:
+    return str(getattr(session, "sandbox_mode", "full") or "full") in CONFINED_MODES
+
+
+def _vm(session: ShellSession) -> bool:
+    return getattr(session, "sandbox_mode", "") == "vm"
+
+
+def _arg(session: ShellSession, path: str) -> str:
+    """Quote a path for the sandbox shell. Inside the VM, paths are the VM's own."""
+    raw = (path or "").strip().strip('"').strip("'") or "."
+    if _vm(session):
+        return shlex.quote(raw)
+    resolved = session.resolve_path(raw)
+    if sys.platform == "win32":
+        from integrations.shell.sandbox import to_wsl_path
+
+        return shlex.quote(to_wsl_path(resolved))
+    return shlex.quote(str(resolved))
+
+
+def _run(session: ShellSession, script: str) -> tuple[int, str]:
+    result = session.run(script, timeout_s=_TIMEOUT_S)
+    return result.exit_code, result.output.strip()
+
+
+def confined_pwd(session: ShellSession) -> str:
+    if _vm(session):
+        from integrations.shell.vm import VM_HOME
+
+        return str(getattr(session, "vm_cwd", "") or VM_HOME)
+    return str(session.cwd.resolve())
+
+
+def confined_ls(session: ShellSession, path: str) -> str:
+    target = _arg(session, path)
+    code, out = _run(
+        session,
+        f"[ -d {target} ] || {{ echo 'error: not a directory: '{target}; exit 1; }}; ls -1Ap -- {target}",
+    )
+    if code != 0:
+        return (
+            out
+            if out.startswith("error:")
+            else f"error: {out or 'cannot list ' + path}"
+        )
+    entries = [line for line in out.splitlines() if line.strip()]
+    entries.sort(key=lambda name: (not name.endswith("/"), name.lower()))
+    return truncate_output("\n".join(entries) if entries else "(empty)")
+
+
+def confined_read(session: ShellSession, path: str) -> str:
+    target = _arg(session, path)
+    script = f"[ -f {target} ] || {{ echo 'error: not a file: '{target}; exit 1; }}; head -c {_READ_BYTES} -- {target}"
+    code, out = _run(session, script)
+    if code != 0:
+        return (
+            out
+            if out.startswith("error:")
+            else f"error: {out or 'cannot read ' + path}"
+        )
+    return truncate_output(out)
+
+
+def confined_cd(session: ShellSession, path: str | None) -> tuple[bool, str]:
+    """Change directory only to a place the sandbox can enter."""
+    if _vm(session):
+        result = session.run(f"cd {shlex.quote(path or '~')}", timeout_s=_TIMEOUT_S)
+        return result.exit_code == 0, result.output.strip()
+    target = (
+        Path.home().resolve()
+        if not (path or "").strip()
+        else session.resolve_path(path)
+    )
+    # "builtin cd", not "cd": the runner would take a plain cd as its own host-side directory change.
+    code, out = _run(session, f"builtin cd -- {_arg(session, str(target))} && echo ok")
+    if code != 0 or not out.endswith("ok"):
+        return False, f"not a directory the sandbox can enter: {target}"
+    session.cwd = target
+    return True, str(target)
