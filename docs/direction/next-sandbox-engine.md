@@ -41,7 +41,7 @@ The backlog in [TODO.md](../TODO.md) (stdio MCP, retrieval ignore and tags, solv
 ```text
 0  host      repair WSL venv, chmod /dev/kvm                             (human; bubblewrap and modprobe done)
 1  sandbox   steps 1-3   Landlock fix, read confinement, child inherits   (done)
-2  sandbox   steps 4-5   profiles and bindings                            (the assignment)
+2  sandbox   steps 4-5   profiles and bindings                            (done)
 3  engine    steps 1-2   bench, prompt layout                             (useful on LM Studio today)
 4  engine    step 3      4-bit decode track                               (the risk, runs alongside)
 5  sandbox   steps 6-8   executor seam, tool filter, VM hardening

@@ -19,14 +19,15 @@ Two things can be assigned. The vault note keeps them apart, and so does this pl
 
 ## Current behavior
 
-After steps 1 to 3 (branch `sandbox-fixes`, 2026-11-28). WSL checkout: Debian 12, kernel 6.18, Landlock ABI 7, bubblewrap 0.8.
+After steps 1 to 5 (branches `sandbox-fixes`, `sandbox-profiles`, 2026-11-29). WSL checkout: Debian 12, kernel 6.18, Landlock ABI 7, bubblewrap 0.8.
 
-- `/sandbox full|workspace-write|read-only|vm` sets one session-wide mode. `sandbox:` in `harness.yaml` is the default. Nothing binds it to a model yet.
+- Named profiles (`sandboxes:`) and bindings (`assign:`) in `harness.yaml`. The profile follows the model route and is re-resolved on every tool call, so `/model`, `/backend` and `/energy` switches apply at once. The status line shows `sbx=NAME`.
 - Only `shell_exec` is rerouted. `shell_ls`, `shell_read`, `shell_cd` and every other pack act on the host in all modes.
 - Linux: bubblewrap outside, the Landlock launcher (`src/integrations/shell/landlock.py`) inside. Either runs alone when the other is missing. No bubblewrap on a WSL distro with interop on, or neither backend: `error: sandbox unavailable`.
 - Windows TUI: bubblewrap through `wsl.exe -d $SOPHON_WSL_DISTRO`, no Landlock layer.
 - A workspace on a Windows drive (9p) skips Landlock: its rules do not match below the mount root. bubblewrap alone handles it.
-- Children inherit the parent's sandbox and session override.
+- Children inherit the parent's profiles, bindings and override, and never run looser than the parent.
+- A broken profile, or a name that is not a profile, denies `shell_exec` with the reason. It never falls back to `full`.
 
 | Probe | Linux (bwrap + Landlock) | Windows TUI (bwrap) |
 | --- | --- | --- |
@@ -60,32 +61,32 @@ vm, unchanged: KVM is loaded but `/dev/kvm` is root-only, so QEMU still runs TCG
 ```yaml
 sandbox: workspace-write          # default profile
 sandboxes:
+  reader:
+    backend: auto                 # auto | bwrap | landlock | vm | full
+    workspace: ro                 # ro | rw (confined backends only)
+    description: local models read only
   scratch:
     backend: vm
-    workspace: ro                 # none | ro | rw
-    net: engine                   # none | engine | full
-    tools: [shell_*, editor_*, memory_*]
-    limits: {mem_mb: 4096, cpus: 4, timeout_s: 120}
-  reader:
-    backend: auto                 # landlock, then bwrap
-    write: []
-    net: none
 assign:
-  - model: "hf:*"                 # backend:model glob, first match wins
-    sandbox: scratch
-    lock: true                    # /sandbox cannot change it this session
-  - agent: research
+  - model: "hf:*"                 # backend:model glob, case-insensitive
     sandbox: reader
+    lock: true                    # /sandbox cannot change it while it matches
+  - agent: research               # subagent type
+    sandbox: read-only
 ```
 
-Resolution order: locked binding, `/sandbox NAME` session override, first matching binding, `sandbox:`. Re-resolved on `/model`, `/backend`, `/energy` and subagent start.
+Built-in profiles: `full`, `workspace-write`, `read-only`, `vm`. They cannot be redefined. The route is `backend:model`: the server model name, or the preset (else the folder name) for `hf`. Keys `net`, `tools` and `limits` are rejected until steps 7 and 8 enforce them.
+
+Resolution order: locked binding, `/sandbox NAME` session override, first matching binding (session bindings first, then `harness.local.yaml`, then `harness.yaml`), `sandbox:`. A child takes its parent's active profile as a floor.
 
 ```text
-/sandbox                     profile, backend, guarantees, source (binding | session | default)
+/sandbox                     profile, mode, backend, source, route
 /sandbox NAME                session override. Refused under a locked binding
-/sandbox list                profiles and bindings
-/sandbox assign ROUTE NAME   session binding. /sandbox persist writes harness.local.yaml
-/sandbox check               confinement self-test for the active profile
+/sandbox default             clear the session override
+/sandbox list                profiles (active marked, invalid with reason) and bindings
+/sandbox assign [ROUTE] NAME session binding, current route when ROUTE is left out
+/sandbox persist             write override and session bindings to harness.local.yaml
+/sandbox check               confinement self-test (step 10)
 ```
 
 | Backend | Write confine | Read confine | Policy files | Net | Limits | Needs |
@@ -106,15 +107,15 @@ Windows TUI: confined backends run inside WSL through `SOPHON_WSL_DISTRO`, as th
 1. Done. Landlock correctness. Typed syscall arguments, ABI probe, `no_new_privs`, handled set chosen by ABI (write rights, TRUNCATE, REFER). `read-only` handles write rights. Forked-child tests, skipped when the ABI is 0.
 2. Done. Read confinement and policy files under Landlock. Readable-roots allow-list (system dirs, workspace entries). Write rules per top-level workspace entry, skipping `.env`, read-only for `.sophon`, `.git`, `.claude`, `.cursor`, `.codex`. TCP rules from ABI 4, signal scope from ABI 6. Also shipped: bubblewrap hardening (all namespaces, fresh `/dev`, `/proc`, `/tmp`, `/run`, which removes WSL interop), secret env vars dropped, own session and scratch dir per command, group kill on timeout.
 3. Done. Inheritance. `clone_child_session` carries `sandbox` and the override. `SOPHON_WSL_DISTRO` in `sandbox.py`. Test: the child of a `read-only` parent is `read-only`.
-4. `SandboxProfile`, yaml parser, built-ins, `resolve_backend(profile, host)` over the table above. Pure functions. Table tests include the fail-closed rows.
-5. Bindings. `assign:` parser, `resolve_profile(route, agent_type, session)`, the `/sandbox` verbs, re-resolve on model switch, HUD `sbx=NAME`.
+4. Done. `SandboxProfile`, yaml parser, built-ins, `choose_layers(backend, host)`. Pure functions. Table tests include the fail-closed rows.
+5. Done. Bindings. `assign:` parser, `resolve_profile(route, agent_type, session)`, the `/sandbox` verbs, re-resolve on model switch, HUD `sbx=NAME`. Also `/sandbox default` and the child floor.
 6. Executor seam. `SandboxExecutor.run / read_text / list_dir / chdir` with host, landlock, bwrap and vm implementations. All `shell_*` tools go through it. Removes the vm split view and its system-hint caveat.
 7. Tool filter and net policy. `tools:` globs filter the schema and deny at execute. `net: none` drops the network packs (`web_search`, arXiv, GitHub, Google). Reuses `filter_child_tools`.
 8. VM hardening in `sandbox-vm.sh`. `restrict=on`, ssh control connection with the engine reverse forward, workspace share `ro|rw` (9p first, rsync over ssh if the guest kernel lacks it), per-session qcow2 overlay so reset is instant, KVM hint in `/vm status`.
 9. bwrap refresh. tmpfs over home and `/mnt/*` with tool dirs bound back (closes the Windows TUI read gap in the table), engine unix socket, optional `systemd-run --user --scope` memory cap.
 10. Trace and self-test. `sandbox=profile/backend` on `ToolCallTrace`. `/sandbox check` runs the probe set (write outside, truncate outside, read `~/.ssh`, overwrite policy, connect out) and prints pass or fail per guarantee.
 
-Steps 1 to 3 are done. Steps 4 and 5 are the assignment itself. Step 6 is the largest and may split in two commits.
+Steps 1 to 5 are done. Step 6 is the largest and may split in two commits.
 
 ## Done when
 
