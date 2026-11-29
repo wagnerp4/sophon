@@ -19,10 +19,11 @@ Two things can be assigned. The vault note keeps them apart, and so does this pl
 
 ## Current behavior
 
-After steps 1 to 5 (PRs #7 and #8). Measured on the WSL checkout: Debian 12, kernel 6.18, Landlock ABI 7, bubblewrap 0.8.
+After steps 1 to 6 (PRs #7 and #8). Measured on the WSL checkout: Debian 12, kernel 6.18, Landlock ABI 7, bubblewrap 0.8.
 
 - Named profiles (`sandboxes:`) and bindings (`assign:`) in `harness.yaml`. The profile follows the model route and is re-resolved on every tool call, so `/model`, `/backend` and `/energy` switches apply at once. The status line shows `sbx=NAME`.
-- Only `shell_exec` is rerouted. `shell_ls`, `shell_read`, `shell_cd` and every other pack act on the host in all modes.
+- All `shell_*` tools run inside the active profile. In full mode the read tools stay host-side Python. Other packs (editor, vault, search) act on the host as before: editor writes still go through Review.
+- `/sandbox enter [NAME]` puts the human in shell mode inside the profile, `/sandbox leave` (or `!`) returns and restores the previous override.
 - Linux: bubblewrap outside, the Landlock launcher (`src/integrations/shell/landlock.py`) inside. Either runs alone when the other is missing. No bubblewrap on a WSL distro with interop on, or neither backend: `error: sandbox unavailable`. bubblewrap is taken only from root-owned system paths, never from `PATH`.
 - The launcher's source and the real interpreter are taken once when sophon starts and passed with `-c`, so a confined command that rewrites `landlock.py` or `.venv/bin/python` changes nothing for the next one. An interpreter inside the workspace is refused while Landlock is there, also when bubblewrap could run alone: that would drop the read allow-list without a word. A Landlock check that times out refuses the command too ("run the command again"), and so does one that fails for any reason but a Windows drive (9p), with the check's last line as the reason.
 - In `workspace-write` the code sophon runs from stays read-only: its package, the venv, and in a checkout `scripts/`, `pyproject.toml`, `uv.lock` and `.python-version`. Through Landlock rules and, with bubblewrap, read-only binds. In sophon's own checkout this leaves those paths unwritable for confined commands.
@@ -62,12 +63,11 @@ Limits that hold today:
 - Only names at the workspace root are protected. With `workspace: ..` in `harness.yaml`, `proj/.sophon` is writable. Nested `.git/hooks` likewise.
 - With bubblewrap alone (Windows, a workspace on 9p), an absent `.git`, `.claude`, `.cursor` or `.codex` can be created. In `workspace-write` a protected name that is a link is refused.
 - A child that calls `setsid` leaves the process group and outlives the timeout. It stays confined.
-- `sandbox:` accepts only the four mode names. Any other value, `strict` included, means `full` until the profiles of the next PR (#8) reject unknown names.
 - In a git worktree, a confined command cannot write the git folders outside the workspace, so `git add` and `git commit` fail there as they do below `.git`.
 - Submodules and `--separate-git-dir` checkouts have a `.git` file without a back-pointer, so git fails under Landlock there even in `read-only`.
 - Git hooks in a tracked folder (`core.hooksPath`, husky's `.husky/`) are writable in `workspace-write` and run at the next host-side `git commit`. Only `.git/hooks` is protected.
 
-vm, unchanged: KVM is loaded but `/dev/kvm` is root-only, so QEMU still runs TCG. `-nic user` gives the guest unrestricted egress. No workspace share. Every exec pays a fresh ssh handshake. `shell_exec` is auto-allowed.
+vm: KVM works (boot to ssh in 30 s), and every shell tool sees the VM's disk. About 330 ms per call, one ssh handshake each. `-nic user` gives the guest unrestricted egress. No workspace share. Every exec pays a fresh ssh handshake. `shell_exec` is auto-allowed.
 
 ## Locks
 
@@ -110,6 +110,8 @@ Resolution order: locked binding, `/sandbox NAME` session override, first matchi
 /sandbox list                profiles (active marked, invalid with reason) and bindings
 /sandbox assign [ROUTE] NAME session binding, current route when ROUTE is left out
 /sandbox persist             write override and session bindings to harness.local.yaml
+/sandbox enter [NAME]        human shell mode inside the profile (NAME until leave)
+/sandbox leave               back to chat, previous override restored
 /sandbox check               confinement self-test (step 10)
 ```
 
@@ -133,13 +135,13 @@ Windows TUI: confined backends run inside WSL through `SOPHON_WSL_DISTRO`, as th
 3. Done. Inheritance. `clone_child_session` carries `sandbox` and the override. `SOPHON_WSL_DISTRO` in `sandbox.py`. Test: the child of a `read-only` parent is `read-only`.
 4. Done. `SandboxProfile`, yaml parser, built-ins, `choose_layers(backend, host)`. Pure functions. Table tests include the fail-closed rows.
 5. Done. Bindings. `assign:` parser, `resolve_profile(route, agent_type, session)`, the `/sandbox` verbs, re-resolve on model switch, HUD `sbx=NAME`. Also `/sandbox default` and the child floor.
-6. Executor seam. `SandboxExecutor.run / read_text / list_dir / chdir` with host, landlock, bwrap and vm implementations. All `shell_*` tools go through it. Removes the vm split view and its system-hint caveat.
+6. Done. Executor seam. `SandboxExecutor.run / read_text / list_dir / chdir` with host, landlock, bwrap and vm implementations. All `shell_*` tools go through it. Removes the vm split view and its system-hint caveat. Shipped as command execution through the runner (`integrations/shell/executor.py`) rather than one class per backend, so each backend's guarantees apply unchanged.
 7. Tool filter and net policy. `tools:` globs filter the schema and deny at execute. `net: none` drops the network packs (`web_search`, arXiv, GitHub, Google). Reuses `filter_child_tools`.
 8. VM hardening in `sandbox-vm.sh`. `restrict=on`, ssh control connection with the engine reverse forward, workspace share `ro|rw` (9p first, rsync over ssh if the guest kernel lacks it), per-session qcow2 overlay so reset is instant, KVM hint in `/vm status`.
 9. bwrap refresh. tmpfs over home and `/mnt/*` with tool dirs bound back (closes the Windows TUI read gap in the table), engine unix socket, optional `systemd-run --user --scope` memory cap.
 10. Trace and self-test. `sandbox=profile/backend` on `ToolCallTrace`. `/sandbox check` runs the probe set (write outside, truncate outside, read `~/.ssh`, overwrite policy, connect out) and prints pass or fail per guarantee.
 
-Steps 1 to 5 are done. Step 6 is the largest and may split in two commits.
+Steps 1 to 6 are done. Step 6 is the largest and may split in two commits.
 
 ## Done when
 
