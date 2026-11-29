@@ -2,7 +2,7 @@
 
 Worked examples of sandboxed work in sophon, each with the profile it needs and the commands that drive it. Copy the closest one when you need a new workflow. Contract and internals: [direction/sandbox.md](../direction/sandbox.md).
 
-Checked on 2026-11-29 (WSL Debian, bubblewrap and Landlock, KVM). Entries 1 to 6 were exercised through the chat command layer and the real backends, without a model in the loop. Entry 7 depends on a model driving the spawn and has not been run end to end. Entry 8 is planned.
+Checked on 2026-11-29 (WSL Debian, bubblewrap and Landlock, KVM). Entries 1 to 6 were exercised through the chat command layer and the real backends, without a model in the loop. Entry 7 depends on a model driving the spawn and has not been run end to end. Entry 8 was run through the VM script; its chat commands pass the same arguments.
 
 ## Before any of them
 
@@ -148,9 +148,35 @@ assign:
 
 Expect: a child never runs looser than its parent, whatever the binding says.
 
-## 8. Desktop development VM (planned)
+## 8. Desktop development VM
 
-An agent builds a window manager inside a VM with a display, takes screenshots of the whole desktop, reboots, and is rolled back when the desktop breaks. Not built yet. The control path was proven by hand: screenshot, typing and reset from the host work through QEMU's control socket.
+A Debian 13 machine with a display, for building a Wayland compositor. The machine, the desktop stack and reboot from inside work. Screenshots, input and snapshots are not chat commands yet.
+
+```yaml
+sandboxes:
+  desk:
+    backend: vm
+    vm: desk
+    image: debian
+    display: true
+    net: full
+    limits: {mem_mb: 4096, cpus: 4, disk_gb: 30}
+```
+
+`vm:` gives the profile its own machine and disk, apart from the default VM. `display` adds a virtual GPU and a tablet pointer.
+
+| Command | Does |
+| --- | --- |
+| `/sandbox desk` | Switches. `/vm` now acts on the VM named `desk` |
+| `/vm up` | Boots. The first boot downloads the Debian image (420 MB) |
+| `/vm provision desktop` | Installs sway, a terminal, wlroots 0.18 headers and a build toolchain |
+| `/vm exec sudo systemctl start sophon-desktop` | Starts the desktop session on the virtual display |
+| `/vm exec sudo reboot` | Reboots from inside. Commands work again by themselves |
+| `/vm reset` | Throws the disk away, the desktop stack included |
+
+Expect: boot to ssh in 45 s, provisioning in 75 s, 28 GB free in the guest, 1.4 GB taken on the host. After a reboot commands answer `VM is still booting` for about 25 s, then work. The desktop session runs whatever command is in `~/desktop/compositor` (sway at first) and never starts at boot, so a broken build cannot block a reboot: start it again by hand. Software rendering only.
+
+Seen from the host: a screenshot through the control socket (`~/.local/share/sophon/vm-desk/qmp.sock`) showed sway with a terminal window. That was done by hand.
 
 | Planned command | Would do |
 | --- | --- |
