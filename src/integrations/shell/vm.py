@@ -30,10 +30,24 @@ def _b64(text: str) -> str:
     return base64.b64encode(text.encode("utf-8")).decode("ascii")
 
 
-def vm_exec(command: str, *, cwd: str = VM_HOME, timeout_s: float = 60.0) -> tuple[int, str]:
+def vm_up_args(profile: object | None) -> list[str]:
+    """Boot options for a vm profile: guest network and limits. Arguments, not env: env does not cross wsl.exe."""
+    if profile is None:
+        return []
+    args = ["--net", str(getattr(profile, "net", "full") or "full")]
+    for flag, attr in (("--mem", "mem_mb"), ("--cpus", "cpus")):
+        value = getattr(profile, attr, None)
+        if value:
+            args += [flag, str(value)]
+    return args
+
+
+def vm_exec(command: str, *, cwd: str = VM_HOME, timeout_s: float = 60.0, net: str = "") -> tuple[int, str]:
+    """Run in the VM. With net, the script refuses a VM that was booted with a different network."""
     inner = max(1, int(timeout_s))
+    extra = [net] if net else []
     return popen_captured(
-        _argv("exec-b64", str(inner), _b64(cwd), _b64(command)),
+        _argv("exec-b64", str(inner), _b64(cwd), _b64(command), *extra),
         cwd=_script_path().parent,
         timeout_s=inner + 30,
     )

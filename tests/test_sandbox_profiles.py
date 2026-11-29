@@ -55,6 +55,22 @@ class ProfileTests(unittest.TestCase):
         self.assertFalse(shell_only.allows_tool("editor_propose_edit"))
         self.assertTrue(all(profile.allows_tool("web_search") for profile in BUILTINS.values()))
 
+    def test_limits(self) -> None:
+        box = parse_profile("box", {"backend": "vm", "net": "none", "limits": {"mem_mb": 4096, "cpus": 4, "timeout_s": 120}})
+        self.assertEqual((box.mem_mb, box.cpus, box.timeout_s), (4096, 4, 120))
+        self.assertEqual(parse_profile("fast", {"limits": {"timeout_s": 10}}).timeout_s, 10)
+        for limits in ({"mem_mb": 4096}, {"timeout_s": 0}, {"timeout_s": "10"}, {"gpu": 1}, ["timeout_s"]):
+            with self.assertRaises(ProfileError, msg=str(limits)):
+                parse_profile("x", {"limits": limits})
+
+    def test_vm_boot_arguments_follow_the_profile(self) -> None:
+        from integrations.shell.vm import vm_up_args
+
+        box = parse_profile("box", {"backend": "vm", "net": "none", "limits": {"mem_mb": 4096, "cpus": 4}})
+        self.assertEqual(vm_up_args(box), ["--net", "none", "--mem", "4096", "--cpus", "4"])
+        self.assertEqual(vm_up_args(BUILTINS["vm"]), ["--net", "full"])
+        self.assertEqual(vm_up_args(None), [])
+
     def test_parse_profiles_keeps_errors_instead_of_dropping_them(self) -> None:
         profiles, errors = parse_profiles({"scratch": {"backend": "vm"}, "broken": {"backend": "docker"}})
         self.assertIn("scratch", profiles)

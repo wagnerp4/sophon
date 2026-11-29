@@ -69,6 +69,15 @@ class ConfinedToolTests(unittest.TestCase):
         self.assertTrue(result.handled_as_cd)
         self.assertEqual(self.session.cwd, self.workspace.resolve())
 
+    def test_profile_timeout_caps_every_command(self) -> None:
+        import time
+
+        self.session.sandbox_timeout_s = 1
+        started = time.perf_counter()
+        result = self.session.run("sleep 20", timeout_s=60)
+        self.assertEqual(result.exit_code, 124)
+        self.assertLess(time.perf_counter() - started, 10)
+
     def test_full_mode_keeps_host_side_tools(self) -> None:
         self.session.sandbox_mode = "full"
         self.assertEqual(self._tool("shell_read", path=str(self.outside / "private.txt")), "PRIVATE\n")
