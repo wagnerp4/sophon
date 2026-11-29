@@ -7,11 +7,32 @@ User profiles come from `sandboxes:` in harness.yaml and may not reuse a built-i
 from __future__ import annotations
 
 import fnmatch
+import re
 from dataclasses import dataclass, replace
 
 BACKENDS = ("auto", "bwrap", "landlock", "vm", "full")
-_KEYS = frozenset({"backend", "workspace", "description", "tools", "net", "limits"})
-_LIMIT_KEYS = {"timeout_s": 3600, "mem_mb": 65536, "cpus": 64}  # upper bounds
+_KEYS = frozenset(
+    {
+        "backend",
+        "workspace",
+        "description",
+        "tools",
+        "net",
+        "limits",
+        "vm",
+        "image",
+        "display",
+    }
+)
+_LIMIT_KEYS = {
+    "timeout_s": 3600,
+    "mem_mb": 65536,
+    "cpus": 64,
+    "disk_gb": 500,
+}  # upper bounds
+_VM_ONLY_LIMITS = ("mem_mb", "cpus", "disk_gb")
+_VM_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,30}$")
+VM_IMAGES = ("ubuntu", "debian")
 # Tools that leave the machine. Zotero and Obsidian talk to localhost and are not listed.
 NETWORK_TOOLS = (
     "web_search",
@@ -43,6 +64,10 @@ class SandboxProfile:
     timeout_s: int | None = None  # per command, every backend
     mem_mb: int | None = None  # vm only
     cpus: int | None = None  # vm only
+    disk_gb: int | None = None  # vm only; grows an existing disk, never shrinks it
+    vm: str = ""  # which VM. Empty is the shared default VM, a name gets a machine of its own
+    image: str = "ubuntu"  # guest image for a VM that does not exist yet
+    display: bool = False  # virtual GPU and pointer, for desktop work and screenshots
     # Further allow-lists that also have to match. A child held to its parent carries the parent's.
     also_tools: tuple[tuple[str, ...], ...] = ()
 
@@ -99,10 +124,10 @@ def combine(child: SandboxProfile, parent: SandboxProfile) -> SandboxProfile:
             (v for v in (getattr(child, key), getattr(parent, key)) if v is not None),
             default=None,
         )
-        for key in ("timeout_s", "mem_mb", "cpus")
+        for key in ("timeout_s", *_VM_ONLY_LIMITS)
     }
     if base.backend != "vm":
-        limits.update(mem_mb=None, cpus=None)
+        limits.update(dict.fromkeys(_VM_ONLY_LIMITS))
     held = replace(
         base,
         backend=backend,
@@ -200,6 +225,7 @@ def parse_profile(name: str, data: object) -> SandboxProfile:
         )
     limits = _parse_limits(key, backend, data.get("limits", {}))
     description = str(data.get("description") or "")
+    machine = _parse_machine(key, backend, data)
     return SandboxProfile(
         key,
         backend,
@@ -208,6 +234,7 @@ def parse_profile(name: str, data: object) -> SandboxProfile:
         tuple(item.strip() for item in tools),
         net,
         **limits,
+        **machine,
     )
 
 
@@ -219,6 +246,27 @@ def _word(key: str, data: dict, field: str, default: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ProfileError(f"profile {key!r}: {field} needs a value, got {value!r}")
     return value.strip().lower()
+
+
+def _parse_machine(key: str, backend: str, data: dict) -> dict[str, object]:
+    given = [name for name in ("vm", "image", "display") if name in data]
+    if given and backend != "vm":
+        raise ProfileError(f"profile {key!r}: {', '.join(given)} need backend vm")
+    vm = _word(key, data, "vm", "")
+    if vm and (not _VM_NAME.match(vm) or vm == "images"):
+        # images is where the base images live, next to the VMs' folders.
+        raise ProfileError(
+            f"profile {key!r}: vm must be lowercase letters, digits and hyphens, and not images"
+        )
+    image = _word(key, data, "image", "ubuntu")
+    if image not in VM_IMAGES:
+        raise ProfileError(
+            f"profile {key!r}: image must be one of {', '.join(VM_IMAGES)}"
+        )
+    display = data.get("display", False)
+    if not isinstance(display, bool):
+        raise ProfileError(f"profile {key!r}: display must be true or false")
+    return {"vm": vm, "image": image, "display": display}
 
 
 def _parse_limits(key: str, backend: str, raw: object) -> dict[str, int]:
@@ -239,7 +287,7 @@ def _parse_limits(key: str, backend: str, raw: object) -> dict[str, int]:
             raise ProfileError(
                 f"profile {key!r}: limits.{name} must be an integer in 1..{_LIMIT_KEYS[name]}"
             )
-        if name in ("mem_mb", "cpus") and backend != "vm":
+        if name in _VM_ONLY_LIMITS and backend != "vm":
             raise ProfileError(f"profile {key!r}: limits.{name} needs backend vm")
         out[name] = value
     return out

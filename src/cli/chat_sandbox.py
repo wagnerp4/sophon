@@ -12,7 +12,8 @@ from collections.abc import Callable
 Emit = Callable[[str], None]
 
 VM_USAGE = "usage: /vm [status|up|wait|down|reset|setup|ssh|exec CMD]"
-_VM_TIMEOUTS = {"setup": 900.0, "wait": 960.0, "down": 60.0, "reset": 90.0}
+# The first up of a VM downloads its base image, so it gets the long limit too.
+_VM_TIMEOUTS = {"setup": 900.0, "up": 900.0, "wait": 960.0, "down": 60.0, "reset": 90.0}
 
 
 def run_sandbox(state: object, arg: str, emit: Emit) -> None:
@@ -51,8 +52,12 @@ def leave_sandbox(state: object, emit: Emit) -> None:
 
 
 def run_vm(state: object, arg: str, emit: Emit) -> None:
-    from integrations.shell.vm import VM_HOME, vm_control, vm_exec
+    from harness import ensure_harness
+    from integrations.shell.vm import VM_HOME, vm_control, vm_exec, vm_name, vm_up_args
 
+    # Every verb acts on the VM of the active profile: a named one, or the default VM.
+    profile = ensure_harness(state).sandbox_profile
+    name = vm_name(profile)
     action, _, rest = arg.strip().partition(" ")
     action = action.lower() or "status"
     if action == "exec":
@@ -61,7 +66,10 @@ def run_vm(state: object, arg: str, emit: Emit) -> None:
             return
         session = getattr(state, "shell_session", None)
         code, output = vm_exec(
-            rest, cwd=str(getattr(session, "vm_cwd", "") or VM_HOME), timeout_s=120
+            rest,
+            cwd=str(getattr(session, "vm_cwd", "") or VM_HOME),
+            timeout_s=120,
+            name=name,
         )
         emit(output)
         emit(f"(exit {code})")
@@ -73,14 +81,14 @@ def run_vm(state: object, arg: str, emit: Emit) -> None:
         emit(f"(vm {action}: this can take several minutes)")
     extra: list[str] = []
     if action == "up":
-        from harness import ensure_harness
-        from integrations.shell.vm import vm_up_args
-
-        profile = ensure_harness(state).sandbox_profile
         extra = vm_up_args(
             profile if profile is not None and profile.mode == "vm" else None
         )
-    code, output = vm_control(action, *extra, timeout_s=_VM_TIMEOUTS.get(action, 120.0))
+    code, output = vm_control(
+        action, *extra, name=name, timeout_s=_VM_TIMEOUTS.get(action, 120.0)
+    )
+    if name:
+        emit(f"(vm {name})")
     emit(output)
     if action == "up" and code == 0:
         emit("(booting in the background; /vm status shows when ssh is ready)")
