@@ -5,6 +5,7 @@ from typing import Any
 SPAWN_TOOL_NAMES = frozenset({"subagent", "subagent_fork"})
 RESEARCH_BLOCKED_TOOLS = frozenset(
     {"shell_exec", "editor_propose_edit", "memory_propose"}
+    | {"vm_type", "vm_key", "vm_click", "vm_reboot", "vm_snapshot", "vm_restore"}
 )
 
 
