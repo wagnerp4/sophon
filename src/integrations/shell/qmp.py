@@ -1,22 +1,90 @@
-"""Drive a VM through QEMU's control socket: screenshots, reset, monitor commands.
+"""Drive a VM through QEMU's control socket: screenshots, keyboard, pointer, reset, monitor commands.
 
 Nothing inside the guest takes part, so this works whatever state the guest is in. Stdlib only:
 the VM script runs this file with the system python3, inside WSL when sophon runs on Windows.
 
     qmp.py SOCKET screenshot FILE
+    qmp.py SOCKET type-b64 TEXT_BASE64
+    qmp.py SOCKET key COMBO              ctrl+alt+f2, super+ret, esc
+    qmp.py SOCKET click X Y [left|right|middle]
     qmp.py SOCKET reset
     qmp.py SOCKET hmp COMMAND...         savevm NAME, loadvm NAME, delvm NAME
+
+Keys assume a US layout in the guest.
 """
 
 from __future__ import annotations
 
+import base64
 import json
+import os
 import socket
 import struct
 import sys
+import tempfile
+import time
+
+ABS_MAX = 0x7FFF  # QEMU's range for absolute pointer axes
+KEY_DELAY_S = 0.012  # QEMU spaces queued key events 10 ms apart
+TYPE_LIMIT = 2000
+
+_SHIFTED = {
+    "!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6", "&": "7", "*": "8", "(": "9", ")": "0",
+    "_": "minus", "+": "equal", "{": "bracket_left", "}": "bracket_right", "|": "backslash",
+    ":": "semicolon", '"': "apostrophe", "~": "grave_accent", "<": "comma", ">": "dot", "?": "slash",
+}  # fmt: skip
+_PLAIN = {
+    "-": "minus", "=": "equal", "[": "bracket_left", "]": "bracket_right", "\\": "backslash",
+    ";": "semicolon", "'": "apostrophe", "`": "grave_accent", ",": "comma", ".": "dot", "/": "slash",
+    " ": "spc", "\n": "ret", "\t": "tab",
+}  # fmt: skip
+_NAMED = {
+    "ctrl": "ctrl", "control": "ctrl", "alt": "alt", "shift": "shift", "altgr": "alt_r",
+    "super": "meta_l", "win": "meta_l", "meta": "meta_l", "mod4": "meta_l", "mod1": "alt",
+    "enter": "ret", "return": "ret", "ret": "ret", "esc": "esc", "escape": "esc", "tab": "tab",
+    "space": "spc", "spc": "spc", "backspace": "backspace", "delete": "delete", "del": "delete",
+    "insert": "insert", "home": "home", "end": "end", "pgup": "pgup", "pageup": "pgup",
+    "pgdn": "pgdn", "pagedown": "pgdn", "up": "up", "down": "down", "left": "left", "right": "right",
+    "minus": "minus", "plus": "equal", "print": "print", "sysrq": "sysrq",
+}  # fmt: skip
+
 
 class QmpError(Exception):
     pass
+
+
+def char_keys(char: str) -> list[str]:
+    """The keys to hold for one character. Raises QmpError for one a US keyboard cannot type."""
+    if len(char) == 1 and char.isascii():
+        if char.isalpha():
+            return ["shift", char.lower()] if char.isupper() else [char]
+        if char.isdigit():
+            return [char]
+        if char in _PLAIN:
+            return [_PLAIN[char]]
+        if char in _SHIFTED:
+            return ["shift", _SHIFTED[char]]
+    raise QmpError(f"cannot type {char!r}: only US-keyboard characters")
+
+
+def combo_keys(combo: str) -> list[str]:
+    """ctrl+alt+f2 -> ["ctrl", "alt", "f2"]. Parts are key names, f1..f12, or single characters."""
+    parts = [part.strip().lower() for part in combo.split("+")]
+    if combo.endswith("++"):  # ctrl++ means ctrl and the plus key
+        parts = parts[:-2] + ["plus"]
+    keys: list[str] = []
+    for part in parts:
+        if part in _NAMED:
+            keys.append(_NAMED[part])
+        elif len(part) in (2, 3) and part[0] == "f" and part[1:].isdigit() and 1 <= int(part[1:]) <= 12:
+            keys.append(part)
+        elif len(part) == 1:
+            keys.extend(char_keys(part))
+        else:
+            raise QmpError(f"unknown key {part!r} in {combo!r}")
+    if not keys:
+        raise QmpError("empty key combination")
+    return keys
 
 
 def png_size(path: str) -> tuple[int, int]:
@@ -26,6 +94,13 @@ def png_size(path: str) -> tuple[int, int]:
         raise QmpError(f"{path} is not a PNG")
     width, height = struct.unpack(">II", head[16:24])
     return width, height
+
+
+def abs_axis(pixel: int, size: int) -> int:
+    """Pixel position to QEMU's 0..0x7fff axis range."""
+    if not 0 <= pixel < size:
+        raise QmpError(f"{pixel} is outside 0..{size - 1}")
+    return round(pixel * ABS_MAX / max(1, size - 1))
 
 
 class Qmp:
@@ -65,6 +140,30 @@ class Qmp:
         self.cmd("screendump", filename=path, format="png")
         return png_size(path)
 
+    def send_keys(self, keys: list[str]) -> None:
+        self.cmd("send-key", keys=[{"type": "qcode", "data": key} for key in keys])
+        time.sleep(KEY_DELAY_S * 2 * len(keys))  # let QEMU's key queue drain: a full queue drops keys
+
+    def type_text(self, text: str) -> int:
+        if len(text) > TYPE_LIMIT:
+            raise QmpError(f"text is longer than {TYPE_LIMIT} characters")
+        strokes = [char_keys(char) for char in text]  # reject the whole text before typing any of it
+        for keys in strokes:
+            self.send_keys(keys)
+        return len(strokes)
+
+    def click(self, x: int, y: int, button: str = "left") -> tuple[int, int]:
+        if button not in ("left", "right", "middle"):
+            raise QmpError("button must be left, right or middle")
+        with tempfile.TemporaryDirectory(prefix="sophon-qmp-") as tmp:
+            width, height = self.screenshot(os.path.join(tmp, "size.png"))
+        move = [("x", abs_axis(x, width)), ("y", abs_axis(y, height))]
+        self.cmd("input-send-event", events=[{"type": "abs", "data": {"axis": a, "value": v}} for a, v in move])
+        for down in (True, False):
+            time.sleep(0.05)
+            self.cmd("input-send-event", events=[{"type": "btn", "data": {"down": down, "button": button}}])
+        return width, height
+
     def hmp(self, line: str) -> str:
         return str(self.cmd("human-monitor-command", **{"command-line": line})).strip()
 
@@ -80,6 +179,15 @@ def main(argv: list[str]) -> int:
         if action == "screenshot" and len(rest) == 1:
             width, height = qmp.screenshot(rest[0])
             print(f"{width}x{height} {rest[0]}")
+        elif action == "type-b64" and len(rest) == 1:
+            print(f"typed {qmp.type_text(base64.b64decode(rest[0]).decode('utf-8'))} characters")
+        elif action == "key" and len(rest) == 1:
+            keys = combo_keys(rest[0])
+            qmp.send_keys(keys)
+            print(f"pressed {'+'.join(keys)}")
+        elif action == "click" and len(rest) in (2, 3):
+            width, height = qmp.click(int(rest[0]), int(rest[1]), *rest[2:])
+            print(f"clicked {rest[0]},{rest[1]} on a {width}x{height} display")
         elif action == "reset" and not rest:
             qmp.cmd("system_reset")
             print("reset")
