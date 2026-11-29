@@ -131,6 +131,20 @@ def shell_chat_tools() -> list[dict[str, Any]]:
 
 
 def execute_shell_tool(session: ShellSession, name: str, arguments: dict[str, Any]) -> str:
+    from integrations.shell import executor
+
+    if executor.is_confined(session) and name in (SHELL_PWD, SHELL_CD, SHELL_LS, SHELL_READ):
+        path = arguments.get("path")
+        if name == SHELL_PWD:
+            return executor.confined_pwd(session)
+        if name == SHELL_CD:
+            ok, msg = executor.confined_cd(session, None if path is None else str(path))
+            return msg if ok else f"error: {msg}"
+        if name == SHELL_LS:
+            return executor.confined_ls(session, str(path or ""))
+        if not str(path or "").strip():
+            return "error: path is required"
+        return executor.confined_read(session, str(path))
     if name == SHELL_PWD:
         return str(session.cwd.resolve())
     if name == SHELL_CD:
