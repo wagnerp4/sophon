@@ -98,6 +98,19 @@ sandboxes:
 
 Expect: internet works. So do services on the host's own loopback (reachable from the guest as `10.0.2.2`) and the local network. Use it for throwaway machines and reset afterwards.
 
+To let the VM reach named sites only:
+
+```yaml
+sandboxes:
+  lab: {backend: vm, net: allowlist, allow: [deb.debian.org, "*.debian.org", github.com]}
+```
+
+| Command | Does |
+| --- | --- |
+| `/vm net` | The mode, the list, and the latest requests the guest made, allowed or denied |
+
+Expect: `curl`, `apt` and `git` over http and https reach the listed hosts. Any other host answers `403` with the reason. The guest has no DNS and no direct route, so the host's loopback, the local network, ping and other ports fail. A name on the list that resolves to a private address is refused too. Tool packs that reach the network from the host (`web_search`, arXiv, GitHub, Google) are dropped, as with `net: none`. Changing the list needs `/vm down`, `/vm up`: a command is refused while the running VM has another list. `"*.debian.org"` does not cover `debian.org` itself.
+
 ## 5. Step inside yourself
 
 See and do exactly what the model's shell would.
@@ -163,6 +176,8 @@ sandboxes:
     limits: {mem_mb: 4096, cpus: 4, disk_gb: 30}
 ```
 
+For a run you do not watch, replace `net: full` with `net: allowlist` and an `allow:` list (entry 4): the Debian mirrors, and the code hosts the build needs.
+
 `vm:` gives the profile its own machine and disk, apart from the default VM. `display` adds a virtual GPU and an absolute pointer.
 
 Set up once:
@@ -204,7 +219,7 @@ Expect, measured on the KVM host:
 
 The model sees what `vm_screenshot` returns when it takes images ([integrations/vision](../integrations/vision/README.md)). Gemma 4 12B got layout and focus right and misread small terminal text, so read text through the shell tools.
 
-Not built: `net: allowlist` and credential handover. Design: vault note `Projects/Selfmade/Sophon/Harness/Desktop Sandbox`.
+Not built: credential handover. Design: vault note `Projects/Selfmade/Sophon/Harness/Desktop Sandbox`.
 
 ## Adding a workflow
 
