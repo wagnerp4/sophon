@@ -80,7 +80,7 @@ sandboxes:
 | `/vm reset` | Throws the disk away. A clean machine on the next `/vm up` |
 | `/vm down` | Stops it |
 
-Expect: `curl` and DNS fail in the guest. The guest cannot see the project: get files in by pasting or creating them there. A VM that was booted with another network setting refuses commands until `/vm down`, `/vm up`.
+Expect: `curl` and DNS fail in the guest. The guest cannot see the project. `/vm push` copies the workspace to `~/work/NAME` in the guest, `/vm push FOLDER` a folder of it: without `.env` files, without what git ignores and without `.git`. It is one way, refuses more than 500 MB, and leaves files you deleted on the host in the guest. Nothing comes back by itself. A VM that was booted with another network setting refuses commands until `/vm down`, `/vm up`.
 
 ## 4. Install and try software in an online VM
 
