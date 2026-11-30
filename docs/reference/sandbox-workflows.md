@@ -245,4 +245,4 @@ Credential handover: entry 4. Design: vault note `Projects/Selfmade/Sophon/Harne
 1. Start from the entry with the nearest profile.
 2. Write the profile, then check it with `/sandbox list`: an invalid profile shows its reason there and denies every tool.
 3. Run each command once and write down what you saw under Expect, including what fails on purpose.
-4. Say which hosts you ran it on. The Windows TUI goes through bubblewrap in WSL without Landlock: confined commands there can still read the home folder and the Windows profile.
+4. Say which hosts you ran it on. The Windows TUI goes through bubblewrap in WSL without Landlock. It hides the home folder and the Windows drives like Linux does, but a confined command there can still create a new entry at the workspace root.

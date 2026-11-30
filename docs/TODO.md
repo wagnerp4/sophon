@@ -15,7 +15,8 @@ Product constraints and intended architecture: [VISION.md](VISION.md), [directio
     - DONE: all shell_* tools inside the sandbox, /sandbox enter|leave (step 6)
     - DONE: profile tools/net filter, no prompt for typed commands in a sandbox (step 7)
     - DONE: VM control connection, net none, limits, free port (step 8)
-    - TODO: VM workspace copy-in that skips secrets; bwrap tmpfs over home (step 9); /sandbox check (step 10)
+    - DONE: bwrap hides the home directory and the Windows drives (step 9); Windows route no longer expands `$(...)` outside the sandbox
+    - TODO: VM workspace copy-in that skips secrets; /sandbox check (step 10); memory cap for confined commands
     - DONE: desktop VM profile (Debian 13, display, control socket, `/vm provision desktop`), D1
     - DONE: `/vm screenshot|type|key|click|reboot` and `vm_*` tools (D2), snapshots and watchdog (D3)
     - DONE: images into chat, `/image`, `/vision`, screenshots reach the model (D6, `integrations/vision/README.md`)
