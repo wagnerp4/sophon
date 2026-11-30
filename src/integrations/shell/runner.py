@@ -118,7 +118,11 @@ class ShellSession:
 
     def _vm_target(self) -> dict[str, str]:
         """Which VM the profile runs in, and the network it must have been booted with."""
-        return {"net": str(getattr(self, "sandbox_net", "") or ""), "name": str(getattr(self, "sandbox_vm", "") or "")}
+        return {
+            "net": str(getattr(self, "sandbox_net", "") or ""),
+            "name": str(getattr(self, "sandbox_vm", "") or ""),
+            "allow": str(getattr(self, "sandbox_allow", "") or ""),
+        }
 
     def _run_sandboxed(self, command: str, *, timeout_s: float, mode: str) -> ShellResult:
         from integrations.shell.sandbox import popen_captured, run_confined, windows_confined_argv

@@ -99,14 +99,14 @@ class Harness:
         return self.resolve_sandbox().profile
 
     def filter_schema(self, rows: list) -> list:
-        """Inventory rows the active profile lets the model see. Injected tools go under net: none."""
+        """Inventory rows the active profile lets the model see. Injected tools go unless net is full."""
         profile = self.sandbox_profile
         if profile is None:
             return rows
         return [
             row
             for row in rows
-            if profile.allows_tool(row.name) and not (profile.net == "none" and row.origin == "injected")
+            if profile.allows_tool(row.name) and not (profile.net != "full" and row.origin == "injected")
         ]
 
     def set_sandbox(self, sandbox: str) -> str:

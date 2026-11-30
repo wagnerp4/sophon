@@ -101,6 +101,13 @@ def harness_system_hint(harness: "Harness") -> str:
         )
     if harness.sandbox == "vm":
         guest = "Debian 13" if getattr(harness.sandbox_profile, "image", "") == "debian" else "Ubuntu 22.04"
+        net = getattr(harness.sandbox_profile, "net", "full")
+        reach = ""
+        if net == "none":
+            reach = " The VM has no network."
+        elif net == "allowlist":
+            hosts = ", ".join(getattr(harness.sandbox_profile, "allow", ()))
+            reach = f" The VM's network reaches only these hosts, over http and https: {hosts}. Others answer 403."
         return (
             f"Harness sandbox is vm. Workspace is {workspace}. "
             f"shell_exec runs inside a disposable {guest} VM as user sophon (passwordless sudo, "
@@ -112,6 +119,7 @@ def harness_system_hint(harness: "Harness") -> str:
             "drive its display, vm_snapshot saves a checkpoint, vm_restore rolls back to one, and vm_reboot "
             "restarts the VM and waits for it. Keys sent while a desktop session is still starting are lost: "
             "after starting one, run sleep 3 before vm_key or vm_type, and check the result with vm_screenshot."
+            + reach
         )
     return (
         f"Harness policy is in effect. Workspace is {workspace}. "

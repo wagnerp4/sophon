@@ -43,6 +43,8 @@ def vm_up_args(profile: object | None) -> list[str]:
     if profile is None:
         return []
     args = ["--net", str(getattr(profile, "net", "full") or "full")]
+    if getattr(profile, "allow", ()):
+        args += ["--allow-b64", _b64(",".join(profile.allow))]  # base64: a * must not meet a shell on the way
     for flag, attr in (("--mem", "mem_mb"), ("--cpus", "cpus")):
         value = getattr(profile, attr, None)
         if value:
@@ -129,11 +131,14 @@ def vm_desktop(verb: str, rest: str = "", *, name: str = "") -> tuple[int, str]:
 
 
 def vm_exec(
-    command: str, *, cwd: str = VM_HOME, timeout_s: float = 60.0, net: str = "", name: str = ""
+    command: str, *, cwd: str = VM_HOME, timeout_s: float = 60.0, net: str = "", name: str = "", allow: str = ""
 ) -> tuple[int, str]:
-    """Run in the VM. With net, the script refuses a VM that was booted with a different network."""
+    """Run in the VM. With net, the script refuses a VM that was booted with a different network,
+    or with another allow-list than the profile's."""
     inner = max(1, int(timeout_s))
     extra = [net] if net else []
+    if net == "allowlist":
+        extra.append(_b64(allow))
     return popen_captured(
         _argv("exec-b64", str(inner), _b64(cwd), _b64(command), *extra, name=name),
         cwd=_script_path().parent,
