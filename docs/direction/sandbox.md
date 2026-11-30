@@ -153,7 +153,7 @@ sudo modprobe kvm_intel               # done, lost on wsl --shutdown
 sudo chmod 666 /dev/kvm               # still needed: the device is root-only
 ```
 
-To keep KVM across restarts, under `[boot]` in `/etc/wsl.conf` (untested): `command = /bin/sh -c 'modprobe kvm_intel && chmod 666 /dev/kvm'`.
+To keep KVM across restarts, add `modprobe kvm_intel; chmod 666 /dev/kvm` to the `command=` line under `[boot]` in `/etc/wsl.conf` (untested). The section takes one `command`, so append to an existing one with `;`. Without KVM a VM still works in emulation: boot to ssh took 30 s instead of 10 s on 2026-11-30, and a snapshot saved under KVM does not load its memory there.
 
 ## Relation to vault notes
 
