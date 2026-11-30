@@ -3552,71 +3552,11 @@ def _cmd_image(state: _SessionState, arg: str) -> bool:
     return handle_image(state, arg)
 
 
-@_register(
-    "vm",
-    "Sandbox VM of the active profile: /vm [status|up|wait|down|reset|setup|ssh|net|push [FOLDER]|exec CMD|provision RECIPE"
-    "|screenshot [FILE]|type TEXT|key COMBO|click X Y|reboot [--hard]|snapshot NAME|restore NAME|snapshots|forget NAME].",
-)
+@_register("vm", "Sandbox VM of the active profile: /vm [status|up|down|reset|exec CMD|push|net|screenshot|key|type|click|snapshot|restore]. /vm help lists every verb.")
 def _cmd_vm(state: _SessionState, arg: str) -> bool:
-    from harness import ensure_harness
-    from integrations.shell.vm import DESKTOP_VERBS, VM_HOME, vm_control, vm_desktop, vm_exec, vm_name, vm_push, vm_up_args
+    from cli.vm_commands import handle_vm
 
-    # Every verb acts on the VM of the active profile: a named one, or the default VM.
-    profile = ensure_harness(state).sandbox_profile
-    name = vm_name(profile)
-    action, _, rest = arg.strip().partition(" ")
-    action = action.lower() or "status"
-    if action == "exec":
-        if not rest.strip():
-            _emit("usage: /vm exec COMMAND")
-            return False
-        session = state.shell_session
-        cwd = str(getattr(session, "vm_cwd", "") or VM_HOME)
-        on_vm = profile is not None and profile.mode == "vm"
-        code, output = vm_exec(
-            rest,
-            cwd=cwd,
-            timeout_s=120,
-            name=name,
-            net=profile.net if on_vm else "",
-            allow=profile.net_spec if on_vm else "",
-        )
-        _emit(output)
-        _emit(f"(exit {code})")
-        return False
-    if action == "push":  # the workspace, or a folder in it, into the guest: no secret files, nothing git ignores
-        workspace = ensure_harness(state).workspace_path()
-        folder = (workspace / rest.strip()).resolve() if rest.strip() else workspace
-        if not folder.is_dir() or (folder != workspace and workspace not in folder.parents):
-            _emit("usage: /vm push [FOLDER inside the workspace]")
-            return False
-        _code, output = vm_push(folder, name=name)
-        _emit(output)
-        return False
-    if action in DESKTOP_VERBS:  # screen, input, reboot and snapshots, from outside the guest
-        _code, output = vm_desktop(action, rest, name=name)
-        _emit(output)
-        return False
-    # The first up of a VM downloads its base image, so it gets the long limit too.
-    timeouts = {"setup": 900.0, "up": 900.0, "wait": 960.0, "down": 60.0, "reset": 90.0, "provision": 3600.0}
-    if action not in ("status", "up", "wait", "down", "reset", "setup", "ssh", "provision", "net"):
-        _emit("usage: /vm [status|up|wait|down|reset|setup|ssh|net|push [FOLDER]|exec CMD|provision RECIPE]")
-        _emit("       /vm " + " | ".join(usage.split("  ")[0] for usage, _limit in DESKTOP_VERBS.values()))
-        return False
-    if action in ("setup", "wait", "provision"):
-        _emit(f"(vm {action}: this can take several minutes)")
-    extra = vm_up_args(profile if profile is not None and profile.mode == "vm" else None) if action == "up" else []
-    if action == "provision":
-        extra = [rest.strip()]  # scripts/vm-provision/RECIPE.sh, run inside the guest
-    _code, output = vm_control(action, *extra, name=name, timeout_s=timeouts.get(action, 120.0))
-    if name:
-        _emit(f"(vm {name})")
-    _emit(output)
-    if action == "up":
-        _emit("(booting in the background; /vm status shows when ssh is ready)")
-    if action == "ssh":
-        _emit("(run that in a WSL terminal for an interactive shell)")
-    return False
+    return handle_vm(state, arg)
 
 
 @_register(
