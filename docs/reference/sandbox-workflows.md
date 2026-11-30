@@ -179,7 +179,8 @@ Work, as commands for you and as tools for the model:
 
 | Command | Tool | Does |
 | --- | --- | --- |
-| `/vm screenshot [FILE]` | `vm_screenshot` | Whole display to a PNG under `data/vm/` |
+| `/vm screenshot [FILE]` | `vm_screenshot` | Whole display to a PNG under `data/vm/`. The tool's image goes to the model |
+| `/image vm` | none | Screenshot attached to your next message |
 | `/vm type TEXT` | `vm_type` | Types on the VM's keyboard, US layout. In the tool a newline presses Enter |
 | `/vm key COMBO` | `vm_key` | One combination: `super+ret`, `ctrl+alt+f2`, `esc` |
 | `/vm click X Y [BUTTON]` | `vm_click` | Click at a pixel, top left is 0,0 |
@@ -201,7 +202,9 @@ Expect, measured on the KVM host:
 - A checkpoint's memory loads only into a VM booted with the same settings and acceleration. Otherwise `/vm restore` says so, rolls the disk back and boots.
 - The `vm_*` tools exist only while a VM profile is active. Plan and chat mode keep `vm_screenshot` and `vm_snapshots` and refuse the rest.
 
-Not built: the model cannot look at a screenshot yet, because chat does not pass images. `net: allowlist` and credential handover are open too. Design: vault note `Projects/Selfmade/Sophon/Harness/Desktop Sandbox`.
+The model sees what `vm_screenshot` returns when it takes images ([integrations/vision](../integrations/vision/README.md)). Gemma 4 12B got layout and focus right and misread small terminal text, so read text through the shell tools.
+
+Not built: `net: allowlist` and credential handover. Design: vault note `Projects/Selfmade/Sophon/Harness/Desktop Sandbox`.
 
 ## Adding a workflow
 

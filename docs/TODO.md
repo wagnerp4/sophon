@@ -18,7 +18,8 @@ Product constraints and intended architecture: [VISION.md](VISION.md), [directio
     - TODO: VM workspace copy-in that skips secrets; bwrap tmpfs over home (step 9); /sandbox check (step 10)
     - DONE: desktop VM profile (Debian 13, display, control socket, `/vm provision desktop`), D1
     - DONE: `/vm screenshot|type|key|click|reboot` and `vm_*` tools (D2), snapshots and watchdog (D3)
-    - TODO: `net: allowlist` proxy (D4), credentials added by the proxy (D5), images into chat (D6)
+    - DONE: images into chat, `/image`, `/vision`, screenshots reach the model (D6, `integrations/vision/README.md`)
+    - TODO: `net: allowlist` proxy (D4), credentials added by the proxy (D5)
     - NEXT: engine bench (`direction/engine.md` step 1)
     - Plan: `direction/next-sandbox-engine.md`
     - Plan: `direction/next-energy-mcp-compact.md`
@@ -82,7 +83,7 @@ Product constraints and intended architecture: [VISION.md](VISION.md), [directio
             - Voice
                 - SSI
             - DragAndDrop
-            - Vision
+            - DONE: Vision (`/image PATH`, tool screenshots). TODO: paste and drag-and-drop of images
         - Reasoning
             - whip button for faster reasoning
             - better chat feedback for each reasoning / tool / planning step
