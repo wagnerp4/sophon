@@ -34,6 +34,7 @@ BOOTED="$VM_DIR/booted"   # "port net mem cpus display image" of the running VM
 CTL="$VM_DIR/ctl.sock"    # ssh control connection: one handshake, then reused
 QMP="$VM_DIR/qmp.sock"    # QEMU control socket: screenshots, input and reset from outside the guest
 ALLOW="$VM_DIR/allow.txt"       # net=allowlist: the hosts the guest may reach, one pattern per line
+ROUTES="$VM_DIR/routes.txt"     # hosts that get a credential from the proxy: host, header, scheme, user, env name
 PROXY_LOG="$VM_DIR/proxy.log"   # every request the guest made through the proxy, allowed or denied
 PROXY_SH="$VM_DIR/proxy.sh"     # what QEMU starts per guest connection (a path without spaces)
 NET_SET="$VM_DIR/netset"        # this boot's guest already points at the proxy, or no longer does
@@ -153,11 +154,21 @@ cmd_setup() {
 }
 
 allow_now() { paste -sd, "$ALLOW" 2>/dev/null || true; }
+# What the running VM's network was set up with: the allow-list, then the credential routes.
+net_spec() { allow_now; cat "$ROUTES" 2>/dev/null || true; }
 
 # net=allowlist: the guest gets no route and no DNS, only a proxy that QEMU starts per connection
 # (src/integrations/shell/netproxy.py). Nothing listens on the host.
 write_proxy() {
-  local list="$1" item
+  local list="$1" routes="$2" env_file="$3" item extra=()
+  printf '%s' "$routes" >"$ROUTES"
+  [[ -z "$routes" || "$routes" == *$'\n' ]] || echo >>"$ROUTES"
+  awk -F'\t' 'NF!=5 || $1!~/^[a-z0-9.-]+$/ || $2!~/^[A-Za-z0-9-]+$/ || $3!~/^(bearer|basic|raw)$/ || $5!~/^[A-Za-z_][A-Za-z0-9_]*$/ {bad=1} END {exit bad}' "$ROUTES" \
+    || die "up: a credential route is not 'host<TAB>header<TAB>bearer|basic|raw<TAB>user<TAB>ENV_NAME'"
+  if [[ -s "$ROUTES" ]]; then
+    [[ -f "$env_file" ]] || die "up: credentials need the env file that holds them ($env_file)"
+    extra=("$ROUTES" "$env_file")
+  fi
   : >"$ALLOW"
   for item in ${list//,/ }; do
     [[ "$item" =~ ^[a-z0-9*.-]+$ ]] || die "up: '$item' is not a host name or pattern such as *.debian.org"
@@ -165,8 +176,9 @@ write_proxy() {
   done
   [[ -s "$ALLOW" ]] || die "up: --net allowlist needs --allow HOST[,HOST...]"
   need python3 python3
-  printf '#!/bin/sh\nexec python3 -I -S %q %q %q 2>>%q\n' \
-    "$HERE/../src/integrations/shell/netproxy.py" "$ALLOW" "$PROXY_LOG" "$VM_DIR/proxy.err" >"$PROXY_SH"
+  { printf '#!/bin/sh\nexec python3 -I -S'
+    printf ' %q' "$HERE/../src/integrations/shell/netproxy.py" "$ALLOW" "$PROXY_LOG" "${extra[@]}"
+    printf ' 2>>%q\n' "$VM_DIR/proxy.err"; } >"$PROXY_SH"
   chmod +x "$PROXY_SH"
 }
 
@@ -174,27 +186,38 @@ write_proxy() {
 # from a boot with another network mode, or from a snapshot.
 guest_net() {
   [[ -f "$NET_SET" ]] && return 0
+  local hosts="" git="" host
   if [[ "$(booted 2)" == allowlist ]]; then
+    # For a host with a credential, git asks over http: the proxy adds it and speaks https to the real host.
+    hosts="$(cut -f1 "$ROUTES" 2>/dev/null | paste -sd' ' || true)"
+    for host in $hosts; do git+="[url \"http://$host/\"]\n\tinsteadOf = https://$host/\n"; done
     ssh_base 'sudo sh -s' >/dev/null <<GUEST
+printf '%b' '$git' >/etc/sophon-gitconfig
+grep -qs sophon-gitconfig /etc/gitconfig || printf '[include]\n\tpath = /etc/sophon-gitconfig\n' >>/etc/gitconfig
+printf '%s\n' 'export SOPHON_CREDENTIAL_HOSTS="$hosts"' >/etc/profile.d/sophon-credentials.sh
 printf '%s\n' 'Acquire::http::Proxy "$PROXY_URL";' 'Acquire::https::Proxy "$PROXY_URL";' >/etc/apt/apt.conf.d/90sophon-proxy
 printf '%s\n' 'export http_proxy=$PROXY_URL https_proxy=$PROXY_URL HTTP_PROXY=$PROXY_URL HTTPS_PROXY=$PROXY_URL no_proxy=localhost,127.0.0.1' >/etc/profile.d/sophon-proxy.sh
 printf '%s\n' 'Defaults env_keep += "http_proxy https_proxy HTTP_PROXY HTTPS_PROXY no_proxy"' >/etc/sudoers.d/sophon-proxy
 chmod 440 /etc/sudoers.d/sophon-proxy
 GUEST
   else
-    ssh_base 'sudo rm -f /etc/apt/apt.conf.d/90sophon-proxy /etc/profile.d/sophon-proxy.sh /etc/sudoers.d/sophon-proxy' >/dev/null
+    ssh_base 'sudo rm -f /etc/apt/apt.conf.d/90sophon-proxy /etc/profile.d/sophon-proxy.sh /etc/sudoers.d/sophon-proxy /etc/sophon-gitconfig /etc/profile.d/sophon-credentials.sh' >/dev/null
   fi
   : >"$NET_SET"
 }
 
+# Also, from sophon: --allow-b64, --routes-b64 (credential routes) and --env-file-b64 (where their values are).
 # up [--net none|full|allowlist] [--allow HOST,...] [--mem MB] [--cpus N] [--disk SIZE] [--image ubuntu|debian] [--display] [--wait [s]]
 cmd_up() {
-  local net="full" allow="" wait_s="" gpu=() nic
+  local net="full" allow="" routes="" env_file="" keep_net=0 wait_s="" gpu=() nic
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --net) net="$2"; shift 2 ;;
       --allow) allow="${2,,}"; shift 2 ;;
       --allow-b64) allow="$(echo "$2" | base64 -d)"; allow="${allow,,}"; shift 2 ;;   # a * must not meet a shell on the way
+      --routes-b64) routes="$(echo "$2" | base64 -d)"; shift 2 ;;
+      --env-file-b64) env_file="$(echo "$2" | base64 -d)"; shift 2 ;;
+      --keep-net) keep_net=1; shift ;;   # boot again with the allow-list and routes this VM already has
       --mem) MEM_MB="$2"; shift 2 ;;
       --cpus) CPUS="$2"; shift 2 ;;
       --disk) DISK_SIZE="$2"; shift 2 ;;
@@ -211,7 +234,8 @@ cmd_up() {
   [[ "$(vm_image)" == "$IMAGE" ]] || die "this VM was built from $(vm_image), not $IMAGE: use another --name, or reset it"
   if running; then
     [[ "$(booted 2)" == "$net" ]] || die "VM runs with net=$(booted 2), wanted $net: /vm down first"
-    [[ -z "$allow" || "$allow" == "$(allow_now)" ]] || die "VM runs with another allow-list ($(allow_now)): /vm down first"
+    [[ -z "$allow" || "$(printf '%s\n%s' "$allow" "$routes")" == "$(net_spec)" ]] \
+      || die "VM runs with another allow-list or other credentials ($(allow_now)): /vm down first"
     echo "already running (pid $(cat "$PIDFILE"), net=$net)"
     return 0
   fi
@@ -221,7 +245,7 @@ cmd_up() {
   port="$(free_port)"
   nic="user,model=virtio-net-pci,restrict=$restrict,hostfwd=tcp:127.0.0.1:$port-:22"
   if [[ "$net" == allowlist ]]; then
-    write_proxy "$allow"
+    if [[ "$keep_net" == 0 ]]; then write_proxy "$allow" "$routes" "$env_file"; fi
     nic+=",guestfwd=tcp:${PROXY_URL#http://}-cmd:$PROXY_SH"
   fi
   rm -f "$CTL" "$QMP" "$NET_SET"
@@ -302,8 +326,8 @@ cmd_exec_b64() {
   if [[ -n "$want_net" && "$(booted 2)" != "$want_net" ]]; then
     die "VM runs with net=$(booted 2) but the profile wants net=$want_net: /vm down, then /vm up"
   fi
-  if [[ "$want_net" == allowlist && "${want_allow,,}" != "$(allow_now)" ]]; then
-    die "VM runs with another allow-list than the profile's ($(allow_now)): /vm down, then /vm up"
+  if [[ "$want_net" == allowlist && "$want_allow" != "$(net_spec)" ]]; then
+    die "VM runs with another allow-list or other credentials than the profile's ($(allow_now)): /vm down, then /vm up"
   fi
   ssh_ready || die "VM is still booting (/vm status)"
   guest_net
@@ -328,6 +352,9 @@ cmd_net() {
   echo "net: $(booted 2)"
   [[ "$(booted 2)" == allowlist ]] || return 0
   echo "allowed: $(allow_now)"
+  if [[ -s "$ROUTES" ]]; then
+    echo "credentials added by the proxy: $(awk -F'\t' '{printf "%s%s (%s)", (NR>1 ? ", " : ""), $1, $5}' "$ROUTES")"
+  fi
   echo "requests, latest last:"
   tail -n "${1:-20}" "$PROXY_LOG" 2>/dev/null || true
 }
@@ -436,7 +463,7 @@ cmd_restore() {
   fi
   # Disk only: stop without asking the guest (its disk is discarded anyway), roll back, boot as before.
   again=(--net "$(booted 2)" --mem "$(booted 3)" --cpus "$(booted 4)" --image "$(booted 6)")
-  if [[ "$(booted 2)" == allowlist ]]; then again+=(--allow "$(allow_now)"); fi
+  if [[ "$(booted 2)" == allowlist ]]; then again+=(--keep-net); fi
   if [[ "$(booted 5)" == 1 ]]; then again+=(--display); fi
   stop_now
   qemu-img snapshot -a "$name" "$DISK"
