@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import base64
 import os
+import shlex
 from pathlib import Path
 
 IMAGE_TYPES = {
@@ -35,6 +36,26 @@ def image_error(path: str | Path) -> str:
     if file.stat().st_size > MAX_IMAGE_BYTES:
         return f"{file.name}: larger than {MAX_IMAGE_BYTES // (1024 * 1024)} MB"
     return ""
+
+
+def attachments(text: str, root: str | Path) -> tuple[list[str], list[str]]:
+    """The files named after /image and the reasons others were refused. The text is one path that
+    may hold spaces, or several paths. Relative ones start at root."""
+
+    def place(word: str) -> Path:
+        path = Path(word).expanduser()
+        return path if path.is_absolute() else Path(root) / path
+
+    words = [text] if place(text).is_file() else shlex.split(text)
+    paths: list[str] = []
+    errors: list[str] = []
+    for word in words:
+        problem = image_error(place(word))
+        if problem:
+            errors.append(problem)
+        else:
+            paths.append(str(place(word).resolve()))
+    return paths, errors
 
 
 def message_images(message: dict) -> list[str]:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import re
 import sys
 import time
 from pathlib import Path
@@ -74,6 +75,15 @@ def shot_path(name: str = "", label: str = "") -> Path:
 
     stem = "-".join(part for part in (name or "vm", label, time.strftime("%Y%m%d-%H%M%S")) if part)
     return Path(sophon_project_root()) / "data" / "vm" / f"{stem}.png"
+
+
+_SHOWN = re.compile(r"^(?:screenshot \d+x\d+|screen): (.+\.png)$", re.MULTILINE)
+
+
+def result_images(output: str) -> list[str]:
+    """The image files a vm_desktop result names: the screenshot, or the watchdog's view of a guest
+    that did not come back. Chat attaches them for a model that takes images."""
+    return [path for path in _SHOWN.findall(output) if Path(path).is_file()]
 
 
 def _for_script(path: Path) -> str:
