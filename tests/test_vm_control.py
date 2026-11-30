@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import base64
 import contextlib
 import io
 import json
+import shlex
 import socket
 import sys
 import tempfile
@@ -242,6 +244,15 @@ class DesktopVerbTests(unittest.TestCase):
             ("type", ""),
             ("restore", ""),
         )
+        # The model writes these arguments. Anything a shell could act on is refused here already.
+        bad += (
+            ("key", "$(reboot)"),
+            ("key", "a;b"),
+            ("snapshot", "$(id)"),
+            ("restore", "../x"),
+            ("forget", "A"),
+        )
+        bad += (("click", "1 2 $(id)"), ("click", "1 2 up"))
         for verb, rest in bad + (
             ("reboot", "now"),
             ("snapshots", "x"),
@@ -254,6 +265,21 @@ class DesktopVerbTests(unittest.TestCase):
                 output.startswith(("usage: /vm " + verb, "unknown verb")), output
             )
         self.assertEqual(self.calls, [])
+
+    def test_from_windows_the_script_runs_without_an_outer_shell(self) -> None:
+        with (
+            mock.patch.object(vm.sys, "platform", "win32"),
+            mock.patch.object(vm, "to_wsl_path", lambda path: "/mnt/c/s.sh"),
+        ):
+            argv = vm._argv("key", "$(reboot)", name="desk")
+        self.assertEqual(
+            argv[:6], ["wsl.exe", "-d", vm.wsl_distro(), "--exec", "bash", "-lc"]
+        )
+        script = base64.b64decode(argv[6].split()[2]).decode("utf-8")
+        self.assertEqual(
+            shlex.split(script),
+            ["bash", "/mnt/c/s.sh", "--name", "desk", "key", "$(reboot)"],
+        )
 
     def test_screenshots_default_to_the_untracked_data_folder(self) -> None:
         path = vm.shot_path("desk", "watchdog")
