@@ -3661,12 +3661,12 @@ def user_message(state: _SessionState, line: str) -> dict[str, object]:
 
 @_register(
     "vm",
-    "Sandbox VM of the active profile: /vm [status|up|wait|down|reset|setup|ssh|net|exec CMD|provision RECIPE"
+    "Sandbox VM of the active profile: /vm [status|up|wait|down|reset|setup|ssh|net|push [FOLDER]|exec CMD|provision RECIPE"
     "|screenshot [FILE]|type TEXT|key COMBO|click X Y|reboot [--hard]|snapshot NAME|restore NAME|snapshots|forget NAME].",
 )
 def _cmd_vm(state: _SessionState, arg: str) -> bool:
     from harness import ensure_harness
-    from integrations.shell.vm import DESKTOP_VERBS, VM_HOME, vm_control, vm_desktop, vm_exec, vm_name, vm_up_args
+    from integrations.shell.vm import DESKTOP_VERBS, VM_HOME, vm_control, vm_desktop, vm_exec, vm_name, vm_push, vm_up_args
 
     # Every verb acts on the VM of the active profile: a named one, or the default VM.
     profile = ensure_harness(state).sandbox_profile
@@ -3691,6 +3691,15 @@ def _cmd_vm(state: _SessionState, arg: str) -> bool:
         _emit(output)
         _emit(f"(exit {code})")
         return False
+    if action == "push":  # the workspace, or a folder in it, into the guest: no secret files, nothing git ignores
+        workspace = ensure_harness(state).workspace_path()
+        folder = (workspace / rest.strip()).resolve() if rest.strip() else workspace
+        if not folder.is_dir() or (folder != workspace and workspace not in folder.parents):
+            _emit("usage: /vm push [FOLDER inside the workspace]")
+            return False
+        _code, output = vm_push(folder, name=name)
+        _emit(output)
+        return False
     if action in DESKTOP_VERBS:  # screen, input, reboot and snapshots, from outside the guest
         _code, output = vm_desktop(action, rest, name=name)
         _emit(output)
@@ -3698,7 +3707,7 @@ def _cmd_vm(state: _SessionState, arg: str) -> bool:
     # The first up of a VM downloads its base image, so it gets the long limit too.
     timeouts = {"setup": 900.0, "up": 900.0, "wait": 960.0, "down": 60.0, "reset": 90.0, "provision": 3600.0}
     if action not in ("status", "up", "wait", "down", "reset", "setup", "ssh", "provision", "net"):
-        _emit("usage: /vm [status|up|wait|down|reset|setup|ssh|net|exec CMD|provision RECIPE]")
+        _emit("usage: /vm [status|up|wait|down|reset|setup|ssh|net|push [FOLDER]|exec CMD|provision RECIPE]")
         _emit("       /vm " + " | ".join(usage.split("  ")[0] for usage, _limit in DESKTOP_VERBS.values()))
         return False
     if action in ("setup", "wait", "provision"):

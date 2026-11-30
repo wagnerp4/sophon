@@ -346,6 +346,44 @@ cmd_provision() {
   ssh_base 'bash -ls' <"$file"   # a login shell, so the recipe sees the proxy when there is one
 }
 
+# The files of DIR a copy into the guest takes, NUL-separated. In a git checkout: what git tracks or
+# would track, so nothing ignored (venvs, models, data) and no .git. Never a secret file: .env and
+# .env.* except the example, sample and template ones, as in the confined shell.
+push_list() {
+  if git -C "$1" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    git -C "$1" ls-files -coz --exclude-standard
+  else
+    (cd "$1" && find . \( -name .git -o -name .venv -o -name node_modules -o -name __pycache__ \) -prune -o \( -type f -o -type l \) -print0)
+  fi | python3 -c 'import sys
+secret = lambda n: n == ".env" or (n.startswith(".env.") and not n.endswith((".example", ".sample", ".template")))
+names = [n for n in sys.stdin.buffer.read().split(b"\0") if n]
+kept = [n for n in names if not secret(n.decode("utf-8", "surrogateescape").rsplit("/", 1)[-1])]
+sys.stdout.buffer.write(b"".join(n + b"\0" for n in kept))'
+}
+
+# push DIR [--max-mb N]: copy DIR into the guest as ~/work/NAME. One way; files deleted on the host stay in the guest.
+cmd_push() {
+  local src="${1:-}" max_mb="${SOPHON_VM_PUSH_MAX_MB:-500}" name list count bytes
+  [[ -d "$src" ]] || die "usage: push DIR [--max-mb N]"
+  if [[ "${2:-}" == --max-mb ]]; then max_mb="${3:-}"; fi
+  [[ "$max_mb" =~ ^[0-9]+$ ]] || die "push: --max-mb takes a number"
+  name="$(basename "$(cd "$src" && pwd)")"
+  [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || die "push: folder name '$name' needs letters, digits, dot, dash or underscore only"
+  running || die "VM is not running (/vm up)"
+  ssh_ready || die "VM is still booting (/vm status)"
+  list="$(mktemp)"
+  push_list "$src" >"$list"
+  count="$(tr -cd '\0' <"$list" | wc -c)"
+  bytes="$(cd "$src" && xargs -0 -r du -cb -- <"$list" 2>/dev/null | awk '$2=="total" {sum+=$1} END {print sum+0}')"
+  if (( bytes > max_mb * 1024 * 1024 )); then
+    rm -f "$list"
+    die "push: $count files, $((bytes / 1024 / 1024)) MB, is over the ${max_mb} MB limit (--max-mb N raises it)"
+  fi
+  (cd "$src" && tar --null -T "$list" -cf -) | ssh_base "mkdir -p ~/work/$name && tar -xf - -C ~/work/$name"
+  rm -f "$list"
+  echo "pushed $count files, $((bytes / 1024)) kB, to ~/work/$name (secret files and ignored files left out)"
+}
+
 # net [LINES]: what this VM may reach, and what it asked for.
 cmd_net() {
   running || { echo "net: VM is not running"; return 0; }
@@ -499,6 +537,8 @@ case "${1:-status}" in
   exec-b64) shift; cmd_exec_b64 "$@" ;;
   provision) shift; cmd_provision "$@" ;;
   net) shift; cmd_net "$@" ;;
+  push) shift; cmd_push "$@" ;;
+  push-list) shift; push_list "$@" | tr '\0' '\n' ;;
   screenshot|type-b64|key) [[ $# -eq 2 ]] || die "usage: $1 ARG"; qmp "$@" ;;
   click) shift; cmd_click "$@" ;;
   reboot) shift; cmd_reboot "$@" ;;
@@ -507,5 +547,5 @@ case "${1:-status}" in
   snapshots) cmd_snapshots ;;
   forget) shift; cmd_forget "$@" ;;
   ssh) shift; if [[ $# -gt 0 ]]; then ssh_base "$@"; else cmd_ssh_hint; fi ;;
-  *) die "usage: sandbox-vm.sh [--name NAME] setup|up [--net none|full|allowlist] [--allow HOST,...] [--mem MB] [--cpus N] [--disk SIZE] [--image ubuntu|debian] [--display] [--wait [s]]|wait [s]|status|down|reset|ssh [cmd]|provision RECIPE|net [LINES]|exec-b64 T CWD CMD [NET [ALLOW_B64]]|screenshot FILE|type-b64 TEXT|key COMBO|click X Y [BUTTON]|reboot [--hard] [--wait S] [--shot FILE]|snapshot NAME|restore NAME [--wait S] [--shot FILE]|snapshots|forget NAME" ;;
+  *) die "usage: sandbox-vm.sh [--name NAME] setup|up [--net none|full|allowlist] [--allow HOST,...] [--mem MB] [--cpus N] [--disk SIZE] [--image ubuntu|debian] [--display] [--wait [s]]|wait [s]|status|down|reset|ssh [cmd]|provision RECIPE|net [LINES]|push DIR [--max-mb N]|exec-b64 T CWD CMD [NET [ALLOW_B64]]|screenshot FILE|type-b64 TEXT|key COMBO|click X Y [BUTTON]|reboot [--hard] [--wait S] [--shot FILE]|snapshot NAME|restore NAME [--wait S] [--shot FILE]|snapshots|forget NAME" ;;
 esac

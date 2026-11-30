@@ -145,6 +145,12 @@ def vm_desktop(verb: str, rest: str = "", *, name: str = "") -> tuple[int, str]:
     return code, output.strip()
 
 
+def vm_push(folder: Path, *, name: str = "", max_mb: int | None = None) -> tuple[int, str]:
+    """Copy a folder into the VM as ~/work/NAME, without secret files and without what git ignores."""
+    extra = ["--max-mb", str(max_mb)] if max_mb else []
+    return vm_control("push", _for_script(folder.resolve()), *extra, name=name, timeout_s=600.0)
+
+
 def vm_exec(
     command: str, *, cwd: str = VM_HOME, timeout_s: float = 60.0, net: str = "", name: str = "", allow: str = ""
 ) -> tuple[int, str]:

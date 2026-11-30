@@ -300,6 +300,62 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(seen[0][-2:], ["allowlist", vm._b64("a.example,*.b.example")])
         self.assertEqual(seen[1][-1], "none")
 
+    @unittest.skipIf(
+        sys.platform == "win32"
+        or shutil.which("bash") is None
+        or shutil.which("git") is None,
+        "needs bash and git",
+    )
+    def test_a_push_into_a_vm_leaves_secrets_and_ignored_files_behind(self) -> None:
+        import subprocess
+
+        from integrations.shell.landlock import is_hidden_name
+        from integrations.shell.vm import _script_path
+
+        names = (
+            ".env",
+            ".env.local",
+            ".env.example",
+            "sub/.env",
+            "sub/.env.prod.template",
+            "sub/b.py",
+            "a b.txt",
+            "build/out.o",
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for name in (*names, ".git/config", "node_modules/x/i.js"):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text("x", encoding="utf-8")
+
+            def listed() -> set[str]:
+                out = subprocess.run(
+                    ["bash", str(_script_path()), "push-list", str(root)],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
+                return {
+                    line.removeprefix("./") for line in out.stdout.splitlines() if line
+                }
+
+            visible = {
+                name for name in names if not is_hidden_name(name.rsplit("/", 1)[-1])
+            }
+            self.assertEqual(
+                listed(), visible
+            )  # a plain folder: everything but secrets, .git and node_modules
+            (root / ".git" / "config").unlink()
+            (root / ".git").rmdir()
+            subprocess.run(["git", "init", "-q", str(root)], check=True, timeout=30)
+            (root / ".gitignore").write_text(
+                "build/\nnode_modules/\n", encoding="utf-8"
+            )
+            self.assertEqual(
+                listed(), (visible - {"build/out.o"}) | {".gitignore"}
+            )  # a checkout: what git would track
+
     def test_parse_profiles_keeps_errors_instead_of_dropping_them(self) -> None:
         profiles, errors = parse_profiles(
             {"scratch": {"backend": "vm"}, "broken": {"backend": "docker"}}

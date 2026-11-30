@@ -122,6 +122,7 @@ def harness_system_hint(harness: "Harness") -> str:
             "You may install packages, write files and run programs inside the VM freely; the user can reset it. "
             "shell_ls, shell_read, shell_cd and shell_pwd act inside the VM too. The VM cannot see the host "
             "workspace: read the project with editor_read, and change it through editor_propose_edit. "
+            "The user can copy the workspace into the VM (/vm push); it then lies under ~/work. "
             "The vm_* tools work from outside the guest: vm_screenshot, vm_type, vm_key and vm_click see and "
             "drive its display, vm_snapshot saves a checkpoint, vm_restore rolls back to one, and vm_reboot "
             "restarts the VM and waits for it. Keys sent while a desktop session is still starting are lost: "
