@@ -3525,138 +3525,31 @@ def _cmd_permissions(state: _SessionState, arg: str) -> bool:
     return False
 
 
-@_register(
-    "sandbox",
-    "Sandbox profile: /sandbox [NAME | default | list | check [NAME] | assign [ROUTE] NAME | persist | enter [NAME] | leave]."
-    " Profiles and model bindings: .sophon/harness.yaml.",
-)
+@_register("sandbox", "Sandbox profile: /sandbox [NAME|default|list|check [NAME]|assign [ROUTE] NAME|persist|enter [NAME]|leave].")
 def _cmd_sandbox(state: _SessionState, arg: str) -> bool:
-    from harness import ensure_harness
-    from harness.sandbox_commands import sandbox_command
+    from cli.sandbox_commands import handle_sandbox
 
-    harness = ensure_harness(state)
-    verb, _, rest = arg.strip().partition(" ")
-    if verb.lower() == "enter":
-        return _enter_sandbox_shell(state, rest.strip())
-    if verb.lower() == "leave":
-        _leave_sandbox_shell(state)
-        return False
-    if verb.lower() == "check":
-        for line in _sandbox_check(harness, rest.strip()):
-            _emit(line)
-        return False
-    lines, switched = sandbox_command(harness, arg)
-    for line in lines:
-        _emit(line)
-    if switched and harness.sandbox == "vm":
-        os.environ["SOPHON_SHELL_TOOLS"] = "1"
-        _emit("shell tools: on for this session; shell_exec runs inside the VM without permission prompts")
-        _cmd_vm(state, "up")
-    return False
-
-
-def _sandbox_check(harness: object, name: str) -> list[str]:
-    """Probe a profile's guarantees on this host, through the runner the model's commands use."""
-    from harness.sandbox_check import report, run_check
-    from harness.sandbox_profile import BUILTINS, canonical_name, parse_profiles
-    from integrations.shell.runner import ShellSession
-    from integrations.shell.sandbox import to_wsl_path
-
-    profile = harness.sandbox_profile
-    if name:
-        profiles, errors = parse_profiles(harness.policy.sandboxes)
-        key = canonical_name(name)
-        profile = {**BUILTINS, **profiles}.get(key)
-        if profile is None:
-            return [f"error: {errors.get(key) or f'no sandbox profile named {name}'}"]
-    if profile is None:
-        return [f"error: {harness.resolve_sandbox().error}"]
-    workspace = harness.workspace_path()
-    session = ShellSession(cwd=workspace)
-    session.use_profile(profile, mode=profile.mode, workspace=workspace)
-
-    def run(command: str) -> tuple[int, str]:
-        result = session.run(command, timeout_s=30)
-        return result.exit_code, result.output
-
-    inside = to_wsl_path if sys.platform == "win32" else str
-    outcomes = run_check(run, profile.mode, net=profile.net, workspace=workspace, inside=inside)
-    return report(profile.name, profile.mode, outcomes, net=profile.net)
-
-
-def _enter_sandbox_shell(state: _SessionState, name: str) -> bool:
-    from harness import ensure_harness
-    from harness.sandbox_commands import enter_shell
-
-    lines, profile = enter_shell(state, ensure_harness(state), name)
-    if profile is not None:
-        os.environ["SOPHON_SHELL_TOOLS"] = "1"
-        if profile.mode == "vm":
-            _cmd_vm(state, "up")
-    for line in lines:
-        _emit(line)
-    return False
+    return handle_sandbox(state, arg)
 
 
 def _leave_sandbox_shell(state: _SessionState) -> None:
-    from harness import ensure_harness
-    from harness.sandbox_commands import leave_shell
+    from cli.sandbox_commands import leave_sandbox_shell
 
-    for line in leave_shell(state, ensure_harness(state)):
-        _emit(line)
+    leave_sandbox_shell(state)
 
 
 @_register("vision", "Whether the model is sent images: /vision [on|off|auto].")
 def _cmd_vision(state: _SessionState, arg: str) -> bool:
-    from cli.agent_runtime import vision_on
+    from cli.vision_commands import handle_vision
 
-    choice = arg.strip().lower()
-    if choice in ("on", "off", "auto"):
-        state.vision = "" if choice == "auto" else choice
-    elif choice:
-        _emit("usage: /vision [on|off|auto]")
-        return False
-    setting = state.vision or os.environ.get("SOPHON_VISION", "").strip().lower() or "auto"
-    sent = vision_on(state)
-    _emit(f"vision: {setting}. Images are {'sent to' if sent else 'not sent to'} {state.backend_id}.")
-    if setting == "on" and not sent:
-        _emit("(this local model's chat template takes no images)")
-    if setting == "auto" and not sent and state.backend_id in ("lmstudio", "ollama"):
-        _emit("(a local server does not say whether its model takes images: /vision on if it does)")
-    return False
+    return handle_vision(state, arg)
 
 
 @_register("image", "Attach images to your next message: /image PATH... | vm | clear.")
 def _cmd_image(state: _SessionState, arg: str) -> bool:
-    from processing.vision.images import attachments
+    from cli.vision_commands import handle_image
 
-    text = arg.strip()
-    if text == "clear":
-        state.pending_images.clear()
-    elif text == "vm":  # a fresh screenshot of the active profile's VM
-        from harness import ensure_harness
-        from integrations.shell.vm import result_images, vm_desktop, vm_name
-
-        _code, output = vm_desktop("screenshot", name=vm_name(ensure_harness(state).sandbox_profile))
-        _emit(output)
-        state.pending_images.extend(result_images(output))
-    elif text:
-        paths, errors = attachments(text, state.project_root)
-        for problem in errors:
-            _emit(f"error: {problem}")
-        state.pending_images.extend(paths)
-    names = ", ".join(Path(path).name for path in state.pending_images) or "none"
-    _emit(f"images for your next message: {names}")
-    return False
-
-
-def user_message(state: _SessionState, line: str) -> dict[str, object]:
-    """The user's turn, with the images /image collected for it."""
-    message: dict[str, object] = {"role": "user", "content": prepare_user_message_text(state, line)}
-    if state.pending_images:
-        message["images"] = list(state.pending_images)
-        state.pending_images.clear()
-    return message
+    return handle_image(state, arg)
 
 
 @_register(
@@ -5612,7 +5505,7 @@ def _execute_one_tool(state: _SessionState, call) -> str:
     from integrations.zotero.tools import ZOTERO_TOOL_NAMES, execute_zotero_tool
     from integrations.shell.runner import ShellSession
     from integrations.shell.tools import SHELL_TOOL_NAMES, execute_shell_tool
-    from integrations.shell.vm_tools import VM_TOOL_NAMES, execute_vm_tool
+    from integrations.shell.vm_tools import VM_TOOL_NAMES, run_vm_tool
     from processing.audio.speech.tools import SPEAK_TOOL_NAME, TRANSCRIBE_TOOL_NAME
     from processing.text.memory.tools import (
         MEMORY_PROPOSE,
@@ -5740,18 +5633,8 @@ def _execute_one_tool(state: _SessionState, call) -> str:
         except Exception as exc:
             return f"error: {exc}"
     if name in VM_TOOL_NAMES:
-        from harness import ensure_harness
-        from integrations.shell.vm import vm_name
-
-        from integrations.shell.vm import result_images
-
         progress(name, args.get("text") or args.get("combo") or args.get("name") or "")
-        try:
-            output = execute_vm_tool(str(name), args, vm=vm_name(ensure_harness(state).sandbox_profile))
-        except Exception as exc:
-            return f"error: {exc}"
-        state.tool_images = result_images(output)  # the tool loop attaches them for a model that looks
-        return output
+        return run_vm_tool(state, str(name), args)
     if name in EDITOR_TOOL_NAMES:
         preview = args.get("path") or args.get("description") or ""
         progress(name, preview)
@@ -5843,12 +5726,6 @@ def _complete_chat_turn(
     return complete_chat_turn(state, messages, tools)
 
 
-def _prepare_images(state: _SessionState, messages: list[dict[str, object]]) -> list[dict[str, object]]:
-    from cli.agent_runtime import prepare_images
-
-    return prepare_images(state, messages)
-
-
 def _run_tool_loop(
     state: _SessionState,
     call_messages: list[dict[str, object]],
@@ -5917,7 +5794,9 @@ def _run_generation(state: _SessionState) -> None:
     retrieval = _run_retrieval(state)
     call_messages, built = _build_call_messages(state, retrieval)
     call_messages = _inject_token_budget(call_messages, state.params.max_new_tokens)
-    call_messages = _prepare_images(state, call_messages)
+    from cli.agent_runtime import prepare_images
+
+    call_messages = prepare_images(state, call_messages)
     if state.debug and built.injected_blocks:
         _emit(f"(context: injected {', '.join(built.injected_blocks)})")
     _emit_context_heartbeat(state, built)
@@ -6441,6 +6320,8 @@ def run_chat(params: ChatCliParams) -> None:
             if handled and not should_generate:
                 continue
             if not handled:
+                from cli.vision_commands import user_message
+
                 state.messages.append(user_message(state, raw_line))
             run_chat_generation(state)
     finally:

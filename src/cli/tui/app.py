@@ -1109,7 +1109,7 @@ class ChatScreen(TranscriptHostMixin, SlashDispatchMixin, PushToTalkMixin, ModeN
                 app.call_from_thread(self.refresh_from_state)
                 return
             if not handled:
-                from cli.chat import user_message
+                from cli.vision_commands import user_message
 
                 state.messages.append(user_message(state, line))
             app.call_from_thread(self._set_busy, True, "Generating…")
