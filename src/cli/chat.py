@@ -559,6 +559,9 @@ class _SessionState:
     speech_store: SessionSpeechStore | None = None
     harness: object | None = None
     last_permission: str = ""
+    vision: str = ""  # "on" or "off" from /vision. Empty: SOPHON_VISION, then auto
+    pending_images: list[str] = field(default_factory=list)  # from /image, sent with the next message
+    tool_images: list[str] = field(default_factory=list)  # what the last tool call shows
     shell_mode: bool = False
     auto_attach: bool = True
     slash_recents: list[str] = field(default_factory=list)
@@ -3569,6 +3572,59 @@ def _leave_sandbox_shell(state: _SessionState) -> None:
         _emit(line)
 
 
+@_register("vision", "Whether the model is sent images: /vision [on|off|auto].")
+def _cmd_vision(state: _SessionState, arg: str) -> bool:
+    from cli.agent_runtime import vision_on
+
+    choice = arg.strip().lower()
+    if choice in ("on", "off", "auto"):
+        state.vision = "" if choice == "auto" else choice
+    elif choice:
+        _emit("usage: /vision [on|off|auto]")
+        return False
+    setting = state.vision or os.environ.get("SOPHON_VISION", "").strip().lower() or "auto"
+    sent = vision_on(state)
+    _emit(f"vision: {setting}. Images are {'sent to' if sent else 'not sent to'} {state.backend_id}.")
+    if setting == "on" and not sent:
+        _emit("(this local model's chat template takes no images)")
+    if setting == "auto" and not sent and state.backend_id in ("lmstudio", "ollama"):
+        _emit("(a local server does not say whether its model takes images: /vision on if it does)")
+    return False
+
+
+@_register("image", "Attach images to your next message: /image PATH... | vm | clear.")
+def _cmd_image(state: _SessionState, arg: str) -> bool:
+    from processing.vision.images import attachments
+
+    text = arg.strip()
+    if text == "clear":
+        state.pending_images.clear()
+    elif text == "vm":  # a fresh screenshot of the active profile's VM
+        from harness import ensure_harness
+        from integrations.shell.vm import result_images, vm_desktop, vm_name
+
+        _code, output = vm_desktop("screenshot", name=vm_name(ensure_harness(state).sandbox_profile))
+        _emit(output)
+        state.pending_images.extend(result_images(output))
+    elif text:
+        paths, errors = attachments(text, state.project_root)
+        for problem in errors:
+            _emit(f"error: {problem}")
+        state.pending_images.extend(paths)
+    names = ", ".join(Path(path).name for path in state.pending_images) or "none"
+    _emit(f"images for your next message: {names}")
+    return False
+
+
+def user_message(state: _SessionState, line: str) -> dict[str, object]:
+    """The user's turn, with the images /image collected for it."""
+    message: dict[str, object] = {"role": "user", "content": prepare_user_message_text(state, line)}
+    if state.pending_images:
+        message["images"] = list(state.pending_images)
+        state.pending_images.clear()
+    return message
+
+
 @_register(
     "vm",
     "Sandbox VM of the active profile: /vm [status|up|wait|down|reset|setup|ssh|exec CMD|provision RECIPE"
@@ -5640,11 +5696,15 @@ def _execute_one_tool(state: _SessionState, call) -> str:
         from harness import ensure_harness
         from integrations.shell.vm import vm_name
 
+        from integrations.shell.vm import result_images
+
         progress(name, args.get("text") or args.get("combo") or args.get("name") or "")
         try:
-            return execute_vm_tool(str(name), args, vm=vm_name(ensure_harness(state).sandbox_profile))
+            output = execute_vm_tool(str(name), args, vm=vm_name(ensure_harness(state).sandbox_profile))
         except Exception as exc:
             return f"error: {exc}"
+        state.tool_images = result_images(output)  # the tool loop attaches them for a model that looks
+        return output
     if name in EDITOR_TOOL_NAMES:
         preview = args.get("path") or args.get("description") or ""
         progress(name, preview)
@@ -5736,6 +5796,12 @@ def _complete_chat_turn(
     return complete_chat_turn(state, messages, tools)
 
 
+def _prepare_images(state: _SessionState, messages: list[dict[str, object]]) -> list[dict[str, object]]:
+    from cli.agent_runtime import prepare_images
+
+    return prepare_images(state, messages)
+
+
 def _run_tool_loop(
     state: _SessionState,
     call_messages: list[dict[str, object]],
@@ -5804,6 +5870,7 @@ def _run_generation(state: _SessionState) -> None:
     retrieval = _run_retrieval(state)
     call_messages, built = _build_call_messages(state, retrieval)
     call_messages = _inject_token_budget(call_messages, state.params.max_new_tokens)
+    call_messages = _prepare_images(state, call_messages)
     if state.debug and built.injected_blocks:
         _emit(f"(context: injected {', '.join(built.injected_blocks)})")
     _emit_context_heartbeat(state, built)
@@ -6327,9 +6394,7 @@ def run_chat(params: ChatCliParams) -> None:
             if handled and not should_generate:
                 continue
             if not handled:
-                state.messages.append(
-                    {"role": "user", "content": prepare_user_message_text(state, raw_line)}
-                )
+                state.messages.append(user_message(state, raw_line))
             run_chat_generation(state)
     finally:
         if state is not None:

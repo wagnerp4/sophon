@@ -1109,11 +1109,9 @@ class ChatScreen(TranscriptHostMixin, SlashDispatchMixin, PushToTalkMixin, ModeN
                 app.call_from_thread(self.refresh_from_state)
                 return
             if not handled:
-                from cli.chat import prepare_user_message_text
+                from cli.chat import user_message
 
-                state.messages.append(
-                    {"role": "user", "content": prepare_user_message_text(state, line)}
-                )
+                state.messages.append(user_message(state, line))
             app.call_from_thread(self._set_busy, True, "Generating…")
             run_chat_generation(state)
         except Exception as exc:
