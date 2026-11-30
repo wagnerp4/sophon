@@ -19,7 +19,9 @@ from integrations.shell import vm_tools
 
 
 class VmToolTests(unittest.TestCase):
-    def run_tool(self, tool: str, reply: tuple[int, str] = (0, "ok"), **arguments: object) -> str:
+    def run_tool(
+        self, tool: str, reply: tuple[int, str] = (0, "ok"), **arguments: object
+    ) -> str:
         self.calls: list[tuple] = []
 
         def desktop(verb: str, rest: str = "", *, name: str = "") -> tuple[int, str]:
@@ -35,7 +37,11 @@ class VmToolTests(unittest.TestCase):
             ("vm_type", {"text": " ls -la\n"}, ("type", " ls -la\n", "desk")),
             ("vm_key", {"combo": " super+ret "}, ("key", "super+ret", "desk")),
             ("vm_click", {"x": 640.0, "y": "400"}, ("click", "640 400 left", "desk")),
-            ("vm_click", {"x": 1, "y": 2, "button": "right"}, ("click", "1 2 right", "desk")),
+            (
+                "vm_click",
+                {"x": 1, "y": 2, "button": "right"},
+                ("click", "1 2 right", "desk"),
+            ),
             ("vm_click", {"x": "middle"}, ("click", "? ? left", "desk")),
             ("vm_reboot", {}, ("reboot", "", "desk")),
             ("vm_reboot", {"hard": True}, ("reboot", "--hard", "desk")),
@@ -49,15 +55,23 @@ class VmToolTests(unittest.TestCase):
             self.assertEqual(self.calls, [expected])
 
     def test_failures_read_as_errors(self) -> None:
-        self.assertEqual(self.run_tool("vm_key", (2, "usage: /vm key COMBO"), combo=""), "error: usage: /vm key COMBO")
-        self.assertEqual(self.run_tool("vm_restore", (1, "error: no snapshot 'x'"), name="x"), "error: no snapshot 'x'")
+        self.assertEqual(
+            self.run_tool("vm_key", (2, "usage: /vm key COMBO"), combo=""),
+            "error: usage: /vm key COMBO",
+        )
+        self.assertEqual(
+            self.run_tool("vm_restore", (1, "error: no snapshot 'x'"), name="x"),
+            "error: no snapshot 'x'",
+        )
         self.assertIn("unknown vm tool", self.run_tool("vm_destroy"))
         self.assertEqual(self.calls, [])
 
     def test_schema_is_offered_with_the_shell_tools(self) -> None:
         with mock.patch.dict(os.environ, {"SOPHON_SHELL_TOOLS": "1"}):
             offered = vm_tools.vm_chat_tools()
-        self.assertEqual({tool["function"]["name"] for tool in offered}, vm_tools.VM_TOOL_NAMES)
+        self.assertEqual(
+            {tool["function"]["name"] for tool in offered}, vm_tools.VM_TOOL_NAMES
+        )
         for tool in offered:
             self.assertTrue(tool["function"]["description"])
             self.assertEqual(tool["function"]["parameters"]["type"], "object")
@@ -70,13 +84,20 @@ class VmToolPolicyTests(unittest.TestCase):
         for name in ("full", "workspace-write", "read-only"):
             self.assertFalse(BUILTINS[name].allows_tool("vm_screenshot"), name)
         self.assertTrue(BUILTINS["vm"].allows_tool("vm_click"))
-        narrow = parse_profile("narrow", {"backend": "vm", "tools": ["shell_*", "vm_screenshot"]})
+        narrow = parse_profile(
+            "narrow", {"backend": "vm", "tools": ["shell_*", "vm_screenshot"]}
+        )
         self.assertTrue(narrow.allows_tool("vm_screenshot"))
         self.assertFalse(narrow.allows_tool("vm_restore"))
 
     def test_tools_that_change_the_vm_are_gated(self) -> None:
-        self.assertEqual(vm_tools.VM_ACTING_TOOLS & GATED_TOOLS, vm_tools.VM_ACTING_TOOLS)
-        self.assertEqual(vm_tools.VM_ACTING_TOOLS & child_blocked_names("research"), vm_tools.VM_ACTING_TOOLS)
+        self.assertEqual(
+            vm_tools.VM_ACTING_TOOLS & GATED_TOOLS, vm_tools.VM_ACTING_TOOLS
+        )
+        self.assertEqual(
+            vm_tools.VM_ACTING_TOOLS & child_blocked_names("research"),
+            vm_tools.VM_ACTING_TOOLS,
+        )
         self.assertFalse({"vm_screenshot", "vm_snapshots"} & GATED_TOOLS)
 
     def test_plan_mode_looks_but_does_not_touch(self) -> None:
@@ -88,7 +109,10 @@ class VmToolPolicyTests(unittest.TestCase):
             harness.mode_override = "agent"
             self.assertTrue(harness.authorize("vm_restore", {"name": "good"}).allowed)
             harness.policy.sandbox = "workspace-write"
-            self.assertIn("does not allow vm_restore", harness.authorize("vm_restore", {"name": "good"}).message)
+            self.assertIn(
+                "does not allow vm_restore",
+                harness.authorize("vm_restore", {"name": "good"}).message,
+            )
 
 
 if __name__ == "__main__":

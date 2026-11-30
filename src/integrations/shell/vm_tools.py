@@ -12,14 +12,32 @@ from integrations.shell.runner import shell_tools_enabled
 from integrations.shell.vm import vm_desktop
 
 
-def _tool(name: str, description: str, properties: dict[str, Any] | None = None, *required: str) -> dict[str, Any]:
-    parameters = {"type": "object", "properties": properties or {}, "additionalProperties": False}
+def _tool(
+    name: str,
+    description: str,
+    properties: dict[str, Any] | None = None,
+    *required: str,
+) -> dict[str, Any]:
+    parameters = {
+        "type": "object",
+        "properties": properties or {},
+        "additionalProperties": False,
+    }
     if required:
         parameters["required"] = list(required)
-    return {"type": "function", "function": {"name": name, "description": description, "parameters": parameters}}
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": description,
+            "parameters": parameters,
+        },
+    }
 
 
-_CHECKPOINT = {"name": {"type": "string", "description": "Lowercase letters, digits and hyphens."}}
+_CHECKPOINT = {
+    "name": {"type": "string", "description": "Lowercase letters, digits and hyphens."}
+}
 
 VM_TOOLS: list[dict[str, Any]] = [
     _tool(

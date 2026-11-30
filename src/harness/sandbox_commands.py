@@ -1,4 +1,5 @@
 """`/sandbox` verbs. Human-only: no tool reaches these."""
+
 from __future__ import annotations
 
 from typing import Any
@@ -7,7 +8,12 @@ import yaml
 
 from harness.gate import Harness
 from harness.policy import harness_local_path
-from harness.sandbox_profile import Binding, canonical_name, parse_bindings, parse_profiles
+from harness.sandbox_profile import (
+    Binding,
+    canonical_name,
+    parse_bindings,
+    parse_profiles,
+)
 
 USAGE = "usage: /sandbox [NAME | default | list | check [NAME] | assign [ROUTE] NAME | persist | enter [NAME] | leave]"
 
@@ -26,7 +32,10 @@ def sandbox_command(harness: Harness, arg: str) -> tuple[list[str], str]:
         return _persist(harness), ""
     if verb == "default":
         harness.sandbox_override = None
-        return ["(session override cleared; bindings and the sandbox: default apply)", _status(harness)], ""
+        return [
+            "(session override cleared; bindings and the sandbox: default apply)",
+            _status(harness),
+        ], ""
     try:
         name = harness.set_sandbox(verb)
     except ValueError as exc:
@@ -48,16 +57,26 @@ def _list(harness: Harness) -> list[str]:
     bindings, binding_errors = parse_bindings(harness.policy.assign)
     active = harness.resolve_sandbox().profile
     lines = ["profiles:"]
-    for name, profile in sorted(profiles.items(), key=lambda item: (item[1].rank, item[0])):
+    for name, profile in sorted(
+        profiles.items(), key=lambda item: (item[1].rank, item[0])
+    ):
         mark = "*" if active is not None and active.name == name else " "
         detail = f"mode {profile.mode}, backend {profile.backend}"
-        lines.append(f" {mark} {name:16s} {detail}{'  ' + profile.description if profile.description else ''}")
-    lines += [f"   {name:16s} INVALID: {reason}" for name, reason in sorted(errors.items())]
+        lines.append(
+            f" {mark} {name:16s} {detail}{'  ' + profile.description if profile.description else ''}"
+        )
+    lines += [
+        f"   {name:16s} INVALID: {reason}" for name, reason in sorted(errors.items())
+    ]
     lines.append("bindings (first match wins, locked first):")
-    rows = [(b, "session") for b in harness.session_bindings] + [(b, "yaml") for b in bindings]
+    rows = [(b, "session") for b in harness.session_bindings] + [
+        (b, "yaml") for b in bindings
+    ]
     for binding, origin in rows:
         lock = " locked" if binding.lock else ""
-        lines.append(f"   {binding.kind}={binding.pattern} -> {binding.sandbox}{lock} ({origin})")
+        lines.append(
+            f"   {binding.kind}={binding.pattern} -> {binding.sandbox}{lock} ({origin})"
+        )
     if not rows:
         lines.append("   (none)")
     lines += [f"   INVALID: {reason}" for reason in binding_errors]
@@ -78,7 +97,9 @@ def _assign(harness: Harness, args: list[str]) -> list[str]:
     harness.session_bindings.insert(0, binding)
     lines = [f"(model={route} -> {name} for this session; /sandbox persist keeps it)"]
     if harness.sandbox_override and binding.matches(harness.route, harness.agent_type):
-        lines.append(f"note: the session override {harness.sandbox_override!r} still wins; /sandbox default clears it")
+        lines.append(
+            f"note: the session override {harness.sandbox_override!r} still wins; /sandbox default clears it"
+        )
     return [*lines, _status(harness)]
 
 
@@ -92,7 +113,9 @@ def _persist(harness: Harness) -> list[str]:
     if harness.sandbox_override:
         data["sandbox"] = harness.sandbox_override
         written.append(f"sandbox: {harness.sandbox_override}")
-    rows = [{"model": b.pattern, "sandbox": b.sandbox} for b in harness.session_bindings]
+    rows = [
+        {"model": b.pattern, "sandbox": b.sandbox} for b in harness.session_bindings
+    ]
     if rows:
         existing = data.get("assign") if isinstance(data.get("assign"), list) else []
         data["assign"] = rows + [row for row in existing if row not in rows]
@@ -100,7 +123,9 @@ def _persist(harness: Harness) -> list[str]:
     if not written:
         return ["(nothing to persist: no session override or session binding)"]
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    path.write_text(
+        yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8"
+    )
     harness.reload()
     harness.sandbox_override = None
     harness.session_bindings.clear()
@@ -125,7 +150,9 @@ def enter_shell(state: object, harness: Harness, name: str) -> tuple[list[str], 
     if not getattr(state, "sandbox_shell_previous", (False, None))[0]:
         state.sandbox_shell_previous = (True, previous)
     state.shell_mode = True
-    return [f"(in sandbox {profile.name}: what you type runs inside it. /sandbox leave or ! returns to chat)"], profile
+    return [
+        f"(in sandbox {profile.name}: what you type runs inside it. /sandbox leave or ! returns to chat)"
+    ], profile
 
 
 def leave_shell(state: object, harness: Harness) -> list[str]:
@@ -136,4 +163,6 @@ def leave_shell(state: object, harness: Harness) -> list[str]:
         return ["(shell mode off)"]
     harness.sandbox_override = previous
     profile = harness.sandbox_profile
-    return [f"(left the sandbox; sbx={profile.name if profile is not None else 'invalid'})"]
+    return [
+        f"(left the sandbox; sbx={profile.name if profile is not None else 'invalid'})"
+    ]

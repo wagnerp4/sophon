@@ -4,6 +4,7 @@ In a confined or vm profile these run as commands through the same runner as she
 the model sees exactly what its sandbox sees: no host file the sandbox hides, and the VM's own
 disk in vm mode. In full mode the tools stay host-side Python (tools.py), as before.
 """
+
 from __future__ import annotations
 
 import shlex
@@ -53,9 +54,16 @@ def confined_pwd(session: ShellSession) -> str:
 
 def confined_ls(session: ShellSession, path: str) -> str:
     target = _arg(session, path)
-    code, out = _run(session, f"[ -d {target} ] || {{ echo 'error: not a directory: '{target}; exit 1; }}; ls -1Ap -- {target}")
+    code, out = _run(
+        session,
+        f"[ -d {target} ] || {{ echo 'error: not a directory: '{target}; exit 1; }}; ls -1Ap -- {target}",
+    )
     if code != 0:
-        return out if out.startswith("error:") else f"error: {out or 'cannot list ' + path}"
+        return (
+            out
+            if out.startswith("error:")
+            else f"error: {out or 'cannot list ' + path}"
+        )
     entries = [line for line in out.splitlines() if line.strip()]
     entries.sort(key=lambda name: (not name.endswith("/"), name.lower()))
     return truncate_output("\n".join(entries) if entries else "(empty)")
@@ -66,7 +74,11 @@ def confined_read(session: ShellSession, path: str) -> str:
     script = f"[ -f {target} ] || {{ echo 'error: not a file: '{target}; exit 1; }}; head -c {_READ_BYTES} -- {target}"
     code, out = _run(session, script)
     if code != 0:
-        return out if out.startswith("error:") else f"error: {out or 'cannot read ' + path}"
+        return (
+            out
+            if out.startswith("error:")
+            else f"error: {out or 'cannot read ' + path}"
+        )
     return truncate_output(out)
 
 
@@ -75,7 +87,11 @@ def confined_cd(session: ShellSession, path: str | None) -> tuple[bool, str]:
     if _vm(session):
         result = session.run(f"cd {shlex.quote(path or '~')}", timeout_s=_TIMEOUT_S)
         return result.exit_code == 0, result.output.strip()
-    target = Path.home().resolve() if not (path or "").strip() else session.resolve_path(path)
+    target = (
+        Path.home().resolve()
+        if not (path or "").strip()
+        else session.resolve_path(path)
+    )
     # "builtin cd", not "cd": the runner would take a plain cd as its own host-side directory change.
     code, out = _run(session, f"builtin cd -- {_arg(session, str(target))} && echo ok")
     if code != 0 or not out.endswith("ok"):

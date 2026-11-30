@@ -17,6 +17,7 @@ From ABI 6, the command cannot signal processes outside, nor reach their abstrac
 Pathname unix sockets (docker.sock, an ssh agent, WSL interop) stay reachable: hide them with a
 mount namespace.
 """
+
 from __future__ import annotations
 
 import ctypes
@@ -38,7 +39,18 @@ NET_BIND_TCP, NET_CONNECT_TCP = 1 << 0, 1 << 1  # ABI 4
 SCOPE_ABSTRACT_UNIX_SOCKET, SCOPE_SIGNAL = 1 << 0, 1 << 1  # ABI 6
 
 READ = EXECUTE | READ_FILE | READ_DIR
-WRITE = WRITE_FILE | REMOVE_DIR | REMOVE_FILE | MAKE_DIR | MAKE_REG | MAKE_SOCK | MAKE_FIFO | MAKE_SYM | REFER | TRUNCATE
+WRITE = (
+    WRITE_FILE
+    | REMOVE_DIR
+    | REMOVE_FILE
+    | MAKE_DIR
+    | MAKE_REG
+    | MAKE_SOCK
+    | MAKE_FIFO
+    | MAKE_SYM
+    | REFER
+    | TRUNCATE
+)
 _FILE_RIGHTS = EXECUTE | WRITE_FILE | READ_FILE | TRUNCATE
 DEVICES = ("/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom")
 SYSTEM_ROOTS = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/opt")
@@ -89,7 +101,10 @@ def abi_version() -> int:
         return 0
     try:
         return _syscall(
-            _SYS_CREATE_RULESET, ctypes.c_void_p(0), ctypes.c_size_t(0), ctypes.c_uint32(_CREATE_RULESET_VERSION)
+            _SYS_CREATE_RULESET,
+            ctypes.c_void_p(0),
+            ctypes.c_size_t(0),
+            ctypes.c_uint32(_CREATE_RULESET_VERSION),
         )
     except OSError:
         return 0
@@ -109,7 +124,9 @@ def is_hidden_name(name: str) -> bool:
     """Secret files (.env, .env.local). Example and template files stay visible."""
     if name == ".env":
         return True
-    return name.startswith(".env.") and not name.endswith((".example", ".sample", ".template"))
+    return name.startswith(".env.") and not name.endswith(
+        (".example", ".sample", ".template")
+    )
 
 
 def _home() -> str:
@@ -122,12 +139,18 @@ def _tool_dirs() -> list[str]:
     for entry in os.environ.get("PATH", "").split(os.pathsep):
         real = os.path.realpath(entry) if entry else ""
         # Not Windows drives under WSL, and nothing that would expose the home directory itself.
-        if real and not real.startswith("/mnt/") and not (home + "/").startswith(real.rstrip("/") + "/"):
+        if (
+            real
+            and not real.startswith("/mnt/")
+            and not (home + "/").startswith(real.rstrip("/") + "/")
+        ):
             dirs.append(real)
     return dirs
 
 
-def plan(mode: str, workspace: str, *, tmp: str = "", extra_read: tuple[str, ...] = ()) -> list[tuple[str, int]]:
+def plan(
+    mode: str, workspace: str, *, tmp: str = "", extra_read: tuple[str, ...] = ()
+) -> list[tuple[str, int]]:
     rules = [(dev, READ_FILE | WRITE_FILE | TRUNCATE) for dev in DEVICES]
     rules += [(root, READ) for root in (*SYSTEM_ROOTS, *_tool_dirs(), *extra_read)]
     info = (*INFO_ROOTS, *(os.path.join(_home(), rel) for rel in HOME_CONFIG))
@@ -138,7 +161,11 @@ def plan(mode: str, workspace: str, *, tmp: str = "", extra_read: tuple[str, ...
         if is_hidden_name(name) and not os.path.isdir(path):
             continue
         # A symlinked entry is granted through its target, so it stays read-only.
-        writable = mode == "workspace-write" and name not in READONLY_NAMES and not os.path.islink(path)
+        writable = (
+            mode == "workspace-write"
+            and name not in READONLY_NAMES
+            and not os.path.islink(path)
+        )
         rules.append((path, READ | WRITE if writable else READ))
     if tmp:
         rules.append((tmp, READ | WRITE))
@@ -156,8 +183,11 @@ def _add_path_rule(ruleset: int, path: str, access: int) -> None:
         if access:
             attr = _PathBeneathAttr(access, fd)
             _syscall(
-                _SYS_ADD_RULE, ctypes.c_int(ruleset), ctypes.c_int(_RULE_PATH_BENEATH),
-                ctypes.byref(attr), ctypes.c_uint32(0),
+                _SYS_ADD_RULE,
+                ctypes.c_int(ruleset),
+                ctypes.c_int(_RULE_PATH_BENEATH),
+                ctypes.byref(attr),
+                ctypes.c_uint32(0),
             )
     finally:
         os.close(fd)
@@ -172,18 +202,31 @@ def restrict(rules: list[tuple[str, int]], *, connect: tuple[int, ...] = ()) -> 
     net = NET_BIND_TCP | NET_CONNECT_TCP if abi >= 4 else 0
     scoped = SCOPE_ABSTRACT_UNIX_SOCKET | SCOPE_SIGNAL if abi >= 6 else 0
     attr = _RulesetAttr(handled, net, scoped)
-    size = 8 if abi < 4 else 16 if abi < 6 else 24  # a kernel rejects fields it does not know
-    ruleset = _syscall(_SYS_CREATE_RULESET, ctypes.byref(attr), ctypes.c_size_t(size), ctypes.c_uint32(0))
+    size = (
+        8 if abi < 4 else 16 if abi < 6 else 24
+    )  # a kernel rejects fields it does not know
+    ruleset = _syscall(
+        _SYS_CREATE_RULESET,
+        ctypes.byref(attr),
+        ctypes.c_size_t(size),
+        ctypes.c_uint32(0),
+    )
     try:
         for path, access in rules:
             _add_path_rule(ruleset, path, access & handled)
         for port in connect if net else ():
             port_attr = _NetPortAttr(NET_CONNECT_TCP, port)
             _syscall(
-                _SYS_ADD_RULE, ctypes.c_int(ruleset), ctypes.c_int(_RULE_NET_PORT),
-                ctypes.byref(port_attr), ctypes.c_uint32(0),
+                _SYS_ADD_RULE,
+                ctypes.c_int(ruleset),
+                ctypes.c_int(_RULE_NET_PORT),
+                ctypes.byref(port_attr),
+                ctypes.c_uint32(0),
             )
-        if ctypes.CDLL(None, use_errno=True).prctl(_PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0:
+        if (
+            ctypes.CDLL(None, use_errno=True).prctl(_PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
+            != 0
+        ):
             raise OSError(ctypes.get_errno(), "prctl(PR_SET_NO_NEW_PRIVS) failed")
         _syscall(_SYS_RESTRICT_SELF, ctypes.c_int(ruleset), ctypes.c_uint32(0))
     finally:
@@ -207,7 +250,12 @@ def filesystem_type(path: str, mountinfo: str | None = None) -> str:
         fields = line.split()
         if "-" not in fields or len(fields) < 5:
             continue
-        point = fields[4].replace("\\040", " ").replace("\\011", "\t").replace("\\134", "\\")
+        point = (
+            fields[4]
+            .replace("\\040", " ")
+            .replace("\\011", "\t")
+            .replace("\\134", "\\")
+        )
         prefix = point.rstrip("/") + "/"
         if target.startswith(prefix) and len(prefix) >= len(best):
             best, fstype = prefix, fields[fields.index("-") + 1]
@@ -229,9 +277,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     try:
         options, command = _parse(args)
-        mode, workspace = options["--mode"][-1], os.path.realpath(options["--workspace"][-1])
+        mode, workspace = (
+            options["--mode"][-1],
+            os.path.realpath(options["--workspace"][-1]),
+        )
         if mode not in MODES or not command or not os.path.isdir(workspace):
-            raise ValueError(f"need --mode {'|'.join(MODES)}, --workspace DIR and a command")
+            raise ValueError(
+                f"need --mode {'|'.join(MODES)}, --workspace DIR and a command"
+            )
         fstype = filesystem_type(workspace)
         if fstype in UNRULY_FILESYSTEMS:
             # WSL drvfs (9p): a rule below the mount root never matches. A listing can still succeed
@@ -239,7 +292,10 @@ def main(argv: list[str] | None = None) -> int:
             raise OSError(f"rules do not hold on {fstype} (a Windows drive under WSL)")
         tmp = options.get("--tmp", [""])[-1]
         connect = tuple(int(port) for port in options.get("--connect", []))
-        restrict(plan(mode, workspace, tmp=tmp, extra_read=tuple(options.get("--read", []))), connect=connect)
+        restrict(
+            plan(mode, workspace, tmp=tmp, extra_read=tuple(options.get("--read", []))),
+            connect=connect,
+        )
         try:
             os.listdir(workspace)
         except OSError:

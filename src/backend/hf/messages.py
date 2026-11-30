@@ -6,7 +6,13 @@ import json
 import os
 from typing import Any
 
-IMAGE_TOKEN_BUDGETS = (70, 140, 280, 560, 1120)  # what Gemma 4's image processor accepts
+IMAGE_TOKEN_BUDGETS = (
+    70,
+    140,
+    280,
+    560,
+    1120,
+)  # what Gemma 4's image processor accepts
 
 
 def _call_with_mapping(call: object) -> object:
@@ -33,7 +39,9 @@ def template_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for message in messages:
         item = dict(message)
         if isinstance(item.get("tool_calls"), list):
-            item["tool_calls"] = [_call_with_mapping(call) for call in item["tool_calls"]]
+            item["tool_calls"] = [
+                _call_with_mapping(call) for call in item["tool_calls"]
+            ]
         if "images" in item:
             item["content"] = hf_content(item)
             del item["images"]

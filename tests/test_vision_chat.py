@@ -18,7 +18,11 @@ from backend.ollama.backend import _native_messages
 from cli import agent_runtime
 from integrations.shell import vm
 
-_CALL = {"id": "c1", "type": "function", "function": {"name": "vm_screenshot", "arguments": "{}"}}
+_CALL = {
+    "id": "c1",
+    "type": "function",
+    "function": {"name": "vm_screenshot", "arguments": "{}"},
+}
 
 
 class ImageRoutingTests(unittest.TestCase):
@@ -30,32 +34,70 @@ class ImageRoutingTests(unittest.TestCase):
         self.turn = [
             {"role": "user", "content": "look at the desktop"},
             {"role": "assistant", "content": None, "tool_calls": [_CALL]},
-            {"role": "tool", "tool_call_id": "c1", "name": "vm_screenshot", "content": "screenshot 1x1", "images": [self.shot]},
+            {
+                "role": "tool",
+                "tool_call_id": "c1",
+                "name": "vm_screenshot",
+                "content": "screenshot 1x1",
+                "images": [self.shot],
+            },
         ]
 
     def test_a_template_gets_mappings_and_image_parts(self) -> None:
         out = hf_messages.template_messages(self.turn)
         self.assertEqual(out[1]["tool_calls"][0]["function"]["arguments"], {})
-        self.assertEqual(out[2]["content"], [{"type": "text", "text": "screenshot 1x1"}, {"type": "image", "path": self.shot}])
+        self.assertEqual(
+            out[2]["content"],
+            [
+                {"type": "text", "text": "screenshot 1x1"},
+                {"type": "image", "path": self.shot},
+            ],
+        )
         self.assertNotIn("images", out[2])
-        self.assertEqual(self.turn[1]["tool_calls"][0]["function"]["arguments"], "{}")  # the loop's copy is untouched
-        odd = [{"role": "assistant", "tool_calls": [{"function": {"name": "x", "arguments": '{"a": 1}'}}, {"function": {"name": "y", "arguments": "not json"}}, "junk"]}]
+        self.assertEqual(
+            self.turn[1]["tool_calls"][0]["function"]["arguments"], "{}"
+        )  # the loop's copy is untouched
+        odd = [
+            {
+                "role": "assistant",
+                "tool_calls": [
+                    {"function": {"name": "x", "arguments": '{"a": 1}'}},
+                    {"function": {"name": "y", "arguments": "not json"}},
+                    "junk",
+                ],
+            }
+        ]
         calls = hf_messages.template_messages(odd)[0]["tool_calls"]
-        self.assertEqual([calls[0]["function"]["arguments"], calls[1]["function"]["arguments"], calls[2]], [{"a": 1}, {}, "junk"])
+        self.assertEqual(
+            [
+                calls[0]["function"]["arguments"],
+                calls[1]["function"]["arguments"],
+                calls[2],
+            ],
+            [{"a": 1}, {}, "junk"],
+        )
 
     def test_image_token_budget(self) -> None:
-        processor = SimpleNamespace(image_processor=SimpleNamespace(max_soft_tokens=280))
+        processor = SimpleNamespace(
+            image_processor=SimpleNamespace(max_soft_tokens=280)
+        )
         for raw, expected in (("1120", 1120), ("300", 560), ("", 560)):
             with mock.patch.dict(os.environ, {"SOPHON_IMAGE_TOKENS": raw}):
                 hf_messages.apply_image_budget(processor)
             self.assertEqual(processor.image_processor.max_soft_tokens, expected)
-        hf_messages.apply_image_budget(SimpleNamespace())  # a text-only processor has no budget to set
+        hf_messages.apply_image_budget(
+            SimpleNamespace()
+        )  # a text-only processor has no budget to set
 
     def test_a_reply_of_only_tool_calls_has_no_text(self) -> None:
         from backend.hf.tool_parse import parsed_to_display_text
 
-        self.assertEqual(parsed_to_display_text({"role": "assistant", "tool_calls": [_CALL]}), "")
-        self.assertEqual(parsed_to_display_text({"content": "hi", "tool_calls": [_CALL]}), "hi")
+        self.assertEqual(
+            parsed_to_display_text({"role": "assistant", "tool_calls": [_CALL]}), ""
+        )
+        self.assertEqual(
+            parsed_to_display_text({"content": "hi", "tool_calls": [_CALL]}), "hi"
+        )
         self.assertEqual(parsed_to_display_text({"other": 1}), "{'other': 1}")
         self.assertEqual(parsed_to_display_text("plain"), "plain")
 
@@ -64,62 +106,117 @@ class ImageRoutingTests(unittest.TestCase):
 
         # The quantizer matches from the start of a module's path: "embed_vision" alone skips nothing.
         for names in QUANTIZATION_SKIPS.values():
-            self.assertTrue(all(name == "lm_head" or name.startswith("model.") for name in names), names)
+            self.assertTrue(
+                all(name == "lm_head" or name.startswith("model.") for name in names),
+                names,
+            )
         self.assertIn("model.embed_vision", QUANTIZATION_SKIPS["gemma4_unified"])
         self.assertIn("lm_head", QUANTIZATION_SKIPS["gemma4_unified"])
 
     def test_servers_get_the_image_after_the_tool_results(self) -> None:
-        out = agent_runtime.messages_for_server(self.turn + [{"role": "user", "content": "and this", "images": [self.shot]}])
-        self.assertEqual([m["role"] for m in out], ["user", "assistant", "tool", "user", "user"])
+        out = agent_runtime.messages_for_server(
+            self.turn + [{"role": "user", "content": "and this", "images": [self.shot]}]
+        )
+        self.assertEqual(
+            [m["role"] for m in out], ["user", "assistant", "tool", "user", "user"]
+        )
         self.assertEqual(out[2]["content"], "screenshot 1x1")
-        self.assertEqual([part["type"] for part in out[3]["content"]], ["image_url", "text"])
+        self.assertEqual(
+            [part["type"] for part in out[3]["content"]], ["image_url", "text"]
+        )
         self.assertEqual(out[4]["content"][1], {"type": "text", "text": "and this"})
 
     def test_anthropic_puts_results_and_image_in_one_user_turn(self) -> None:
-        _system, out = openai_messages_to_anthropic(agent_runtime.messages_for_server(self.turn))
+        _system, out = openai_messages_to_anthropic(
+            agent_runtime.messages_for_server(self.turn)
+        )
         self.assertEqual([m["role"] for m in out], ["user", "assistant", "user"])
-        self.assertEqual([block["type"] for block in out[2]["content"]], ["tool_result", "image", "text"])
-        self.assertEqual(out[2]["content"][1]["source"], {"type": "base64", "media_type": "image/png", "data": "iVBORw=="})
+        self.assertEqual(
+            [block["type"] for block in out[2]["content"]],
+            ["tool_result", "image", "text"],
+        )
+        self.assertEqual(
+            out[2]["content"][1]["source"],
+            {"type": "base64", "media_type": "image/png", "data": "iVBORw=="},
+        )
         self.assertEqual(out[0]["content"], "look at the desktop")
 
     def test_ollama_gets_base64_next_to_the_text(self) -> None:
         out = _native_messages(agent_runtime.messages_for_server(self.turn))
-        self.assertEqual(out[3], {"role": "user", "content": "What the tool results above show.", "images": ["iVBORw=="]})
+        self.assertEqual(
+            out[3],
+            {
+                "role": "user",
+                "content": "What the tool results above show.",
+                "images": ["iVBORw=="],
+            },
+        )
         self.assertIs(out[0], out[0])
         self.assertEqual(out[2]["content"], "screenshot 1x1")
 
     def test_the_setting_decides_what_goes_out(self) -> None:
         state = SimpleNamespace(backend_id="lmstudio", vision="")
         self.assertFalse(agent_runtime.vision_on(state))
-        self.assertIn("this model does not take images", agent_runtime.prepare_images(state, self.turn)[2]["content"])
+        self.assertIn(
+            "this model does not take images",
+            agent_runtime.prepare_images(state, self.turn)[2]["content"],
+        )
         state.vision = "on"
-        self.assertEqual(agent_runtime.prepare_images(state, self.turn)[2]["images"], [self.shot])
+        self.assertEqual(
+            agent_runtime.prepare_images(state, self.turn)[2]["images"], [self.shot]
+        )
         with mock.patch.dict(os.environ, {"SOPHON_VISION": "off"}):
-            self.assertTrue(agent_runtime.vision_on(state))  # /vision wins over the environment
-            self.assertFalse(agent_runtime.vision_on(SimpleNamespace(backend_id="anthropic", vision="")))
+            self.assertTrue(
+                agent_runtime.vision_on(state)
+            )  # /vision wins over the environment
+            self.assertFalse(
+                agent_runtime.vision_on(
+                    SimpleNamespace(backend_id="anthropic", vision="")
+                )
+            )
         plain = [{"role": "user", "content": "hi"}]
         self.assertIs(agent_runtime.prepare_images(state, plain), plain)
 
     def test_the_tool_loop_attaches_what_a_tool_shows(self) -> None:
-        state = SimpleNamespace(backend_id="anthropic", vision="", tool_images=[], quiet=True, tool_max_rounds=None)
+        state = SimpleNamespace(
+            backend_id="anthropic",
+            vision="",
+            tool_images=[],
+            quiet=True,
+            tool_max_rounds=None,
+        )
         seen: list[list[dict]] = []
 
-        def complete(_state: object, messages: list[dict], _tools: object) -> SimpleNamespace:
+        def complete(
+            _state: object, messages: list[dict], _tools: object
+        ) -> SimpleNamespace:
             seen.append(messages)
-            calls = [SimpleNamespace(id="c1", name="vm_screenshot", arguments={})] if len(seen) == 1 else []
+            calls = (
+                [SimpleNamespace(id="c1", name="vm_screenshot", arguments={})]
+                if len(seen) == 1
+                else []
+            )
             return SimpleNamespace(text="done", tool_calls=calls)
 
         def execute(run_state: SimpleNamespace, _call: object) -> str:
             run_state.tool_images = [self.shot]
             return "screenshot 1x1"
 
-        outcome = agent_runtime.run_tool_loop(state, self.turn[:1], tools=[{}], execute_tool=execute, complete_turn=complete)
+        outcome = agent_runtime.run_tool_loop(
+            state,
+            self.turn[:1],
+            tools=[{}],
+            execute_tool=execute,
+            complete_turn=complete,
+        )
         self.assertEqual(outcome.working[-1]["images"], [self.shot])
         self.assertEqual(seen[1][-1]["content"], "screenshot 1x1")
         self.assertEqual(state.tool_images, [])
 
     def test_results_name_their_images(self) -> None:
-        self.assertEqual(vm.result_images(f"screenshot 1280x800: {self.shot}"), [self.shot])
+        self.assertEqual(
+            vm.result_images(f"screenshot 1280x800: {self.shot}"), [self.shot]
+        )
         failed = f"error: the guest did not answer ssh within 90s\nscreen: {self.shot}\nboot log, last lines:"
         self.assertEqual(vm.result_images(failed), [self.shot])
         self.assertEqual(vm.result_images("screenshot 1x1: /nowhere/absent.png"), [])

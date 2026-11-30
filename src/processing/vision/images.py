@@ -63,10 +63,14 @@ def message_images(message: dict) -> list[str]:
     return [str(item) for item in raw] if isinstance(raw, (list, tuple)) else []
 
 
-def vision_enabled(backend_id: str, *, hf_takes_images: bool = False, override: str = "auto") -> bool:
+def vision_enabled(
+    backend_id: str, *, hf_takes_images: bool = False, override: str = "auto"
+) -> bool:
     """auto: an in-process model by its type, hosted APIs yes, local servers no (they do not say)."""
     if backend_id == "hf":
-        return hf_takes_images and override != "off"  # a text-only chat template cannot take image parts
+        return (
+            hf_takes_images and override != "off"
+        )  # a text-only chat template cannot take image parts
     if override in ("on", "off"):
         return override == "on"
     return backend_id in API_BACKENDS_WITH_VISION
@@ -82,7 +86,9 @@ def _noted(message: dict, paths: list[str], reason: str) -> dict:
     out = {key: value for key, value in message.items() if key != "images"}
     text = str(out.get("content") or "")
     names = ", ".join(Path(path).name for path in paths)
-    out["content"] = (text + "\n" if text else "") + f"[image not shown: {names} ({reason})]"
+    out["content"] = (
+        text + "\n" if text else ""
+    ) + f"[image not shown: {names} ({reason})]"
     return out
 
 
@@ -101,7 +107,11 @@ def prepare(messages: list[dict], *, vision: bool, keep: int = 3) -> list[dict]:
             shown = usable[len(usable) - left :] if left else []
             left -= len(shown)
             dropped = [path for path in paths if path not in shown]
-            item = _noted(message, dropped, "older or missing, no longer attached") if dropped else dict(message)
+            item = (
+                _noted(message, dropped, "older or missing, no longer attached")
+                if dropped
+                else dict(message)
+            )
             if shown:
                 item["images"] = shown
             else:
@@ -124,7 +134,9 @@ def hf_content(message: dict) -> object:
 
 def data_url(path: str | Path) -> str:
     file = Path(path)
-    return f"data:{IMAGE_TYPES[file.suffix.lower()]};base64," + base64.b64encode(file.read_bytes()).decode("ascii")
+    return f"data:{IMAGE_TYPES[file.suffix.lower()]};base64," + base64.b64encode(
+        file.read_bytes()
+    ).decode("ascii")
 
 
 def split_data_url(url: str) -> tuple[str, str]:
@@ -137,5 +149,7 @@ def split_data_url(url: str) -> tuple[str, str]:
 
 def openai_content(text: str, paths: list[str]) -> list[dict]:
     """Content parts in the OpenAI chat format, images as data URLs."""
-    parts: list[dict] = [{"type": "image_url", "image_url": {"url": data_url(path)}} for path in paths]
+    parts: list[dict] = [
+        {"type": "image_url", "image_url": {"url": data_url(path)}} for path in paths
+    ]
     return parts + [{"type": "text", "text": text}]

@@ -87,7 +87,9 @@ def credential_line(route: tuple[str, str, str, str], secret: str) -> bytes:
     return f"{header}: {value}".encode("latin-1")
 
 
-def with_credential(request: bytes, route: tuple[str, str, str, str], secret: str) -> bytes:
+def with_credential(
+    request: bytes, route: tuple[str, str, str, str], secret: str
+) -> bytes:
     """The request with the route's header set. Whatever the guest sent under that name is dropped."""
     lines = request.split(b"\r\n")
     name = route[0].lower().encode("latin-1") + b":"
@@ -100,7 +102,9 @@ def host_allowed(host: str, patterns: list[str]) -> bool:
     return any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns)
 
 
-def public_addresses(host: str, port: int, resolve: Callable = socket.getaddrinfo) -> list[tuple]:
+def public_addresses(
+    host: str, port: int, resolve: Callable = socket.getaddrinfo
+) -> list[tuple]:
     """Where to connect. A name that resolves to the host itself, the LAN or a link-local address is
     refused whole: the allow-list must never become a way to local services."""
     try:
@@ -108,7 +112,9 @@ def public_addresses(host: str, port: int, resolve: Callable = socket.getaddrinf
     except OSError as exc:
         raise Refused("502 Bad Gateway", f"cannot resolve {host}: {exc}") from exc
     targets = [(family, sockaddr) for family, _type, _proto, _name, sockaddr in found]
-    if not targets or not all(ipaddress.ip_address(sockaddr[0]).is_global for _family, sockaddr in targets):
+    if not targets or not all(
+        ipaddress.ip_address(sockaddr[0]).is_global for _family, sockaddr in targets
+    ):
         raise Refused("403 Forbidden", f"{host} resolves to a private address")
     return targets
 
@@ -127,21 +133,40 @@ def parse_head(head: bytes) -> tuple[str, str, int, bytes]:
             raise Refused("400 Bad Request", "CONNECT needs host:port")
         return method, host.strip("[]"), int(port), b""
     if not target.lower().startswith("http://"):
-        raise Refused("400 Bad Request", "only CONNECT and http:// requests go through this proxy")
+        raise Refused(
+            "400 Bad Request", "only CONNECT and http:// requests go through this proxy"
+        )
     authority, slash, path = target[len("http://") :].partition("/")
     host, _, port = authority.partition(":")
-    kept = [line for line in lines[1:] if line and not line.lower().startswith((b"proxy-", b"connection:"))]
+    kept = [
+        line
+        for line in lines[1:]
+        if line and not line.lower().startswith((b"proxy-", b"connection:"))
+    ]
     request = f"{method} /{path} {version}".encode("latin-1")
-    return method, host, int(port) if port.isdigit() else 80, b"\r\n".join([request, *kept, b"Connection: close", b"", b""])
+    return (
+        method,
+        host,
+        int(port) if port.isdigit() else 80,
+        b"\r\n".join([request, *kept, b"Connection: close", b"", b""]),
+    )
 
 
 def decide(
-    method: str, host: str, port: int, patterns: list[str], resolve: Callable = socket.getaddrinfo, *, to_port: int = 0
+    method: str,
+    host: str,
+    port: int,
+    patterns: list[str],
+    resolve: Callable = socket.getaddrinfo,
+    *,
+    to_port: int = 0,
 ) -> list[tuple]:
     """Where the request may go. to_port is where to connect when that is not the port asked for."""
     wanted = PORTS["CONNECT" if method == "CONNECT" else "plain"]
     if port != wanted:
-        raise Refused("403 Forbidden", f"port {port} is not allowed (only {wanted} here)")
+        raise Refused(
+            "403 Forbidden", f"port {port} is not allowed (only {wanted} here)"
+        )
     if not host_allowed(host, patterns):
         raise Refused("403 Forbidden", f"{host} is not on this profile's allow-list")
     return public_addresses(host, to_port or port, resolve)
@@ -203,7 +228,9 @@ def _pump(client_in: int, client_out: int, upstream: socket.socket) -> tuple[int
             chunk = upstream.recv(65536)
             if not chunk:
                 break
-            while getattr(upstream, "pending", lambda: 0)():  # TLS holds decrypted bytes select cannot see
+            while getattr(
+                upstream, "pending", lambda: 0
+            )():  # TLS holds decrypted bytes select cannot see
                 chunk += upstream.recv(65536)
             _send(client_out, chunk)
             down += len(chunk)
@@ -213,7 +240,9 @@ def _pump(client_in: int, client_out: int, upstream: socket.socket) -> tuple[int
 def _log(path: str, line: str) -> None:
     try:
         with open(path, "a", encoding="utf-8") as handle:
-            handle.write(time.strftime("%Y-%m-%dT%H:%M:%SZ ", time.gmtime()) + line + "\n")
+            handle.write(
+                time.strftime("%Y-%m-%dT%H:%M:%SZ ", time.gmtime()) + line + "\n"
+            )
     except OSError:
         pass
 
@@ -223,7 +252,9 @@ def _tls(upstream: socket.socket, host: str) -> socket.socket:
         return ssl.create_default_context().wrap_socket(upstream, server_hostname=host)
     except (OSError, ssl.SSLError) as exc:
         upstream.close()
-        raise Refused("502 Bad Gateway", f"no trusted https connection to {host}: {exc}") from exc
+        raise Refused(
+            "502 Bad Gateway", f"no trusted https connection to {host}: {exc}"
+        ) from exc
 
 
 def handle(
@@ -243,15 +274,26 @@ def handle(
         head, rest = _read_head(client_in)
         method, host, port, request = parse_head(head)
         what = f"{method} {host}:{port}"
-        route = load_routes(routes_file).get(host.lower()) if routes_file and method != "CONNECT" else None
+        route = (
+            load_routes(routes_file).get(host.lower())
+            if routes_file and method != "CONNECT"
+            else None
+        )
         if route is None:
-            upstream = connect(decide(method, host, port, load_allow(allow_file), resolve))
+            upstream = connect(
+                decide(method, host, port, load_allow(allow_file), resolve)
+            )
         else:
             # The guest spoke plain http to a host with a credential: add it, and go out over https.
-            targets = decide(method, host, port, load_allow(allow_file), resolve, to_port=443)
+            targets = decide(
+                method, host, port, load_allow(allow_file), resolve, to_port=443
+            )
             secret = load_env(env_file).get(route[3], "")
             if not secret:
-                raise Refused("502 Bad Gateway", f"credential {route[3]} for {host} is not set on the host")
+                raise Refused(
+                    "502 Bad Gateway",
+                    f"credential {route[3]} for {host} is not set on the host",
+                )
             request = with_credential(request, route, secret)
             upstream = tls(connect(targets), host)
             what += f" +credential {route[3]} over https"

@@ -33,12 +33,33 @@ def _bwrap_works() -> bool:
     return subprocess.run(probe, capture_output=True).returncode == 0
 
 
-def _launch(mode: str, workspace: Path, script: str, *, tmp: Path | None = None, env: dict | None = None):
-    argv = [sys.executable, "-I", "-S", str(_LAUNCHER), "--mode", mode, "--workspace", str(workspace)]
+def _launch(
+    mode: str,
+    workspace: Path,
+    script: str,
+    *,
+    tmp: Path | None = None,
+    env: dict | None = None,
+):
+    argv = [
+        sys.executable,
+        "-I",
+        "-S",
+        str(_LAUNCHER),
+        "--mode",
+        mode,
+        "--workspace",
+        str(workspace),
+    ]
     if tmp is not None:
         argv += ["--tmp", str(tmp)]
     return subprocess.run(
-        [*argv, "--", "/bin/sh", "-c", script], cwd=workspace, env=env, capture_output=True, text=True, timeout=30
+        [*argv, "--", "/bin/sh", "-c", script],
+        cwd=workspace,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
     )
 
 
@@ -87,7 +108,9 @@ class PlanTests(unittest.TestCase):
         self.assertNotIn(str(workspace / ".env"), rules)
         self.assertEqual(rules[str(workspace / ".sophon")], landlock.READ)
         self.assertEqual(rules[str(workspace / "link")], landlock.READ)
-        self.assertEqual(rules[str(workspace / "a.txt")], landlock.READ | landlock.WRITE)
+        self.assertEqual(
+            rules[str(workspace / "a.txt")], landlock.READ | landlock.WRITE
+        )
         read_only = dict(landlock.plan("read-only", str(workspace)))
         self.assertEqual(read_only[str(workspace / "a.txt")], landlock.READ)
         self.assertNotIn("/", rules)
@@ -101,15 +124,36 @@ class FilesystemTypeTests(unittest.TestCase):
     )
 
     def test_longest_mount_point_wins(self) -> None:
-        self.assertEqual(landlock.filesystem_type("/mnt/c/Users/x", self.MOUNTINFO), "9p")
+        self.assertEqual(
+            landlock.filesystem_type("/mnt/c/Users/x", self.MOUNTINFO), "9p"
+        )
         self.assertEqual(landlock.filesystem_type("/mnt/cdrom", self.MOUNTINFO), "ext4")
-        self.assertEqual(landlock.filesystem_type("/home/me/my disk/a", self.MOUNTINFO), "xfs")
+        self.assertEqual(
+            landlock.filesystem_type("/home/me/my disk/a", self.MOUNTINFO), "xfs"
+        )
 
-    @unittest.skipUnless(_HAS_LANDLOCK and landlock.filesystem_type("/mnt/c") == "9p", "needs WSL with C: mounted")
+    @unittest.skipUnless(
+        _HAS_LANDLOCK and landlock.filesystem_type("/mnt/c") == "9p",
+        "needs WSL with C: mounted",
+    )
     def test_launcher_refuses_a_windows_drive_even_from_inside_it(self) -> None:
         folder = "/mnt/c/Windows/System32/drivers/etc"
-        argv = [sys.executable, "-I", "-S", str(_LAUNCHER), "--mode", "read-only", "--workspace", folder]
-        result = subprocess.run([*argv, "--", "/bin/sh", "-c", "echo ran"], cwd=folder, capture_output=True, text=True)
+        argv = [
+            sys.executable,
+            "-I",
+            "-S",
+            str(_LAUNCHER),
+            "--mode",
+            "read-only",
+            "--workspace",
+            folder,
+        ]
+        result = subprocess.run(
+            [*argv, "--", "/bin/sh", "-c", "echo ran"],
+            cwd=folder,
+            capture_output=True,
+            text=True,
+        )
         self.assertEqual(result.returncode, landlock.EXIT_REFUSED)
         self.assertNotIn("ran", result.stdout)
 
@@ -135,7 +179,12 @@ class RestrictTests(unittest.TestCase):
 
     def test_write_rule_stops_at_its_directory(self) -> None:
         def body() -> int:
-            landlock.restrict([("/", landlock.READ), (str(self.inside), landlock.READ | landlock.WRITE)])
+            landlock.restrict(
+                [
+                    ("/", landlock.READ),
+                    (str(self.inside), landlock.READ | landlock.WRITE),
+                ]
+            )
             escaped = _can_write(self.outside / "b.txt")
             try:
                 os.truncate(self.victim, 0)
@@ -149,8 +198,18 @@ class RestrictTests(unittest.TestCase):
 
     def test_file_rule_grants_only_that_file(self) -> None:
         def body() -> int:
-            landlock.restrict([("/", landlock.READ), (str(self.victim), landlock.READ | landlock.WRITE)])
-            return 0 if _can_write(self.victim) and not _can_write(self.outside / "other.txt") else 1
+            landlock.restrict(
+                [
+                    ("/", landlock.READ),
+                    (str(self.victim), landlock.READ | landlock.WRITE),
+                ]
+            )
+            return (
+                0
+                if _can_write(self.victim)
+                and not _can_write(self.outside / "other.txt")
+                else 1
+            )
 
         self.assertEqual(_in_child(body), 0)
 
@@ -193,7 +252,11 @@ class LauncherTests(unittest.TestCase):
         self.assertFalse((self.outside / "ran").exists())
 
     def test_abi_flag_reports_the_probe(self) -> None:
-        out = subprocess.run([sys.executable, "-I", "-S", str(_LAUNCHER), "--abi"], capture_output=True, text=True)
+        out = subprocess.run(
+            [sys.executable, "-I", "-S", str(_LAUNCHER), "--abi"],
+            capture_output=True,
+            text=True,
+        )
         self.assertEqual(int(out.stdout), landlock.abi_version())
 
 
@@ -208,8 +271,12 @@ class PolicyTests(unittest.TestCase):
             (self.workspace / folder).mkdir(parents=True)
         for folder in (".ssh", ".local/bin", ".cargo"):
             (self.home / folder).mkdir(parents=True)
-        (self.home / ".cargo" / "credentials.toml").write_text("PRIVATE\n", encoding="utf-8")
-        (self.home / ".gitconfig").write_text("[user]\n\tname = GITNAME\n", encoding="utf-8")
+        (self.home / ".cargo" / "credentials.toml").write_text(
+            "PRIVATE\n", encoding="utf-8"
+        )
+        (self.home / ".gitconfig").write_text(
+            "[user]\n\tname = GITNAME\n", encoding="utf-8"
+        )
         self.scratch.mkdir()
         self.policy = self.workspace / ".sophon" / "harness.yaml"
         self.policy.write_text("sandbox: read-only\n", encoding="utf-8")
@@ -220,11 +287,16 @@ class PolicyTests(unittest.TestCase):
 
     def _launch(self, script: str):
         env = {**os.environ, "HOME": str(self.home)}
-        return _launch("workspace-write", self.workspace, script, tmp=self.scratch, env=env)
+        return _launch(
+            "workspace-write", self.workspace, script, tmp=self.scratch, env=env
+        )
 
     def test_secrets_and_the_rest_of_home_are_unreadable(self) -> None:
         hidden = "cat .env; cat $HOME/.ssh/id_test; cat $HOME/.cargo/credentials.toml"
-        result = self._launch(hidden + "; cat .env.example; cat $HOME/.local/bin/tool; grep -c GITNAME $HOME/.gitconfig")
+        result = self._launch(
+            hidden
+            + "; cat .env.example; cat $HOME/.local/bin/tool; grep -c GITNAME $HOME/.gitconfig"
+        )
         self.assertNotIn("SECRET", result.stdout)
         self.assertNotIn("PRIVATE", result.stdout)
         self.assertEqual(result.stdout.split(), ["EXAMPLE=", "TOOL", "1"])
@@ -236,7 +308,9 @@ class PolicyTests(unittest.TestCase):
         )
         result = self._launch(script)
         self.assertEqual(result.stdout.strip(), "sandbox: read-only")
-        self.assertEqual(self.policy.read_text(encoding="utf-8"), "sandbox: read-only\n")
+        self.assertEqual(
+            self.policy.read_text(encoding="utf-8"), "sandbox: read-only\n"
+        )
         self.assertFalse((self.workspace / ".sophon" / "harness.local.yaml").exists())
         self.assertFalse((self.workspace / ".git" / "hooks" / "pre-commit").exists())
 
@@ -250,9 +324,20 @@ class PolicyTests(unittest.TestCase):
 
     def test_refuses_when_the_rules_do_not_reach_the_workspace(self) -> None:
         def body() -> int:
-            os.dup2(os.open(os.devnull, os.O_WRONLY), 2)  # the refusal message is expected
+            os.dup2(
+                os.open(os.devnull, os.O_WRONLY), 2
+            )  # the refusal message is expected
             landlock.plan = lambda *args, **kwargs: [("/usr", landlock.READ)]
-            argv = ["--mode", "read-only", "--workspace", str(self.workspace), "--", "/bin/sh", "-c", "exit 0"]
+            argv = [
+                "--mode",
+                "read-only",
+                "--workspace",
+                str(self.workspace),
+                "--",
+                "/bin/sh",
+                "-c",
+                "exit 0",
+            ]
             return landlock.main(argv)
 
         self.assertEqual(_in_child(body), landlock.EXIT_REFUSED)
@@ -267,10 +352,18 @@ class BwrapTests(unittest.TestCase):
         (self.workspace / ".env.example").write_text("EXAMPLE=\n", encoding="utf-8")
 
     def _argv(self, mode: str, script: str = "true") -> list[str]:
-        return bwrap_argv(["/bin/sh", "-c", script], workspace=self.workspace, cwd=self.workspace, mode=mode, path_map=str)
+        return bwrap_argv(
+            ["/bin/sh", "-c", script],
+            workspace=self.workspace,
+            cwd=self.workspace,
+            mode=mode,
+            path_map=str,
+        )
 
     def _run(self, mode: str, script: str) -> subprocess.CompletedProcess:
-        return subprocess.run(self._argv(mode, script), capture_output=True, text=True, timeout=60)
+        return subprocess.run(
+            self._argv(mode, script), capture_output=True, text=True, timeout=60
+        )
 
     def test_argv_isolates_and_binds_policy_and_secrets(self) -> None:
         ws = str(self.workspace)
@@ -290,8 +383,21 @@ class BwrapTests(unittest.TestCase):
 
     def test_argv_empties_home_and_the_windows_drives(self) -> None:
         ws = str(self.workspace)
-        options = {"workspace": self.workspace, "cwd": self.workspace, "mode": "read-only", "path_map": str, "home": "/home/u"}
-        joined = " ".join(bwrap_argv(["true"], keep=("/home/u/venv",), env={"HOME": "/home/u", "PATH": "/usr/bin"}, **options))
+        options = {
+            "workspace": self.workspace,
+            "cwd": self.workspace,
+            "mode": "read-only",
+            "path_map": str,
+            "home": "/home/u",
+        }
+        joined = " ".join(
+            bwrap_argv(
+                ["true"],
+                keep=("/home/u/venv",),
+                env={"HOME": "/home/u", "PATH": "/usr/bin"},
+                **options,
+            )
+        )
         for expected in (
             "--tmpfs /home/u --tmpfs /mnt --ro-bind-try /home/u/.local/bin /home/u/.local/bin",
             "--ro-bind-try /home/u/.gitconfig /home/u/.gitconfig",
@@ -300,7 +406,9 @@ class BwrapTests(unittest.TestCase):
         ):
             self.assertIn(expected, joined)
         self.assertNotIn(".ssh", joined)
-        self.assertLess(joined.index("--tmpfs /home/u"), joined.index(f"--ro-bind {ws} {ws}"))  # a workspace in there comes back
+        self.assertLess(
+            joined.index("--tmpfs /home/u"), joined.index(f"--ro-bind {ws} {ws}")
+        )  # a workspace in there comes back
         plain = " ".join(bwrap_argv(["true"], mnt=False, **options))
         self.assertNotIn("/mnt", plain)
         self.assertNotIn("--clearenv", plain)
@@ -311,7 +419,9 @@ class BwrapTests(unittest.TestCase):
         for folder in (".ssh", ".local/bin", "other-project", "ws/src"):
             (home / folder).mkdir(parents=True)
         (home / ".ssh" / "id_ed25519").write_text("PRIVATE KEY\n", encoding="utf-8")
-        (home / "other-project" / "notes.txt").write_text("NOT YOURS\n", encoding="utf-8")
+        (home / "other-project" / "notes.txt").write_text(
+            "NOT YOURS\n", encoding="utf-8"
+        )
         (home / "ws" / "src" / "a.txt").write_text("workspace file\n", encoding="utf-8")
         tool = home / ".local" / "bin" / "tool"
         tool.write_text("#!/bin/sh\necho tool-ran\n", encoding="utf-8")
@@ -322,7 +432,9 @@ class BwrapTests(unittest.TestCase):
             home=str(home), mnt=os.path.isdir("/mnt"),
         )  # fmt: skip
         result = subprocess.run(argv, capture_output=True, text=True, timeout=60)
-        self.assertEqual(result.stdout.splitlines(), [".local ws tool-ran", "workspace file", "0"])
+        self.assertEqual(
+            result.stdout.splitlines(), [".local ws tool-ran", "workspace file", "0"]
+        )
         self.assertNotIn("PRIVATE KEY", result.stdout + result.stderr)
 
     @unittest.skipUnless(_bwrap_works(), "needs bubblewrap with user namespaces")
@@ -342,12 +454,17 @@ class BwrapTests(unittest.TestCase):
         victim = subprocess.Popen(["sleep", "30"])
         self.addCleanup(victim.wait)
         self.addCleanup(victim.kill)
-        result = self._run("read-only", f"kill -9 {victim.pid}; ls /proc | grep -c '^[0-9]'; echo x > src/no.txt")
+        result = self._run(
+            "read-only",
+            f"kill -9 {victim.pid}; ls /proc | grep -c '^[0-9]'; echo x > src/no.txt",
+        )
         self.assertIsNone(victim.poll())
         self.assertLess(int(result.stdout.split()[0]), 10)
         self.assertFalse((self.workspace / "src" / "no.txt").exists())
 
-    @unittest.skipUnless(_bwrap_works() and _CMD_EXE.is_file(), "needs bubblewrap on WSL")
+    @unittest.skipUnless(
+        _bwrap_works() and _CMD_EXE.is_file(), "needs bubblewrap on WSL"
+    )
     def test_windows_programs_cannot_be_started_from_wsl(self) -> None:
         result = self._run("read-only", f"{_CMD_EXE} /c echo ESCAPED")
         self.assertNotIn("ESCAPED", result.stdout)
@@ -355,7 +472,12 @@ class BwrapTests(unittest.TestCase):
 
 class ChooseLayersTests(unittest.TestCase):
     def test_table(self) -> None:
-        both, only_bwrap, only_landlock, none = (True, True), (True, False), (False, True), (False, False)
+        both, only_bwrap, only_landlock, none = (
+            (True, True),
+            (True, False),
+            (False, True),
+            (False, False),
+        )
         cases = [
             ("auto", both, False, ("bwrap", "landlock")),
             ("auto", only_bwrap, False, ("bwrap",)),
@@ -379,7 +501,13 @@ class ChooseLayersTests(unittest.TestCase):
 
     def test_windows_route_refuses_landlock_only(self) -> None:
         workspace = Path(tempfile.mkdtemp())
-        message = sandbox.windows_confined_argv("ls", workspace=workspace, cwd=workspace, mode="read-only", backend="landlock")
+        message = sandbox.windows_confined_argv(
+            "ls",
+            workspace=workspace,
+            cwd=workspace,
+            mode="read-only",
+            backend="landlock",
+        )
         self.assertTrue(message.startswith("error: sandbox unavailable"))
 
 
@@ -391,7 +519,9 @@ class BackendChoiceTests(unittest.TestCase):
             patch.object(sandbox, "landlock_usable", return_value=layered),
             patch.object(sandbox, "wsl_interop_enabled", return_value=interop),
         ):
-            return sandbox.linux_confined_argv("true", workspace=workspace, cwd=workspace, mode="read-only")
+            return sandbox.linux_confined_argv(
+                "true", workspace=workspace, cwd=workspace, mode="read-only"
+            )
 
     def test_bubblewrap_wraps_the_landlock_launcher(self) -> None:
         argv = self._choose(bwrap="/usr/bin/bwrap", layered=True)
@@ -399,18 +529,30 @@ class BackendChoiceTests(unittest.TestCase):
         self.assertIn(str(_LAUNCHER), argv[argv.index("--chdir") :])
 
     def test_launcher_can_read_the_running_venv(self) -> None:
-        with patch.object(sandbox.sys, "prefix", "/opt/venv"), patch.object(sandbox.sys, "base_prefix", "/usr"):
-            argv = sandbox.landlock_argv("true", workspace=Path(tempfile.mkdtemp()), mode="read-only")
+        with (
+            patch.object(sandbox.sys, "prefix", "/opt/venv"),
+            patch.object(sandbox.sys, "base_prefix", "/usr"),
+        ):
+            argv = sandbox.landlock_argv(
+                "true", workspace=Path(tempfile.mkdtemp()), mode="read-only"
+            )
         self.assertIn("/opt/venv", argv[argv.index("--read") + 1])
 
     def test_each_backend_runs_alone_when_the_other_is_missing(self) -> None:
         self.assertEqual(self._choose(bwrap=None, layered=True)[3], str(_LAUNCHER))
         alone = self._choose(bwrap="/usr/bin/bwrap", layered=False)
-        self.assertEqual(alone[-3:], ["bash", "-c", "true"])  # no login shell: the home directory is empty in there
+        self.assertEqual(
+            alone[-3:], ["bash", "-c", "true"]
+        )  # no login shell: the home directory is empty in there
         self.assertNotIn(str(_LAUNCHER), alone)
 
-    def test_fails_closed_without_a_backend_or_with_wsl_interop_and_no_bubblewrap(self) -> None:
-        for kwargs in ({"bwrap": None, "layered": False}, {"bwrap": None, "layered": True, "interop": True}):
+    def test_fails_closed_without_a_backend_or_with_wsl_interop_and_no_bubblewrap(
+        self,
+    ) -> None:
+        for kwargs in (
+            {"bwrap": None, "layered": False},
+            {"bwrap": None, "layered": True, "interop": True},
+        ):
             result = self._choose(**kwargs)
             self.assertIsInstance(result, str)
             self.assertTrue(result.startswith("error: sandbox unavailable"), result)
@@ -433,7 +575,9 @@ class WindowsRouteTests(unittest.TestCase):
             patch.object(sandbox, "wsl_home", return_value=home),
             patch.dict(os.environ, {"SOPHON_WSL_DISTRO": "Arch"}),
         ):
-            return sandbox.windows_confined_argv("ls", workspace=workspace, cwd=workspace, mode="read-only")
+            return sandbox.windows_confined_argv(
+                "ls", workspace=workspace, cwd=workspace, mode="read-only"
+            )
 
     def test_wsl_distro_comes_from_the_environment(self) -> None:
         argv = self._argv()
@@ -450,31 +594,52 @@ class WindowsRouteTests(unittest.TestCase):
         self.assertRegex(argv[6], r'^eval "\$\(echo [A-Za-z0-9+/=]+ \| base64 -d\)"$')
         self.assertEqual(shlex.split(_decoded(argv)), ["bash", "-c", hostile])
 
-    def test_wsl_home_and_windows_drives_are_emptied_and_the_environment_is_fresh(self) -> None:
+    def test_wsl_home_and_windows_drives_are_emptied_and_the_environment_is_fresh(
+        self,
+    ) -> None:
         script = _decoded(self._argv())
         self.assertIn("'--tmpfs' '/home/u' '--tmpfs' '/mnt'", script)
-        self.assertIn("'--clearenv' '--setenv' 'HOME' '/home/u' '--setenv' 'PATH' '/home/u/.local/bin:", script)
+        self.assertIn(
+            "'--clearenv' '--setenv' 'HOME' '/home/u' '--setenv' 'PATH' '/home/u/.local/bin:",
+            script,
+        )
         self.assertTrue(script.endswith("'bash' '-c' 'ls'"), script[-40:])
         refused = self._argv(home="")
         self.assertIn("cannot find the home directory", refused)
 
     def test_kept_paths_never_bring_back_home_or_windows_path_entries(self) -> None:
-        env = {"PATH": "/usr/bin:/home/u/.orca/bin:/home/u:/mnt/c/Windows/System32", "SOPHON_SANDBOX_READ": "/mnt/d/data"}
+        env = {
+            "PATH": "/usr/bin:/home/u/.orca/bin:/home/u:/mnt/c/Windows/System32",
+            "SOPHON_SANDBOX_READ": "/mnt/d/data",
+        }
         with (
             patch.dict(os.environ, env),
             patch.object(sandbox.sys, "prefix", "/home/u/proj/.venv"),
-            patch.object(sandbox.sys, "base_prefix", "/home/u/.local/share/uv/python/cp310"),
+            patch.object(
+                sandbox.sys, "base_prefix", "/home/u/.local/share/uv/python/cp310"
+            ),
             patch.object(sandbox.os.path, "realpath", lambda path: path),
         ):
             kept = sandbox._kept_paths("/home/u")
         self.assertEqual(
-            kept, ("/home/u/proj/.venv", "/home/u/.local/share/uv/python/cp310", "/mnt/d/data", "/home/u/.orca/bin")
+            kept,
+            (
+                "/home/u/proj/.venv",
+                "/home/u/.local/share/uv/python/cp310",
+                "/mnt/d/data",
+                "/home/u/.orca/bin",
+            ),
         )
 
     def test_missing_bubblewrap_names_the_distro_and_the_fix(self) -> None:
         workspace = Path(tempfile.mkdtemp())
-        with patch.object(sandbox, "_which_bwrap_wsl", return_value=False), patch.dict(os.environ, {"SOPHON_WSL_DISTRO": ""}):
-            message = sandbox.windows_confined_argv("ls", workspace=workspace, cwd=workspace, mode="read-only")
+        with (
+            patch.object(sandbox, "_which_bwrap_wsl", return_value=False),
+            patch.dict(os.environ, {"SOPHON_WSL_DISTRO": ""}),
+        ):
+            message = sandbox.windows_confined_argv(
+                "ls", workspace=workspace, cwd=workspace, mode="read-only"
+            )
         self.assertIn("sandbox unavailable", message)
         self.assertIn("'Debian'", message)
 
@@ -482,8 +647,16 @@ class WindowsRouteTests(unittest.TestCase):
 class ConfinedEnvTests(unittest.TestCase):
     def test_drops_dotenv_keys_credentials_and_agent_sockets(self) -> None:
         workspace = Path(tempfile.mkdtemp())
-        (workspace / ".env").write_text("PLAIN_NAME=1\nexport OTHER = 2\n# NOT_A_KEY=3\n", encoding="utf-8")
-        kept = {"PATH": "/usr/bin", "HOME": "/h", "GIT_AUTHOR_NAME": "me", "KEYBOARD": "us", "PWD": "/w"}
+        (workspace / ".env").write_text(
+            "PLAIN_NAME=1\nexport OTHER = 2\n# NOT_A_KEY=3\n", encoding="utf-8"
+        )
+        kept = {
+            "PATH": "/usr/bin",
+            "HOME": "/h",
+            "GIT_AUTHOR_NAME": "me",
+            "KEYBOARD": "us",
+            "PWD": "/w",
+        }
         dropped = {
             "HF_TOKEN": "t", "SOPHON_OPENAI_API_KEY": "k", "AWS_SECRET_ACCESS_KEY": "a", "SSH_AUTH_SOCK": "/s",
             "XAUTHORITY": "/x", "WSL_INTEROP": "/run/WSL/1_interop", "PLAIN_NAME": "1", "OTHER": "2",
@@ -505,11 +678,34 @@ class NetworkAndScopeTests(unittest.TestCase):
         server.bind(("127.0.0.1", 0))
         server.listen(2)
         port = server.getsockname()[1]
-        probe = [sys.executable, "-c", f"import socket; socket.create_connection(('127.0.0.1', {port}), 3)"]
-        base = [sys.executable, "-I", "-S", str(_LAUNCHER), "--mode", "read-only", "--workspace", str(self.workspace)]
-        base += ["--read", sys.prefix]  # the probe runs this interpreter, which may live in a venv
-        denied = subprocess.run([*base, "--", *probe], capture_output=True, text=True, timeout=30)
-        allowed = subprocess.run([*base, "--connect", str(port), "--", *probe], capture_output=True, text=True, timeout=30)
+        probe = [
+            sys.executable,
+            "-c",
+            f"import socket; socket.create_connection(('127.0.0.1', {port}), 3)",
+        ]
+        base = [
+            sys.executable,
+            "-I",
+            "-S",
+            str(_LAUNCHER),
+            "--mode",
+            "read-only",
+            "--workspace",
+            str(self.workspace),
+        ]
+        base += [
+            "--read",
+            sys.prefix,
+        ]  # the probe runs this interpreter, which may live in a venv
+        denied = subprocess.run(
+            [*base, "--", *probe], capture_output=True, text=True, timeout=30
+        )
+        allowed = subprocess.run(
+            [*base, "--connect", str(port), "--", *probe],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
         self.assertIn("PermissionError", denied.stderr)
         self.assertEqual(allowed.returncode, 0, allowed.stderr)
 
@@ -518,7 +714,9 @@ class NetworkAndScopeTests(unittest.TestCase):
         victim = subprocess.Popen(["sleep", "30"])
         self.addCleanup(victim.wait)
         self.addCleanup(victim.kill)
-        result = _launch("read-only", self.workspace, f"kill -9 {victim.pid}; echo done")
+        result = _launch(
+            "read-only", self.workspace, f"kill -9 {victim.pid}; echo done"
+        )
         self.assertIn("done", result.stdout)
         self.assertIsNone(victim.poll())
 
@@ -540,19 +738,30 @@ class RunnerTests(unittest.TestCase):
 
     def test_secrets_do_not_reach_the_command_through_the_environment(self) -> None:
         (self.workspace / ".env").write_text("PLAIN_FROM_DOTENV=1\n", encoding="utf-8")
-        leaked = {"SOPHON_PROBE_API_KEY": "leak", "PLAIN_FROM_DOTENV": "leak", "SOPHON_PROBE_PLAIN": "kept"}
+        leaked = {
+            "SOPHON_PROBE_API_KEY": "leak",
+            "PLAIN_FROM_DOTENV": "leak",
+            "SOPHON_PROBE_PLAIN": "kept",
+        }
         with patch.dict(os.environ, leaked):
-            result = self._run("read-only", 'echo "[$SOPHON_PROBE_API_KEY$PLAIN_FROM_DOTENV][$SOPHON_PROBE_PLAIN]"')
+            result = self._run(
+                "read-only",
+                'echo "[$SOPHON_PROBE_API_KEY$PLAIN_FROM_DOTENV][$SOPHON_PROBE_PLAIN]"',
+            )
         self.assertIn("[][kept]", result.output)
 
     def test_scratch_directory_is_writable_and_removed(self) -> None:
-        result = self._run("read-only", 'echo x > "$TMPDIR/t" && echo "scratch=$TMPDIR"')
+        result = self._run(
+            "read-only", 'echo x > "$TMPDIR/t" && echo "scratch=$TMPDIR"'
+        )
         scratch = result.output.strip().rpartition("scratch=")[2]
         self.assertTrue(scratch.startswith(tempfile.gettempdir()), result.output)
         self.assertFalse(Path(scratch).exists())
 
     def test_timeout_takes_background_children_down(self) -> None:
-        result = self._run("workspace-write", "sleep 30 & echo $! > src/pid; wait", timeout_s=1.5)
+        result = self._run(
+            "workspace-write", "sleep 30 & echo $! > src/pid; wait", timeout_s=1.5
+        )
         self.assertEqual(result.exit_code, 124)
         pid = int((self.workspace / "src" / "pid").read_text(encoding="utf-8"))
         for _ in range(20):
@@ -567,7 +776,9 @@ class RunnerTests(unittest.TestCase):
         self.assertFalse((self.workspace / "src" / "in.txt").exists())
 
     def test_workspace_write_session_writes_inside_only(self) -> None:
-        result = self._run("workspace-write", f"echo x > src/in.txt && echo x > {self.outside}/out.txt")
+        result = self._run(
+            "workspace-write", f"echo x > src/in.txt && echo x > {self.outside}/out.txt"
+        )
         self.assertNotEqual(result.exit_code, 0)
         self.assertTrue((self.workspace / "src" / "in.txt").exists())
         self.assertFalse((self.outside / "out.txt").exists())

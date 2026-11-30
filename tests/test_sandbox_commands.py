@@ -20,7 +20,9 @@ from harness.sandbox_commands import enter_shell, leave_shell, sandbox_command
 def _harness(yaml_text: str = ""):
     root = Path(tempfile.mkdtemp())
     (root / ".sophon").mkdir()
-    (root / ".sophon" / "harness.yaml").write_text(yaml_text or "sandbox: workspace-write\n", encoding="utf-8")
+    (root / ".sophon" / "harness.yaml").write_text(
+        yaml_text or "sandbox: workspace-write\n", encoding="utf-8"
+    )
     harness = load_harness(root)
     harness.route = "lmstudio:qwen3.8-27b"
     return harness
@@ -28,9 +30,14 @@ def _harness(yaml_text: str = ""):
 
 class SandboxCommandTests(unittest.TestCase):
     def test_status_and_list(self) -> None:
-        harness = _harness("sandbox: read-only\nsandboxes:\n  scratch: {backend: vm, description: box}\n  bad: {net: x}\n")
+        harness = _harness(
+            "sandbox: read-only\nsandboxes:\n  scratch: {backend: vm, description: box}\n  bad: {net: x}\n"
+        )
         lines, _ = sandbox_command(harness, "")
-        self.assertIn("sandbox: read-only (mode read-only, backend auto) [default] route=lmstudio:qwen3.8-27b", lines[0])
+        self.assertIn(
+            "sandbox: read-only (mode read-only, backend auto) [default] route=lmstudio:qwen3.8-27b",
+            lines[0],
+        )
         listing = "\n".join(sandbox_command(harness, "list")[0])
         self.assertIn("* read-only", listing)
         self.assertIn("scratch          mode vm, backend vm  box", listing)
@@ -51,7 +58,11 @@ class SandboxCommandTests(unittest.TestCase):
         self.assertEqual(harness.sandbox_profile.name, "scratch")
         lines, _ = sandbox_command(harness, "persist")
         self.assertIn("wrote", lines[0])
-        local = yaml.safe_load((harness.project_root / ".sophon" / "harness.local.yaml").read_text(encoding="utf-8"))
+        local = yaml.safe_load(
+            (harness.project_root / ".sophon" / "harness.local.yaml").read_text(
+                encoding="utf-8"
+            )
+        )
         self.assertEqual(local["assign"], [{"model": "hf:*", "sandbox": "read-only"},
                                            {"model": "lmstudio:qwen3.8-27b", "sandbox": "scratch"}])  # fmt: skip
         self.assertEqual(harness.session_bindings, [])
@@ -70,29 +81,40 @@ class SandboxCommandTests(unittest.TestCase):
 
     def test_assign_rejects_unknown_profiles(self) -> None:
         harness = _harness()
-        self.assertTrue(sandbox_command(harness, "assign hf:* ghost")[0][0].startswith("error:"))
+        self.assertTrue(
+            sandbox_command(harness, "assign hf:* ghost")[0][0].startswith("error:")
+        )
         self.assertEqual(harness.session_bindings, [])
 
 
 class EnterLeaveTests(unittest.TestCase):
-    def test_enter_named_sandbox_then_leave_restores_the_previous_override(self) -> None:
+    def test_enter_named_sandbox_then_leave_restores_the_previous_override(
+        self,
+    ) -> None:
         harness = _harness()
         state = SimpleNamespace(shell_mode=False)
         sandbox_command(harness, "vm")
         _lines, profile = enter_shell(state, harness, "read-only")
-        self.assertEqual((profile.name, state.shell_mode, harness.sandbox), ("read-only", True, "read-only"))
+        self.assertEqual(
+            (profile.name, state.shell_mode, harness.sandbox),
+            ("read-only", True, "read-only"),
+        )
         enter_shell(state, harness, "full")
         leave_shell(state, harness)
         self.assertEqual((state.shell_mode, harness.sandbox_override), (False, "vm"))
 
     def test_enter_refuses_unknown_and_locked(self) -> None:
-        harness = _harness("assign:\n  - {model: 'lmstudio:*', sandbox: read-only, lock: true}\n")
+        harness = _harness(
+            "assign:\n  - {model: 'lmstudio:*', sandbox: read-only, lock: true}\n"
+        )
         state = SimpleNamespace(shell_mode=False)
         self.assertEqual(enter_shell(state, harness, "full")[1], None)
         self.assertFalse(state.shell_mode)
         _lines, profile = enter_shell(state, harness, "")
         self.assertEqual(profile.name, "read-only")
-        self.assertEqual(leave_shell(state, harness), ["(left the sandbox; sbx=read-only)"])
+        self.assertEqual(
+            leave_shell(state, harness), ["(left the sandbox; sbx=read-only)"]
+        )
 
     def test_leave_without_enter_is_plain_shell_off(self) -> None:
         state = SimpleNamespace(shell_mode=True)

@@ -76,7 +76,12 @@ def combo_keys(combo: str) -> list[str]:
     for part in parts:
         if part in _NAMED:
             keys.append(_NAMED[part])
-        elif len(part) in (2, 3) and part[0] == "f" and part[1:].isdigit() and 1 <= int(part[1:]) <= 12:
+        elif (
+            len(part) in (2, 3)
+            and part[0] == "f"
+            and part[1:].isdigit()
+            and 1 <= int(part[1:]) <= 12
+        ):
             keys.append(part)
         elif len(part) == 1:
             keys.extend(char_keys(part))
@@ -142,12 +147,16 @@ class Qmp:
 
     def send_keys(self, keys: list[str]) -> None:
         self.cmd("send-key", keys=[{"type": "qcode", "data": key} for key in keys])
-        time.sleep(KEY_DELAY_S * 2 * len(keys))  # let QEMU's key queue drain: a full queue drops keys
+        time.sleep(
+            KEY_DELAY_S * 2 * len(keys)
+        )  # let QEMU's key queue drain: a full queue drops keys
 
     def type_text(self, text: str) -> int:
         if len(text) > TYPE_LIMIT:
             raise QmpError(f"text is longer than {TYPE_LIMIT} characters")
-        strokes = [char_keys(char) for char in text]  # reject the whole text before typing any of it
+        strokes = [
+            char_keys(char) for char in text
+        ]  # reject the whole text before typing any of it
         for keys in strokes:
             self.send_keys(keys)
         return len(strokes)
@@ -158,10 +167,16 @@ class Qmp:
         with tempfile.TemporaryDirectory(prefix="sophon-qmp-") as tmp:
             width, height = self.screenshot(os.path.join(tmp, "size.png"))
         move = [("x", abs_axis(x, width)), ("y", abs_axis(y, height))]
-        self.cmd("input-send-event", events=[{"type": "abs", "data": {"axis": a, "value": v}} for a, v in move])
+        self.cmd(
+            "input-send-event",
+            events=[{"type": "abs", "data": {"axis": a, "value": v}} for a, v in move],
+        )
         for down in (True, False):
             time.sleep(0.05)
-            self.cmd("input-send-event", events=[{"type": "btn", "data": {"down": down, "button": button}}])
+            self.cmd(
+                "input-send-event",
+                events=[{"type": "btn", "data": {"down": down, "button": button}}],
+            )
         return width, height
 
     def hmp(self, line: str) -> str:
@@ -180,7 +195,9 @@ def main(argv: list[str]) -> int:
             width, height = qmp.screenshot(rest[0])
             print(f"{width}x{height} {rest[0]}")
         elif action == "type-b64" and len(rest) == 1:
-            print(f"typed {qmp.type_text(base64.b64decode(rest[0]).decode('utf-8'))} characters")
+            print(
+                f"typed {qmp.type_text(base64.b64decode(rest[0]).decode('utf-8'))} characters"
+            )
         elif action == "key" and len(rest) == 1:
             keys = combo_keys(rest[0])
             qmp.send_keys(keys)
