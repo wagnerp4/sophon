@@ -50,14 +50,22 @@ def bwrap_argv(
     path_map,
     binds: tuple[str, ...] = (),
     ro_binds: tuple[str, ...] = (),
+    home: str = "",
+    mnt: bool = True,
+    keep: tuple[str, ...] = (),
+    env: dict[str, str] | None = None,
 ) -> list[str]:
     """bubblewrap prefix followed by the command to run inside it.
 
     Everything is read-only except the workspace in workspace-write. /dev, /proc, /tmp and /run
     are fresh: device files work, the command sees only its own processes, and the sockets
     under /run (docker, agents, WSL interop to Windows programs) are not there.
+
+    With home, the home directory and /mnt (the Windows drives under WSL) are empty too, apart
+    from the tool directories Landlock also allows and the paths in keep: no ~/.ssh, no browser
+    profile, no other project. With env, the command starts from exactly that environment.
     """
-    from integrations.shell.landlock import READONLY_NAMES, is_hidden_name
+    from integrations.shell.landlock import HOME_CONFIG, READONLY_NAMES, TOOL_HOMES, is_hidden_name
 
     writable = mode == "workspace-write"
     if writable:
@@ -66,6 +74,14 @@ def bwrap_argv(
     ws = path_map(workspace)
     argv = ["bwrap", "--die-with-parent", "--new-session", "--unshare-all", "--ro-bind", "/", "/"]
     argv += ["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run"]
+    if home:
+        argv += ["--tmpfs", home, *(("--tmpfs", "/mnt") if mnt else ())]
+        for path in (*(f"{home}/{rel}" for rel in (*TOOL_HOMES, *HOME_CONFIG)), *keep):
+            argv += ["--ro-bind-try", path, path]  # only what exists
+    if env is not None:
+        argv.append("--clearenv")
+        for name, value in env.items():
+            argv += ["--setenv", name, value]
     argv += ["--bind" if writable else "--ro-bind", ws, ws]
     for entry in sorted(workspace.iterdir()):
         mapped = path_map(entry)
@@ -103,6 +119,32 @@ def _which_bwrap_wsl() -> bool:
     return ok
 
 
+def wsl_home() -> str:
+    """The home directory inside the WSL distro, asked once. Empty when it cannot be found."""
+    cached = getattr(wsl_home, "cached", None)
+    if cached is not None:
+        return str(cached)
+    try:
+        proc = subprocess.run(
+            ["wsl.exe", "-d", wsl_distro(), "--", "printenv", "HOME"],
+            capture_output=True, text=True, timeout=8, check=False,
+        )  # fmt: skip
+        found = (proc.stdout or "").strip() if proc.returncode == 0 else ""
+    except (OSError, subprocess.TimeoutExpired):
+        found = ""
+    found = found if found.startswith("/") else ""
+    setattr(wsl_home, "cached", found)
+    return found
+
+
+def _wsl_env(home: str) -> dict[str, str]:
+    """What a confined command starts with under WSL. The login shell wsl.exe runs has read the
+    real ~/.profile, and whatever that exports must not come along."""
+    bins = [f"{home}/.local/bin", f"{home}/.cargo/bin", f"{home}/go/bin"]
+    system = ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"]
+    return {"HOME": home, "PATH": ":".join(bins + system), "LANG": "C.UTF-8", "TERM": "dumb"}
+
+
 def windows_confined_argv(
     command: str, *, workspace: Path, cwd: Path, mode: str, backend: str = "auto"
 ) -> list[str] | str:
@@ -114,7 +156,14 @@ def windows_confined_argv(
             f"error: sandbox unavailable (no bubblewrap in WSL distro {distro!r}:"
             f" wsl -d {distro} -- sudo apt install bubblewrap, or set SOPHON_WSL_DISTRO)"
         )
-    inner = bwrap_argv(["bash", "-lc", command], workspace=workspace, cwd=cwd, mode=mode, path_map=to_wsl_path)
+    home = wsl_home()
+    if not home:
+        return f"error: sandbox unavailable (cannot find the home directory in WSL distro {distro!r})"
+    # Not a login shell: with the home directory emptied there is no profile to read.
+    inner = bwrap_argv(
+        ["bash", "-c", command], workspace=workspace, cwd=cwd, mode=mode, path_map=to_wsl_path,
+        home=home, env=_wsl_env(home),
+    )  # fmt: skip
     return wsl_exec_argv(distro, inner)
 
 
@@ -192,9 +241,11 @@ def linux_confined_argv(
     if isinstance(layers, str):
         return layers
     layered = "landlock" in layers
-    inner = landlock_argv(command, workspace=workspace, mode=mode, tmp=tmp) if layered else ["bash", "-lc", command]
+    # Not a login shell: it would read the profile in a home directory that is empty in there.
+    inner = landlock_argv(command, workspace=workspace, mode=mode, tmp=tmp) if layered else ["bash", "-c", command]
     if "bwrap" not in layers:
         return inner
+    home = os.path.realpath(os.path.expanduser("~"))
     argv = bwrap_argv(
         inner,
         workspace=workspace,
@@ -203,9 +254,26 @@ def linux_confined_argv(
         path_map=lambda path: str(path.resolve()),
         binds=(tmp,) if tmp else (),
         ro_binds=(str(_LANDLOCK_LAUNCHER),) if layered else (),
+        home=home,
+        mnt=os.path.isdir("/mnt"),
+        keep=_kept_paths(home),
     )
     argv[0] = str(bwrap)
     return argv
+
+
+def _kept_paths(home: str) -> tuple[str, ...]:
+    """Paths under the emptied home directory or /mnt that a command still needs to run: this
+    interpreter and its venv, SOPHON_SANDBOX_READ, and PATH entries inside the home directory.
+    Never the home directory itself, and no Windows directory just because it is on PATH."""
+    named = [sys.prefix, sys.base_prefix, *os.environ.get("SOPHON_SANDBOX_READ", "").split(os.pathsep)]
+    on_path = os.environ.get("PATH", "").split(os.pathsep)
+    kept: list[str] = []
+    for entry, roots in [(e, (home + "/", "/mnt/")) for e in named] + [(e, (home + "/",)) for e in on_path]:
+        real = os.path.realpath(entry) if entry.strip() else ""
+        if real.startswith(roots) and real not in kept:
+            kept.append(real)
+    return tuple(kept)
 
 
 def wsl_interop_enabled() -> bool:

@@ -288,6 +288,43 @@ class BwrapTests(unittest.TestCase):
         self.assertIn(f"--ro-bind {ws} {ws}", read_only)
         self.assertIn(f"--ro-bind /dev/null {ws}/.env ", read_only)
 
+    def test_argv_empties_home_and_the_windows_drives(self) -> None:
+        ws = str(self.workspace)
+        options = {"workspace": self.workspace, "cwd": self.workspace, "mode": "read-only", "path_map": str, "home": "/home/u"}
+        joined = " ".join(bwrap_argv(["true"], keep=("/home/u/venv",), env={"HOME": "/home/u", "PATH": "/usr/bin"}, **options))
+        for expected in (
+            "--tmpfs /home/u --tmpfs /mnt --ro-bind-try /home/u/.local/bin /home/u/.local/bin",
+            "--ro-bind-try /home/u/.gitconfig /home/u/.gitconfig",
+            "--ro-bind-try /home/u/venv /home/u/venv",
+            "--clearenv --setenv HOME /home/u --setenv PATH /usr/bin",
+        ):
+            self.assertIn(expected, joined)
+        self.assertNotIn(".ssh", joined)
+        self.assertLess(joined.index("--tmpfs /home/u"), joined.index(f"--ro-bind {ws} {ws}"))  # a workspace in there comes back
+        plain = " ".join(bwrap_argv(["true"], mnt=False, **options))
+        self.assertNotIn("/mnt", plain)
+        self.assertNotIn("--clearenv", plain)
+
+    @unittest.skipUnless(_bwrap_works(), "needs bubblewrap with user namespaces")
+    def test_a_command_finds_its_tools_and_nothing_else_at_home(self) -> None:
+        home = self.workspace.parent / "home"
+        for folder in (".ssh", ".local/bin", "other-project", "ws/src"):
+            (home / folder).mkdir(parents=True)
+        (home / ".ssh" / "id_ed25519").write_text("PRIVATE KEY\n", encoding="utf-8")
+        (home / "other-project" / "notes.txt").write_text("NOT YOURS\n", encoding="utf-8")
+        (home / "ws" / "src" / "a.txt").write_text("workspace file\n", encoding="utf-8")
+        tool = home / ".local" / "bin" / "tool"
+        tool.write_text("#!/bin/sh\necho tool-ran\n", encoding="utf-8")
+        tool.chmod(0o755)
+        script = f"ls -A {home} | sort | tr '\\n' ' '; cat {home}/.ssh/id_ed25519 {home}/other-project/notes.txt; {tool}; cat src/a.txt; ls -A /mnt | wc -l"
+        argv = bwrap_argv(
+            ["/bin/sh", "-c", script], workspace=home / "ws", cwd=home / "ws", mode="read-only", path_map=str,
+            home=str(home), mnt=os.path.isdir("/mnt"),
+        )  # fmt: skip
+        result = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.stdout.splitlines(), [".local ws tool-ran", "workspace file", "0"])
+        self.assertNotIn("PRIVATE KEY", result.stdout + result.stderr)
+
     @unittest.skipUnless(_bwrap_works(), "needs bubblewrap with user namespaces")
     def test_devices_work_while_policy_and_secrets_hold(self) -> None:
         script = (
@@ -369,7 +406,7 @@ class BackendChoiceTests(unittest.TestCase):
     def test_each_backend_runs_alone_when_the_other_is_missing(self) -> None:
         self.assertEqual(self._choose(bwrap=None, layered=True)[3], str(_LAUNCHER))
         alone = self._choose(bwrap="/usr/bin/bwrap", layered=False)
-        self.assertEqual(alone[-3:], ["bash", "-lc", "true"])
+        self.assertEqual(alone[-3:], ["bash", "-c", "true"])  # no login shell: the home directory is empty in there
         self.assertNotIn(str(_LAUNCHER), alone)
 
     def test_fails_closed_without_a_backend_or_with_wsl_interop_and_no_bubblewrap(self) -> None:
@@ -389,10 +426,17 @@ def _decoded(argv: list[str]) -> str:
 
 
 class WindowsRouteTests(unittest.TestCase):
-    def test_wsl_distro_comes_from_the_environment(self) -> None:
+    def _argv(self, home: str = "/home/u"):
         workspace = Path(tempfile.mkdtemp())
-        with patch.object(sandbox, "_which_bwrap_wsl", return_value=True), patch.dict(os.environ, {"SOPHON_WSL_DISTRO": "Arch"}):
-            argv = sandbox.windows_confined_argv("ls", workspace=workspace, cwd=workspace, mode="read-only")
+        with (
+            patch.object(sandbox, "_which_bwrap_wsl", return_value=True),
+            patch.object(sandbox, "wsl_home", return_value=home),
+            patch.dict(os.environ, {"SOPHON_WSL_DISTRO": "Arch"}),
+        ):
+            return sandbox.windows_confined_argv("ls", workspace=workspace, cwd=workspace, mode="read-only")
+
+    def test_wsl_distro_comes_from_the_environment(self) -> None:
+        argv = self._argv()
         self.assertEqual(argv[:6], ["wsl.exe", "-d", "Arch", "--exec", "bash", "-lc"])
         self.assertIn("'--unshare-all'", _decoded(argv))
         self.assertIn("'--tmpfs' '/run'", _decoded(argv))
@@ -405,6 +449,27 @@ class WindowsRouteTests(unittest.TestCase):
         self.assertEqual(argv[:6], ["wsl.exe", "-d", "Debian", "--exec", "bash", "-lc"])
         self.assertRegex(argv[6], r'^eval "\$\(echo [A-Za-z0-9+/=]+ \| base64 -d\)"$')
         self.assertEqual(shlex.split(_decoded(argv)), ["bash", "-c", hostile])
+
+    def test_wsl_home_and_windows_drives_are_emptied_and_the_environment_is_fresh(self) -> None:
+        script = _decoded(self._argv())
+        self.assertIn("'--tmpfs' '/home/u' '--tmpfs' '/mnt'", script)
+        self.assertIn("'--clearenv' '--setenv' 'HOME' '/home/u' '--setenv' 'PATH' '/home/u/.local/bin:", script)
+        self.assertTrue(script.endswith("'bash' '-c' 'ls'"), script[-40:])
+        refused = self._argv(home="")
+        self.assertIn("cannot find the home directory", refused)
+
+    def test_kept_paths_never_bring_back_home_or_windows_path_entries(self) -> None:
+        env = {"PATH": "/usr/bin:/home/u/.orca/bin:/home/u:/mnt/c/Windows/System32", "SOPHON_SANDBOX_READ": "/mnt/d/data"}
+        with (
+            patch.dict(os.environ, env),
+            patch.object(sandbox.sys, "prefix", "/home/u/proj/.venv"),
+            patch.object(sandbox.sys, "base_prefix", "/home/u/.local/share/uv/python/cp310"),
+            patch.object(sandbox.os.path, "realpath", lambda path: path),
+        ):
+            kept = sandbox._kept_paths("/home/u")
+        self.assertEqual(
+            kept, ("/home/u/proj/.venv", "/home/u/.local/share/uv/python/cp310", "/mnt/d/data", "/home/u/.orca/bin")
+        )
 
     def test_missing_bubblewrap_names_the_distro_and_the_fix(self) -> None:
         workspace = Path(tempfile.mkdtemp())
