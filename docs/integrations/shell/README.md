@@ -54,4 +54,4 @@ assign:
   - {model: "hf:*", sandbox: reader, lock: true}
 ```
 
-`/sandbox` shows the active profile and why it applies, `/sandbox list` all profiles and bindings. `/sandbox enter [NAME]` lets you type commands inside a sandbox yourself; `/sandbox leave` or `!` returns to chat. Worked examples: [reference/sandbox-workflows.md](../../reference/sandbox-workflows.md). Full contract: [direction/sandbox.md](../../direction/sandbox.md).
+`/sandbox` shows the active profile and why it applies, `/sandbox list` all profiles and bindings, and `/sandbox check` probes what the profile actually holds on this machine. `/sandbox enter [NAME]` lets you type commands inside a sandbox yourself; `/sandbox leave` or `!` returns to chat. Worked examples: [reference/sandbox-workflows.md](../../reference/sandbox-workflows.md). Full contract: [direction/sandbox.md](../../direction/sandbox.md).
