@@ -111,6 +111,25 @@ sandboxes:
 
 Expect: `curl`, `apt` and `git` over http and https reach the listed hosts. Any other host answers `403` with the reason. The guest has no DNS and no direct route, so the host's loopback, the local network, ping and other ports fail. A name on the list that resolves to a private address is refused too. Tool packs that reach the network from the host (`web_search`, arXiv, GitHub, Google) are dropped, as with `net: none`. Changing the list needs `/vm down`, `/vm up`: a command is refused while the running VM has another list. `"*.debian.org"` does not cover `debian.org` itself.
 
+To let the VM use one of your credentials without holding it:
+
+```yaml
+sandboxes:
+  lab:
+    backend: vm
+    net: allowlist
+    allow: [github.com, api.example.org]
+    credentials:
+      - {host: github.com, env: GITHUB_TOKEN, scheme: basic}          # git over https
+      - {host: api.example.org, env: EXAMPLE_KEY, header: x-api-key}
+```
+
+`env` names a variable in sophon's `.env`. The proxy reads it when a request needs it and adds the header on the way out. `scheme` is `bearer` (the default for `Authorization`), `basic` (user `x-access-token` unless `user:` says otherwise) or `raw`.
+
+Expect: inside the VM the host is asked over `http://`, and the proxy speaks https to the real host. `git` does that by itself, for `https://github.com/...` URLs too. A token the guest sends under the same header is replaced. `https://` to the same host still works and carries no credential. The value is not in the guest's environment or files and not in the proxy log. `/vm net` lists the hosts and variable names. A variable that is not set stops the request with the reason.
+
+Two things the proxy cannot do for you. The guest can use the credential for anything that host allows, so give it a token with a narrow scope. And a host that echoes request headers back would show the value to the guest, so name only hosts you trust with it.
+
 ## 5. Step inside yourself
 
 See and do exactly what the model's shell would.
@@ -219,7 +238,7 @@ Expect, measured on the KVM host:
 
 The model sees what `vm_screenshot` returns when it takes images ([integrations/vision](../integrations/vision/README.md)). Gemma 4 12B got layout and focus right and misread small terminal text, so read text through the shell tools.
 
-Not built: credential handover. Design: vault note `Projects/Selfmade/Sophon/Harness/Desktop Sandbox`.
+Credential handover: entry 4. Design: vault note `Projects/Selfmade/Sophon/Harness/Desktop Sandbox`.
 
 ## Adding a workflow
 

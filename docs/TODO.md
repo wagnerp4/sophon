@@ -20,7 +20,8 @@ Product constraints and intended architecture: [VISION.md](VISION.md), [directio
     - DONE: `/vm screenshot|type|key|click|reboot` and `vm_*` tools (D2), snapshots and watchdog (D3)
     - DONE: images into chat, `/image`, `/vision`, screenshots reach the model (D6, `integrations/vision/README.md`)
     - DONE: `net: allowlist` proxy for VMs, `/vm net` (D4)
-    - TODO: credentials added by the proxy (D5)
+    - DONE: credentials added by the proxy, `credentials:` on an allow-list profile (D5)
+    - TODO: agent process inside the VM (D7, needs the engine endpoint)
     - NEXT: engine bench (`direction/engine.md` step 1)
     - Plan: `direction/next-sandbox-engine.md`
     - Plan: `direction/next-energy-mcp-compact.md`
