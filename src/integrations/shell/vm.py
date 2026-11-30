@@ -6,7 +6,7 @@ import sys
 import time
 from pathlib import Path
 
-from integrations.shell.sandbox import popen_captured, to_wsl_path, wsl_distro
+from integrations.shell.sandbox import popen_captured, to_wsl_path, wsl_distro, wsl_exec_argv
 
 VM_HOME = "/home/sophon/work"
 
@@ -21,7 +21,8 @@ def _argv(*args: str, name: str = "") -> list[str]:
     script = _script_path()
     which = ["--name", name] if name else []  # a named VM has its own disk, port and sockets
     if sys.platform == "win32":
-        return ["wsl.exe", "-d", wsl_distro(), "--", "bash", to_wsl_path(script), *which, *args]
+        # Through wsl_exec_argv: a plain `wsl.exe -- bash script ARGS` lets a shell expand the arguments first.
+        return wsl_exec_argv(wsl_distro(), ["bash", to_wsl_path(script), *which, *args])
     return ["bash", str(script), *which, *args]
 
 
@@ -85,6 +86,9 @@ def shot_path(name: str = "", label: str = "") -> Path:
     return Path(sophon_project_root()) / "data" / "vm" / f"{stem}.png"
 
 
+# What a verb's arguments may look like. They come from the model too, so nothing is passed on trust.
+_SNAPSHOT_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,30}$")
+_KEY_COMBO = re.compile(r"^[A-Za-z0-9+_]{1,60}$")
 _SHOWN = re.compile(r"^(?:screenshot \d+x\d+|screen): (.+\.png)$", re.MULTILINE)
 
 
@@ -110,17 +114,22 @@ def vm_desktop(verb: str, rest: str = "", *, name: str = "") -> tuple[int, str]:
         args = ["screenshot", _for_script(shot)]
     elif verb == "type" and rest:
         args = ["type-b64", _b64(rest)]
-    elif verb == "key" and len(words) == 1:
+    elif verb == "key" and len(words) == 1 and _KEY_COMBO.match(words[0]):
         args = ["key", words[0]]
-    elif verb == "click" and len(words) in (2, 3) and all(word.isdigit() for word in words[:2]):
+    elif (
+        verb == "click"
+        and len(words) in (2, 3)
+        and all(word.isdigit() for word in words[:2])
+        and words[2:] in ([], ["left"], ["right"], ["middle"])
+    ):
         args = ["click", *words]
     elif verb == "reboot" and words in ([], ["--hard"]):
         shot = shot_path(name, "watchdog")
         args = ["reboot", *words, "--shot", _for_script(shot)]
-    elif verb == "restore" and len(words) == 1:
+    elif verb == "restore" and len(words) == 1 and _SNAPSHOT_NAME.match(words[0]):
         shot = shot_path(name, "watchdog")
         args = ["restore", words[0], "--shot", _for_script(shot)]
-    elif verb in ("snapshot", "forget") and len(words) == 1:
+    elif verb in ("snapshot", "forget") and len(words) == 1 and _SNAPSHOT_NAME.match(words[0]):
         args = [verb, words[0]]
     elif verb == "snapshots" and not words:
         args = ["snapshots"]
