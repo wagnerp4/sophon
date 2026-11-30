@@ -1,22 +1,28 @@
 """Allow-list web proxy for a sandbox VM.
 
-    netproxy.py ALLOW_FILE LOG_FILE
+    netproxy.py ALLOW_FILE LOG_FILE [ROUTES_FILE ENV_FILE]
 
 QEMU starts one of these per guest connection, with the connection on stdin and stdout, so nothing
 listens on the host. The guest has no route and no DNS of its own. It reaches only this proxy, which
 resolves names itself, refuses hosts that are not on the list or that resolve to a private address,
 and logs every request. HTTPS goes through CONNECT to port 443, plain HTTP to port 80.
 
+Credentials: a host with a route gets its credential here, never in the guest. The guest asks for
+http://HOST/..., the proxy adds the header from ENV_FILE and speaks https to the real host. A route
+line is "host<TAB>header<TAB>scheme<TAB>user<TAB>ENV_NAME", scheme being bearer, basic or raw.
+
 Stdlib only: it runs under the system python3, inside WSL when sophon runs on Windows.
 """
 
 from __future__ import annotations
 
+import base64
 import fnmatch
 import ipaddress
 import os
 import select
 import socket
+import ssl
 import sys
 import time
 from collections.abc import Callable
@@ -41,6 +47,54 @@ def load_allow(path: str) -> list[str]:
     except OSError:
         return []
     return [line for line in lines if line]
+
+
+def load_routes(path: str) -> dict[str, tuple[str, str, str, str]]:
+    """host -> (header, scheme, user, env name)."""
+    routes: dict[str, tuple[str, str, str, str]] = {}
+    try:
+        with open(path, encoding="utf-8") as handle:
+            rows = [line.rstrip("\n").split("\t") for line in handle]
+    except OSError:
+        return routes
+    for row in rows:
+        if len(row) == 5 and row[0]:
+            routes[row[0].lower()] = (row[1], row[2], row[3], row[4])
+    return routes
+
+
+def load_env(path: str) -> dict[str, str]:
+    """KEY=VALUE lines of a .env file. Read at request time, so the secret has one home."""
+    values: dict[str, str] = {}
+    try:
+        with open(path, encoding="utf-8") as handle:
+            lines = [line.strip() for line in handle]
+    except OSError:
+        return values
+    for line in lines:
+        key, sep, value = line.removeprefix("export ").partition("=")
+        if sep and key.strip() and not key.startswith("#"):
+            values[key.strip()] = value.strip().strip("\"'")
+    return values
+
+
+def credential_line(route: tuple[str, str, str, str], secret: str) -> bytes:
+    header, scheme, user, _env = route
+    if scheme == "basic":
+        value = "Basic " + base64.b64encode(f"{user}:{secret}".encode()).decode("ascii")
+    else:
+        value = f"Bearer {secret}" if scheme == "bearer" else secret
+    return f"{header}: {value}".encode("latin-1")
+
+
+def with_credential(
+    request: bytes, route: tuple[str, str, str, str], secret: str
+) -> bytes:
+    """The request with the route's header set. Whatever the guest sent under that name is dropped."""
+    lines = request.split(b"\r\n")
+    name = route[0].lower().encode("latin-1") + b":"
+    kept = [line for line in lines[1:] if not line.lower().startswith(name)]
+    return b"\r\n".join([lines[0], credential_line(route, secret), *kept])
 
 
 def host_allowed(host: str, patterns: list[str]) -> bool:
@@ -104,7 +158,10 @@ def decide(
     port: int,
     patterns: list[str],
     resolve: Callable = socket.getaddrinfo,
+    *,
+    to_port: int = 0,
 ) -> list[tuple]:
+    """Where the request may go. to_port is where to connect when that is not the port asked for."""
     wanted = PORTS["CONNECT" if method == "CONNECT" else "plain"]
     if port != wanted:
         raise Refused(
@@ -112,7 +169,7 @@ def decide(
         )
     if not host_allowed(host, patterns):
         raise Refused("403 Forbidden", f"{host} is not on this profile's allow-list")
-    return public_addresses(host, port, resolve)
+    return public_addresses(host, to_port or port, resolve)
 
 
 def _connect(targets: list[tuple]) -> socket.socket:
@@ -165,11 +222,16 @@ def _pump(client_in: int, client_out: int, upstream: socket.socket) -> tuple[int
                 up += len(chunk)
             else:  # the guest is done sending; the answer may still be on its way
                 watching.remove(client_in)
-                upstream.shutdown(socket.SHUT_WR)
+                if not isinstance(upstream, ssl.SSLSocket):
+                    upstream.shutdown(socket.SHUT_WR)
         if upstream in ready:
             chunk = upstream.recv(65536)
             if not chunk:
                 break
+            while getattr(
+                upstream, "pending", lambda: 0
+            )():  # TLS holds decrypted bytes select cannot see
+                chunk += upstream.recv(65536)
             _send(client_out, chunk)
             down += len(chunk)
     return up, down
@@ -185,21 +247,56 @@ def _log(path: str, line: str) -> None:
         pass
 
 
+def _tls(upstream: socket.socket, host: str) -> socket.socket:
+    try:
+        return ssl.create_default_context().wrap_socket(upstream, server_hostname=host)
+    except (OSError, ssl.SSLError) as exc:
+        upstream.close()
+        raise Refused(
+            "502 Bad Gateway", f"no trusted https connection to {host}: {exc}"
+        ) from exc
+
+
 def handle(
     client_in: int,
     client_out: int,
     allow_file: str,
     log_file: str,
+    routes_file: str = "",
+    env_file: str = "",
     *,
     resolve: Callable = socket.getaddrinfo,
     connect: Callable[[list[tuple]], socket.socket] = _connect,
+    tls: Callable[[socket.socket, str], socket.socket] = _tls,
 ) -> None:
     what = "?"
     try:
         head, rest = _read_head(client_in)
         method, host, port, request = parse_head(head)
         what = f"{method} {host}:{port}"
-        upstream = connect(decide(method, host, port, load_allow(allow_file), resolve))
+        route = (
+            load_routes(routes_file).get(host.lower())
+            if routes_file and method != "CONNECT"
+            else None
+        )
+        if route is None:
+            upstream = connect(
+                decide(method, host, port, load_allow(allow_file), resolve)
+            )
+        else:
+            # The guest spoke plain http to a host with a credential: add it, and go out over https.
+            targets = decide(
+                method, host, port, load_allow(allow_file), resolve, to_port=443
+            )
+            secret = load_env(env_file).get(route[3], "")
+            if not secret:
+                raise Refused(
+                    "502 Bad Gateway",
+                    f"credential {route[3]} for {host} is not set on the host",
+                )
+            request = with_credential(request, route, secret)
+            upstream = tls(connect(targets), host)
+            what += f" +credential {route[3]} over https"
     except Refused as exc:
         _log(log_file, f"deny  {what} ({exc.reason})")
         body = f"sophon sandbox: {exc.reason}\n".encode()
@@ -219,6 +316,6 @@ def handle(
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 5):
         raise SystemExit(__doc__.strip())
-    handle(0, 1, sys.argv[1], sys.argv[2])
+    handle(0, 1, *sys.argv[1:])
