@@ -54,7 +54,7 @@ need() {
 kvm_usable() { [[ -r /dev/kvm && -w /dev/kvm ]]; }
 
 running() {
-  [[ -f "$PIDFILE" ]] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null
+  [[ -f "$PIDFILE" && "$(cat "/proc/$(cat "$PIDFILE")/comm" 2>/dev/null)" == qemu-system-* ]]
 }
 
 booted() { [[ -f "$BOOTED" ]] && awk -v f="$1" '{print $f}' "$BOOTED"; }
@@ -220,14 +220,21 @@ cmd_status() {
   kvm_usable && echo "accel: kvm" || echo "accel: tcg (slow; add yourself to the kvm group)"
 }
 
+# End the QEMU process, after waiting up to $1 seconds for it to go by itself.
+stop_now() {
+  local pid; pid="$(cat "$PIDFILE")"
+  drop_ssh
+  for _ in $(seq 1 "${1:-0}"); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+  kill "$pid" 2>/dev/null || true
+  for _ in $(seq 1 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+  kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null || true   # it holds the lock on the disk file
+  rm -f "$PIDFILE" "$BOOTED" "$CTL" "$QMP"
+}
+
 cmd_down() {
   running || { echo "not running"; rm -f "$PIDFILE"; return 0; }
-  local pid; pid="$(cat "$PIDFILE")"
   ssh_base 'sudo poweroff' >/dev/null 2>&1 || true
-  drop_ssh
-  for _ in $(seq 1 20); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-  kill -0 "$pid" 2>/dev/null && kill "$pid" 2>/dev/null || true
-  rm -f "$PIDFILE" "$BOOTED" "$CTL" "$QMP"
+  stop_now 20
   echo "stopped"
 }
 
@@ -279,7 +286,7 @@ await_guest() {
   echo "error: the guest did not answer ssh within ${limit}s" >&2
   if qmp screenshot "$shot" >/dev/null 2>&1; then echo "screen: $shot" >&2; fi
   echo "boot log, last lines:" >&2
-  tail -c 2000 "$SERIAL" | tr -d '\r' | sed 's/\x1b\[[0-9;]*m//g' | tail -n 8 >&2
+  tail -c 2000 "$SERIAL" | tr -d '\r' | sed 's/\x1b\[[0-9;?!]*[A-Za-z]//g; s/\x1b\][0-9;]*//g' | grep -v '^[[:space:]]*$' | tail -n 8 >&2
   echo "next: /vm restore NAME rolls back, /vm reboot --hard resets, /vm reset gives a clean disk" >&2
   exit 1
 }
@@ -322,6 +329,8 @@ hmp_quiet() { local out; out="$(qmp hmp "$@")" || exit 1; [[ -z "$out" ]] || die
 cmd_snapshot() {
   snap_arg "${1:-}" snapshot
   if running; then
+    # Flush first: when the memory cannot be loaded later, the disk part has to stand on its own.
+    ssh_base sync >/dev/null 2>&1 || true
     hmp_quiet savevm "$1"   # replaces a snapshot of the same name
     echo "snapshot $1 saved (disk and memory)"
   else
@@ -333,7 +342,7 @@ cmd_snapshot() {
 
 # restore NAME [--wait S] [--shot FILE]
 cmd_restore() {
-  local name="${1:-}" limit=90 shot="$VM_DIR/watchdog.png" again=()
+  local name="${1:-}" limit=90 shot="$VM_DIR/watchdog.png" again=() why=""
   snap_arg "$name" restore; shift
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -346,21 +355,27 @@ cmd_restore() {
   if ! running; then
     qemu-img snapshot -a "$name" "$DISK"
     echo "disk restored to $name; /vm up boots it"
-  elif snap_has_memory "$name"; then
-    hmp_quiet loadvm "$name"
-    await_guest "" "$limit" "$shot"
-    ssh_base "sudo date -u -s @$(date +%s)" >/dev/null 2>&1 || true   # the guest woke up with the snapshot's clock
-    echo "restored $name: disk and memory are back at the snapshot"
-  else
-    # A disk-only snapshot cannot be loaded into a running machine: stop, roll the disk back, boot as before.
-    again=(--net "$(booted 2)" --mem "$(booted 3)" --cpus "$(booted 4)" --image "$(booted 6)")
-    if [[ "$(booted 5)" == 1 ]]; then again+=(--display); fi
-    cmd_down >/dev/null
-    qemu-img snapshot -a "$name" "$DISK"
-    cmd_up "${again[@]}" >/dev/null
-    await_guest "" "$limit" "$shot"
-    echo "restored $name: the disk is back at the snapshot and the guest was booted again"
+    return 0
   fi
+  if snap_has_memory "$name"; then
+    why="$(qmp hmp loadvm "$name" 2>&1)" || true
+    if [[ -z "$why" ]]; then
+      await_guest "" "$limit" "$shot"
+      ssh_base "sudo date -u -s @$(date +%s)" >/dev/null 2>&1 || true   # the guest woke up with the snapshot's clock
+      echo "restored $name: disk and memory are back at the snapshot"
+      return 0
+    fi
+    # Memory only loads into a machine built like the one it was saved from (same memory size, devices and acceleration).
+    echo "the memory of $name did not load (${why//$'\n'/ }): rolling the disk back and booting instead"
+  fi
+  # Disk only: stop without asking the guest (its disk is discarded anyway), roll back, boot as before.
+  again=(--net "$(booted 2)" --mem "$(booted 3)" --cpus "$(booted 4)" --image "$(booted 6)")
+  if [[ "$(booted 5)" == 1 ]]; then again+=(--display); fi
+  stop_now
+  qemu-img snapshot -a "$name" "$DISK"
+  cmd_up "${again[@]}" >/dev/null
+  await_guest "" "$limit" "$shot"
+  echo "restored $name: the disk is back at the snapshot and the guest was booted again"
 }
 
 cmd_snapshots() {
