@@ -235,7 +235,7 @@ Expect, measured on the KVM host:
 - Keys sent right after the desktop session starts are lost: give the compositor a second or two.
 - The desktop session runs whatever command is in `~/desktop/compositor` (sway at first) and never starts at boot, so a broken build cannot block a reboot. Software rendering only.
 - A checkpoint's memory loads only into a VM booted with the same settings and acceleration. Otherwise `/vm restore` says so, rolls the disk back and boots.
-- The `vm_*` tools exist only while a VM profile is active. Plan and chat mode keep `vm_screenshot` and `vm_snapshots` and refuse the rest.
+- The `vm_*` tools exist only while a VM profile is active. `vm_screenshot` and `vm_snapshots` run without a prompt. The six that change the VM ask first (1 this time, 2 allow-list, 3 decline); answering 2 once per tool, or listing them under `permissions.allow` in `.sophon/harness.local.yaml`, lets a model drive the desktop unattended. Plan and chat mode keep `vm_screenshot` and `vm_snapshots` and refuse the rest.
 
 The model sees what `vm_screenshot` returns when it takes images ([integrations/vision](../integrations/vision/README.md)). Gemma 4 12B got layout and focus right and misread small terminal text, so read text through the shell tools.
 

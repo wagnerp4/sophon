@@ -30,9 +30,12 @@ from harness.policy import (
     policy_file_paths,
 )
 
+# They change the VM from outside the guest: gated in plan and chat mode, and asked for in agent mode
+# until an allow rule names the tool.
+VM_ACTING_TOOLS = frozenset({"vm_type", "vm_key", "vm_click", "vm_reboot", "vm_snapshot", "vm_restore"})
 GATED_TOOLS = frozenset(
     {"shell_exec", "editor_propose_edit", "memory_propose", "subagent", "subagent_fork", "github_create"}
-    | {"vm_type", "vm_key", "vm_click", "vm_reboot", "vm_snapshot", "vm_restore"}  # they change the VM
+    | VM_ACTING_TOOLS
 )
 PLAN_LIKE_MODES = frozenset({"plan", "chat"})
 # TODO: net allow-list is separate from the filesystem sandbox.
@@ -259,6 +262,9 @@ class Harness:
         if tool == "github_create":
             request.reason = "github_create"
             return AuthResult.ask(request, reason="github_create")
+        if tool in VM_ACTING_TOOLS:
+            request.reason = tool
+            return AuthResult.ask(request, reason=tool)
         if tool in ("editor_propose_edit", "memory_propose", "shell_cd"):
             if not path_in_workspace(target, workspace):
                 request.reason = "outside workspace"

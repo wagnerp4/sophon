@@ -107,6 +107,19 @@ class VmToolPolicyTests(unittest.TestCase):
             self.assertFalse(harness.authorize("vm_restore", {"name": "good"}).allowed)
             self.assertTrue(harness.authorize("vm_snapshots", {}).allowed)
             harness.mode_override = "agent"
+            # A new tool asks by default. Without anyone to ask, that is a refusal.
+            self.assertFalse(harness.authorize("vm_restore", {"name": "good"}).allowed)
+            asked: list[str] = []
+            granted = harness.authorize(
+                "vm_restore",
+                {"name": "good"},
+                ask=lambda request: asked.append(request.tool) or "once",
+            )
+            self.assertEqual((granted.allowed, asked), (True, ["vm_restore"]))
+            self.assertTrue(
+                harness.authorize("vm_screenshot", {}).allowed
+            )  # looking needs no prompt
+            harness.policy.allow.append("vm_restore")
             self.assertTrue(harness.authorize("vm_restore", {"name": "good"}).allowed)
             harness.policy.sandbox = "workspace-write"
             self.assertIn(
