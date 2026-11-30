@@ -34,6 +34,16 @@ class ImageMessageTests(unittest.TestCase):
         with mock.patch.object(images, "MAX_IMAGE_BYTES", 0):
             self.assertIn("larger than", images.image_error(big))
 
+    def test_paths_after_the_image_command(self) -> None:
+        spaced = self.folder / "my shots" / "a b.png"
+        spaced.parent.mkdir()
+        spaced.write_bytes(b"\x89PNG")
+        self.assertEqual(images.attachments("my shots/a b.png", self.folder), ([str(spaced.resolve())], []))
+        paths, errors = images.attachments(f"shot0.png {self.shots[1]} absent.png notes.txt", self.folder)
+        self.assertEqual(paths, [str(Path(self.shots[0]).resolve()), str(Path(self.shots[1]).resolve())])
+        self.assertEqual(len(errors), 2)
+        self.assertIn("no such file", errors[0])
+
     def test_who_takes_images(self) -> None:
         self.assertTrue(images.vision_enabled("hf", hf_takes_images=True))
         self.assertFalse(images.vision_enabled("hf", hf_takes_images=True, override="off"))
