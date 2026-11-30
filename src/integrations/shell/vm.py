@@ -45,6 +45,12 @@ def vm_up_args(profile: object | None) -> list[str]:
     args = ["--net", str(getattr(profile, "net", "full") or "full")]
     if getattr(profile, "allow", ()):
         args += ["--allow-b64", _b64(",".join(profile.allow))]  # base64: a * must not meet a shell on the way
+    if getattr(profile, "credentials", ()):
+        from utils.device.env_bootstrap import sophon_project_root
+
+        # The proxy reads the values from sophon's own .env when a request needs one. No copy is made.
+        args += ["--routes-b64", _b64(profile.routes_text)]
+        args += ["--env-file-b64", _b64(_for_script(Path(sophon_project_root()) / ".env"))]
     for flag, attr in (("--mem", "mem_mb"), ("--cpus", "cpus")):
         value = getattr(profile, attr, None)
         if value:
@@ -133,8 +139,8 @@ def vm_desktop(verb: str, rest: str = "", *, name: str = "") -> tuple[int, str]:
 def vm_exec(
     command: str, *, cwd: str = VM_HOME, timeout_s: float = 60.0, net: str = "", name: str = "", allow: str = ""
 ) -> tuple[int, str]:
-    """Run in the VM. With net, the script refuses a VM that was booted with a different network,
-    or with another allow-list than the profile's."""
+    """Run in the VM. With net, the script refuses a VM that was booted with a different network.
+    allow is the profile's net_spec: another allow-list or other credential routes are refused too."""
     inner = max(1, int(timeout_s))
     extra = [net] if net else []
     if net == "allowlist":

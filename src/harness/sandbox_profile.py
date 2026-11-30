@@ -19,12 +19,17 @@ _KEYS = frozenset(
         "tools",
         "net",
         "allow",
+        "credentials",
         "limits",
         "vm",
         "image",
         "display",
     }
 )
+_CREDENTIAL_KEYS = frozenset({"host", "env", "header", "scheme", "user"})
+_HOST_NAME = re.compile(r"^[a-z0-9.-]+$")
+_HEADER_NAME = re.compile(r"^[A-Za-z0-9-]+$")
+_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _HOST_PATTERN = re.compile(r"^[a-z0-9*.-]+$")
 _LIMIT_KEYS = {
     "timeout_s": 3600,
@@ -63,6 +68,8 @@ class SandboxProfile:
     allow: tuple[
         str, ...
     ] = ()  # net: allowlist. Host names and globs the VM may reach through the proxy
+    # Hosts whose credential the proxy adds, so it never enters the guest: (host, header, scheme, user, env name)
+    credentials: tuple[tuple[str, str, str, str, str], ...] = ()
     timeout_s: int | None = None  # per command, every backend
     mem_mb: int | None = None  # vm only
     cpus: int | None = None  # vm only
@@ -83,6 +90,20 @@ class SandboxProfile:
     @property
     def rank(self) -> int:
         return _RANK[self.mode]
+
+    @property
+    def routes_text(self) -> str:
+        """The credential routes as the proxy reads them, one tab-separated line each."""
+        return "".join("\t".join(route) + "\n" for route in self.credentials)
+
+    @property
+    def net_spec(self) -> str:
+        """What a VM of this profile must have been booted with: the allow-list, then the routes."""
+        if self.net != "allowlist":
+            return ""
+        return ",".join(self.allow) + (
+            "\n" + self.routes_text if self.credentials else ""
+        )
 
     def allows_tool(self, name: str) -> bool:
         if self.net != "full" and is_network_tool(name):
@@ -155,20 +176,14 @@ def parse_profile(name: str, data: object) -> SandboxProfile:
     if net not in ("none", "full", "allowlist"):
         raise ProfileError(f"profile {key!r}: net must be none, full or allowlist")
     allow = _parse_allow(key, backend, net, data.get("allow"))
+    credentials = _parse_credentials(key, allow, data.get("credentials"))
     limits = _parse_limits(key, backend, data.get("limits", {}))
     description = str(data.get("description") or "")
     machine = _parse_machine(key, backend, data)
     return SandboxProfile(
-        key,
-        backend,
-        workspace,
-        description,
-        tuple(item.strip() for item in tools),
-        net,
-        allow,
-        **limits,
-        **machine,
-    )
+        key, backend, workspace, description, tuple(item.strip() for item in tools), net, allow, credentials,
+        **limits, **machine,
+    )  # fmt: skip
 
 
 def _parse_allow(key: str, backend: str, net: str, raw: object) -> tuple[str, ...]:
@@ -205,6 +220,60 @@ def _parse_machine(key: str, backend: str, data: dict) -> dict[str, object]:
     if not isinstance(display, bool):
         raise ProfileError(f"profile {key!r}: display must be true or false")
     return {"vm": vm, "image": image, "display": display}
+
+
+def _parse_credentials(
+    key: str, allow: tuple[str, ...], raw: object
+) -> tuple[tuple[str, str, str, str, str], ...]:
+    """credentials: [{host, env, header?, scheme?, user?}]. The value stays in the host's .env."""
+    if raw is None:
+        return ()
+    if not allow:
+        raise ProfileError(f"profile {key!r}: credentials need net: allowlist")
+    if not isinstance(raw, list) or not all(isinstance(item, dict) for item in raw):
+        raise ProfileError(
+            f"profile {key!r}: credentials must be a list of mappings with host and env"
+        )
+    routes: list[tuple[str, str, str, str, str]] = []
+    for item in raw:
+        unknown = sorted(set(item) - _CREDENTIAL_KEYS)
+        host = str(item.get("host") or "").strip().lower()
+        env = str(item.get("env") or "").strip()
+        header = str(item.get("header") or "Authorization").strip()
+        scheme = (
+            str(
+                item.get("scheme")
+                or ("bearer" if header.lower() == "authorization" else "raw")
+            )
+            .strip()
+            .lower()
+        )
+        user = str(
+            item.get("user") or ("x-access-token" if scheme == "basic" else "")
+        ).strip()
+        if (
+            unknown
+            or not _HOST_NAME.match(host)
+            or not _ENV_NAME.match(env)
+            or not _HEADER_NAME.match(header)
+        ):
+            raise ProfileError(
+                f"profile {key!r}: a credential needs host (one exact name) and env (a variable name)"
+            )
+        if (
+            scheme not in ("bearer", "basic", "raw")
+            or "\t" in user
+            or any(route[0] == host for route in routes)
+        ):
+            raise ProfileError(
+                f"profile {key!r}: credential for {host}: scheme is bearer, basic or raw, one entry per host"
+            )
+        if not any(fnmatch.fnmatchcase(host, pattern) for pattern in allow):
+            raise ProfileError(
+                f"profile {key!r}: credential host {host} is not on the allow list"
+            )
+        routes.append((host, header, scheme, user, env))
+    return tuple(routes)
 
 
 def _parse_limits(key: str, backend: str, raw: object) -> dict[str, int]:
