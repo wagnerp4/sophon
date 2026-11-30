@@ -114,6 +114,20 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(read_only[str(workspace / "a.txt")], landlock.READ)
         self.assertNotIn("/", rules)
 
+    def test_path_entries_never_cover_the_workspace(self) -> None:
+        workspace = Path(tempfile.mkdtemp()).resolve()
+        (workspace / ".env").write_text("SECRET=1", encoding="utf-8")
+        for entry in (".", "", str(workspace), str(workspace.parent)):
+            with (
+                patch.dict(os.environ, {"PATH": f"/usr/bin{os.pathsep}{entry}"}),
+                patch("os.getcwd", return_value=str(workspace)),
+            ):
+                roots = landlock._tool_dirs(str(workspace))
+            covering = [
+                r for r in roots if f"{workspace}/".startswith(r.rstrip("/") + "/")
+            ]
+            self.assertEqual(covering, [], repr(entry))
+
 
 class FilesystemTypeTests(unittest.TestCase):
     MOUNTINFO = (
@@ -294,6 +308,17 @@ class PolicyTests(unittest.TestCase):
         return _launch(
             "workspace-write", self.workspace, script, tmp=self.scratch, env=env
         )
+
+    def test_the_workspace_on_path_does_not_uncover_its_secrets(self) -> None:
+        # A PATH entry is readable as a tool directory. "." or the workspace itself must not be one:
+        # a read rule on the workspace root would lift the hiding of .env.
+        for entry in (".", "", str(self.workspace), str(self.workspace.parent)):
+            path = os.environ.get("PATH", "") + os.pathsep + entry
+            env = {**os.environ, "HOME": str(self.home), "PATH": path}
+            result = _launch(
+                "workspace-write", self.workspace, "cat .env", tmp=self.scratch, env=env
+            )
+            self.assertNotIn("SECRET", result.stdout, repr(entry))
 
     def test_secrets_and_the_rest_of_home_are_unreadable(self) -> None:
         hidden = "cat .env; cat $HOME/.ssh/id_test; cat $HOME/.cargo/credentials.toml"
