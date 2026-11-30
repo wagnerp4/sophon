@@ -44,7 +44,7 @@ A model without a harness can only emit text. A harness without a model is a scr
 ## Future direction
 
 1. Net allowlist, max subprocesses, max tokens per turn on the same policy object.
-2. OS sandbox modes are `read-only`, `workspace-write`, and `full`. Windows `shell_exec` uses WSL bubblewrap for the first two. `full` stays the user process. Arch uses Landlock, then bubblewrap.
+2. OS sandbox modes are `read-only`, `workspace-write`, and `full`. Windows `shell_exec` uses WSL bubblewrap for the first two. `full` stays the user process. Linux runs bubblewrap with Landlock inside it ([sandbox.md](sandbox.md)).
 3. MCP inventory retrace for Obsidian and Zotero. NexusTools stay in the model schema when names collide. Same permission table. HITL tools stay native. Spec: [../integrations/mcp/README.md](../integrations/mcp/README.md).
 4. DeepSeek and other HTTP APIs as **models** under `/energy api`, not as a parallel tool host.
 5. Per-agent harness clones: ResearchAgent cannot `shell_exec`. A future CodeAgent can propose edits, not accept them. Spawn, control tools, and GPU/API placement live in [subagents.md](subagents.md).

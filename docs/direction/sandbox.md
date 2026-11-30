@@ -19,7 +19,7 @@ Two things can be assigned. The vault note keeps them apart, and so does this pl
 
 ## Current behavior
 
-After steps 1 to 8 (branches `sandbox-fixes`, `sandbox-profiles`, 2026-11-29). WSL checkout: Debian 12, kernel 6.18, Landlock ABI 7, bubblewrap 0.8.
+After steps 1 to 10 (PRs #7 to #9, 2026-11-30). WSL checkout: Debian 12, kernel 6.18, Landlock ABI 7, bubblewrap 0.8.
 
 - Named profiles (`sandboxes:`) and bindings (`assign:`) in `harness.yaml`. The profile follows the model route and is re-resolved on every tool call, so `/model`, `/backend` and `/energy` switches apply at once. The status line shows `sbx=NAME`.
 - All `shell_*` tools run inside the active profile. In full mode the read tools stay host-side Python. Other packs (editor, vault, search) act on the host as before: editor writes still go through Review.
@@ -36,7 +36,8 @@ After steps 1 to 8 (branches `sandbox-fixes`, `sandbox-profiles`, 2026-11-29). W
 | Write outside workspace, truncate outside | denied | denied |
 | Write `.sophon/*`, `.git/*`, create `harness.local.yaml` | denied | denied |
 | New entry at the workspace root | denied | allowed |
-| Read `.env` (file and inherited env vars) | denied | denied |
+| Read `.env` at the workspace root (file and inherited env vars) | denied | denied |
+| Read a `.env` in a subfolder | allowed | allowed |
 | Read rest of home, `~/.ssh` | denied | denied |
 | Read Windows profile under `/mnt/c` | denied | denied |
 | `$(...)` and backticks stay inside | yes | yes, since the fix below |
@@ -45,6 +46,8 @@ After steps 1 to 8 (branches `sandbox-fixes`, `sandbox-profiles`, 2026-11-29). W
 | TCP / UDP | denied | denied |
 | `/dev/null`, private `/tmp` | work | work |
 | Overhead per command | about 20 ms | about 130 ms |
+
+Landlock running alone (no bubblewrap) leaves open what bubblewrap closes: UDP, and pathname unix sockets such as `docker.sock`. `SOPHON_SANDBOX_READ` (paths separated by `:`) adds directories a confined command may read, for tools that live outside the usual places.
 
 The Windows column was re-run from the Windows Python against the real WSL on 2026-11-30. Until then it was wrong in one way that mattered: `wsl.exe -- CMD` hands the command line to a shell before the command starts, and that shell expanded `$(...)`, `$VAR` and backticks of a confined command outside bubblewrap. `shell_exec: echo $(cat ~/.ssh/id_ed25519)` read the key from a confined profile, and a Windows program inside `$(...)` started. Arguments to the VM script were run the same way. Both routes now use `wsl.exe --exec` with the argv base64-encoded (`wsl_exec_argv` in `sandbox.py`). Any tree deployed before commit `fb98113` has the fault. Linux was not affected.
 
