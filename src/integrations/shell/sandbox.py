@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import os
 import shutil
 import signal
@@ -176,8 +177,20 @@ def windows_confined_argv(command: str, *, workspace: Path, cwd: Path, mode: str
         mode=mode,
         path_map=to_wsl_path,
     )
-    script = " ".join(_sh_quote(part) for part in inner)
-    return ["wsl.exe", "-d", distro, "--", "bash", "-lc", script]
+    return wsl_exec_argv(distro, inner)
+
+
+def wsl_exec_argv(distro: str, argv: list[str]) -> list[str]:
+    """Run argv inside a WSL distro, exactly as given.
+
+    `wsl.exe -- CMD` hands the command line to a shell first, which expands $(...), $VAR and
+    backticks before anything else runs: a confined command escaped that way, since the expansion
+    happened outside bubblewrap. --exec starts the program without that shell. The argv travels
+    base64-encoded on top, so no quoting rule on the way can change it.
+    """
+    script = " ".join(_sh_quote(part) for part in argv)
+    encoded = base64.b64encode(script.encode("utf-8")).decode("ascii")
+    return ["wsl.exe", "-d", distro, "--exec", "bash", "-lc", f'eval "$(echo {encoded} | base64 -d)"']
 
 
 def _sh_quote(part: str) -> str:

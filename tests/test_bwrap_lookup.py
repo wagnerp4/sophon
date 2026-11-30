@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import os
 import subprocess
 import sys
@@ -153,7 +154,8 @@ class BwrapLookupTests(unittest.TestCase):
             argv = sandbox.windows_confined_argv(
                 "true", workspace=self.dir, cwd=self.dir, mode="read-only"
             )
-        self.assertTrue(argv[-1].startswith("'/usr/bin/bwrap' "))
+        script = base64.b64decode(argv[-1].split()[2]).decode("utf-8")
+        self.assertTrue(script.startswith("'/usr/bin/bwrap' "), script)
 
     def test_wsl_probe_does_not_search_path(self) -> None:
         for code in (0, 1):

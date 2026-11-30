@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import base64
 import os
+import shlex
 import shutil
 import socket
 import subprocess
@@ -605,6 +607,11 @@ class BackendChoiceTests(unittest.TestCase):
         self.assertTrue(sandbox.landlock_usable(Path(tempfile.mkdtemp())))
 
 
+def _decoded(argv: list[str]) -> str:
+    """The script a wsl.exe argv carries."""
+    return base64.b64decode(argv[6].split()[2]).decode("utf-8")
+
+
 class WindowsRouteTests(unittest.TestCase):
     def test_wsl_distro_comes_from_the_environment(self) -> None:
         workspace = Path(tempfile.mkdtemp())
@@ -615,9 +622,33 @@ class WindowsRouteTests(unittest.TestCase):
             argv = sandbox.windows_confined_argv(
                 "ls", workspace=workspace, cwd=workspace, mode="read-only"
             )
-        self.assertEqual(argv[:6], ["wsl.exe", "-d", "Arch", "--", "bash", "-lc"])
-        self.assertIn("'--unshare-all'", argv[6])
-        self.assertIn("'--tmpfs' '/run'", argv[6])
+        self.assertEqual(argv[:6], ["wsl.exe", "-d", "Arch", "--exec", "bash", "-lc"])
+        self.assertIn("'--unshare-all'", _decoded(argv))
+        self.assertIn("'--tmpfs' '/run'", _decoded(argv))
+
+    def test_nothing_in_a_command_is_left_for_an_outer_shell(self) -> None:
+        # `wsl.exe -- CMD` runs the command line through a shell first. A $(...) in a confined command
+        # ran there, outside bubblewrap. Behind --exec, and base64-encoded, nothing is left to expand.
+        hostile = "echo $(cat ~/.ssh/id_ed25519) `id` $HOME 'it''s' \"x\" * ; cmd.exe"
+        argv = sandbox.wsl_exec_argv("Debian", ["bash", "-c", hostile])
+        self.assertEqual(argv[:6], ["wsl.exe", "-d", "Debian", "--exec", "bash", "-lc"])
+        self.assertRegex(argv[6], r'^eval "\$\(echo [A-Za-z0-9+/=]+ \| base64 -d\)"$')
+        self.assertEqual(shlex.split(_decoded(argv)), ["bash", "-c", hostile])
+
+    def test_vm_script_arguments_reach_no_outer_shell(self) -> None:
+        from integrations.shell import vm
+
+        with (
+            patch.object(vm.sys, "platform", "win32"),
+            patch.object(vm, "to_wsl_path", lambda _path: "/mnt/c/sandbox-vm.sh"),
+            patch.dict(os.environ, {"SOPHON_WSL_DISTRO": "Debian"}),
+        ):
+            argv = vm._argv("exec", "$(touch /tmp/owned)")
+        self.assertEqual(argv[:4], ["wsl.exe", "-d", "Debian", "--exec"])
+        self.assertEqual(
+            shlex.split(_decoded(argv)),
+            ["bash", "/mnt/c/sandbox-vm.sh", "exec", "$(touch /tmp/owned)"],
+        )
 
     def test_missing_bubblewrap_names_the_distro_and_the_fix(self) -> None:
         workspace = Path(tempfile.mkdtemp())
