@@ -33,6 +33,11 @@ SERIAL="$VM_DIR/serial.log"
 BOOTED="$VM_DIR/booted"   # "port net mem cpus display image" of the running VM
 CTL="$VM_DIR/ctl.sock"    # ssh control connection: one handshake, then reused
 QMP="$VM_DIR/qmp.sock"    # QEMU control socket: screenshots, input and reset from outside the guest
+ALLOW="$VM_DIR/allow.txt"       # net=allowlist: the hosts the guest may reach, one pattern per line
+PROXY_LOG="$VM_DIR/proxy.log"   # every request the guest made through the proxy, allowed or denied
+PROXY_SH="$VM_DIR/proxy.sh"     # what QEMU starts per guest connection (a path without spaces)
+NET_SET="$VM_DIR/netset"        # this boot's guest already points at the proxy, or no longer does
+PROXY_URL="http://10.0.2.100:3128"   # where the guest finds the proxy; it exists only inside the VM's network
 
 image_url() {
   case "$1" in
@@ -147,12 +152,49 @@ cmd_setup() {
   kvm_usable || echo "note: /dev/kvm not usable by $(id -un); VM will use slow TCG emulation. Fix: sudo usermod -aG kvm $(id -un), then 'wsl --shutdown'."
 }
 
-# up [--net none|full] [--mem MB] [--cpus N] [--disk SIZE] [--image ubuntu|debian] [--display] [--wait [s]]
+allow_now() { paste -sd, "$ALLOW" 2>/dev/null || true; }
+
+# net=allowlist: the guest gets no route and no DNS, only a proxy that QEMU starts per connection
+# (src/integrations/shell/netproxy.py). Nothing listens on the host.
+write_proxy() {
+  local list="$1" item
+  : >"$ALLOW"
+  for item in ${list//,/ }; do
+    [[ "$item" =~ ^[a-z0-9*.-]+$ ]] || die "up: '$item' is not a host name or pattern such as *.debian.org"
+    echo "$item" >>"$ALLOW"
+  done
+  [[ -s "$ALLOW" ]] || die "up: --net allowlist needs --allow HOST[,HOST...]"
+  need python3 python3
+  printf '#!/bin/sh\nexec python3 -I -S %q %q %q 2>>%q\n' \
+    "$HERE/../src/integrations/shell/netproxy.py" "$ALLOW" "$PROXY_LOG" "$VM_DIR/proxy.err" >"$PROXY_SH"
+  chmod +x "$PROXY_SH"
+}
+
+# Once per boot: point the guest's tools at the proxy, or take that away again. The disk may come
+# from a boot with another network mode, or from a snapshot.
+guest_net() {
+  [[ -f "$NET_SET" ]] && return 0
+  if [[ "$(booted 2)" == allowlist ]]; then
+    ssh_base 'sudo sh -s' >/dev/null <<GUEST
+printf '%s\n' 'Acquire::http::Proxy "$PROXY_URL";' 'Acquire::https::Proxy "$PROXY_URL";' >/etc/apt/apt.conf.d/90sophon-proxy
+printf '%s\n' 'export http_proxy=$PROXY_URL https_proxy=$PROXY_URL HTTP_PROXY=$PROXY_URL HTTPS_PROXY=$PROXY_URL no_proxy=localhost,127.0.0.1' >/etc/profile.d/sophon-proxy.sh
+printf '%s\n' 'Defaults env_keep += "http_proxy https_proxy HTTP_PROXY HTTPS_PROXY no_proxy"' >/etc/sudoers.d/sophon-proxy
+chmod 440 /etc/sudoers.d/sophon-proxy
+GUEST
+  else
+    ssh_base 'sudo rm -f /etc/apt/apt.conf.d/90sophon-proxy /etc/profile.d/sophon-proxy.sh /etc/sudoers.d/sophon-proxy' >/dev/null
+  fi
+  : >"$NET_SET"
+}
+
+# up [--net none|full|allowlist] [--allow HOST,...] [--mem MB] [--cpus N] [--disk SIZE] [--image ubuntu|debian] [--display] [--wait [s]]
 cmd_up() {
-  local net="full" wait_s="" gpu=()
+  local net="full" allow="" wait_s="" gpu=() nic
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --net) net="$2"; shift 2 ;;
+      --allow) allow="${2,,}"; shift 2 ;;
+      --allow-b64) allow="$(echo "$2" | base64 -d)"; allow="${allow,,}"; shift 2 ;;   # a * must not meet a shell on the way
       --mem) MEM_MB="$2"; shift 2 ;;
       --cpus) CPUS="$2"; shift 2 ;;
       --disk) DISK_SIZE="$2"; shift 2 ;;
@@ -162,20 +204,27 @@ cmd_up() {
       *) die "up: unknown option $1" ;;
     esac
   done
-  [[ "$net" == none || "$net" == full ]] || die "up: --net must be none or full"
+  [[ "$net" == none || "$net" == full || "$net" == allowlist ]] || die "up: --net must be none, full or allowlist"
+  [[ "$net" == allowlist || -z "$allow" ]] || die "up: --allow needs --net allowlist"
   image_url "$IMAGE" >/dev/null
   [[ -f "$DISK" ]] || cmd_setup
   [[ "$(vm_image)" == "$IMAGE" ]] || die "this VM was built from $(vm_image), not $IMAGE: use another --name, or reset it"
   if running; then
     [[ "$(booted 2)" == "$net" ]] || die "VM runs with net=$(booted 2), wanted $net: /vm down first"
+    [[ -z "$allow" || "$allow" == "$(allow_now)" ]] || die "VM runs with another allow-list ($(allow_now)): /vm down first"
     echo "already running (pid $(cat "$PIDFILE"), net=$net)"
     return 0
   fi
   local accel="tcg" cpu="max" port restrict=off
   if kvm_usable; then accel="kvm"; cpu="host"; fi
-  [[ "$net" == none ]] && restrict=on   # guest reaches nothing; the ssh forward still works
+  [[ "$net" == full ]] || restrict=on   # no route and no DNS for the guest; the ssh forward still works
   port="$(free_port)"
-  rm -f "$CTL" "$QMP"
+  nic="user,model=virtio-net-pci,restrict=$restrict,hostfwd=tcp:127.0.0.1:$port-:22"
+  if [[ "$net" == allowlist ]]; then
+    write_proxy "$allow"
+    nic+=",guestfwd=tcp:${PROXY_URL#http://}-cmd:$PROXY_SH"
+  fi
+  rm -f "$CTL" "$QMP" "$NET_SET"
   : >"$SERIAL"
   qemu-img resize -q "$DISK" "$DISK_SIZE" 2>/dev/null || true   # grows only; the guest expands its root at boot
   # A virtual GPU with a KMS driver in the guest, and an absolute pointer so clicks land where asked.
@@ -186,7 +235,7 @@ cmd_up() {
     -m "$MEM_MB" -smp "$CPUS" \
     -drive file="$DISK",format=qcow2,if=virtio,cache="$DISK_CACHE" \
     -drive file="$SEED",format=raw,media=cdrom,readonly=on \
-    -nic user,model=virtio-net-pci,restrict="$restrict",hostfwd=tcp:127.0.0.1:"$port"-:22 \
+    -nic "$nic" \
     -display none -serial file:"$SERIAL" "${gpu[@]}" \
     -qmp unix:"$QMP",server=on,wait=off \
     -daemonize -pidfile "$PIDFILE"
@@ -247,12 +296,17 @@ cmd_reset() {
 # exec-b64 <timeout_s> <cwd_b64> <command_b64> [net]; base64 keeps quoting intact through wsl.exe and ssh.
 # With net, refuse a VM booted with a different network: a net=none profile never runs on an open VM.
 cmd_exec_b64() {
-  local timeout_s="$1" cwd_b64="$2" cmd_b64="$3" want_net="${4:-}"
+  local timeout_s="$1" cwd_b64="$2" cmd_b64="$3" want_net="${4:-}" want_allow
+  want_allow="$(echo "${5:-}" | base64 -d 2>/dev/null || true)"
   running || die "VM is not running (/vm up)"
   if [[ -n "$want_net" && "$(booted 2)" != "$want_net" ]]; then
     die "VM runs with net=$(booted 2) but the profile wants net=$want_net: /vm down, then /vm up"
   fi
+  if [[ "$want_net" == allowlist && "${want_allow,,}" != "$(allow_now)" ]]; then
+    die "VM runs with another allow-list than the profile's ($(allow_now)): /vm down, then /vm up"
+  fi
   ssh_ready || die "VM is still booting (/vm status)"
+  guest_net
   ssh_base "mkdir -p ~/work; cd -- \"\$(echo $cwd_b64 | base64 -d)\" 2>/dev/null || cd ~; timeout -k 5 ${timeout_s} bash -lc \"\$(echo $cmd_b64 | base64 -d)\""
 }
 
@@ -264,7 +318,18 @@ cmd_provision() {
   [[ -f "$file" ]] || die "no recipe '$recipe' in scripts/vm-provision"
   running || die "VM is not running (/vm up)"
   ssh_ready || die "VM is still booting (/vm status)"
-  ssh_base 'bash -s' <"$file"
+  guest_net
+  ssh_base 'bash -ls' <"$file"   # a login shell, so the recipe sees the proxy when there is one
+}
+
+# net [LINES]: what this VM may reach, and what it asked for.
+cmd_net() {
+  running || { echo "net: VM is not running"; return 0; }
+  echo "net: $(booted 2)"
+  [[ "$(booted 2)" == allowlist ]] || return 0
+  echo "allowed: $(allow_now)"
+  echo "requests, latest last:"
+  tail -n "${1:-20}" "$PROXY_LOG" 2>/dev/null || true
 }
 
 cmd_click() {
@@ -361,6 +426,7 @@ cmd_restore() {
     why="$(qmp hmp loadvm "$name" 2>&1)" || true
     if [[ -z "$why" ]]; then
       await_guest "" "$limit" "$shot"
+      rm -f "$NET_SET"   # the snapshot's guest may point at a proxy this boot does not have, or the reverse
       ssh_base "sudo date -u -s @$(date +%s)" >/dev/null 2>&1 || true   # the guest woke up with the snapshot's clock
       echo "restored $name: disk and memory are back at the snapshot"
       return 0
@@ -370,6 +436,7 @@ cmd_restore() {
   fi
   # Disk only: stop without asking the guest (its disk is discarded anyway), roll back, boot as before.
   again=(--net "$(booted 2)" --mem "$(booted 3)" --cpus "$(booted 4)" --image "$(booted 6)")
+  if [[ "$(booted 2)" == allowlist ]]; then again+=(--allow "$(allow_now)"); fi
   if [[ "$(booted 5)" == 1 ]]; then again+=(--display); fi
   stop_now
   qemu-img snapshot -a "$name" "$DISK"
@@ -404,6 +471,7 @@ case "${1:-status}" in
   reset) cmd_reset ;;
   exec-b64) shift; cmd_exec_b64 "$@" ;;
   provision) shift; cmd_provision "$@" ;;
+  net) shift; cmd_net "$@" ;;
   screenshot|type-b64|key) [[ $# -eq 2 ]] || die "usage: $1 ARG"; qmp "$@" ;;
   click) shift; cmd_click "$@" ;;
   reboot) shift; cmd_reboot "$@" ;;
@@ -412,5 +480,5 @@ case "${1:-status}" in
   snapshots) cmd_snapshots ;;
   forget) shift; cmd_forget "$@" ;;
   ssh) shift; if [[ $# -gt 0 ]]; then ssh_base "$@"; else cmd_ssh_hint; fi ;;
-  *) die "usage: sandbox-vm.sh [--name NAME] setup|up [--net none|full] [--mem MB] [--cpus N] [--disk SIZE] [--image ubuntu|debian] [--display] [--wait [s]]|wait [s]|status|down|reset|ssh [cmd]|provision RECIPE|exec-b64 T CWD CMD [NET]|screenshot FILE|type-b64 TEXT|key COMBO|click X Y [BUTTON]|reboot [--hard] [--wait S] [--shot FILE]|snapshot NAME|restore NAME [--wait S] [--shot FILE]|snapshots|forget NAME" ;;
+  *) die "usage: sandbox-vm.sh [--name NAME] setup|up [--net none|full|allowlist] [--allow HOST,...] [--mem MB] [--cpus N] [--disk SIZE] [--image ubuntu|debian] [--display] [--wait [s]]|wait [s]|status|down|reset|ssh [cmd]|provision RECIPE|net [LINES]|exec-b64 T CWD CMD [NET [ALLOW_B64]]|screenshot FILE|type-b64 TEXT|key COMBO|click X Y [BUTTON]|reboot [--hard] [--wait S] [--shot FILE]|snapshot NAME|restore NAME [--wait S] [--shot FILE]|snapshots|forget NAME" ;;
 esac
