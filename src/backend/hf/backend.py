@@ -16,6 +16,7 @@ import transformers.modeling_utils as modeling_utils
 from transformers import AutoModelForCausalLM, AutoProcessor
 
 from backend.hf.const import BUILTIN_SPECIAL_TOKEN_PATTERNS
+from backend.hf.messages import apply_image_budget, template_messages
 from backend.shared import bitsandbytes_config
 
 _MULTIMODAL_MODEL_TYPES = frozenset({"gemma4_unified"})
@@ -172,6 +173,11 @@ def _model_uses_chat_template_inputs(model_type: str | None) -> bool:
     return model_type in _MULTIMODAL_MODEL_TYPES or model_type in _IMAGE_TEXT_MODEL_TYPES
 
 
+def model_takes_images(model: object) -> bool:
+    """Whether the loaded model's chat template and processor take image parts."""
+    return _model_uses_chat_template_inputs(getattr(getattr(model, "config", None), "model_type", None))
+
+
 def _apply_chat_inputs(
     processor: AutoProcessor,
     messages: list[dict[str, object]],
@@ -189,6 +195,7 @@ def _apply_chat_inputs(
     }
     if tools:
         template_kwargs["tools"] = tools
+    apply_image_budget(processor)
     try:
         inputs = processor.apply_chat_template(**template_kwargs, enable_thinking=enable_thinking)
     except TypeError:
@@ -418,6 +425,7 @@ def count_prompt_tokens(
     enable_thinking: bool = False,
     model_type: str | None = None,
 ) -> int:
+    messages = template_messages(messages)
     try:
         if _model_uses_chat_template_inputs(model_type):
             inputs = _apply_chat_inputs(
@@ -482,6 +490,7 @@ def generate_response(
     tools: list | None = None,
 ) -> GenerationResult:
     resolved_model_type = model_type or getattr(getattr(model, "config", None), "model_type", None)
+    messages = template_messages(messages)
     if _model_uses_chat_template_inputs(resolved_model_type):
         inputs = _move_inputs_to_model(
             _apply_chat_inputs(
