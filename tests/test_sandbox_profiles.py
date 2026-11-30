@@ -11,6 +11,7 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from types import SimpleNamespace
+from unittest import mock
 
 from harness.gate import Harness, ensure_harness
 from harness.policy import Policy, load_policy
@@ -111,6 +112,42 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(code, 1, output)
             self.assertIn(message, output)
         self.assertFalse((Path.home() / ".local/share/sophon/vm-unit-test-absent").exists())
+
+    def test_allow_list_profiles(self) -> None:
+        from integrations.shell.vm import _b64, vm_up_args
+
+        web = parse_profile("web", {"backend": "vm", "net": "allowlist", "allow": ["Deb.Debian.org", "*.debian.org"]})
+        self.assertEqual((web.net, web.allow), ("allowlist", ("deb.debian.org", "*.debian.org")))
+        self.assertEqual(vm_up_args(web), ["--net", "allowlist", "--allow-b64", _b64("deb.debian.org,*.debian.org"), "--image", "ubuntu"])
+        # Network tools run on the host, where the VM's list does not hold them: they go, as with none.
+        self.assertFalse(web.allows_tool("web_search"))
+        self.assertTrue(web.allows_tool("shell_exec"))
+        bad = (
+            {"backend": "vm", "net": "allowlist"},
+            {"backend": "vm", "net": "allowlist", "allow": []},
+            {"backend": "vm", "net": "allowlist", "allow": ["https://deb.debian.org/"]},
+            {"backend": "vm", "net": "allowlist", "allow": "deb.debian.org"},
+            {"backend": "bwrap", "net": "allowlist", "allow": ["deb.debian.org"]},
+            {"backend": "vm", "net": "full", "allow": ["deb.debian.org"]},
+            {"backend": "vm", "net": "proxy"},
+        )
+        for data in bad:
+            with self.assertRaises(ProfileError, msg=str(data)):
+                parse_profile("x", data)
+
+    def test_a_vm_command_carries_the_profiles_network(self) -> None:
+        from integrations.shell import vm
+        from integrations.shell.runner import ShellSession
+
+        session = ShellSession(cwd=Path.cwd())
+        session.sandbox_net, session.sandbox_vm, session.sandbox_allow = "allowlist", "desk", "a.example,*.b.example"
+        self.assertEqual(session._vm_target(), {"net": "allowlist", "name": "desk", "allow": "a.example,*.b.example"})
+        seen: list[list[str]] = []
+        with mock.patch.object(vm, "popen_captured", lambda argv, **_kw: (seen.append(argv), (0, ""))[1]):
+            vm.vm_exec("true", **session._vm_target())
+            vm.vm_exec("true", net="none")
+        self.assertEqual(seen[0][-2:], ["allowlist", vm._b64("a.example,*.b.example")])
+        self.assertEqual(seen[1][-1], "none")
 
     def test_parse_profiles_keeps_errors_instead_of_dropping_them(self) -> None:
         profiles, errors = parse_profiles({"scratch": {"backend": "vm"}, "broken": {"backend": "docker"}})

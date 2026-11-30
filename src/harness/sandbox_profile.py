@@ -10,7 +10,8 @@ import re
 from dataclasses import dataclass
 
 BACKENDS = ("auto", "bwrap", "landlock", "vm", "full")
-_KEYS = frozenset({"backend", "workspace", "description", "tools", "net", "limits", "vm", "image", "display"})
+_KEYS = frozenset({"backend", "workspace", "description", "tools", "net", "allow", "limits", "vm", "image", "display"})
+_HOST_PATTERN = re.compile(r"^[a-z0-9*.-]+$")
 _LIMIT_KEYS = {"timeout_s": 3600, "mem_mb": 65536, "cpus": 64, "disk_gb": 500}  # upper bounds
 _VM_ONLY_LIMITS = ("mem_mb", "cpus", "disk_gb")
 _VM_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,30}$")
@@ -33,6 +34,7 @@ class SandboxProfile:
     description: str = ""
     tools: tuple[str, ...] = ()  # glob allow-list of tool names; empty means every tool
     net: str = "full"  # none drops the tool packs that reach the network, and cuts a VM's egress
+    allow: tuple[str, ...] = ()  # net: allowlist. Host names and globs the VM may reach through the proxy
     timeout_s: int | None = None  # per command, every backend
     mem_mb: int | None = None  # vm only
     cpus: int | None = None  # vm only
@@ -53,8 +55,8 @@ class SandboxProfile:
         return _RANK[self.mode]
 
     def allows_tool(self, name: str) -> bool:
-        if self.net == "none" and is_network_tool(name):
-            return False
+        if self.net != "full" and is_network_tool(name):
+            return False  # they run on the host, where neither none nor a VM's allow-list would hold them
         if name.startswith("vm_") and self.mode != "vm":
             return False  # a VM's screen, keyboard and checkpoints exist only in a vm profile
         return not self.tools or any(fnmatch.fnmatchcase(name, pattern) for pattern in self.tools)
@@ -106,14 +108,29 @@ def parse_profile(name: str, data: object) -> SandboxProfile:
     net = str(data.get("net") or "full").strip().lower()
     if net == "engine":
         raise ProfileError(f"profile {key!r}: net: engine needs the local engine (engine.md step 9); use none or full")
-    if net not in ("none", "full"):
-        raise ProfileError(f"profile {key!r}: net must be none or full")
+    if net not in ("none", "full", "allowlist"):
+        raise ProfileError(f"profile {key!r}: net must be none, full or allowlist")
+    allow = _parse_allow(key, backend, net, data.get("allow"))
     limits = _parse_limits(key, backend, data.get("limits", {}))
     description = str(data.get("description") or "")
     machine = _parse_machine(key, backend, data)
     return SandboxProfile(
-        key, backend, workspace, description, tuple(item.strip() for item in tools), net, **limits, **machine
+        key, backend, workspace, description, tuple(item.strip() for item in tools), net, allow, **limits, **machine
     )
+
+
+def _parse_allow(key: str, backend: str, net: str, raw: object) -> tuple[str, ...]:
+    if net != "allowlist":
+        if raw is not None:
+            raise ProfileError(f"profile {key!r}: allow needs net: allowlist")
+        return ()
+    if backend != "vm":
+        # Only a VM's traffic can be put behind the proxy so far. bwrap and Landlock cut the network whole.
+        raise ProfileError(f"profile {key!r}: net: allowlist needs backend vm")
+    hosts = [str(item).strip().lower() for item in raw] if isinstance(raw, list) else []
+    if not hosts or not all(_HOST_PATTERN.match(host) for host in hosts):
+        raise ProfileError(f"profile {key!r}: allow must list host names or globs such as '*.debian.org'")
+    return tuple(hosts)
 
 
 def _parse_machine(key: str, backend: str, data: dict) -> dict[str, object]:

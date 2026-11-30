@@ -3606,7 +3606,7 @@ def user_message(state: _SessionState, line: str) -> dict[str, object]:
 
 @_register(
     "vm",
-    "Sandbox VM of the active profile: /vm [status|up|wait|down|reset|setup|ssh|exec CMD|provision RECIPE"
+    "Sandbox VM of the active profile: /vm [status|up|wait|down|reset|setup|ssh|net|exec CMD|provision RECIPE"
     "|screenshot [FILE]|type TEXT|key COMBO|click X Y|reboot [--hard]|snapshot NAME|restore NAME|snapshots|forget NAME].",
 )
 def _cmd_vm(state: _SessionState, arg: str) -> bool:
@@ -3624,7 +3624,15 @@ def _cmd_vm(state: _SessionState, arg: str) -> bool:
             return False
         session = state.shell_session
         cwd = str(getattr(session, "vm_cwd", "") or VM_HOME)
-        code, output = vm_exec(rest, cwd=cwd, timeout_s=120, name=name)
+        on_vm = profile is not None and profile.mode == "vm"
+        code, output = vm_exec(
+            rest,
+            cwd=cwd,
+            timeout_s=120,
+            name=name,
+            net=profile.net if on_vm else "",
+            allow=",".join(profile.allow) if on_vm else "",
+        )
         _emit(output)
         _emit(f"(exit {code})")
         return False
@@ -3634,8 +3642,8 @@ def _cmd_vm(state: _SessionState, arg: str) -> bool:
         return False
     # The first up of a VM downloads its base image, so it gets the long limit too.
     timeouts = {"setup": 900.0, "up": 900.0, "wait": 960.0, "down": 60.0, "reset": 90.0, "provision": 3600.0}
-    if action not in ("status", "up", "wait", "down", "reset", "setup", "ssh", "provision"):
-        _emit("usage: /vm [status|up|wait|down|reset|setup|ssh|exec CMD|provision RECIPE]")
+    if action not in ("status", "up", "wait", "down", "reset", "setup", "ssh", "provision", "net"):
+        _emit("usage: /vm [status|up|wait|down|reset|setup|ssh|net|exec CMD|provision RECIPE]")
         _emit("       /vm " + " | ".join(usage.split("  ")[0] for usage, _limit in DESKTOP_VERBS.values()))
         return False
     if action in ("setup", "wait", "provision"):
@@ -5649,6 +5657,7 @@ def _execute_one_tool(state: _SessionState, call) -> str:
         session.sandbox_backend = profile.backend if profile is not None else "auto"
         session.sandbox_net = profile.net if profile is not None and profile.mode == "vm" else ""
         session.sandbox_vm = profile.vm if profile is not None and profile.mode == "vm" else ""
+        session.sandbox_allow = ",".join(profile.allow) if profile is not None and profile.mode == "vm" else ""
         session.sandbox_timeout_s = profile.timeout_s if profile is not None else None
         session.sandbox_workspace = harness.workspace_path()
         preview = args.get("command") or args.get("path") or ""
