@@ -4,7 +4,12 @@ import base64
 import sys
 from pathlib import Path
 
-from integrations.shell.sandbox import popen_captured, to_wsl_path, wsl_distro
+from integrations.shell.sandbox import (
+    popen_captured,
+    to_wsl_path,
+    wsl_distro,
+    wsl_exec_argv,
+)
 
 VM_HOME = "/home/sophon/work"
 
@@ -18,7 +23,8 @@ def _script_path() -> Path:
 def _argv(*args: str) -> list[str]:
     script = _script_path()
     if sys.platform == "win32":
-        return ["wsl.exe", "-d", wsl_distro(), "--", "bash", to_wsl_path(script), *args]
+        # Through wsl_exec_argv: a plain `wsl.exe -- bash script ARGS` lets a shell expand the arguments first.
+        return wsl_exec_argv(wsl_distro(), ["bash", to_wsl_path(script), *args])
     return ["bash", str(script), *args]
 
 
