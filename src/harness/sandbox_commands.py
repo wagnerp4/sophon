@@ -9,7 +9,7 @@ from harness.gate import Harness
 from harness.policy import harness_local_path
 from harness.sandbox_profile import Binding, canonical_name, parse_bindings, parse_profiles
 
-USAGE = "usage: /sandbox [NAME | default | list | assign [ROUTE] NAME | persist | enter [NAME] | leave]"
+USAGE = "usage: /sandbox [NAME | default | list | check [NAME] | assign [ROUTE] NAME | persist | enter [NAME] | leave]"
 
 
 def sandbox_command(harness: Harness, arg: str) -> tuple[list[str], str]:

@@ -111,6 +111,7 @@ class ToolCallTrace:
     ok: bool = True
     latency_s: float = 0.0
     permission: str = ""
+    sandbox: str = ""  # profile/backend the call ran under, e.g. local/bwrap
 
 
 @dataclass
