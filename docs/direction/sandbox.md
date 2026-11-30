@@ -67,11 +67,11 @@ sandboxes:
     backend: auto                 # auto | bwrap | landlock | vm | full
     workspace: ro                 # ro | rw (confined backends only)
     description: local models read only
-    net: none                     # none | full: drop web_search, Gmail, Drive, arXiv, GitHub, Overleaf
+    net: none                     # none | full | allowlist. Not full: drop web_search, Gmail, Drive, arXiv, GitHub, Overleaf
     tools: ["shell_*", "editor_read", "vault_*"]   # glob allow-list, empty = all
   scratch:
     backend: vm
-    net: none                     # vm: the guest itself is offline
+    net: none                     # vm: the guest itself is offline. allowlist with allow: [hosts] lets named sites through
     limits: {mem_mb: 4096, cpus: 4, timeout_s: 120}   # mem_mb and cpus need backend vm
 assign:
   - model: "hf:*"                 # backend:model glob, case-insensitive
@@ -114,6 +114,8 @@ Desktop VM (branch `desktop-vm`, step D1 of the vault note `Harness/Desktop Sand
 
 Control from outside (steps D2 and D3): `/vm screenshot|type|key|click|reboot` and `/vm snapshot|restore|snapshots|forget`, with `vm_*` tools for the model that exist only in a vm profile. They go through QEMU's control socket (`src/integrations/shell/qmp.py`, run by the VM script), so they work when the guest does not answer. Snapshots are internal qcow2 snapshots: with memory when the VM runs (save 1 s, restore 3 s), disk only when it is stopped. `reboot` and `restore` wait for a new boot to answer ssh; after 90 s without one they return the boot log tail and a screenshot. Checked by disabling ssh in the guest: the watchdog reported, the restore brought the machine back.
 
+Allow-list (step D4): `net: allowlist` with `allow: [hosts]` on a vm profile. The guest boots as with `none`, without route or DNS, plus one forward inside the VM's network for which QEMU starts `src/integrations/shell/netproxy.py` per connection, so nothing listens on the host. The proxy refuses hosts off the list, ports other than 443 (CONNECT) and 80, and names that resolve to a private address; it logs every request to the VM's `proxy.log` (`/vm net`). Checked on the Debian VM with curl, apt, git and a set of bypass attempts.
+
 Seeing (step D6): the file `vm_screenshot` writes, and the watchdog's screenshot, go to the model with the tool result ([integrations/vision](../integrations/vision/README.md)).
 
 ## Substeps
@@ -142,7 +144,7 @@ Steps 1 to 8 are done, apart from the VM workspace share. Step 6 is the largest 
 ## Out
 
 - Docker / Podman backend. The CLI is installed, the daemon is not running, and it needs its own spec.
-- Host allow-list egress proxy (`net: allowlist`). After step 8.
+- `net: allowlist` for bubblewrap and Landlock profiles. It exists for VMs (below).
 - Native Windows confinement (restricted tokens, AppContainer).
 - Firecracker, VM pools, multi-machine. Tiers 2 and 3 of the vault brainstorm.
 - MCP stdio servers inside a profile. Lands with [next-mcp-stdio-scrape.md](next-mcp-stdio-scrape.md).
