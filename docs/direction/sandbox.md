@@ -36,14 +36,17 @@ After steps 1 to 8 (branches `sandbox-fixes`, `sandbox-profiles`, 2026-11-29). W
 | Write outside workspace, truncate outside | denied | denied |
 | Write `.sophon/*`, `.git/*`, create `harness.local.yaml` | denied | denied |
 | New entry at the workspace root | denied | allowed |
-| Read `.env` (file and inherited env vars) | denied | file denied |
-| Read rest of home, `~/.ssh` | denied | allowed |
-| Read Windows profile under `/mnt/c` | denied | allowed |
+| Read `.env` (file and inherited env vars) | denied | denied |
+| Read rest of home, `~/.ssh` | denied | denied |
+| Read Windows profile under `/mnt/c` | denied | denied |
+| `$(...)` and backticks stay inside | yes | yes, since the fix below |
 | Start Windows programs | denied | denied |
 | Signal outside processes | denied | denied |
 | TCP / UDP | denied | denied |
 | `/dev/null`, private `/tmp` | work | work |
 | Overhead per command | about 20 ms | about 130 ms |
+
+The Windows column was re-run from the Windows Python against the real WSL on 2026-11-30. Until then it was wrong in one way that mattered: `wsl.exe -- CMD` hands the command line to a shell before the command starts, and that shell expanded `$(...)`, `$VAR` and backticks of a confined command outside bubblewrap. `shell_exec: echo $(cat ~/.ssh/id_ed25519)` read the key from a confined profile, and a Windows program inside `$(...)` started. Arguments to the VM script were run the same way. Both routes now use `wsl.exe --exec` with the argv base64-encoded (`wsl_exec_argv` in `sandbox.py`). Any tree deployed before commit `fb98113` has the fault. Linux was not affected.
 
 vm: KVM works (boot to ssh in 25 s), every shell tool sees the VM's disk, and one reused ssh connection makes a call about 22 ms. `net: none` boots the guest with no route or DNS. The port moves up from 2222 when that is taken. No workspace share yet. `net: full` gives the guest unrestricted egress, the host's loopback services included. `shell_exec` is auto-allowed.
 
@@ -130,10 +133,10 @@ Seeing (step D6): the file `vm_screenshot` writes, and the watchdog's screenshot
 6. Done. Executor seam. `SandboxExecutor.run / read_text / list_dir / chdir` with host, landlock, bwrap and vm implementations. All `shell_*` tools go through it. Removes the vm split view and its system-hint caveat. Shipped as command execution through the runner (`integrations/shell/executor.py`) rather than one class per backend, so each backend's guarantees apply unchanged.
 7. Done. Tool filter and net policy. `tools:` globs filter the schema and deny at execute. `net: none` drops the network packs (`web_search`, arXiv, GitHub, Google). Reuses `filter_child_tools`.
 8. Done, except the share. VM hardening in `sandbox-vm.sh`. `restrict=on`, ssh control connection with the engine reverse forward, workspace share `ro|rw` (9p first, rsync over ssh if the guest kernel lacks it), per-session qcow2 overlay so reset is instant, KVM hint in `/vm status`. Shipped: restrict=on via `net: none`, the ssh control connection (no engine forward until the engine exists), limits, free-port choice, net mismatch refusal. The overlay reset and KVM hint already existed. Deferred: the workspace share. A 9p share would expose `.env` inside the VM, so it needs a copy-in that skips secrets.
-9. bwrap refresh. tmpfs over home and `/mnt/*` with tool dirs bound back (closes the Windows TUI read gap in the table), engine unix socket, optional `systemd-run --user --scope` memory cap.
+9. Done, in part. bwrap refresh. The home directory and `/mnt` are empty in the sandbox, with the tool directories, the git config, the running interpreter and PATH entries inside the home directory bound back read-only. The Windows route starts from a fresh environment. Not done: a memory cap through `systemd-run --user --scope`, and the engine socket, which waits for the engine.
 10. Trace and self-test. `sandbox=profile/backend` on `ToolCallTrace`. `/sandbox check` runs the probe set (write outside, truncate outside, read `~/.ssh`, overwrite policy, connect out) and prints pass or fail per guarantee.
 
-Steps 1 to 8 are done, apart from the VM workspace share. Step 6 is the largest and may split in two commits.
+Steps 1 to 9 are done, apart from the VM workspace share and the memory cap. Step 6 is the largest and may split in two commits.
 
 ## Done when
 
