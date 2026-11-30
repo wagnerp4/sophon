@@ -94,6 +94,18 @@ def parse_generated_tool_calls(raw_response: str, parsed: object) -> list[ToolCa
     return out
 
 
+def parsed_to_display_text(parsed: object) -> str:
+    """The text of a parsed reply. A reply that is only tool calls has none."""
+    if isinstance(parsed, dict):
+        for key in ("content", "text", "message"):
+            if key in parsed:
+                inner = parsed[key]
+                return inner if isinstance(inner, str) else str(inner)
+        # Printing the dict here put it into the assistant turn of the next tool round.
+        return "" if "tool_calls" in parsed else str(parsed)
+    return str(parsed)
+
+
 def strip_tool_call_text(text: str) -> str:
     cleaned = _TOOL_CALL_BLOCK.sub("", text or "")
     cleaned = _FUNCTION_CALL_BLOCK.sub("", cleaned)
