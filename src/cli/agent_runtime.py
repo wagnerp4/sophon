@@ -278,6 +278,7 @@ def run_tool_loop(
                     ok=not str(result).lower().startswith("error:"),
                     latency_s=latency,
                     permission=str(getattr(state, "last_permission", "") or ""),
+                    sandbox=str(getattr(state, "last_sandbox", "") or ""),
                 )
             )
             if emit_tool is not None and not quiet:

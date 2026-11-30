@@ -75,6 +75,18 @@ class ShellSession:
             return ShellResult(exit_code=0, output=f"cwd -> {msg}", cwd=self.cwd, handled_as_cd=True)
         return ShellResult(exit_code=1, output=msg, cwd=self.cwd, handled_as_cd=True)
 
+    def use_profile(self, profile: object | None, *, mode: str, workspace: Path) -> None:
+        """Take what a command runs with from a sandbox profile: backend, limits, and for a VM its
+        name, network and allow-list."""
+        on_vm = getattr(profile, "mode", "") == "vm"
+        self.sandbox_mode = mode
+        self.sandbox_backend = getattr(profile, "backend", "auto") if profile is not None else "auto"
+        self.sandbox_net = profile.net if on_vm else ""
+        self.sandbox_vm = profile.vm if on_vm else ""
+        self.sandbox_allow = profile.net_spec if on_vm else ""
+        self.sandbox_timeout_s = getattr(profile, "timeout_s", None)
+        self.sandbox_workspace = workspace
+
     def run(self, command: str, *, timeout_s: float | None = None) -> ShellResult:
         timeout = shell_timeout_s() if timeout_s is None else max(1.0, float(timeout_s))
         limit = getattr(self, "sandbox_timeout_s", None)

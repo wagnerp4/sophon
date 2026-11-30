@@ -559,6 +559,7 @@ class _SessionState:
     speech_store: SessionSpeechStore | None = None
     harness: object | None = None
     last_permission: str = ""
+    last_sandbox: str = ""  # profile/backend of the last authorized tool call, for its trace
     vision: str = ""  # "on" or "off" from /vision. Empty: SOPHON_VISION, then auto
     pending_images: list[str] = field(default_factory=list)  # from /image, sent with the next message
     tool_images: list[str] = field(default_factory=list)  # what the last tool call shows
@@ -3526,7 +3527,7 @@ def _cmd_permissions(state: _SessionState, arg: str) -> bool:
 
 @_register(
     "sandbox",
-    "Sandbox profile: /sandbox [NAME | default | list | assign [ROUTE] NAME | persist | enter [NAME] | leave]."
+    "Sandbox profile: /sandbox [NAME | default | list | check [NAME] | assign [ROUTE] NAME | persist | enter [NAME] | leave]."
     " Profiles and model bindings: .sophon/harness.yaml.",
 )
 def _cmd_sandbox(state: _SessionState, arg: str) -> bool:
@@ -3540,6 +3541,10 @@ def _cmd_sandbox(state: _SessionState, arg: str) -> bool:
     if verb.lower() == "leave":
         _leave_sandbox_shell(state)
         return False
+    if verb.lower() == "check":
+        for line in _sandbox_check(harness, rest.strip()):
+            _emit(line)
+        return False
     lines, switched = sandbox_command(harness, arg)
     for line in lines:
         _emit(line)
@@ -3548,6 +3553,35 @@ def _cmd_sandbox(state: _SessionState, arg: str) -> bool:
         _emit("shell tools: on for this session; shell_exec runs inside the VM without permission prompts")
         _cmd_vm(state, "up")
     return False
+
+
+def _sandbox_check(harness: object, name: str) -> list[str]:
+    """Probe a profile's guarantees on this host, through the runner the model's commands use."""
+    from harness.sandbox_check import report, run_check
+    from harness.sandbox_profile import BUILTINS, canonical_name, parse_profiles
+    from integrations.shell.runner import ShellSession
+    from integrations.shell.sandbox import to_wsl_path
+
+    profile = harness.sandbox_profile
+    if name:
+        profiles, errors = parse_profiles(harness.policy.sandboxes)
+        key = canonical_name(name)
+        profile = {**BUILTINS, **profiles}.get(key)
+        if profile is None:
+            return [f"error: {errors.get(key) or f'no sandbox profile named {name}'}"]
+    if profile is None:
+        return [f"error: {harness.resolve_sandbox().error}"]
+    workspace = harness.workspace_path()
+    session = ShellSession(cwd=workspace)
+    session.use_profile(profile, mode=profile.mode, workspace=workspace)
+
+    def run(command: str) -> tuple[int, str]:
+        result = session.run(command, timeout_s=30)
+        return result.exit_code, result.output
+
+    inside = to_wsl_path if sys.platform == "win32" else str
+    outcomes = run_check(run, profile.mode, net=profile.net, workspace=workspace, inside=inside)
+    return report(profile.name, profile.mode, outcomes, net=profile.net)
 
 
 def _enter_sandbox_shell(state: _SessionState, name: str) -> bool:
@@ -5552,6 +5586,8 @@ def _authorize_tool(state: _SessionState, name: str, args: dict, *, human: bool 
     ask = None if int(getattr(state, "delegation_depth", 0) or 0) > 0 else _ask_permission
     result = harness.authorize(name, args, cwd=cwd, target=target, ask=ask, human=human)
     state.last_permission = result.permission
+    profile = harness.sandbox_profile
+    state.last_sandbox = f"{profile.name}/{profile.backend}" if profile is not None else "invalid"
     if result.allowed:
         return None
     return result.message or "error: permission denied"
@@ -5687,14 +5723,7 @@ def _execute_one_tool(state: _SessionState, call) -> str:
         from harness import ensure_harness
 
         harness = ensure_harness(state)
-        profile = harness.sandbox_profile
-        session.sandbox_mode = harness.sandbox
-        session.sandbox_backend = profile.backend if profile is not None else "auto"
-        session.sandbox_net = profile.net if profile is not None and profile.mode == "vm" else ""
-        session.sandbox_vm = profile.vm if profile is not None and profile.mode == "vm" else ""
-        session.sandbox_allow = profile.net_spec if profile is not None and profile.mode == "vm" else ""
-        session.sandbox_timeout_s = profile.timeout_s if profile is not None else None
-        session.sandbox_workspace = harness.workspace_path()
+        session.use_profile(harness.sandbox_profile, mode=harness.sandbox, workspace=harness.workspace_path())
         preview = args.get("command") or args.get("path") or ""
         progress(name, preview)
         try:
