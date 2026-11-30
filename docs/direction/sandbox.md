@@ -116,6 +116,8 @@ Control from outside (steps D2 and D3): `/vm screenshot|type|key|click|reboot` a
 
 Allow-list (step D4): `net: allowlist` with `allow: [hosts]` on a vm profile. The guest boots as with `none`, without route or DNS, plus one forward inside the VM's network for which QEMU starts `src/integrations/shell/netproxy.py` per connection, so nothing listens on the host. The proxy refuses hosts off the list, ports other than 443 (CONNECT) and 80, and names that resolve to a private address; it logs every request to the VM's `proxy.log` (`/vm net`). Checked on the Debian VM with curl, apt, git and a set of bypass attempts.
 
+Credentials (step D5): `credentials: [{host, env, header?, scheme?, user?}]` on an allow-list profile. The guest asks such a host over plain http; the proxy sets the header from sophon's `.env`, read at request time, and speaks verified https upstream. No TLS interception and no certificate in the guest. The guest gets a git `insteadOf` rule per host and nothing else. Checked with a dummy value against an echo service, and git through a route; not with a real token.
+
 Seeing (step D6): the file `vm_screenshot` writes, and the watchdog's screenshot, go to the model with the tool result ([integrations/vision](../integrations/vision/README.md)).
 
 ## Substeps
