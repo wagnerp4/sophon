@@ -135,6 +135,44 @@ class ProfileTests(unittest.TestCase):
             with self.assertRaises(ProfileError, msg=str(data)):
                 parse_profile("x", data)
 
+    def test_credential_routes(self) -> None:
+        from integrations.shell.vm import _b64, vm_up_args
+
+        data = {
+            "backend": "vm",
+            "net": "allowlist",
+            "allow": ["github.com", "*.example.org"],
+            "credentials": [
+                {"host": "GitHub.com", "env": "GITHUB_TOKEN", "scheme": "basic"},
+                {"host": "api.example.org", "env": "EXAMPLE_KEY", "header": "x-api-key"},
+            ],
+        }
+        keyed = parse_profile("keyed", data)
+        self.assertEqual(keyed.credentials[0], ("github.com", "Authorization", "basic", "x-access-token", "GITHUB_TOKEN"))
+        self.assertEqual(keyed.credentials[1], ("api.example.org", "x-api-key", "raw", "", "EXAMPLE_KEY"))
+        routes = "github.com\tAuthorization\tbasic\tx-access-token\tGITHUB_TOKEN\napi.example.org\tx-api-key\traw\t\tEXAMPLE_KEY\n"
+        self.assertEqual(keyed.net_spec, "github.com,*.example.org\n" + routes)
+        args = vm_up_args(keyed)
+        self.assertEqual(args[args.index("--routes-b64") + 1], _b64(routes))
+        self.assertIn("--env-file-b64", args)  # where the values are; the values themselves never travel
+        plain = parse_profile("plain", {"backend": "vm", "net": "allowlist", "allow": ["github.com"]})
+        self.assertEqual((plain.net_spec, parse_profile("off", {"backend": "vm"}).net_spec), ("github.com", ""))
+        self.assertNotIn("--routes-b64", vm_up_args(plain))
+        bad = (
+            [{"host": "evil.org", "env": "X"}],  # not on the allow list
+            [{"host": "*.example.org", "env": "X"}],  # a credential names one host
+            [{"host": "github.com"}],
+            [{"host": "github.com", "env": "A"}, {"host": "github.com", "env": "B"}],
+            [{"host": "github.com", "env": "X", "scheme": "digest"}],
+            [{"host": "github.com", "env": "X", "value": "s3cret"}],  # the value belongs in .env
+            "github.com",
+        )
+        for credentials in bad:
+            with self.assertRaises(ProfileError, msg=str(credentials)):
+                parse_profile("x", {**data, "credentials": credentials})
+        with self.assertRaises(ProfileError):
+            parse_profile("x", {"backend": "vm", "net": "full", "credentials": data["credentials"]})
+
     def test_a_vm_command_carries_the_profiles_network(self) -> None:
         from integrations.shell import vm
         from integrations.shell.runner import ShellSession

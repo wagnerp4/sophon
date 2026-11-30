@@ -3631,7 +3631,7 @@ def _cmd_vm(state: _SessionState, arg: str) -> bool:
             timeout_s=120,
             name=name,
             net=profile.net if on_vm else "",
-            allow=",".join(profile.allow) if on_vm else "",
+            allow=profile.net_spec if on_vm else "",
         )
         _emit(output)
         _emit(f"(exit {code})")
@@ -5657,7 +5657,7 @@ def _execute_one_tool(state: _SessionState, call) -> str:
         session.sandbox_backend = profile.backend if profile is not None else "auto"
         session.sandbox_net = profile.net if profile is not None and profile.mode == "vm" else ""
         session.sandbox_vm = profile.vm if profile is not None and profile.mode == "vm" else ""
-        session.sandbox_allow = ",".join(profile.allow) if profile is not None and profile.mode == "vm" else ""
+        session.sandbox_allow = profile.net_spec if profile is not None and profile.mode == "vm" else ""
         session.sandbox_timeout_s = profile.timeout_s if profile is not None else None
         session.sandbox_workspace = harness.workspace_path()
         preview = args.get("command") or args.get("path") or ""

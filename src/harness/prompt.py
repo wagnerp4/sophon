@@ -108,6 +108,13 @@ def harness_system_hint(harness: "Harness") -> str:
         elif net == "allowlist":
             hosts = ", ".join(getattr(harness.sandbox_profile, "allow", ()))
             reach = f" The VM's network reaches only these hosts, over http and https: {hosts}. Others answer 403."
+            keyed = ", ".join(route[0] for route in getattr(harness.sandbox_profile, "credentials", ()))
+            if keyed:
+                reach += (
+                    f" For {keyed} you are already authenticated: ask over http:// instead of https://, send no "
+                    "token of your own, and the proxy adds the credential and uses https to the real host. "
+                    "git does this by itself."
+                )
         return (
             f"Harness sandbox is vm. Workspace is {workspace}. "
             f"shell_exec runs inside a disposable {guest} VM as user sophon (passwordless sudo, "
