@@ -133,17 +133,20 @@ def _home() -> str:
     return os.path.realpath(os.path.expanduser("~"))
 
 
-def _tool_dirs() -> list[str]:
+def _tool_dirs(workspace: str = "") -> list[str]:
     home = _home()
     dirs = [os.path.join(home, rel) for rel in TOOL_HOMES] + [sys.base_prefix]
+    keep_out = [home] + ([os.path.realpath(workspace)] if workspace else [])
     for entry in os.environ.get("PATH", "").split(os.pathsep):
-        real = os.path.realpath(entry) if entry else ""
-        # Not Windows drives under WSL, and nothing that would expose the home directory itself.
-        if (
-            real
-            and not real.startswith("/mnt/")
-            and not (home + "/").startswith(real.rstrip("/") + "/")
-        ):
+        if not os.path.isabs(entry):
+            continue  # "." or an empty entry is the working directory, not a tool directory
+        real = os.path.realpath(entry)
+        # Not Windows drives under WSL, and nothing that would expose the home directory or the
+        # workspace as a whole: a read rule on the workspace root would uncover its .env.
+        covers = any(
+            (root + "/").startswith(real.rstrip("/") + "/") for root in keep_out
+        )
+        if not real.startswith("/mnt/") and not covers:
             dirs.append(real)
     return dirs
 
@@ -152,7 +155,9 @@ def plan(
     mode: str, workspace: str, *, tmp: str = "", extra_read: tuple[str, ...] = ()
 ) -> list[tuple[str, int]]:
     rules = [(dev, READ_FILE | WRITE_FILE | TRUNCATE) for dev in DEVICES]
-    rules += [(root, READ) for root in (*SYSTEM_ROOTS, *_tool_dirs(), *extra_read)]
+    rules += [
+        (root, READ) for root in (*SYSTEM_ROOTS, *_tool_dirs(workspace), *extra_read)
+    ]
     info = (*INFO_ROOTS, *(os.path.join(_home(), rel) for rel in HOME_CONFIG))
     rules += [(root, READ_FILE | READ_DIR) for root in info]
     rules.append((workspace, READ_DIR))

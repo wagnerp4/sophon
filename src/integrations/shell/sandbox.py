@@ -268,14 +268,15 @@ def linux_confined_argv(
 
 
 def _kept_paths(home: str) -> tuple[str, ...]:
-    """Paths under the emptied home directory or /mnt that a command still needs to run: this
-    interpreter and its venv, SOPHON_SANDBOX_READ, and PATH entries inside the home directory.
-    Never the home directory itself, and no Windows directory just because it is on PATH."""
+    """Paths under the emptied home directory, /mnt, /tmp or /run that a command still needs to
+    run: this interpreter and its venv, SOPHON_SANDBOX_READ, and PATH entries inside the home
+    directory. Never the home directory itself, and no Windows directory just because it is on PATH."""
     named = [sys.prefix, sys.base_prefix, *os.environ.get("SOPHON_SANDBOX_READ", "").split(os.pathsep)]
     on_path = os.environ.get("PATH", "").split(os.pathsep)
     kept: list[str] = []
-    for entry, roots in [(e, (home + "/", "/mnt/")) for e in named] + [(e, (home + "/",)) for e in on_path]:
-        real = os.path.realpath(entry) if entry.strip() else ""
+    hidden = (home + "/", "/mnt/", "/tmp/", "/run/")  # every place the sandbox empties
+    for entry, roots in [(e, hidden) for e in named] + [(e, (home + "/",)) for e in on_path]:
+        real = os.path.realpath(entry) if os.path.isabs(entry.strip()) else ""
         if real.startswith(roots) and real not in kept:
             kept.append(real)
     return tuple(kept)

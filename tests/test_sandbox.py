@@ -294,6 +294,17 @@ class PolicyTests(unittest.TestCase):
             "workspace-write", self.workspace, script, tmp=self.scratch, env=env
         )
 
+    def test_the_workspace_on_path_does_not_uncover_its_secrets(self) -> None:
+        # A PATH entry is readable as a tool directory. "." or the workspace itself must not be one:
+        # a read rule on the workspace root would lift the hiding of .env.
+        for entry in (".", "", str(self.workspace), str(self.workspace.parent)):
+            path = os.environ.get("PATH", "") + os.pathsep + entry
+            env = {**os.environ, "HOME": str(self.home), "PATH": path}
+            result = _launch(
+                "workspace-write", self.workspace, "cat .env", tmp=self.scratch, env=env
+            )
+            self.assertNotIn("SECRET", result.stdout, repr(entry))
+
     def test_secrets_and_the_rest_of_home_are_unreadable(self) -> None:
         hidden = "cat .env; cat $HOME/.ssh/id_test; cat $HOME/.cargo/credentials.toml"
         result = self._launch(
@@ -618,7 +629,7 @@ class WindowsRouteTests(unittest.TestCase):
 
     def test_kept_paths_never_bring_back_home_or_windows_path_entries(self) -> None:
         env = {
-            "PATH": "/usr/bin:/home/u/.orca/bin:/home/u:/mnt/c/Windows/System32",
+            "PATH": "/usr/bin:/home/u/.orca/bin:/home/u:/mnt/c/Windows/System32:.:",
             "SOPHON_SANDBOX_READ": "/mnt/d/data",
         }
         with (
@@ -639,6 +650,14 @@ class WindowsRouteTests(unittest.TestCase):
                 "/home/u/.orca/bin",
             ),
         )
+        # An interpreter under /tmp or /run is hidden by the fresh tmpfs there, so it is kept too.
+        with (
+            patch.dict(os.environ, {"PATH": "/usr/bin", "SOPHON_SANDBOX_READ": ""}),
+            patch.object(sandbox.sys, "prefix", "/tmp/build/.venv"),
+            patch.object(sandbox.sys, "base_prefix", "/usr"),
+            patch.object(sandbox.os.path, "realpath", lambda path: path),
+        ):
+            self.assertEqual(sandbox._kept_paths("/home/u"), ("/tmp/build/.venv",))
 
     def test_missing_bubblewrap_names_the_distro_and_the_fix(self) -> None:
         workspace = Path(tempfile.mkdtemp())
