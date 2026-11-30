@@ -29,7 +29,7 @@ Only while the active sandbox profile is a VM, the model also gets tools that ac
 
 | Tool | Role |
 |------|------|
-| `vm_screenshot` | Whole display to a PNG under `data/vm/` |
+| `vm_screenshot` | Whole display to a PNG under `data/vm/`, shown to a model that takes images |
 | `vm_type`, `vm_key`, `vm_click` | Keyboard (US layout) and pointer |
 | `vm_reboot` | Reboot and wait, with a report when the guest stays away |
 | `vm_snapshot`, `vm_restore`, `vm_snapshots` | Checkpoints of disk and memory |

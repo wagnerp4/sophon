@@ -114,6 +114,8 @@ Desktop VM (branch `desktop-vm`, step D1 of the vault note `Harness/Desktop Sand
 
 Control from outside (steps D2 and D3): `/vm screenshot|type|key|click|reboot` and `/vm snapshot|restore|snapshots|forget`, with `vm_*` tools for the model that exist only in a vm profile. They go through QEMU's control socket (`src/integrations/shell/qmp.py`, run by the VM script), so they work when the guest does not answer. Snapshots are internal qcow2 snapshots: with memory when the VM runs (save 1 s, restore 3 s), disk only when it is stopped. `reboot` and `restore` wait for a new boot to answer ssh; after 90 s without one they return the boot log tail and a screenshot. Checked by disabling ssh in the guest: the watchdog reported, the restore brought the machine back.
 
+Seeing (step D6): the file `vm_screenshot` writes, and the watchdog's screenshot, go to the model with the tool result ([integrations/vision](../integrations/vision/README.md)).
+
 ## Substeps
 
 1. Done. Landlock correctness. Typed syscall arguments, ABI probe, `no_new_privs`, handled set chosen by ABI (write rights, TRUNCATE, REFER). `read-only` handles write rights. Forked-child tests, skipped when the ABI is 0.
