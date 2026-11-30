@@ -123,6 +123,26 @@ def _assistant_content(msg: dict[str, Any]) -> list[dict[str, Any]] | str:
     return blocks
 
 
+def _user_content(content: object) -> list[dict[str, Any]] | str:
+    """A user turn's text, or its blocks when it carries images (OpenAI parts with data URLs)."""
+    if not isinstance(content, list):
+        return str(content or "")
+    from processing.vision.images import split_data_url
+
+    blocks: list[dict[str, Any]] = []
+    for part in content:
+        if not isinstance(part, dict):
+            continue
+        if part.get("type") == "text" and str(part.get("text") or "").strip():
+            blocks.append({"type": "text", "text": str(part["text"])})
+        elif part.get("type") == "image_url":
+            url = part.get("image_url")
+            media, data = split_data_url(url.get("url", "") if isinstance(url, dict) else str(url or ""))
+            if data:
+                blocks.append({"type": "image", "source": {"type": "base64", "media_type": media, "data": data}})
+    return blocks
+
+
 def openai_messages_to_anthropic(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
     system_parts: list[str] = []
     out: list[dict[str, Any]] = []
@@ -152,13 +172,19 @@ def openai_messages_to_anthropic(messages: list[dict[str, Any]]) -> tuple[str, l
                 }
             )
             continue
+        if role == "user":
+            content = _user_content(msg.get("content"))
+            if pending_tools and isinstance(content, list):
+                pending_tools.extend(content)  # one user turn: the tool results, then what they show
+                flush_tools()
+            else:
+                flush_tools()
+                out.append({"role": "user", "content": content})
+            continue
         flush_tools()
         if role == "assistant":
             content = _assistant_content(msg)
             out.append({"role": "assistant", "content": content})
-            continue
-        if role == "user":
-            out.append({"role": "user", "content": str(msg.get("content") or "")})
     flush_tools()
     return "\n\n".join(system_parts).strip(), out
 
