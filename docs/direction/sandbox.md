@@ -134,9 +134,9 @@ Seeing (step D6): the file `vm_screenshot` writes, and the watchdog's screenshot
 7. Done. Tool filter and net policy. `tools:` globs filter the schema and deny at execute. `net: none` drops the network packs (`web_search`, arXiv, GitHub, Google). Reuses `filter_child_tools`.
 8. Done, except the share. VM hardening in `sandbox-vm.sh`. `restrict=on`, ssh control connection with the engine reverse forward, workspace share `ro|rw` (9p first, rsync over ssh if the guest kernel lacks it), per-session qcow2 overlay so reset is instant, KVM hint in `/vm status`. Shipped: restrict=on via `net: none`, the ssh control connection (no engine forward until the engine exists), limits, free-port choice, net mismatch refusal. The overlay reset and KVM hint already existed. Deferred: the workspace share. A 9p share would expose `.env` inside the VM, so it needs a copy-in that skips secrets.
 9. Done, in part. bwrap refresh. The home directory and `/mnt` are empty in the sandbox, with the tool directories, the git config, the running interpreter and PATH entries inside the home directory bound back read-only. The Windows route starts from a fresh environment. Not done: a memory cap through `systemd-run --user --scope`, and the engine socket, which waits for the engine.
-10. Trace and self-test. `sandbox=profile/backend` on `ToolCallTrace`. `/sandbox check` runs the probe set (write outside, truncate outside, read `~/.ssh`, overwrite policy, connect out) and prints pass or fail per guarantee.
+10. Done. Trace and self-test. A tool call's trace carries `sandbox=profile/backend`. `/sandbox check [NAME]` runs probes through the runner the model's commands use (`src/harness/sandbox_check.py`): read and write outside the workspace, `$(...)` and backticks, the policy folder, `.env`, `~/.ssh`, a direct connection out, a Windows program. It holds 9 of 9 here and from the Windows Python, and reports the `$(...)` probe as failed with the call form used before `fb98113`.
 
-Steps 1 to 9 are done, apart from the VM workspace share and the memory cap. Step 6 is the largest and may split in two commits.
+Steps 1 to 10 are done, apart from the VM workspace share and the memory cap. Step 6 is the largest and may split in two commits.
 
 ## Done when
 
