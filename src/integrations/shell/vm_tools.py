@@ -126,3 +126,19 @@ def execute_vm_tool(name: str, arguments: dict[str, Any], *, vm: str = "") -> st
     if code == 0:
         return output
     return output if output.startswith("error") else f"error: {output}"
+
+
+def run_vm_tool(state: object, name: str, arguments: dict[str, Any]) -> str:
+    """Run a vm_* tool on the VM of the session's profile. The image files its result names are
+    left on the session, where the tool loop picks them up for a model that takes images."""
+    from harness import ensure_harness
+    from integrations.shell.vm import result_images, vm_name
+
+    try:
+        output = execute_vm_tool(
+            name, arguments, vm=vm_name(ensure_harness(state).sandbox_profile)
+        )
+    except (OSError, ValueError) as exc:
+        return f"error: {exc}"
+    state.tool_images = result_images(output)
+    return output
