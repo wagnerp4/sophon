@@ -15,8 +15,9 @@ import torch.nn as nn
 import transformers.modeling_utils as modeling_utils
 from transformers import AutoModelForCausalLM, AutoProcessor
 
-from backend.hf.const import BUILTIN_SPECIAL_TOKEN_PATTERNS
+from backend.hf.const import BUILTIN_SPECIAL_TOKEN_PATTERNS, QUANTIZATION_SKIPS
 from backend.hf.messages import apply_image_budget, template_messages
+from backend.hf.tool_parse import parsed_to_display_text
 from backend.shared import bitsandbytes_config
 
 _MULTIMODAL_MODEL_TYPES = frozenset({"gemma4_unified"})
@@ -350,6 +351,9 @@ def load_processor_and_model(
                     "Use --quantization none or --qbit 0 for CPU-only or non-CUDA PyTorch. "
                     "For GPUs, install a CUDA build from https://pytorch.org/get-started/locally/"
                 )
+            skips = QUANTIZATION_SKIPS.get(_read_model_type(model_path) or "")
+            if skips:
+                bnb.llm_int8_skip_modules = list(skips)
             model_kw["device_map"] = "auto"
             model_kw["quantization_config"] = bnb
             model_kw["max_memory"] = _cuda_quantized_max_memory()
@@ -628,18 +632,6 @@ def _reasoning_from_raw_response(raw_response: str) -> str | None:
     # TODO: parse Gemma/Qwen think/channel tags from raw_response when parsed is a plain string.
     _ = raw_response
     return None
-
-
-def parsed_to_display_text(parsed: object) -> str:
-    if isinstance(parsed, dict):
-        for key in ("content", "text", "message"):
-            if key in parsed:
-                inner = parsed[key]
-                if isinstance(inner, str):
-                    return inner
-                return str(inner)
-        return str(parsed)
-    return str(parsed)
 
 
 def hf_chat_complete(
