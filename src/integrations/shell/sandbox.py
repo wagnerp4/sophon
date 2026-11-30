@@ -65,7 +65,12 @@ def bwrap_argv(
     from the tool directories Landlock also allows and the paths in keep: no ~/.ssh, no browser
     profile, no other project. With env, the command starts from exactly that environment.
     """
-    from integrations.shell.landlock import HOME_CONFIG, READONLY_NAMES, TOOL_HOMES, is_hidden_name
+    from integrations.shell.landlock import (
+        HOME_CONFIG,
+        READONLY_NAMES,
+        TOOL_HOMES,
+        is_hidden_name,
+    )
 
     writable = mode == "workspace-write"
     if writable:
@@ -133,7 +138,7 @@ def wsl_home() -> str:
     except (OSError, subprocess.TimeoutExpired):
         found = ""
     found = found if found.startswith("/") else ""
-    setattr(wsl_home, "cached", found)
+    wsl_home.cached = found
     return found
 
 
@@ -396,8 +401,8 @@ def _kill(proc: subprocess.Popen, *, group: bool) -> None:
         pass
     try:
         proc.communicate(timeout=5)
-    except Exception:
-        pass
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pass  # it was killed above; a process that still does not answer is left to the OS
 
 
 def _run_windows_job(argv: list[str], *, cwd: Path, timeout_s: float) -> tuple[int, str]:

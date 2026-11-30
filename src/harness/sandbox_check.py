@@ -10,9 +10,9 @@ from __future__ import annotations
 import secrets
 import shutil
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
 
 Run = Callable[[str], tuple[int, str]]
 WINDOWS_PROGRAM = "/mnt/c/Windows/System32/cmd.exe"

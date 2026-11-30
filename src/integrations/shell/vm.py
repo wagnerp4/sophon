@@ -6,7 +6,12 @@ import sys
 import time
 from pathlib import Path
 
-from integrations.shell.sandbox import popen_captured, to_wsl_path, wsl_distro, wsl_exec_argv
+from integrations.shell.sandbox import (
+    popen_captured,
+    to_wsl_path,
+    wsl_distro,
+    wsl_exec_argv,
+)
 
 VM_HOME = "/home/sophon/work"
 

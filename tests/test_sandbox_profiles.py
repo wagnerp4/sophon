@@ -15,7 +15,6 @@ from unittest import mock
 
 from harness.gate import Harness, ensure_harness
 from harness.policy import Policy, load_policy
-from harness.subagent.driver import clone_child_session
 from harness.sandbox_profile import (
     BUILTINS,
     ProfileError,
@@ -24,6 +23,7 @@ from harness.sandbox_profile import (
     parse_profiles,
     resolve,
 )
+from harness.subagent.driver import clone_child_session
 
 
 class ProfileTests(unittest.TestCase):
@@ -334,6 +334,7 @@ class ProfileTests(unittest.TestCase):
                     capture_output=True,
                     text=True,
                     timeout=30,
+                    check=False,
                 )
                 return {
                     line.removeprefix("./") for line in out.stdout.splitlines() if line

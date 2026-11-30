@@ -27,7 +27,10 @@ def _confinement_works(workspace: Path) -> bool:
     )
     return (
         not isinstance(argv, str)
-        and subprocess.run(argv, capture_output=True, timeout=30).returncode == 0
+        and subprocess.run(
+            argv, capture_output=True, timeout=30, check=False
+        ).returncode
+        == 0
     )
 
 
@@ -46,6 +49,7 @@ class CheckTests(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=30,
+            check=False,
         )
         return proc.returncode, proc.stdout + proc.stderr
 

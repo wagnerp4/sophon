@@ -25,7 +25,7 @@ import socket
 import ssl
 import sys
 import time
-from typing import Callable
+from collections.abc import Callable
 
 HEAD_LIMIT = 64 * 1024
 IDLE_S = 300.0
@@ -136,7 +136,7 @@ def parse_head(head: bytes) -> tuple[str, str, int, bytes]:
         raise Refused(
             "400 Bad Request", "only CONNECT and http:// requests go through this proxy"
         )
-    authority, slash, path = target[len("http://") :].partition("/")
+    authority, _slash, path = target[len("http://") :].partition("/")
     host, _, port = authority.partition(":")
     kept = [
         line

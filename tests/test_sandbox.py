@@ -30,7 +30,7 @@ def _bwrap_works() -> bool:
     if not shutil.which("bwrap"):
         return False
     probe = ["bwrap", "--unshare-all", "--ro-bind", "/", "/", "true"]
-    return subprocess.run(probe, capture_output=True).returncode == 0
+    return subprocess.run(probe, capture_output=True, check=False).returncode == 0
 
 
 def _launch(
@@ -60,6 +60,7 @@ def _launch(
         capture_output=True,
         text=True,
         timeout=30,
+        check=False,
     )
 
 
@@ -69,7 +70,7 @@ def _in_child(body) -> int:
     if pid == 0:
         try:
             os._exit(int(body()))
-        except BaseException:
+        except BaseException:  # noqa: BLE001 - a forked child must exit here, never unwind into the test runner
             os._exit(70)
     return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
 
@@ -153,6 +154,7 @@ class FilesystemTypeTests(unittest.TestCase):
             cwd=folder,
             capture_output=True,
             text=True,
+            check=False,
         )
         self.assertEqual(result.returncode, landlock.EXIT_REFUSED)
         self.assertNotIn("ran", result.stdout)
@@ -256,6 +258,7 @@ class LauncherTests(unittest.TestCase):
             [sys.executable, "-I", "-S", str(_LAUNCHER), "--abi"],
             capture_output=True,
             text=True,
+            check=False,
         )
         self.assertEqual(int(out.stdout), landlock.abi_version())
 
@@ -362,7 +365,11 @@ class BwrapTests(unittest.TestCase):
 
     def _run(self, mode: str, script: str) -> subprocess.CompletedProcess:
         return subprocess.run(
-            self._argv(mode, script), capture_output=True, text=True, timeout=60
+            self._argv(mode, script),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
         )
 
     def test_argv_isolates_and_binds_policy_and_secrets(self) -> None:
@@ -431,7 +438,9 @@ class BwrapTests(unittest.TestCase):
             ["/bin/sh", "-c", script], workspace=home / "ws", cwd=home / "ws", mode="read-only", path_map=str,
             home=str(home), mnt=os.path.isdir("/mnt"),
         )  # fmt: skip
-        result = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+        result = subprocess.run(
+            argv, capture_output=True, text=True, timeout=60, check=False
+        )
         self.assertEqual(
             result.stdout.splitlines(), [".local ws tool-ran", "workspace file", "0"]
         )
@@ -698,13 +707,18 @@ class NetworkAndScopeTests(unittest.TestCase):
             sys.prefix,
         ]  # the probe runs this interpreter, which may live in a venv
         denied = subprocess.run(
-            [*base, "--", *probe], capture_output=True, text=True, timeout=30
+            [*base, "--", *probe],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
         )
         allowed = subprocess.run(
             [*base, "--connect", str(port), "--", *probe],
             capture_output=True,
             text=True,
             timeout=30,
+            check=False,
         )
         self.assertIn("PermissionError", denied.stderr)
         self.assertEqual(allowed.returncode, 0, allowed.stderr)

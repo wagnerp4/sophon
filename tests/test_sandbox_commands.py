@@ -9,11 +9,11 @@ _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
+from types import SimpleNamespace
+
 import yaml
 
 from harness.gate import load_harness
-from types import SimpleNamespace
-
 from harness.sandbox_commands import enter_shell, leave_shell, sandbox_command
 
 

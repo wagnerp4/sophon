@@ -113,6 +113,7 @@ packages = [
     "sophon.processing.text.retrieval",
     "sophon.processing.text.retrieval.backends",
     "sophon.processing.text.retrieval.corpus",
+    "sophon.processing.vision",
     "sophon.cli.tui.widgets",
     "sophon.harness",
     "sophon.harness.subagent",
