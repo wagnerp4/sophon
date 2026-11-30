@@ -14,9 +14,15 @@ from __future__ import annotations
 
 import fnmatch
 import ipaddress
+import os
+import select
 import socket
+import sys
+import time
 from typing import Callable
 
+HEAD_LIMIT = 64 * 1024
+IDLE_S = 300.0
 PORTS = {"CONNECT": 443, "plain": 80}
 
 
@@ -84,3 +90,110 @@ def decide(method: str, host: str, port: int, patterns: list[str], resolve: Call
     if not host_allowed(host, patterns):
         raise Refused("403 Forbidden", f"{host} is not on this profile's allow-list")
     return public_addresses(host, port, resolve)
+
+
+def _connect(targets: list[tuple]) -> socket.socket:
+    last: OSError | None = None
+    for family, sockaddr in targets:
+        upstream = socket.socket(family, socket.SOCK_STREAM)
+        upstream.settimeout(15)
+        try:
+            upstream.connect(sockaddr)
+            upstream.settimeout(None)
+            return upstream
+        except OSError as exc:
+            last = exc
+            upstream.close()
+    raise Refused("502 Bad Gateway", f"cannot connect: {last}")
+
+
+def _send(fd: int, data: bytes) -> None:
+    view = memoryview(data)
+    while view:
+        view = view[os.write(fd, view) :]
+
+
+def _read_head(fd: int) -> tuple[bytes, bytes]:
+    """The request head and whatever came after it (a body, or the start of the TLS handshake)."""
+    data = b""
+    while b"\r\n\r\n" not in data:
+        if len(data) > HEAD_LIMIT or not select.select([fd], [], [], 30.0)[0]:
+            raise Refused("400 Bad Request", "no complete request head")
+        chunk = os.read(fd, 65536)
+        if not chunk:
+            raise Refused("400 Bad Request", "connection closed before a request")
+        data += chunk
+    head, _, rest = data.partition(b"\r\n\r\n")
+    return head, rest
+
+
+def _pump(client_in: int, client_out: int, upstream: socket.socket) -> tuple[int, int]:
+    """Relay until the server closes or nothing moves for IDLE_S. Returns bytes up and down."""
+    up = down = 0
+    watching = [client_in, upstream]
+    while upstream in watching:
+        ready = select.select(watching, [], [], IDLE_S)[0]
+        if not ready:
+            break
+        if client_in in ready:
+            chunk = os.read(client_in, 65536)
+            if chunk:
+                upstream.sendall(chunk)
+                up += len(chunk)
+            else:  # the guest is done sending; the answer may still be on its way
+                watching.remove(client_in)
+                upstream.shutdown(socket.SHUT_WR)
+        if upstream in ready:
+            chunk = upstream.recv(65536)
+            if not chunk:
+                break
+            _send(client_out, chunk)
+            down += len(chunk)
+    return up, down
+
+
+def _log(path: str, line: str) -> None:
+    try:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(time.strftime("%Y-%m-%dT%H:%M:%SZ ", time.gmtime()) + line + "\n")
+    except OSError:
+        pass
+
+
+def handle(
+    client_in: int,
+    client_out: int,
+    allow_file: str,
+    log_file: str,
+    *,
+    resolve: Callable = socket.getaddrinfo,
+    connect: Callable[[list[tuple]], socket.socket] = _connect,
+) -> None:
+    what = "?"
+    try:
+        head, rest = _read_head(client_in)
+        method, host, port, request = parse_head(head)
+        what = f"{method} {host}:{port}"
+        upstream = connect(decide(method, host, port, load_allow(allow_file), resolve))
+    except Refused as exc:
+        _log(log_file, f"deny  {what} ({exc.reason})")
+        body = f"sophon sandbox: {exc.reason}\n".encode()
+        answer = f"HTTP/1.1 {exc.status}\r\nContent-Type: text/plain\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n"
+        _send(client_out, answer.encode() + body)
+        return
+    try:
+        if method == "CONNECT":
+            _send(client_out, b"HTTP/1.1 200 Connection established\r\n\r\n")
+        upstream.sendall(request + rest)
+        up, down = _pump(client_in, client_out, upstream)
+        _log(log_file, f"allow {what} up={up + len(request) + len(rest)} down={down}")
+    except OSError as exc:
+        _log(log_file, f"allow {what} (broken off: {exc})")
+    finally:
+        upstream.close()
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        raise SystemExit(__doc__.strip())
+    handle(0, 1, sys.argv[1], sys.argv[2])
