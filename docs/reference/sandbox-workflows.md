@@ -2,7 +2,7 @@
 
 Worked examples of sandboxed work in sophon, each with the profile it needs and the commands that drive it. Copy the closest one when you need a new workflow. Contract and internals: [direction/sandbox.md](../direction/sandbox.md).
 
-Checked on 2026-11-29 (WSL Debian, bubblewrap and Landlock, KVM). Entries 1 to 6 were exercised through the chat command layer and the real backends, without a model in the loop. Entry 7 depends on a model driving the spawn and has not been run end to end. Entry 8 was run through the VM script; its chat commands pass the same arguments.
+Checked on 2026-11-29 (WSL Debian, bubblewrap and Landlock, KVM). Entries 1 to 6 were exercised through the chat command layer and the real backends, without a model in the loop. Entry 7 depends on a model driving the spawn and has not been run end to end. Entry 8 was run through the VM script, the `/vm` handler and chat's tool executor.
 
 ## Before any of them
 
@@ -150,7 +150,7 @@ Expect: a child never runs looser than its parent, whatever the binding says.
 
 ## 8. Desktop development VM
 
-A Debian 13 machine with a display, for building a Wayland compositor. The machine, the desktop stack and reboot from inside work. Screenshots, input and snapshots are not chat commands yet.
+A Debian 13 machine with a display, for building a Wayland compositor. The model works inside over ssh and sees and drives the display from outside. Checkpoints roll the machine back when a build breaks it.
 
 ```yaml
 sandboxes:
@@ -163,7 +163,9 @@ sandboxes:
     limits: {mem_mb: 4096, cpus: 4, disk_gb: 30}
 ```
 
-`vm:` gives the profile its own machine and disk, apart from the default VM. `display` adds a virtual GPU and a tablet pointer.
+`vm:` gives the profile its own machine and disk, apart from the default VM. `display` adds a virtual GPU and an absolute pointer.
+
+Set up once:
 
 | Command | Does |
 | --- | --- |
@@ -171,21 +173,35 @@ sandboxes:
 | `/vm up` | Boots. The first boot downloads the Debian image (420 MB) |
 | `/vm provision desktop` | Installs sway, a terminal, wlroots 0.18 headers and a build toolchain |
 | `/vm exec sudo systemctl start sophon-desktop` | Starts the desktop session on the virtual display |
-| `/vm exec sudo reboot` | Reboots from inside. Commands work again by themselves |
-| `/vm reset` | Throws the disk away, the desktop stack included |
+| `/vm snapshot clean` | Checkpoint to return to |
 
-Expect: boot to ssh in 45 s, provisioning in 75 s, 28 GB free in the guest, 1.4 GB taken on the host. After a reboot commands answer `VM is still booting` for about 25 s, then work. The desktop session runs whatever command is in `~/desktop/compositor` (sway at first) and never starts at boot, so a broken build cannot block a reboot: start it again by hand. Software rendering only.
+Work, as commands for you and as tools for the model:
 
-Seen from the host: a screenshot through the control socket (`~/.local/share/sophon/vm-desk/qmp.sock`) showed sway with a terminal window. That was done by hand.
+| Command | Tool | Does |
+| --- | --- | --- |
+| `/vm screenshot [FILE]` | `vm_screenshot` | Whole display to a PNG under `data/vm/` |
+| `/vm type TEXT` | `vm_type` | Types on the VM's keyboard, US layout. In the tool a newline presses Enter |
+| `/vm key COMBO` | `vm_key` | One combination: `super+ret`, `ctrl+alt+f2`, `esc` |
+| `/vm click X Y [BUTTON]` | `vm_click` | Click at a pixel, top left is 0,0 |
+| `/vm reboot [--hard]` | `vm_reboot` | Reboots and waits for the guest. `--hard` resets without asking it |
+| `/vm snapshot NAME` | `vm_snapshot` | Checkpoint of disk and memory |
+| `/vm restore NAME` | `vm_restore` | Back to a checkpoint. Work since then is lost |
+| `/vm snapshots` | `vm_snapshots` | Checkpoints and their size |
+| `/vm forget NAME` | none | Deletes a checkpoint. Yours only |
+| `/vm reset` | none | Clean disk. Checkpoints and the desktop stack go too |
 
-| Planned command | Would do |
-| --- | --- |
-| `/vm screenshot [FILE]` | Whole display to a PNG |
-| `/vm type TEXT`, `/vm key COMBO`, `/vm click X Y` | Keyboard and mouse from outside |
-| `/vm reboot` | Reboot and wait for ssh |
-| `/vm snapshot NAME`, `/vm restore NAME` | Checkpoint and roll back |
+Expect, measured on the KVM host:
 
-It also needs `net: allowlist` and a way to hand over credentials without copying them into the guest. Design: vault note `Projects/Selfmade/Sophon/Harness/Desktop Sandbox`.
+- First boot to ssh 45 s, later boots about 10 s, provisioning 75 s. 28 GB free in the guest.
+- Screenshots, keys and clicks take about 0.1 s each. They do not need the guest's cooperation: a screenshot of a guest without ssh showed its login console.
+- A checkpoint takes about 1 s and 450 to 650 MB. A restore takes 3 s and brings the running machine back, open windows included.
+- Reboot returns after 12 to 16 s. When the guest does not answer ssh within 90 s you get the end of the boot log, a screenshot under `data/vm/` and the next steps. `/vm restore` works from there.
+- Keys sent right after the desktop session starts are lost: give the compositor a second or two.
+- The desktop session runs whatever command is in `~/desktop/compositor` (sway at first) and never starts at boot, so a broken build cannot block a reboot. Software rendering only.
+- A checkpoint's memory loads only into a VM booted with the same settings and acceleration. Otherwise `/vm restore` says so, rolls the disk back and boots.
+- The `vm_*` tools exist only while a VM profile is active. Plan and chat mode keep `vm_screenshot` and `vm_snapshots` and refuse the rest.
+
+Not built: the model cannot look at a screenshot yet, because chat does not pass images. `net: allowlist` and credential handover are open too. Design: vault note `Projects/Selfmade/Sophon/Harness/Desktop Sandbox`.
 
 ## Adding a workflow
 
