@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from textual.app import ComposeResult
-from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.events import Key
 from textual.screen import ModalScreen
@@ -11,22 +10,19 @@ from harness.approval import DECISION_DENY, DECISION_ONCE, DECISION_PERSIST, Per
 from harness.prompt import format_permission_prompt
 
 _BUTTONS = (
-    ("permission-once", "permission_once", "this time", "primary", DECISION_ONCE, "choose_once"),
-    ("permission-persist", "permission_persist", "allow-list", "success", DECISION_PERSIST, "choose_persist"),
-    ("permission-deny", "permission_deny", "decline", "warning", DECISION_DENY, "choose_deny"),
+    ("permission-once", "permission_once", "this time", "primary", DECISION_ONCE),
+    ("permission-persist", "permission_persist", "allow-list", "success", DECISION_PERSIST),
+    ("permission-deny", "permission_deny", "decline", "warning", DECISION_DENY),
 )
+_DECISIONS = {button_id: decision for button_id, _a, _l, _v, decision in _BUTTONS}
+_ORDER = tuple(_DECISIONS)
+_KEYS = {"1": DECISION_ONCE, "2": DECISION_PERSIST, "3": DECISION_DENY, "escape": DECISION_DENY}
 
 
 class PermissionPrompt(ModalScreen[str]):
-    BINDINGS = [
-        Binding("1", "choose_once", "This time", show=False, priority=True),
-        Binding("2", "choose_persist", "Allow-list", show=False, priority=True),
-        Binding("3", "choose_deny", "Decline", show=False, priority=True),
-        Binding("left", "focus_prev", "Previous", show=False, priority=True),
-        Binding("right", "focus_next", "Next", show=False, priority=True),
-        Binding("enter", "activate_focused", "Choose", show=False, priority=True),
-        Binding("escape", "choose_deny", "Decline", show=False, priority=True),
-    ]
+    # Nothing here takes focus and no key has a binding, so every key reaches on_key in the order
+    # it was typed. A binding or a focused button would be handled ahead of queued text.
+    AUTO_FOCUS = ""
 
     DEFAULT_CSS = """
     PermissionPrompt {
@@ -66,6 +62,10 @@ class PermissionPrompt(ModalScreen[str]):
         min-width: 16;
     }
 
+    #permission-buttons Button.-selected {
+        text-style: bold reverse;
+    }
+
     #permission-hints {
         height: 1;
         align: center middle;
@@ -82,13 +82,9 @@ class PermissionPrompt(ModalScreen[str]):
     def __init__(self, request: PermissionRequest) -> None:
         super().__init__()
         self._request = request
-        self._order = [item[0] for item in _BUTTONS]
         self._chosen = False
-        self._key_choices: dict[str, str] = {
-            "1": DECISION_ONCE,
-            "2": DECISION_PERSIST,
-            "3": DECISION_DENY,
-        }
+        self._selected = "permission-deny"
+        self._drawn = False
 
     def _choose(self, choice: str) -> None:
         if self._chosen:
@@ -96,13 +92,37 @@ class PermissionPrompt(ModalScreen[str]):
         self._chosen = True
         self.dismiss(choice)
 
+    def on_screen_resume(self) -> None:
+        self.call_after_refresh(self._open)
+
+    def on_screen_suspend(self) -> None:
+        self._drawn = False
+
+    def _open(self) -> None:
+        self._drawn = True
+
     def on_key(self, event: Key) -> None:
-        choice = self._key_choices.get(str(event.key))
-        if not choice:
+        if not self._drawn:
+            return
+        arrow = event.key in ("left", "right")
+        choice = _KEYS.get(event.key)
+        if event.key == "enter":
+            choice = _DECISIONS[self._selected]
+        if not (arrow or choice):
             return
         event.stop()
         event.prevent_default()
-        self._choose(choice)
+        if arrow:
+            step = 1 if event.key == "right" else -1
+            index = _ORDER.index(self._selected) + step
+            self._select(_ORDER[index % len(_ORDER)])
+        elif choice:
+            self._choose(choice)
+
+    def _select(self, button_id: str) -> None:
+        self._selected = button_id
+        for name in _ORDER:
+            self.query_one("#" + name, Button).set_class(name == button_id, "-selected")
 
     def _keys(self) -> dict[str, str]:
         from cli.tui.keybinds import format_key_compact, permission_keys
@@ -124,67 +144,16 @@ class PermissionPrompt(ModalScreen[str]):
                 id="permission-body",
             )
             with Horizontal(id="permission-buttons"):
-                for button_id, _action, label, variant, _decision, _method in _BUTTONS:
-                    yield Button(label, id=button_id, variant=variant)
+                for button_id, _action, label, variant, _decision in _BUTTONS:
+                    button = Button(label, id=button_id, variant=variant)
+                    button.can_focus = False
+                    button.set_class(button_id == self._selected, "-selected")
+                    yield button
             with Horizontal(id="permission-hints"):
-                for _button_id, action, _label, _variant, _decision, _method in _BUTTONS:
+                for _button_id, action, _label, _variant, _decision in _BUTTONS:
                     yield Static(keys.get(action) or "-", classes="permission-hint")
 
-    def on_mount(self) -> None:
-        from cli.tui.keybinds import permission_keys
-
-        methods = {item[1]: item[5] for item in _BUTTONS}
-        for action, key in permission_keys().items():
-            method = methods.get(action)
-            if not method or not key:
-                continue
-            try:
-                self.bind(key, method, show=False, priority=True)
-                self._key_choices[str(key)] = {
-                    "choose_once": DECISION_ONCE,
-                    "choose_persist": DECISION_PERSIST,
-                    "choose_deny": DECISION_DENY,
-                }[method]
-            except Exception:
-                continue
-        button = self.query_one("#permission-once", Button)
-        button.focus()
-
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        mapping = {item[0]: item[4] for item in _BUTTONS}
-        choice = mapping.get(event.button.id or "")
+        choice = _DECISIONS.get(event.button.id or "")
         if choice:
             self._choose(choice)
-
-    def _focused_index(self) -> int:
-        focused = self.focused
-        for index, button_id in enumerate(self._order):
-            if getattr(focused, "id", None) == button_id:
-                return index
-        return 0
-
-    def _focus_index(self, index: int) -> None:
-        button_id = self._order[index % len(self._order)]
-        self.query_one("#" + button_id, Button).focus()
-
-    def action_focus_prev(self) -> None:
-        self._focus_index(self._focused_index() - 1)
-
-    def action_focus_next(self) -> None:
-        self._focus_index(self._focused_index() + 1)
-
-    def action_activate_focused(self) -> None:
-        focused = self.focused
-        mapping = {item[0]: item[4] for item in _BUTTONS}
-        choice = mapping.get(getattr(focused, "id", None) or "")
-        if choice:
-            self._choose(choice)
-
-    def action_choose_once(self) -> None:
-        self._choose(DECISION_ONCE)
-
-    def action_choose_persist(self) -> None:
-        self._choose(DECISION_PERSIST)
-
-    def action_choose_deny(self) -> None:
-        self._choose(DECISION_DENY)
