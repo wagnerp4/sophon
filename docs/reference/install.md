@@ -97,8 +97,6 @@ uv run sophon-cli chat --no-spawn-window
 
 **Speech.** `--extra tts` and `--extra sst` are untested on macOS. For SST, the terminal app needs microphone access (System Settings → Privacy & Security → Microphone).
 
-**Tests.** `pytest` has one known failure on macOS: `test_ac2_git_file_marks_root_and_nested_git_is_a_boundary`. The temp dir `/var/...` resolves to `/private/var/...`, so the test's path comparison fails. The code under test is fine.
-
 ## Launch directory
 
 sophon remembers the directory you started it from. The TUI shell and the editor open there. Repo `AGENTS.md` injection (`/rules`) follows the editor workspace when set, otherwise that launch directory. Model presets and downloads always stay in the install root.
