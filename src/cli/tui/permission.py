@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
-from textual.events import Key
+from textual.events import Key, Paste
+from textual.message import Message
 from textual.screen import ModalScreen
 from textual.widgets import Button, Static
 
@@ -17,6 +18,10 @@ _BUTTONS = (
 _DECISIONS = {button_id: decision for button_id, _a, _l, _v, decision in _BUTTONS}
 _ORDER = tuple(_DECISIONS)
 _KEYS = {"1": DECISION_ONCE, "2": DECISION_PERSIST, "3": DECISION_DENY, "escape": DECISION_DENY}
+
+# The prompt takes the keyboard while the user may be typing in the chat input. Keys that could
+# approve count only after the keyboard has been quiet for this long.
+QUIET_SECONDS = 0.7
 
 
 class PermissionPrompt(ModalScreen[str]):
@@ -84,7 +89,8 @@ class PermissionPrompt(ModalScreen[str]):
         self._request = request
         self._chosen = False
         self._selected = "permission-deny"
-        self._drawn = False
+        self._last_key: float | None = None  # None until the prompt has been drawn
+        self._last_was_arrow = False
 
     def _choose(self, choice: str) -> None:
         if self._chosen:
@@ -96,15 +102,26 @@ class PermissionPrompt(ModalScreen[str]):
         self.call_after_refresh(self._open)
 
     def on_screen_suspend(self) -> None:
-        self._drawn = False
+        self._last_key = None
 
     def _open(self) -> None:
-        self._drawn = True
+        self._last_key = Message().time  # the clock that key events carry
+        self._last_was_arrow = False
+
+    def on_paste(self, event: Paste) -> None:
+        if self._last_key is not None:
+            self._last_key = max(self._last_key, event.time)
+            self._last_was_arrow = False
 
     def on_key(self, event: Key) -> None:
-        if not self._drawn:
+        if self._last_key is None:
             return
+        # Arrival time, not now: the event may have waited in the queue.
+        typed_ahead = event.time - self._last_key < QUIET_SECONDS
+        self._last_key = max(self._last_key, event.time)
         arrow = event.key in ("left", "right")
+        arrow_again = arrow and self._last_was_arrow
+        self._last_was_arrow = arrow and (arrow_again or not typed_ahead)
         choice = _KEYS.get(event.key)
         if event.key == "enter":
             choice = _DECISIONS[self._selected]
@@ -112,7 +129,13 @@ class PermissionPrompt(ModalScreen[str]):
             return
         event.stop()
         event.prevent_default()
-        if arrow:
+        if event.key in _KEYS and choice == DECISION_DENY:
+            self._choose(DECISION_DENY)
+        elif typed_ahead and not arrow_again:
+            self.query_one("#permission-title", Static).update(
+                "Harness permission: key ignored, pause a moment and press it again"
+            )
+        elif arrow:
             step = 1 if event.key == "right" else -1
             index = _ORDER.index(self._selected) + step
             self._select(_ORDER[index % len(_ORDER)])
