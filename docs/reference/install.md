@@ -72,6 +72,33 @@ uv sync --extra tui --extra finetune
 sophon-cli chat --linux --preset llama2_7b_chat
 ```
 
+## macOS (Apple Silicon, single tree)
+
+One checkout, like Arch. Do not set `SOPHON_WINDOWS_ROOT`.
+
+```bash
+uv sync --extra tui --extra finetune
+cp .env.example .env
+uv run sophon-system-check              # expect: mps built=True available=True, recommended_device='mps'
+uv run sophon-cli chat --no-spawn-window
+```
+
+`uv sync` pulls torch from PyPI on macOS. The CUDA index in `pyproject.toml` only applies to Linux and Windows. Headless: `--interface repl`.
+
+**Backends.** Same `auto` order as elsewhere: Ollama (`brew install ollama`), then LM Studio (start its local server on port 1234), then Hugging Face presets. HF weights load onto MPS, and sophon sets `PYTORCH_ENABLE_MPS_FALLBACK=1` for ops MPS lacks. bitsandbytes needs CUDA, so `--qbit 4|8` and `--quantization 4bit|8bit` fail with an error on HF weights. Size models for unified memory at full precision (bf16 takes about 2 bytes per parameter). For a 4-bit 27–31B model, use a quantized GGUF or MLX build in LM Studio or Ollama instead.
+
+**Spawned window.** Always pass `--no-spawn-window` for now. Without it, sophon asks Terminal.app through `osascript` to open a window, and the generated AppleScript has a quoting error (-2741), so no window opens.
+
+**Not available on macOS:**
+
+- Shell sandbox: `/sandbox workspace-write|read-only` needs Landlock or bubblewrap, which are Linux-only. In those modes shell calls fail with `error: sandbox unavailable` and the command does not run. The default mode is `full`: with `SOPHON_SHELL_TOOLS=1`, commands run unconfined.
+- VM sandbox (`/sandbox vm`): `scripts/sandbox-vm.sh` expects Linux with x86 QEMU and KVM.
+- `deploy-windows`, Windows Terminal profiles, and the autostart scripts.
+
+**Speech.** `--extra tts` and `--extra sst` are untested on macOS. For SST, the terminal app needs microphone access (System Settings → Privacy & Security → Microphone).
+
+**Tests.** `pytest` has one known failure on macOS: `test_ac2_git_file_marks_root_and_nested_git_is_a_boundary`. The temp dir `/var/...` resolves to `/private/var/...`, so the test's path comparison fails. The code under test is fine.
+
 ## Launch directory
 
 sophon remembers the directory you started it from. The TUI shell and the editor open there. Repo `AGENTS.md` injection (`/rules`) follows the editor workspace when set, otherwise that launch directory. Model presets and downloads always stay in the install root.
