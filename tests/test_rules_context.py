@@ -73,7 +73,7 @@ class DiscoveryTests(_Repo):
         self.assertEqual(discover(self.root, str(other)), [self.root / "AGENTS.md"])
 
     def test_ac2_git_file_marks_root_and_nested_git_is_a_boundary(self) -> None:
-        sub = Path(self._tmp.name) / "wt"
+        sub = Path(self._tmp.name).resolve() / "wt"
         sub.mkdir()
         (sub / ".git").write_text(
             "gitdir: elsewhere\n", encoding="utf-8"
