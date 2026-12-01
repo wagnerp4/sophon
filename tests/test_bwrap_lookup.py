@@ -65,11 +65,75 @@ class BwrapLookupTests(unittest.TestCase):
         found = self._trusted(self.dir / "missing", loop, self.dir, good)
         self.assertEqual(found, str(good.resolve()))
 
-    def test_symlink_is_judged_by_its_target(self) -> None:
-        self.planted.chmod(0o777)
+    def _as_root(self, *paths: Path, strangers: tuple[Path, ...] = ()) -> str | None:
+        """The answer if root owned everything except strangers."""
+        real_lstat = os.lstat
+
+        def lstat(path: object, **kwargs: object) -> os.stat_result:
+            fields = list(real_lstat(path, **kwargs))
+            fields[4] = 1000 if Path(str(path)) in strangers else 0
+            return os.stat_result(fields)
+
+        with mock.patch.object(sandbox.os, "lstat", lstat):
+            return self._trusted(*paths)
+
+    def test_every_step_must_belong_to_root(self) -> None:
+        sub = self.dir / "sub"
+        sub.mkdir()
+        sub.chmod(0o755)  # whatever the umask is
+        program = self.planted.rename(sub / "bwrap")
         link = self.dir / "link"
-        link.symlink_to(self.planted)
-        self.assertIsNone(self._trusted(link))
+        link.symlink_to("sub/../sub/bwrap")
+        for name in (program, link):
+            self.assertEqual(self._as_root(name), str(program))
+        for stranger in (self.dir, sub, program, link):
+            self.assertIsNone(self._as_root(link, strangers=(stranger,)))
+
+    def test_no_step_may_be_writable_by_others(self) -> None:
+        sub = self.dir / "sub"
+        sub.mkdir()
+        sub.chmod(0o755)  # whatever the umask is
+        program = self.planted.rename(sub / "bwrap")
+        link = self.dir / "link"
+        link.symlink_to(program)
+        for path in (sub, program):
+            for mode in (0o775, 0o757):
+                path.chmod(mode)
+                self.assertIsNone(self._as_root(link), (path, oct(mode)))
+            path.chmod(0o755)
+        sub.chmod(0o1775)
+        self.assertEqual(self._as_root(link), str(program))
+        program.chmod(0o1775)
+        self.assertIsNone(self._as_root(link))
+
+    def test_symlink_loop_ends(self) -> None:
+        loop = self.dir / "loop"
+        loop.symlink_to(loop)
+        self.assertIsNone(self._as_root(loop))
+
+    def test_must_be_an_executable_file(self) -> None:
+        self.assertIsNone(self._as_root(self.dir))
+        self.planted.chmod(0o644)
+        self.assertIsNone(self._as_root(self.planted))
+
+    def test_link_in_a_writable_directory_is_rejected(self) -> None:
+        bin_dir = self.dir / "bin"
+        bin_dir.mkdir()
+        bin_dir.chmod(0o2775)
+        (bin_dir / "bwrap").symlink_to("/bin/ls")
+        self.assertIsNone(self._as_root(bin_dir / "bwrap"))
+        self.assertNotIn("/usr/local/bin/bwrap", sandbox._BWRAP_PATHS)
+
+    def test_linux_route_runs_the_trusted_program(self) -> None:
+        with (
+            mock.patch.object(sandbox.sys, "platform", "linux"),
+            mock.patch.object(sandbox, "landlock_supported", return_value=False),
+            mock.patch.object(sandbox, "trusted_bwrap", return_value="/x/bwrap"),
+        ):
+            argv = sandbox.linux_confined_argv(
+                "true", workspace=self.dir, cwd=self.dir, mode="read-only"
+            )
+        self.assertEqual(argv[0], "/x/bwrap")
 
     @unittest.skipIf(sys.platform.startswith("linux"), "hosts without bubblewrap")
     def test_other_systems_never_probe(self) -> None:
@@ -91,16 +155,18 @@ class BwrapLookupTests(unittest.TestCase):
         self.assertTrue(argv[-1].startswith("'/usr/bin/bwrap' "))
 
     def test_wsl_probe_does_not_search_path(self) -> None:
-        done = subprocess.CompletedProcess([], 0)
-        cached = mock.patch.object(
-            sandbox._wsl_bwrap_available, "cached", None, create=True
-        )
-        with (
-            cached,
-            mock.patch.object(sandbox.subprocess, "run", return_value=done) as run,
-        ):
-            self.assertTrue(sandbox._wsl_bwrap_available())
-        self.assertEqual(run.call_args.args[0][-3:], ["test", "-x", "/usr/bin/bwrap"])
+        for code in (0, 1):
+            done = subprocess.CompletedProcess([], code)
+            with (
+                mock.patch.object(
+                    sandbox._wsl_bwrap_available, "cached", None, create=True
+                ),
+                mock.patch.object(sandbox.subprocess, "run", return_value=done) as run,
+            ):
+                self.assertEqual(sandbox._wsl_bwrap_available(), code == 0)
+            self.assertEqual(
+                run.call_args.args[0][-3:], ["test", "-x", "/usr/bin/bwrap"]
+            )
 
 
 if __name__ == "__main__":

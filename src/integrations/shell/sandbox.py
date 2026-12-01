@@ -11,7 +11,7 @@ SANDBOX_MODES = ("read-only", "workspace-write", "full", "vm")
 # Never looked up on PATH: the project's own .venv/bin can come first there, and a bwrap planted
 # in it would run every confined command unconfined.
 _WSL_BWRAP = "/usr/bin/bwrap"
-_BWRAP_PATHS = (_WSL_BWRAP, "/bin/bwrap", "/usr/local/bin/bwrap", "/run/current-system/sw/bin/bwrap")
+_BWRAP_PATHS = (_WSL_BWRAP, "/bin/bwrap", "/run/current-system/sw/bin/bwrap")
 
 
 def normalize_sandbox(value: object) -> str:
@@ -49,6 +49,7 @@ def to_wsl_path(path: Path) -> str:
 def bwrap_argv(
     command: str,
     *,
+    program: str,
     workspace: Path,
     cwd: Path,
     mode: str,
@@ -56,7 +57,7 @@ def bwrap_argv(
 ) -> list[str]:
     ws = path_map(workspace)
     here = path_map(cwd)
-    argv = ["bwrap", "--die-with-parent", "--unshare-net", "--ro-bind", "/", "/"]
+    argv = [program, "--die-with-parent", "--unshare-net", "--ro-bind", "/", "/"]
     if mode == "workspace-write":
         argv.extend(["--bind", ws, ws])
         for path in protected_paths(workspace):
@@ -66,27 +67,48 @@ def bwrap_argv(
     return argv
 
 
-def _root_controlled(path: Path) -> bool:
-    """Only root can change or replace this path: it and every parent belong to root."""
-    for part in (path, *path.parents):
-        info = part.stat()
+def _root_controlled(name: str) -> Path | None:
+    """The real path behind name, or None if anyone but root could change where it leads.
+
+    Looks at every step: each directory, each symlink on the way, and the file. Judging only the
+    final target would let a user choose which of root's programs a link names.
+    """
+    here = Path("/")
+    todo = list(reversed(Path(name).parts))
+    links = 0
+    while todo:
+        part = todo.pop()
+        if part == "..":
+            here = here.parent
+            continue
+        step = here / part
+        info = os.lstat(step)
         if info.st_uid != 0:
-            return False
+            return None
+        if stat.S_ISLNK(info.st_mode):
+            links += 1
+            if links > 40:
+                return None
+            target = Path(os.readlink(step))
+            todo.extend(reversed(target.parts))
+            continue
+        # In a sticky directory (/nix/store) others cannot replace what root put there.
         sticky_dir = stat.S_ISDIR(info.st_mode) and info.st_mode & stat.S_ISVTX
         if info.st_mode & (stat.S_IWGRP | stat.S_IWOTH) and not sticky_dir:
-            return False
-    return True
+            return None
+        here = step
+    return here
 
 
 def trusted_bwrap() -> str | None:
     """bubblewrap from a fixed system path that no unprivileged user can alter, or None."""
     for name in _BWRAP_PATHS:
         try:
-            real = Path(name).resolve(strict=True)
-            if real.is_file() and os.access(real, os.X_OK) and _root_controlled(real):
-                return str(real)
-        except (OSError, RuntimeError):
+            real = _root_controlled(name)
+        except OSError:
             continue
+        if real is not None and real.is_file() and os.access(real, os.X_OK):
+            return str(real)
     return None
 
 
@@ -112,8 +134,9 @@ def _wsl_bwrap_available() -> bool:
 def windows_confined_argv(command: str, *, workspace: Path, cwd: Path, mode: str) -> list[str] | str:
     if not _wsl_bwrap_available():
         return "error: sandbox unavailable"
-    inner = bwrap_argv(command, workspace=workspace, cwd=cwd, mode=mode, path_map=to_wsl_path)
-    inner[0] = _WSL_BWRAP
+    inner = bwrap_argv(
+        command, program=_WSL_BWRAP, workspace=workspace, cwd=cwd, mode=mode, path_map=to_wsl_path
+    )
     script = " ".join(_sh_quote(part) for part in inner)
     return ["wsl.exe", "-d", "Debian", "--", "bash", "-lc", script]
 
@@ -128,15 +151,14 @@ def linux_confined_argv(command: str, *, workspace: Path, cwd: Path, mode: str) 
     bwrap = trusted_bwrap() if sys.platform.startswith("linux") else None
     if not bwrap:
         return "error: sandbox unavailable"
-    argv = bwrap_argv(
+    return bwrap_argv(
         command,
+        program=bwrap,
         workspace=workspace,
         cwd=cwd,
         mode=mode,
         path_map=lambda path: str(path.resolve()),
     )
-    argv[0] = bwrap
-    return argv
 
 
 def landlock_supported() -> bool:

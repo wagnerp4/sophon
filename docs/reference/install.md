@@ -61,6 +61,8 @@ Headless / SSH:
 sophon-cli chat --interface repl --preset llama2_7b_chat
 ```
 
+The confined shell modes use bubblewrap only from `/usr/bin`, `/bin` or the NixOS system profile, and only if root alone can change it. Install the distro package. A copy from Homebrew, a Nix user profile or `/usr/local` is not used, and commands fail with `error: sandbox unavailable`.
+
 Optional: open the same command in kitty, wezterm, konsole, or gnome-terminal. Native desktop spawn tries them in that order when they are on PATH. If none are present, use `--no-spawn-window`.
 
 LM Studio / Ollama on localhost work the same as on WSL. GPU Hugging Face weights need a CUDA-capable `uv` venv on this machine. Do not `uv sync` a Windows PE venv into this tree.
