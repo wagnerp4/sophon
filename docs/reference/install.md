@@ -91,7 +91,7 @@ uv run sophon-cli chat --no-spawn-window
 
 **Not available on macOS:**
 
-- Shell sandbox: `/sandbox workspace-write|read-only` needs Landlock or bubblewrap, which are Linux-only. In those modes shell calls fail with `error: sandbox unavailable` and the command does not run. The default mode is `full`: with `SOPHON_SHELL_TOOLS=1`, commands run unconfined.
+- Shell sandbox: `/sandbox workspace-write|read-only` needs Landlock or bubblewrap, which are Linux-only. A program named `bwrap` on your PATH is ignored. In those modes shell calls fail with `error: sandbox unavailable` and the command does not run. The default mode is `full`: with `SOPHON_SHELL_TOOLS=1`, commands run unconfined.
 - VM sandbox (`/sandbox vm`): `scripts/sandbox-vm.sh` expects Linux with x86 QEMU and KVM.
 - `deploy-windows`, Windows Terminal profiles, and the autostart scripts.
 
