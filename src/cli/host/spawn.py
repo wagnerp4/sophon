@@ -132,12 +132,29 @@ def _spawn_windows(
     )
 
 
+# The shell line arrives as an argument, so it is never parsed as AppleScript source.
+_MACOS_SCRIPT = (
+    "on run argv",
+    'tell application "Terminal"',
+    "activate",
+    "do script (item 1 of argv)",
+    "end tell",
+    "end run",
+)
+
+
+def _macos_shell_line(command: list[str], env: dict[str, str], cwd: str) -> str:
+    """The line Terminal types into a login shell, which does not inherit our env."""
+    keys = ("SOPHON_TUI_LOG", "SOPHON_TUI_CHILD")
+    words = [f"{key}={shlex.quote(env[key])}" for key in keys if key in env]
+    words += [shlex.quote(part) for part in command]
+    return f"cd {shlex.quote(cwd)} && {' '.join(words)}"
+
+
 def _spawn_macos(command: list[str], env: dict[str, str], cwd: str) -> subprocess.Popen[bytes]:
-    env_prefix = " ".join(f'{key}="{env[key]}"' for key in ("SOPHON_TUI_LOG", "SOPHON_TUI_CHILD") if key in env)
-    cmd = " ".join(shlex.quote(part) for part in command)
-    shell_cmd = f"cd {shlex.quote(cwd)}; {env_prefix} {cmd}"
-    script = f'tell application "Terminal" to do script {shlex.quote(shell_cmd)}'
-    return subprocess.Popen(["osascript", "-e", script], env=env, cwd=cwd)
+    script = [arg for line in _MACOS_SCRIPT for arg in ("-e", line)]
+    argv = ["osascript", *script, _macos_shell_line(command, env, cwd)]
+    return subprocess.Popen(argv, env=env, cwd=cwd)
 
 
 def _spawn_native_linux(

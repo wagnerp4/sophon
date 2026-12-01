@@ -87,7 +87,7 @@ uv run sophon-cli chat --no-spawn-window
 
 **Backends.** Same `auto` order as elsewhere: Ollama (`brew install ollama`), then LM Studio (start its local server on port 1234), then Hugging Face presets. HF weights load onto MPS, and sophon sets `PYTORCH_ENABLE_MPS_FALLBACK=1` for ops MPS lacks. bitsandbytes needs CUDA, so `--qbit 4|8` and `--quantization 4bit|8bit` fail with an error on HF weights. Size models for unified memory at full precision (bf16 takes about 2 bytes per parameter). For a 4-bit 27–31B model, use a quantized GGUF or MLX build in LM Studio or Ollama instead.
 
-**Spawned window.** Always pass `--no-spawn-window` for now. Without it, sophon asks Terminal.app through `osascript` to open a window, and the generated AppleScript has a quoting error (-2741), so no window opens.
+**Spawned window.** Without `--no-spawn-window`, sophon opens the TUI in a new Terminal.app window through `osascript`. macOS may ask once for permission to control Terminal. iTerm2 and Ghostty are not wired up yet.
 
 **Not available on macOS:**
 
@@ -105,7 +105,7 @@ sophon remembers the directory you started it from. The TUI shell and the editor
 
 - **Start from a repo:** `cd` into it, then run `sophon-cli chat`. The spawned window and `--no-spawn-window` both open in that directory. With `uv`, use `uv run --project <sophon checkout> sophon-cli chat`. `uv --directory` changes into the checkout first, so sophon would see the install root.
 - **WSL → Windows TUI:** the directory travels to Windows as a `\\wsl.localhost\…` path (browsing it is slower). If the path cannot be converted, the Windows TUI opens in the deploy root.
-- **Install root:** Windows Terminal profiles, autostart, `start-sophon-chat.ps1`, the Linux `.desktop` entry, and `--interface toad` start in the install or deploy root. macOS spawning is fixed separately.
+- **Install root:** Windows Terminal profiles, autostart, `start-sophon-chat.ps1`, the Linux `.desktop` entry, and `--interface toad` start in the install or deploy root.
 - **Workspace boundary:** the harness workspace stays at the install root. Edits that agents propose under the launch directory therefore always ask for approval.
 - **Repo keybinds:** a repo's `.sophon/keybinds.yaml` may only rebind editor-local actions (see `docs/direction/editor.md`). The editor never writes into the launch directory.
 
