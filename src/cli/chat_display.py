@@ -377,6 +377,48 @@ _HEADER_CMDS = (
 )
 
 
+def _home_short(path: str) -> str:
+    from pathlib import Path
+
+    home = str(Path.home())
+    if path == home or path.startswith(home + "/"):
+        return "~" + path[len(home) :]
+    return path
+
+
+def _header_directory() -> str:
+    from cli.host.launch import escape_controls, launch_dir
+
+    try:
+        return escape_controls(_home_short(str(launch_dir())))
+    except OSError:
+        return "-"
+
+
+def _header_box(
+    rows: list[tuple[str, str]], width: int, for_markup: bool
+) -> list[TranscriptLine]:
+    """A rounded box around (plain, markup) rows, as wide as its content allows."""
+    inner = min(max(len(plain) for plain, _ in rows) + 2, max(width - 2, 10))
+
+    def edge(plain: str, markup_body: str | None = None) -> TranscriptLine:
+        if not for_markup:
+            return TranscriptLine(plain=plain, markup=plain)
+        if markup_body is None:
+            return TranscriptLine(plain=plain, markup=f"[{_BLUE_DIM}]{plain}[/]")
+        bar = f"[{_BLUE_DIM}]│[/]"
+        return TranscriptLine(plain=plain, markup=f"{bar} {markup_body} {bar}")
+
+    lines = [edge(f"╭{'─' * inner}╮")]
+    for plain, markup in rows:
+        text = _fit(plain, inner - 2)
+        pad = " " * (inner - 2 - len(text))
+        body = markup if text == plain else _escape_markup(text)
+        lines.append(edge(f"│ {text}{pad} │", body + pad))
+    lines.append(edge(f"╰{'─' * inner}╯"))
+    return lines
+
+
 def chat_session_header_lines(
     state: _SessionState,
     *,
