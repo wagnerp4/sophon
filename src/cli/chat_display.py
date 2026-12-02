@@ -5,8 +5,10 @@ import math
 import re
 import shutil
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+from rich.cells import cell_len, set_cell_size
 from rich.markup import escape as _escape_markup
 
 from backend.chat_resolve import is_server_backend
@@ -24,45 +26,12 @@ _META_LABEL_WIDTH = 10
 _BLUE = "#60a5fa"
 _BLUE_DIM = "#93c5fd"
 _BLUE_DEEP = "#3b82f6"
-_NEXUS_BLUE = (
-    "#bae6fd",
-    "#7dd3fc",
-    "#38bdf8",
-    "#1d4ed8",
-    "#172554",
-)
-
 _MODE_COLORS = {
     "chat": "#22c55e",
     "agent": "#f8fafc",
     "plan": "#eab308",
 }
 
-_NEXUS_WORDMARK = (
-    "███╗   ██╗███████╗██╗  ██╗██╗   ██╗███████╗",
-    "████╗  ██║██╔════╝╚██╗██╔╝██║   ██║██╔════╝",
-    "██╔██╗ ██║█████╗   ╚███╔╝ ██║   ██║███████╗",
-    "██║╚██╗██║██╔══╝   ██╔██╗ ██║   ██║╚════██║",
-    "██║ ╚████║███████╗██╔╝ ██╗╚██████╔╝███████║",
-)
-_NEXUS_TAGLINE = "harness · control central"
-SESSION_SEPARATOR = "─" * 32
-
-
-def nexus_wordmark_markup() -> str:
-    from utils.device.env_bootstrap import sophon_agent_root, sophon_version_string
-
-    parts: list[str] = []
-    for i, body in enumerate(_NEXUS_WORDMARK):
-        color = _NEXUS_BLUE[min(i, len(_NEXUS_BLUE) - 1)]
-        parts.append(f"[bold {color}]{_escape_markup(body)}[/]")
-    version = sophon_version_string().lstrip("v")
-    tag = f"{_NEXUS_TAGLINE}  v{version}"
-    parts.append(f"[dim]{_escape_markup(tag)}[/]")
-    root = str(sophon_agent_root())
-    parts.append(f"[dim]{_escape_markup(root)}[/]")
-    parts.append(f"[dim]{_escape_markup(SESSION_SEPARATOR)}[/]")
-    return "\n".join(parts)
 
 ESSENTIAL_SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/help", "full command list (also ? or F1 in TUI)"),
@@ -371,10 +340,82 @@ def _runtime_stats_summary(state: _SessionState) -> str:
     return state.stats.format_banner_stats()
 
 
-_HEADER_CMDS = (
-    "/help · /quit · /tools · /speak · /listen · /transcribe · "
-    "/tts · /sst · /backend · /models · /params · F1"
-)
+_HEADER_HINT = "/help commands · /models switch model · F1 keys"
+
+
+def _home_short(path: str) -> str:
+    home = str(Path.home())
+    if path == home or path.startswith(home + "/"):
+        return "~" + path[len(home) :]
+    return path
+
+
+def _header_directory() -> str:
+    from cli.host.launch import launch_dir
+
+    try:
+        return _home_short(str(launch_dir()))
+    except OSError:
+        return "-"
+
+
+_Segments = list[tuple[str, str]]
+
+
+def _cell_fit(text: str, width: int) -> str:
+    """Cut text to at most width terminal cells, ending in "…" when cut."""
+    text = text.rstrip()
+    if cell_len(text) <= width:
+        return text
+    if width <= 1:
+        return set_cell_size(text, max(width, 0))
+    return set_cell_size(text, width - 1) + "…"
+
+
+def _header_line(segments: _Segments, width: int) -> tuple[str, str]:
+    """Plain text and Textual-safe markup for (text, style) segments, fit to width cells.
+
+    Segment text may come from repo paths or model ids, so control characters are
+    escaped and every "[" is escaped after cutting, never before.
+    """
+    from cli.host.launch import escape_controls, markup_safe_path
+
+    pieces = [(escape_controls(text), style) for text, style in segments]
+    plain = _cell_fit("".join(text for text, _ in pieces), width)
+    markup, start = [], 0
+    for text, style in pieces:
+        part = plain[start : start + len(text)]
+        start += len(text)
+        if part:
+            safe = markup_safe_path(part)
+            markup.append(f"[{style}]{safe}[/]" if style else safe)
+    if plain[start:]:
+        markup.append(markup_safe_path(plain[start:]))
+    return plain, "".join(markup)
+
+
+def _header_box(
+    rows: list[_Segments], width: int, for_markup: bool
+) -> list[TranscriptLine]:
+    """A rounded box around segment rows, as wide as its content allows."""
+    longest = max(cell_len(_header_line(row, 10_000)[0]) for row in rows)
+    inner = min(longest + 2, max(width - 2, 10))
+    bar = f"[{_BLUE_DIM}]│[/]"
+
+    def edge(left: str, right: str) -> TranscriptLine:
+        plain = f"{left}{'─' * inner}{right}"
+        markup = f"[{_BLUE_DIM}]{plain}[/]" if for_markup else plain
+        return TranscriptLine(plain=plain, markup=markup)
+
+    lines = [edge("╭", "╮")]
+    for row in rows:
+        text, markup = _header_line(row, inner - 2)
+        pad = " " * (inner - 2 - cell_len(text))
+        plain = f"│ {text}{pad} │"
+        markup = f"{bar} {markup}{pad} {bar}" if for_markup else plain
+        lines.append(TranscriptLine(plain=plain, markup=markup))
+    lines.append(edge("╰", "╯"))
+    return lines
 
 
 def chat_session_header_lines(
@@ -383,56 +424,50 @@ def chat_session_header_lines(
     for_markup: bool = False,
     width: int | None = None,
 ) -> list[TranscriptLine]:
+    """A compact boxed header (name, model, directory, mode), then a hint and a status line."""
+    from backend.energy.ledger import sum_today
+    from backend.energy.regime import ensure_energy, status_line
     from cli.chat import chat_session_ready
+    from utils.device.env_bootstrap import sophon_version_string
 
     w = resolve_banner_width(width)
-    lines: list[TranscriptLine] = []
+    title = f">_ sophon nexus (v{sophon_version_string().lstrip('v')})"
+    model = " · ".join(
+        p
+        for p in (
+            _model_identity(state),
+            _gen_params_summary(state),
+            _context_summary(state),
+        )
+        if p
+    )
+    directory = _header_directory()
+    mode = _harness_mode_name(state)
+    energy = status_line(
+        ensure_energy(state), spent_today=sum_today(ensure_energy(state))
+    )
+    color = _MODE_COLORS.get(mode, _BLUE_DIM)
+    rows = [
+        [(title, "bold")],
+        [("model:     ", "dim"), (model, "")],
+        [("directory: ", "dim"), (directory, "")],
+        [("mode:      ", "dim"), (mode, f"bold {color}"), (f" · {energy}", "dim")],
+    ]
+    lines = _header_box(rows, w, for_markup)
 
-    def add(plain: str, markup: str | None = None) -> None:
-        text = _fit(plain.strip(), w)
-        if not text:
-            return
-        if for_markup and markup:
-            lines.append(TranscriptLine(plain=text, markup=markup))
-            return
-        if for_markup:
-            lines.append(TranscriptLine(plain=text, markup=f"[dim]{_escape_markup(text)}[/]"))
-            return
-        lines.append(TranscriptLine(plain=text, markup=text))
+    def add(plain: str, style: str) -> None:
+        text, markup = _header_line([(plain, style)], w)
+        lines.append(TranscriptLine(plain=text, markup=markup if for_markup else text))
 
     if not chat_session_ready(state):
         if is_server_backend(state.backend_id):
-            warn = f"no {state.backend_id} model selected · /models"
+            add(f"no {state.backend_id} model selected · /models", "yellow")
         else:
-            warn = "no local weights loaded · startup default · /model-download or /models"
-        add(warn, f"[yellow]{_escape_markup(warn)}[/]" if for_markup else None)
-
-    identity_bits = [_model_identity(state)]
-    identity_bits.extend(p for p in (_gen_params_summary(state), _context_summary(state)) if p)
-    identity = " · ".join(identity_bits)
-    add(identity, f"[bold]{_escape_markup(identity)}[/]" if for_markup else None)
-    inventory = _inventory_line(state).strip()
-    add(inventory, f"[{_BLUE_DIM}]{_escape_markup(inventory)}[/]" if for_markup else None)
-    add(_HEADER_CMDS, f"[{_BLUE_DIM}]{_escape_markup(_HEADER_CMDS)}[/]" if for_markup else None)
-    integ = " · ".join(_status_integration_bits(state))
-    if integ:
-        add(integ)
-    runtime = " · ".join(_status_runtime_bits(state))
-    if runtime:
-        add(runtime)
-    mode = _harness_mode_name(state)
-    from backend.energy.ledger import sum_today
-    from backend.energy.regime import ensure_energy, status_line
-
-    energy = status_line(ensure_energy(state), spent_today=sum_today(ensure_energy(state)))
-    mode_plain = f"mode {mode} · {energy}"
-    mode_color = _MODE_COLORS.get(mode, _BLUE_DIM)
-    mode_markup = (
-        f"[dim]mode [/][bold {mode_color}]{_escape_markup(mode)}[/] [dim]{_escape_markup(energy)}[/]"
-        if for_markup
-        else None
-    )
-    add(mode_plain, mode_markup)
+            add("no local weights loaded · /models or /model-download PRESET", "yellow")
+    add(_HEADER_HINT, "dim")
+    on = [bit for bit in _status_integration_bits(state) if not bit.endswith(" off")]
+    runtime = [bit for bit in _status_runtime_bits(state) if not bit.endswith(" off")]
+    add(" · ".join(on + [_inventory_line(state).strip()] + runtime), "dim")
     return lines
 
 
