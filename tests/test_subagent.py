@@ -14,7 +14,7 @@ if str(_SRC) not in sys.path:
 from harness.gate import Harness
 from harness.policy import Policy
 from harness.subagent.depth import SubagentDepthError, resolve_child_depth
-from harness.subagent.driver import run_in_process
+from harness.subagent.driver import clone_child_session, run_in_process
 from harness.subagent.filter import filter_child_tools, tool_schema_name
 from harness.subagent.seed import completed_turn_seed
 from harness.subagent.service import (
@@ -188,6 +188,26 @@ class ConcurrencyAndForkModelTests(unittest.TestCase):
         )
         with self.assertRaises(SubagentModelOverrideError):
             service.start("fork", request, parent)
+
+
+class SandboxInheritanceTests(unittest.TestCase):
+    def test_child_runs_in_the_parent_sandbox(self) -> None:
+        cases = (("read-only", None), ("full", "workspace-write"), ("workspace-write", "vm"), ("full", None))
+        for from_policy, override in cases:
+            harness = _harness("agent")
+            harness.policy.sandbox = from_policy
+            harness.sandbox_override = override
+            child = clone_child_session(_parent(harness=harness), depth=1, seed=[], agent_type="general")
+            self.assertEqual(child.harness.sandbox, override or from_policy)
+            self.assertEqual(child.harness.sandbox, harness.sandbox)
+
+    def test_child_in_a_vm_sandbox_keeps_the_vm_rule_for_shell_exec(self) -> None:
+        harness = _harness("agent")
+        harness.sandbox_override = "vm"
+        child = clone_child_session(_parent(harness=harness), depth=1, seed=[], agent_type="general")
+        verdict = child.harness.authorize("shell_exec", {"command": "ls"}, cwd=harness.project_root, ask=None)
+        self.assertTrue(verdict.allowed)
+        self.assertEqual(verdict.permission, "allow")
 
 
 class DriverTests(unittest.TestCase):
