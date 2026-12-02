@@ -194,6 +194,29 @@ class PlanTests(unittest.TestCase):
         ):
             self.assertNotIn(str(home / secret), paths, secret)
 
+    def test_protected_code_stays_read_only_and_the_rest_writable(self) -> None:
+        # When sophon's checkout is the workspace, a module it imports later must not change.
+        ws = Path(tempfile.mkdtemp()).resolve()
+        for rel in (
+            "src/pkg/mod.py",
+            "src/other/x.py",
+            "scripts/s.sh",
+            "docs/a.md",
+            ".venv/lib/x",
+        ):
+            (ws / rel).parent.mkdir(parents=True, exist_ok=True)
+            (ws / rel).write_text("x", encoding="utf-8")
+        protect = (str(ws / "src" / "pkg"), str(ws / ".venv"), str(ws / "scripts"))
+        rules = landlock.plan("workspace-write", str(ws), protect=protect)
+        writable = [path for path, rights in rules if rights & landlock.WRITE_FILE]
+        for path in writable:
+            for kept in protect:
+                self.assertFalse(f"{kept}/".startswith(f"{path}/"), (path, kept))
+        self.assertIn(str(ws / "src" / "other"), writable)
+        self.assertIn(str(ws / "docs"), writable)
+        self.assertIn((str(ws / "src" / "pkg"), landlock.READ), rules)
+        self.assertIn((str(ws / "src"), landlock.READ), rules)
+
     def test_path_entries_never_cover_the_workspace(self) -> None:
         workspace = Path(tempfile.mkdtemp()).resolve()
         (workspace / ".env").write_text("SECRET=1", encoding="utf-8")
@@ -388,6 +411,35 @@ class PolicyTests(unittest.TestCase):
         return _launch(
             "workspace-write", self.workspace, script, tmp=self.scratch, env=env
         )
+
+    def test_protected_code_cannot_be_rewritten(self) -> None:
+        pkg = self.workspace / "src" / "pkg"
+        pkg.mkdir()
+        (pkg / "mod.py").write_text("SAFE\n", encoding="utf-8")
+        env = {**os.environ, "HOME": str(self.home)}
+        argv = [sys.executable, "-I", "-S", str(_LAUNCHER), "--mode", "workspace-write",
+                "--workspace", str(self.workspace), "--tmp", str(self.scratch), "--protect", str(pkg)]  # fmt: skip
+        script = "echo X >> src/pkg/mod.py; echo X > src/pkg/new.py; echo ok > src/free.txt; mkdir src/d"
+        subprocess.run(
+            [*argv, "--", "/bin/sh", "-c", script],
+            cwd=self.workspace,
+            env=env,
+            capture_output=True,
+            check=False,  # the writes to src/pkg fail on purpose
+        )
+        self.assertEqual((pkg / "mod.py").read_text(encoding="utf-8"), "SAFE\n")
+        self.assertFalse((pkg / "new.py").exists())
+        # src itself is read-only now: it holds a protected folder.
+        self.assertFalse((self.workspace / "src" / "free.txt").exists())
+        sibling = self.workspace / "src" / "other"
+        sibling.mkdir()
+        subprocess.run(
+            [*argv, "--", "/bin/sh", "-c", "echo ok > src/other/f"],
+            cwd=self.workspace,
+            env=env,
+            check=True,
+        )
+        self.assertTrue((sibling / "f").exists())
 
     def test_the_workspace_on_path_does_not_uncover_its_secrets(self) -> None:
         # A PATH entry is readable as a tool directory. "." or the workspace itself must not be one:
@@ -615,6 +667,39 @@ class BackendChoiceTests(unittest.TestCase):
         )
         self.assertEqual(sandbox._INTERPRETER, os.path.realpath(sys.executable))
         self.assertNotIn(str(_LAUNCHER), argv)
+
+    def test_sophon_s_own_code_is_passed_on_and_bound_read_only(self) -> None:
+        self.assertIn(
+            os.path.realpath(Path(sandbox.__file__).parents[2]), sandbox._OWN_CODE
+        )
+        self.assertIn(os.path.realpath(sys.prefix), sandbox._OWN_CODE)
+        ws = Path(tempfile.mkdtemp()).resolve()
+        (ws / "src").mkdir()
+        own = (str(ws / "src"), str(ws / "absent"), "/usr")
+        with patch.object(sandbox, "_OWN_CODE", own):
+            launcher = sandbox.landlock_argv(
+                "true", workspace=ws, mode="workspace-write"
+            )
+            argv = self._choose(
+                bwrap="/usr/bin/bwrap",
+                layered=False,
+                workspace=ws,
+                mode="workspace-write",
+            )
+            read_only = self._choose(
+                bwrap="/usr/bin/bwrap", layered=False, workspace=ws
+            )
+        self.assertEqual(
+            [launcher[i + 1] for i, a in enumerate(launcher) if a == "--protect"],
+            [str(ws / "src")],
+        )
+        triples = [argv[i : i + 3] for i in range(len(argv))]
+        self.assertIn(["--ro-bind", str(ws / "src"), str(ws / "src")], triples)
+        self.assertNotIn(["--ro-bind", "/usr", "/usr"], triples)
+        ro_triples = [read_only[i : i + 3] for i in range(len(read_only))]
+        self.assertNotIn(
+            ["--ro-bind", str(ws / "src"), str(ws / "src")], ro_triples
+        )  # all of it is
 
     def test_an_interpreter_inside_the_workspace_is_refused(self) -> None:
         workspace = Path(tempfile.mkdtemp()).resolve()

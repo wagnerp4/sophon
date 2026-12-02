@@ -20,6 +20,23 @@ _LANDLOCK_LAUNCHER = Path(__file__).with_name("landlock.py")
 _LAUNCHER_SOURCE = _LANDLOCK_LAUNCHER.read_text(encoding="utf-8")
 _INTERPRETER = os.path.realpath(sys.executable)
 _INTERPRETER_HOME = os.path.realpath(sys.base_prefix)
+
+
+def _own_code() -> tuple[str, ...]:
+    """What sophon runs from, resolved: its package, its venv and, in a checkout, the files that
+    decide what `uv run` installs and the scripts it starts on the host.
+
+    When sophon's checkout is the workspace, a confined command could otherwise rewrite a module
+    sophon imports later, and the host would run it. These stay read-only in every layer.
+    """
+    package = Path(__file__).resolve().parents[2]  # src/ in a checkout, the package when installed
+    paths = [package, Path(sys.prefix), Path(sys.base_prefix)]
+    if (package.parent / "pyproject.toml").is_file():
+        paths += [package.parent / name for name in ("scripts", "pyproject.toml", "uv.lock", ".python-version")]
+    return tuple(dict.fromkeys(os.path.realpath(path) for path in paths))
+
+
+_OWN_CODE = _own_code()
 _SECRET_WORDS = frozenset(
     {"KEY", "KEYS", "TOKEN", "TOKENS", "AUTH", "COOKIE", "PAT", "PATS", "PASS", "DSN", "PRIVATE"}
 )  # fmt: skip
@@ -62,6 +79,11 @@ def to_wsl_path(path: Path) -> str:
             rest = "/" + rest
         return f"/mnt/{drive}{rest}"
     return text.replace("\\", "/")
+
+
+def _protected_in(workspace: Path) -> list[str]:
+    root = os.path.realpath(workspace)
+    return [path for path in _OWN_CODE if path.startswith(root + os.sep) and os.path.lexists(path)]
 
 
 class SandboxRefused(ValueError):
@@ -107,6 +129,9 @@ def bwrap_argv(
             argv += ["--ro-bind", "/dev/null", path_map(entry)]
         elif writable and entry.name in READONLY_NAMES:
             argv += ["--ro-bind", path_map(entry), path_map(entry)]
+    if writable:
+        for path in _protected_in(workspace):
+            argv += ["--ro-bind", path_map(Path(path)), path_map(Path(path))]
     for path in binds:
         argv += ["--bind", path, path]
     for path in ro_binds:
@@ -226,6 +251,8 @@ def landlock_argv(command: str, *, workspace: Path, mode: str, tmp: str = "") ->
     argv = [_INTERPRETER, "-I", "-S", "-c", _LAUNCHER_SOURCE, "--mode", mode, "--workspace", str(workspace.resolve())]
     if tmp:
         argv += ["--tmp", tmp]
+    for path in _protected_in(workspace):
+        argv += ["--protect", path]
     if sys.prefix != sys.base_prefix:
         # The launcher runs with -S and cannot see this venv. Without it, the venv's python fails inside.
         argv += ["--read", sys.prefix]

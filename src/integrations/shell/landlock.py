@@ -4,6 +4,7 @@ Stdlib only, so a bare python3 can run it without the package on sys.path.
 A command never starts unless the ruleset is in force.
 
 usage: landlock.py --mode read-only|workspace-write --workspace DIR [--tmp DIR] [--read DIR]...
+                   [--protect PATH]...
                    [--connect PORT]... -- ARGV...
        landlock.py --abi
 
@@ -194,9 +195,34 @@ def _entry_target(workspace: str, path: str) -> str:
     return "" if is_hidden_name(parts[0]) and not os.path.isdir(real) else real
 
 
+def _writable_except(path: str, protected: list[str]) -> list[tuple[str, int]]:
+    """Write rights on path, except on the protected paths in it, which stay read-only.
+
+    Landlock cannot take a right back below a granted folder, so a folder on the way to a
+    protected path is read-only itself and its other entries are granted one by one.
+    """
+    inside = [p for p in protected if p == path or p.startswith(path + "/")]
+    if not inside:
+        return [(path, READ | WRITE)]
+    if path in inside or os.path.islink(path) or not os.path.isdir(path):
+        return [(path, READ)]
+    rules = [(path, READ)]
+    for name in sorted(os.listdir(path)):
+        child = os.path.join(path, name)
+        if not os.path.islink(child):  # a link in a read-only folder cannot be replaced
+            rules += _writable_except(child, inside)
+    return rules
+
+
 def plan(
-    mode: str, workspace: str, *, tmp: str = "", extra_read: tuple[str, ...] = ()
+    mode: str,
+    workspace: str,
+    *,
+    tmp: str = "",
+    extra_read: tuple[str, ...] = (),
+    protect: tuple[str, ...] = (),
 ) -> list[tuple[str, int]]:
+    """protect: paths in the workspace that stay read-only, such as the code sophon runs from."""
     workspace = os.path.realpath(workspace)
     rules = [(dev, READ_FILE | WRITE_FILE | TRUNCATE) for dev in DEVICES]
     for root in (*SYSTEM_ROOTS, *_tool_dirs(workspace), *extra_read):
@@ -213,8 +239,10 @@ def plan(
             continue
         if is_hidden_name(name) and not os.path.isdir(path):
             continue
-        writable = mode == "workspace-write" and name not in READONLY_NAMES
-        rules.append((path, READ | WRITE if writable else READ))
+        if mode == "workspace-write" and name not in READONLY_NAMES:
+            rules += _writable_except(path, [os.path.realpath(p) for p in protect])
+        else:
+            rules.append((path, READ))
     if tmp:
         rules.append((tmp, READ | WRITE))
     return rules
@@ -349,7 +377,13 @@ def main(argv: list[str] | None = None) -> int:
         tmp = options.get("--tmp", [""])[-1]
         connect = tuple(int(port) for port in options.get("--connect", []))
         restrict(
-            plan(mode, workspace, tmp=tmp, extra_read=tuple(options.get("--read", []))),
+            plan(
+                mode,
+                workspace,
+                tmp=tmp,
+                extra_read=tuple(options.get("--read", [])),
+                protect=tuple(options.get("--protect", [])),
+            ),
             connect=connect,
         )
         try:
