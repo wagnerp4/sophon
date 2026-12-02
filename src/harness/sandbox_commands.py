@@ -10,9 +10,9 @@ import yaml
 from harness.gate import Harness
 from harness.policy import PolicyUnusable, harness_local_path, read_policy_mapping
 from harness.sandbox_profile import (
-    literal_pattern,
     Binding,
     canonical_name,
+    literal_pattern,
     parse_bindings,
     parse_profiles,
 )
