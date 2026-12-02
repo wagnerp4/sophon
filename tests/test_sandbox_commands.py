@@ -89,6 +89,22 @@ class SandboxCommandTests(unittest.TestCase):
         self.assertEqual(harness.session_bindings, [])
 
 
+class PersistTests(unittest.TestCase):
+    def test_persist_says_when_comments_are_lost(self) -> None:
+        harness = _harness()
+        local = harness.project_root / ".sophon" / "harness.local.yaml"
+        local.write_text("# mine\nallow: [x]  # why\n", encoding="utf-8")
+        harness.reload()
+        sandbox_command(harness, "read-only")
+        lines = sandbox_command(harness, "persist")[0]
+        self.assertIn("comments in harness.local.yaml were not kept", lines[-1])
+        self.assertEqual(
+            yaml.safe_load(local.read_text(encoding="utf-8"))["allow"], ["x"]
+        )
+        sandbox_command(harness, "vm")
+        self.assertNotIn("comments", sandbox_command(harness, "persist")[0][-1])
+
+
 class EnterLeaveTests(unittest.TestCase):
     def test_enter_named_sandbox_then_leave_restores_the_previous_override(
         self,
