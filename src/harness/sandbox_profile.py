@@ -100,6 +100,11 @@ def combine(child: SandboxProfile, parent: SandboxProfile) -> SandboxProfile:
     )
 
 
+def literal_pattern(text: str) -> str:
+    """A glob that matches text and nothing else."""
+    return "".join(f"[{c}]" if c in "*?[" else c for c in text)
+
+
 def is_network_tool(name: str) -> bool:
     return any(fnmatch.fnmatchcase(name, pattern) for pattern in NETWORK_TOOLS)
 
@@ -222,11 +227,20 @@ def parse_profiles(raw: object) -> tuple[dict[str, SandboxProfile], dict[str, st
     """
     profiles = dict(BUILTINS)
     errors: dict[str, str] = {}
+    spelled: dict[str, str] = {}
     for name, data in raw.items() if isinstance(raw, dict) else ():
+        key = canonical_name(name)
+        if key in spelled:
+            # p and P, a_b and a-b are one name. Neither wins: the stricter one may be the one meant.
+            errors[key] = f"profiles {spelled[key]!r} and {name!r} are the same name"
+            if key not in BUILTINS:
+                profiles.pop(key, None)
+            continue
+        spelled[key] = str(name)
         try:
             profile = parse_profile(str(name), data)
         except ProfileError as exc:
-            errors[canonical_name(name)] = str(exc)
+            errors[key] = str(exc)
             continue
         profiles[profile.name] = profile
     return profiles, errors
@@ -242,9 +256,11 @@ class Binding:
     lock: bool = False
 
     def matches(self, route: str, agent_type: str) -> bool:
-        subject = route if self.kind == "model" else agent_type
-        return bool(subject) and fnmatch.fnmatchcase(
-            subject.lower(), self.pattern.lower()
+        subject = (route if self.kind == "model" else agent_type).lower()
+        pattern = self.pattern.lower()
+        # A route is also matched as written: lmstudio:Qwen[8B] is a name, not a character class.
+        return bool(subject) and (
+            subject == pattern or fnmatch.fnmatchcase(subject, pattern)
         )
 
 
@@ -323,7 +339,7 @@ def resolve(
             f"error: sandbox unavailable (parent: {floor.removeprefix('error: ')})",
             locked,
         )
-    profile = profiles.get(name)
+    profile = None if name in errors else profiles.get(name)
     if profile is None:
         reason = (
             errors.get(name)
