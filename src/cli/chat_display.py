@@ -314,9 +314,7 @@ def _inventory_line(state: _SessionState) -> str:
     from cli.chat import harness_inventory_counts
 
     n_skills, n_tools, n_mcp, n_injected = harness_inventory_counts(state)
-    return (
-        f" Skills: {n_skills} · NexusTools: {n_tools} · MCP: {n_mcp} · Injected: {n_injected}"
-    )
+    return f"skills {n_skills} · tools {n_tools} · mcp {n_mcp} · injected {n_injected}"
 
 
 def _harness_mode_name(state: _SessionState) -> str:
@@ -339,10 +337,7 @@ def _runtime_stats_summary(state: _SessionState) -> str:
     return state.stats.format_banner_stats()
 
 
-_HEADER_CMDS = (
-    "/help · /quit · /tools · /speak · /listen · /transcribe · "
-    "/tts · /sst · /backend · /models · /params · F1"
-)
+_HEADER_HINT = "/help commands · /models switch model · F1 keys"
 
 
 def _home_short(path: str) -> str:
@@ -393,56 +388,54 @@ def chat_session_header_lines(
     for_markup: bool = False,
     width: int | None = None,
 ) -> list[TranscriptLine]:
+    """A compact boxed header (name, model, directory, mode), then a hint and a status line."""
+    from backend.energy.ledger import sum_today
+    from backend.energy.regime import ensure_energy, status_line
     from cli.chat import chat_session_ready
+    from utils.device.env_bootstrap import sophon_version_string
 
     w = resolve_banner_width(width)
-    lines: list[TranscriptLine] = []
+    title = f">_ sophon nexus (v{sophon_version_string().lstrip('v')})"
+    model = " · ".join(
+        p
+        for p in (
+            _model_identity(state),
+            _gen_params_summary(state),
+            _context_summary(state),
+        )
+        if p
+    )
+    directory = _header_directory()
+    mode = _harness_mode_name(state)
+    energy = status_line(
+        ensure_energy(state), spent_today=sum_today(ensure_energy(state))
+    )
+    color = _MODE_COLORS.get(mode, _BLUE_DIM)
+    rows = [
+        (title, f"[bold]{_escape_markup(title)}[/]"),
+        (f"model:     {model}", f"[dim]model:[/]     {_escape_markup(model)}"),
+        (f"directory: {directory}", f"[dim]directory:[/] {_escape_markup(directory)}"),
+        (
+            f"mode:      {mode} · {energy}",
+            f"[dim]mode:[/]      [bold {color}]{_escape_markup(mode)}[/] [dim]· {_escape_markup(energy)}[/]",
+        ),
+    ]
+    lines = _header_box(rows, w, for_markup)
 
-    def add(plain: str, markup: str | None = None) -> None:
-        text = _fit(plain.strip(), w)
-        if not text:
-            return
-        if for_markup and markup:
-            lines.append(TranscriptLine(plain=text, markup=markup))
-            return
-        if for_markup:
-            lines.append(TranscriptLine(plain=text, markup=f"[dim]{_escape_markup(text)}[/]"))
-            return
-        lines.append(TranscriptLine(plain=text, markup=text))
+    def add(plain: str, style: str) -> None:
+        text = _fit(plain, w)
+        markup = f"[{style}]{_escape_markup(text)}[/]" if for_markup else text
+        lines.append(TranscriptLine(plain=text, markup=markup))
 
     if not chat_session_ready(state):
         if is_server_backend(state.backend_id):
-            warn = f"no {state.backend_id} model selected · /models"
+            add(f"no {state.backend_id} model selected · /models", "yellow")
         else:
-            warn = "no local weights loaded · startup default · /model-download or /models"
-        add(warn, f"[yellow]{_escape_markup(warn)}[/]" if for_markup else None)
-
-    identity_bits = [_model_identity(state)]
-    identity_bits.extend(p for p in (_gen_params_summary(state), _context_summary(state)) if p)
-    identity = " · ".join(identity_bits)
-    add(identity, f"[bold]{_escape_markup(identity)}[/]" if for_markup else None)
-    inventory = _inventory_line(state).strip()
-    add(inventory, f"[{_BLUE_DIM}]{_escape_markup(inventory)}[/]" if for_markup else None)
-    add(_HEADER_CMDS, f"[{_BLUE_DIM}]{_escape_markup(_HEADER_CMDS)}[/]" if for_markup else None)
-    integ = " · ".join(_status_integration_bits(state))
-    if integ:
-        add(integ)
-    runtime = " · ".join(_status_runtime_bits(state))
-    if runtime:
-        add(runtime)
-    mode = _harness_mode_name(state)
-    from backend.energy.ledger import sum_today
-    from backend.energy.regime import ensure_energy, status_line
-
-    energy = status_line(ensure_energy(state), spent_today=sum_today(ensure_energy(state)))
-    mode_plain = f"mode {mode} · {energy}"
-    mode_color = _MODE_COLORS.get(mode, _BLUE_DIM)
-    mode_markup = (
-        f"[dim]mode [/][bold {mode_color}]{_escape_markup(mode)}[/] [dim]{_escape_markup(energy)}[/]"
-        if for_markup
-        else None
-    )
-    add(mode_plain, mode_markup)
+            add("no local weights loaded · /models or /model-download PRESET", "yellow")
+    add(_HEADER_HINT, "dim")
+    on = [bit for bit in _status_integration_bits(state) if not bit.endswith(" off")]
+    runtime = [bit for bit in _status_runtime_bits(state) if not bit.endswith(" off")]
+    add(" · ".join(on + [_inventory_line(state)] + runtime), "dim")
     return lines
 
 

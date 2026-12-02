@@ -420,7 +420,9 @@ class ChatScreen(TranscriptHostMixin, SlashDispatchMixin, PushToTalkMixin, ModeN
                 prompt.disabled = True
             return
         if not self._started:
-            for line in chat_session_header_lines(app.session_state, for_markup=True):
+            for line in chat_session_header_lines(
+                app.session_state, for_markup=True, width=self._transcript_width()
+            ):
                 if line.plain:
                     self._write_transcript(line)
             stamp = self._session_started_at.strftime("%Y-%m-%d %H:%M:%S")

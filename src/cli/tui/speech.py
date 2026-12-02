@@ -509,6 +509,12 @@ class TranscriptHostMixin:
         except NoMatches:
             return None
 
+    def _transcript_width(self) -> int | None:
+        """Usable columns in the transcript, or None before layout."""
+        log = self._transcript_widget()
+        width = log.scrollable_content_region.width if log is not None else 0
+        return width if width >= 40 else None
+
     def _write_transcript(self, line: TranscriptLine) -> None:
         self._transcript_plain.append(line.plain)
         log = self._transcript_widget()
