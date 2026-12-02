@@ -133,7 +133,7 @@ def parse_profile(name: str, data: object) -> SandboxProfile:
         raise ProfileError(
             f"profile {key!r}: unknown keys {unknown} (allowed: {sorted(_KEYS)})"
         )
-    backend = str(data.get("backend") or "auto").strip().lower()
+    backend = _word(key, data, "backend", "auto")
     if backend not in BACKENDS:
         raise ProfileError(
             f"profile {key!r}: backend must be one of {', '.join(BACKENDS)}"
@@ -153,7 +153,15 @@ def parse_profile(name: str, data: object) -> SandboxProfile:
         isinstance(item, str) and item.strip() for item in tools
     ):
         raise ProfileError(f"profile {key!r}: tools must be a list of tool name globs")
-    net = str(data.get("net") or "full").strip().lower()
+    if "tools" in data and not tools:
+        raise ProfileError(
+            f"profile {key!r}: tools: [] allows no tool; leave tools out to allow every tool"
+        )
+    raw_net = data.get("net")
+    if isinstance(raw_net, bool):
+        # YAML reads no, off and false as False. Each of them means no network.
+        data = {**data, "net": "none" if raw_net is False else "full"}
+    net = _word(key, data, "net", "full")
     if net == "engine":
         raise ProfileError(
             f"profile {key!r}: net: engine needs the local engine (engine.md step 9); use none or full"
@@ -171,6 +179,16 @@ def parse_profile(name: str, data: object) -> SandboxProfile:
         net,
         **limits,
     )
+
+
+def _word(key: str, data: dict, field: str, default: str) -> str:
+    """A setting that is a word. Present but empty, null or not text is an error, not the default."""
+    if field not in data:
+        return default
+    value = data[field]
+    if not isinstance(value, str) or not value.strip():
+        raise ProfileError(f"profile {key!r}: {field} needs a value, got {value!r}")
+    return value.strip().lower()
 
 
 def _parse_limits(key: str, backend: str, raw: object) -> dict[str, int]:

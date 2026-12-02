@@ -476,5 +476,71 @@ class MalformedPolicyTests(unittest.TestCase):
             self.assertEqual(local.read_bytes(), text.encode("latin-1"))
 
 
+class MalformedSettingsTests(unittest.TestCase):
+    """A setting that cannot be read never turns into full or into "every tool" (PR #8 M1, M2)."""
+
+    def _harness(self, text: str) -> Harness:
+        import yaml
+
+        from harness.policy import policy_from_mapping
+
+        harness = Harness(
+            project_root=Path(tempfile.mkdtemp()),
+            policy=policy_from_mapping(yaml.safe_load(text)),
+        )
+        harness.route = "hf:x"
+        return harness
+
+    def test_unreadable_sections_rows_and_defaults_resolve_to_an_error(self) -> None:
+        from harness.sandbox_commands import sandbox_command
+
+        cases = [
+            *(f"sandbox: {v}\n" for v in ("off", "no", "false", "[]", "{}", "''", "~")),
+            "assign: {model: 'hf:*', sandbox: read-only, lock: true}\n",
+            "sandboxes: [reader]\n",
+            "assign:\n  - {model: 'hf:*', sandbox: read-only, locked: true}\n",
+            "assign:\n  - {model: 'hf:*', sandbox: read-only, lock: true, note: hi}\n",
+        ]
+        for text in cases:
+            harness = self._harness(text)
+            resolution = harness.resolve_sandbox()
+            self.assertIsNone(resolution.profile, text)
+            self.assertTrue(
+                resolution.error.startswith("error: sandbox unavailable ("), text
+            )
+            verdict = harness.authorize(
+                "vault_read", {"path": "a"}, cwd=harness.project_root, ask=None
+            )
+            self.assertFalse(verdict.allowed, text)
+            listing = "\n".join(sandbox_command(harness, "list")[0])
+            self.assertIn("no tool runs until these are fixed", listing, text)
+
+    def test_yaml_booleans_for_net_mean_what_they_say(self) -> None:
+        import yaml
+
+        for word, expected in (
+            ("no", "none"),
+            ("off", "none"),
+            ("false", "none"),
+            ("yes", "full"),
+            ("none", "none"),
+        ):
+            data = yaml.safe_load(f"net: {word}\n")
+            self.assertEqual(parse_profile("p", data).net, expected, word)
+        for word in ("null", "~", "''", "[]"):
+            with self.assertRaises(ProfileError, msg=word):
+                parse_profile("p", yaml.safe_load(f"net: {word}\n"))
+
+    def test_empty_tools_or_backend_are_errors_not_defaults(self) -> None:
+        for data in (
+            {"tools": []},
+            {"backend": ""},
+            {"backend": None},
+            {"backend": False},
+        ):
+            with self.assertRaises(ProfileError, msg=repr(data)):
+                parse_profile("p", data)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -80,6 +80,9 @@ def _list(harness: Harness) -> list[str]:
     if not rows:
         lines.append("   (none)")
     lines += [f"   INVALID: {reason}" for reason in binding_errors]
+    if harness.policy.sandbox_errors or binding_errors:
+        lines.append("no tool runs until these are fixed:")
+        lines += [f"   INVALID: {reason}" for reason in harness.policy.sandbox_errors]
     return lines
 
 

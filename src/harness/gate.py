@@ -82,9 +82,14 @@ class Harness:
             return Resolution(None, "error", f"error: sandbox unavailable (policy: {type(exc).__name__}: {exc})")
 
     def _resolve_sandbox(self):
-        from harness.sandbox_profile import parse_bindings, resolve
+        from harness.sandbox_profile import Resolution, parse_bindings, resolve
 
-        bindings, _errors = parse_bindings(self.policy.assign)
+        bindings, errors = parse_bindings(self.policy.assign)
+        problems = [*self.policy.sandbox_errors, *errors]
+        if problems:
+            # A row with a typo may be the locked binding meant for this model: resolve nothing.
+            more = f" (+{len(problems) - 1} more, /sandbox list)" if len(problems) > 1 else ""
+            return Resolution(None, "policy", f"error: sandbox unavailable ({problems[0]}{more})")
         return resolve(
             default=self.policy.sandbox or "full",
             raw_profiles=self.policy.sandboxes,
