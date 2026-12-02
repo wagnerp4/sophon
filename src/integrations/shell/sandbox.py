@@ -313,7 +313,11 @@ def landlock_usable(workspace: Path) -> bool:
     key = str(workspace.resolve())
     if key not in cache:
         probe = landlock_argv("exit 0", workspace=workspace, mode="read-only")
-        cache[key] = popen_captured(probe, cwd=workspace, timeout_s=20)[0] == 0
+        env = confined_env(workspace)  # the probe runs code from disk too: no secrets for it either
+        code = popen_captured(probe, cwd=workspace, timeout_s=20, env=env, isolate=True)[0]
+        if code == 124:
+            return False  # a slow start says nothing about the filesystem: probe again next time
+        cache[key] = code == 0
     return cache[key]
 
 
