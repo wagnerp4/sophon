@@ -198,6 +198,22 @@ class PlanTests(unittest.TestCase):
             [str(workspace / ".venv")],
         )
 
+    def test_path_entries_inside_the_workspace_are_left_to_its_rules(self) -> None:
+        # uv run puts <ws>/.venv/bin on PATH. A command turned it into a link to ~/.ssh, and the
+        # next command's tool list granted that.
+        ws = Path(tempfile.mkdtemp()).resolve()
+        secret = Path(tempfile.mkdtemp()).resolve()
+        (ws / ".venv").mkdir()
+        (ws / ".venv" / "bin").symlink_to(secret)
+        with patch.dict(
+            os.environ,
+            {"PATH": f"{ws}/.venv/bin{os.pathsep}{ws}/tools{os.pathsep}/usr/bin"},
+        ):
+            roots = landlock._tool_dirs(str(ws))
+        self.assertNotIn(str(secret), roots)
+        self.assertFalse([r for r in roots if r.startswith(f"{ws}/")], roots)
+        self.assertIn("/usr/bin", roots)
+
     def test_credential_stores_under_home_are_not_granted(self) -> None:
         home = Path(tempfile.mkdtemp()).resolve()
         for rel in (

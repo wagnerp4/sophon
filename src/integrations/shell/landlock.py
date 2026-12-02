@@ -155,7 +155,13 @@ def _tool_dirs(workspace: str = "") -> list[str]:
         covers = any(
             (root + "/").startswith(real.rstrip("/") + "/") for root in keep_out
         )
-        if not real.startswith("/mnt/") and not covers:
+        # Nor an entry in the workspace (.venv/bin under uv run): a command can make it a link to
+        # ~/.ssh for the next one. The workspace's own rules already cover a real folder there.
+        inside = workspace and any(
+            path.startswith(keep_out[-1] + "/")
+            for path in (real, os.path.abspath(entry))
+        )
+        if not real.startswith("/mnt/") and not covers and not inside:
             dirs.append(real)
     return dirs
 
