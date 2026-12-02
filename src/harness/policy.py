@@ -24,6 +24,8 @@ class Policy:
     deny: list[str] = field(default_factory=list)
     sandboxes: dict[str, Any] = field(default_factory=dict)  # raw; parsed by harness.sandbox_profile
     assign: list[Any] = field(default_factory=list)
+    # Sandbox settings that could not be read. Any one of them makes the sandbox resolve to an error.
+    sandbox_errors: list[str] = field(default_factory=list)
     # Set when a policy file is there but cannot be used. The gate then refuses gated tools.
     problem: str = ""
 
@@ -96,7 +98,7 @@ def merge_policy(base: Policy, overlay: Policy, *, replace_lists: bool = False) 
     assign = list(overlay.assign) + list(base.assign)
     return Policy(
         workspace=workspace, mode=mode, sandbox=sandbox, allow=allow, ask=ask, deny=deny,
-        sandboxes=sandboxes, assign=assign,
+        sandboxes=sandboxes, assign=assign, sandbox_errors=[*base.sandbox_errors, *overlay.sandbox_errors],
     )  # fmt: skip
 
 
@@ -111,9 +113,20 @@ def policy_from_mapping(data: dict[str, Any] | None) -> Policy:
     from harness.sandbox_profile import canonical_name
 
     # Not normalize_sandbox: that maps unknown names to full, which would turn a profile name into no sandbox.
-    sandbox = canonical_name(payload.get("sandbox")) if "sandbox" in payload else ""
-    sandboxes = payload.get("sandboxes") if isinstance(payload.get("sandboxes"), dict) else {}
-    assign = payload.get("assign") if isinstance(payload.get("assign"), list) else []
+    sandbox, errors = "", []
+    if "sandbox" in payload:
+        raw = payload["sandbox"]
+        sandbox = canonical_name(raw) if isinstance(raw, str) else ""
+        if not sandbox:
+            # YAML reads off, no and false as a boolean. Dropping it would leave sandbox full.
+            errors.append(f"sandbox: needs a profile name, got {raw!r}")
+    sandboxes, assign = payload.get("sandboxes", {}), payload.get("assign", [])
+    if not isinstance(sandboxes, dict):
+        errors.append(f"sandboxes: must be a mapping of profiles, got {type(sandboxes).__name__}")
+        sandboxes = {}
+    if not isinstance(assign, list):
+        errors.append(f"assign: must be a list of rows, got {type(assign).__name__}")
+        assign = []
     workspace = str(payload.get("workspace") or ".").strip() or "."
     return Policy(
         workspace=workspace,
@@ -124,6 +137,7 @@ def policy_from_mapping(data: dict[str, Any] | None) -> Policy:
         deny=_string_list(perms.get("deny")),
         sandboxes=dict(sandboxes),
         assign=list(assign),
+        sandbox_errors=errors,
     )
 
 
