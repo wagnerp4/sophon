@@ -64,6 +64,10 @@ def to_wsl_path(path: Path) -> str:
     return text.replace("\\", "/")
 
 
+class SandboxRefused(ValueError):
+    """The workspace is in a state the sandbox cannot protect."""
+
+
 def bwrap_argv(
     inner: list[str],
     *,
@@ -85,6 +89,12 @@ def bwrap_argv(
 
     writable = mode == "workspace-write"
     if writable:
+        for name in READONLY_NAMES:
+            # bubblewrap binds a link's target. The link itself stays in a writable folder.
+            if (workspace / name).is_symlink():
+                raise SandboxRefused(f"{name} in the workspace is a link, which a confined command could replace")
+        if os.path.lexists(workspace / ".sophon") and not (workspace / ".sophon").is_dir():
+            raise SandboxRefused(".sophon in the workspace is not a folder")
         # The policy folder has to exist to be bound read-only, else harness.local.yaml could be created.
         (workspace / ".sophon").mkdir(exist_ok=True)
     ws = path_map(workspace)
@@ -92,11 +102,11 @@ def bwrap_argv(
     argv += ["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run"]
     argv += ["--bind" if writable else "--ro-bind", ws, ws]
     for entry in sorted(workspace.iterdir()):
-        mapped = path_map(entry)
+        # Resolved only when bound: a link loop elsewhere at the root must not stop every command.
         if is_hidden_name(entry.name) and entry.is_file():
-            argv += ["--ro-bind", "/dev/null", mapped]
+            argv += ["--ro-bind", "/dev/null", path_map(entry)]
         elif writable and entry.name in READONLY_NAMES:
-            argv += ["--ro-bind", mapped, mapped]
+            argv += ["--ro-bind", path_map(entry), path_map(entry)]
     for path in binds:
         argv += ["--bind", path, path]
     for path in ro_binds:
@@ -179,14 +189,17 @@ def windows_confined_argv(command: str, *, workspace: Path, cwd: Path, mode: str
             f"error: sandbox unavailable (no bubblewrap in WSL distro {distro!r}:"
             f" wsl -d {distro} -- sudo apt install bubblewrap, or set SOPHON_WSL_DISTRO)"
         )
-    inner = bwrap_argv(
-        ["bash", "-lc", command],
-        program=_WSL_BWRAP,
-        workspace=workspace,
-        cwd=cwd,
-        mode=mode,
-        path_map=to_wsl_path,
-    )
+    try:
+        inner = bwrap_argv(
+            ["bash", "-lc", command],
+            program=_WSL_BWRAP,
+            workspace=workspace,
+            cwd=cwd,
+            mode=mode,
+            path_map=to_wsl_path,
+        )
+    except (SandboxRefused, OSError, RuntimeError) as exc:
+        return f"error: sandbox unavailable ({exc})"
     return wsl_exec_argv(distro, inner)
 
 
@@ -243,16 +256,20 @@ def linux_confined_argv(
     inner = landlock_argv(command, workspace=workspace, mode=mode, tmp=tmp) if layered else ["bash", "-lc", command]
     if not bwrap:
         return inner
-    return bwrap_argv(
-        inner,
-        program=bwrap,
-        workspace=workspace,
-        cwd=cwd,
-        mode=mode,
-        path_map=lambda path: str(path.resolve()),
-        binds=(tmp,) if tmp else (),
-        ro_binds=_hidden_interpreter() if layered else (),
-    )
+    try:
+        return bwrap_argv(
+            inner,
+            program=bwrap,
+            workspace=workspace,
+            cwd=cwd,
+            mode=mode,
+            path_map=lambda path: str(path.resolve()),
+            binds=(tmp,) if tmp else (),
+            ro_binds=_hidden_interpreter() if layered else (),
+        )
+    except (SandboxRefused, OSError, RuntimeError) as exc:
+        # OSError: .sophon cannot be created. RuntimeError: a link loop where a bind needs the target.
+        return f"error: sandbox unavailable ({exc})"
 
 
 _NO_BACKEND = "needs bubblewrap, or Landlock ABI 4 with the workspace on a local filesystem"

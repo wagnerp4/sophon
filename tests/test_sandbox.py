@@ -536,6 +536,7 @@ class BackendChoiceTests(unittest.TestCase):
         layered: bool,
         interop: bool = False,
         workspace: Path | None = None,
+        mode: str = "read-only",
     ):
         workspace = workspace or Path(tempfile.mkdtemp())
         with (
@@ -545,8 +546,52 @@ class BackendChoiceTests(unittest.TestCase):
             patch.object(sandbox, "wsl_interop_enabled", return_value=interop),
         ):
             return sandbox.linux_confined_argv(
-                "true", workspace=workspace, cwd=workspace, mode="read-only"
+                "true", workspace=workspace, cwd=workspace, mode=mode
             )
+
+    def test_a_workspace_it_cannot_protect_is_refused_not_crashed_on(self) -> None:
+        # The fuzz found FileExistsError for a .sophon file and RuntimeError for a link loop.
+        cases = {
+            ".sophon is a file": lambda ws: (ws / ".sophon").write_text("x"),
+            ".sophon dangles": lambda ws: (ws / ".sophon").symlink_to(ws / "gone"),
+            ".git is a link": lambda ws: (ws / ".git").symlink_to(tempfile.mkdtemp()),
+        }
+        for label, make in cases.items():
+            workspace = Path(tempfile.mkdtemp())
+            make(workspace)
+            result = self._choose(
+                bwrap="/usr/bin/bwrap",
+                layered=False,
+                workspace=workspace,
+                mode="workspace-write",
+            )
+            self.assertIsInstance(result, str, label)
+            self.assertTrue(result.startswith("error: sandbox unavailable ("), result)
+            read_only = self._choose(
+                bwrap="/usr/bin/bwrap", layered=False, workspace=workspace
+            )
+            self.assertIsInstance(read_only, list, label)
+
+    def test_a_link_loop_at_the_root_does_not_stop_confined_commands(self) -> None:
+        workspace = Path(tempfile.mkdtemp())
+        (workspace / "loop").symlink_to("loop")
+        (workspace / ".env.loop").symlink_to(".env.loop")
+        for mode in ("read-only", "workspace-write"):
+            self.assertIsInstance(
+                self._choose(
+                    bwrap="/usr/bin/bwrap",
+                    layered=False,
+                    workspace=workspace,
+                    mode=mode,
+                ),
+                list,
+                mode,
+            )
+            with patch.object(sandbox, "_wsl_bwrap_available", return_value=True):
+                win = sandbox.windows_confined_argv(
+                    "ls", workspace=workspace, cwd=workspace, mode=mode
+                )
+            self.assertIsInstance(win, list, mode)
 
     def test_bubblewrap_wraps_the_landlock_launcher(self) -> None:
         argv = self._choose(bwrap="/usr/bin/bwrap", layered=True)
