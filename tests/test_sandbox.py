@@ -173,6 +173,27 @@ class PlanTests(unittest.TestCase):
             [str(workspace / ".venv")],
         )
 
+    def test_credential_stores_under_home_are_not_granted(self) -> None:
+        home = Path(tempfile.mkdtemp()).resolve()
+        for rel in (
+            ".config/git/credentials",
+            ".config/git/config",
+            ".local/share/uv/credentials/x",
+        ):
+            (home / rel).parent.mkdir(parents=True, exist_ok=True)
+            (home / rel).write_text("x", encoding="utf-8")
+        with patch.dict(os.environ, {"HOME": str(home), "PATH": "/usr/bin"}):
+            paths = [path for path, _ in landlock.plan("read-only", tempfile.mkdtemp())]
+        self.assertIn(str(home / ".config/git/config"), paths)
+        self.assertIn(str(home / ".local/share/uv/python"), paths)
+        for secret in (
+            ".config/git",
+            ".config/git/credentials",
+            ".local/share/uv",
+            ".local/share/uv/credentials",
+        ):
+            self.assertNotIn(str(home / secret), paths, secret)
+
     def test_path_entries_never_cover_the_workspace(self) -> None:
         workspace = Path(tempfile.mkdtemp()).resolve()
         (workspace / ".env").write_text("SECRET=1", encoding="utf-8")
