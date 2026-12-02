@@ -24,11 +24,14 @@ After steps 1 to 3 and the review fixes (PR #7). Measured on the WSL checkout: D
 - `/sandbox full|workspace-write|read-only|vm` sets one session-wide mode. `sandbox:` in `harness.yaml` is the default. Nothing binds it to a model yet.
 - Only `shell_exec` is rerouted. `shell_ls`, `shell_read`, `shell_cd` and every other pack act on the host in all modes.
 - Linux: bubblewrap outside, the Landlock launcher (`src/integrations/shell/landlock.py`) inside. Either runs alone when the other is missing. No bubblewrap on a WSL distro with interop on, or neither backend: `error: sandbox unavailable`. bubblewrap is taken only from root-owned system paths, never from `PATH`.
-- The launcher's source and the real interpreter are taken once when sophon starts and passed with `-c`, so a confined command that rewrites `landlock.py` or `.venv/bin/python` changes nothing for the next one. An interpreter inside the workspace is refused for Landlock.
+- The launcher's source and the real interpreter are taken once when sophon starts and passed with `-c`, so a confined command that rewrites `landlock.py` or `.venv/bin/python` changes nothing for the next one. An interpreter inside the workspace is refused while Landlock is there, also when bubblewrap could run alone: that would drop the read allow-list without a word. A Landlock check that times out refuses the command too ("run the command again").
+- In `workspace-write` the code sophon runs from stays read-only: its package, the venv, and in a checkout `scripts/`, `pyproject.toml`, `uv.lock` and `.python-version`. Through Landlock rules and, with bubblewrap, read-only binds. In sophon's own checkout this leaves those paths unwritable for confined commands.
+- `PATH` entries inside the workspace (`.venv/bin` under `uv run`) are not tool folders for Landlock: a command could make one a link to `~/.ssh`. The workspace rules cover a real folder there.
+- In a git worktree, `.git` is a file that points outside the workspace. Landlock grants read on the worktree's git folder and the main repo's `.git` when both point back at this worktree, so read-only `git status` and `git log` work.
 - Windows TUI: bubblewrap through `wsl.exe -d $SOPHON_WSL_DISTRO --exec`, the argv base64-encoded, so no shell outside the sandbox expands `$(...)` or file names. No Landlock layer.
 - macOS: no confined backend yet. `read-only` and `workspace-write` fail closed.
 - `SOPHON_SANDBOX_READ` (path list, `:`-separated) adds read-only roots to the Landlock allow-list. A root that holds the workspace is narrowed to its other entries.
-- A policy file that is there but unusable (unreadable, not UTF-8, not YAML, not a mapping, not a regular file) closes the gate: plan mode, `read-only`, and every gated tool is refused until the file is fixed and `/permissions reload` runs.
+- A policy file that is there but unusable (unreadable, not UTF-8, not YAML, not a mapping, not a regular file, a `.sophon` folder that cannot be read) closes the gate: plan mode, `read-only`, and every gated tool is refused until the file is fixed and `/permissions reload` runs.
 - A workspace on a Windows drive (9p) skips Landlock: its rules do not match below the mount root. bubblewrap alone handles it.
 - Children inherit the parent's sandbox and session override.
 
@@ -49,11 +52,14 @@ After steps 1 to 3 and the review fixes (PR #7). Measured on the WSL checkout: D
 Limits that hold today:
 
 - Only `.env` files at the workspace root are hidden. A nested `sub/.env` is readable.
-- Environment variables are dropped by name (words such as `TOKEN`, `KEY`, `PAT`, parts such as `PASSWORD`, `SECRET`, `APIKEY`) and by value (URL userinfo, known token formats). A credential under a plain name in a plain format still passes.
+- Environment variables are dropped by name (words such as `TOKEN`, `KEY`, `PAT`, `JWT`, parts such as `PASSWORD`, `SECRET`, `APIKEY`, `WEBHOOK`) and by value (URL userinfo, known token formats including JWTs and npm tokens, Slack and Discord webhook URLs). A credential under a plain name in a plain format still passes.
+- Landlock does not restrict `chmod`. Under Landlock alone a command can make `.sophon` unreadable; the next start then closes the gate (see above) instead of running without the policy. bubblewrap refuses the `chmod`.
 - Pathname unix sockets outside `/run` and `/tmp` stay reachable, for example `~/.docker/desktop/docker.sock`. Neither layer covers them.
 - Only names at the workspace root are protected. With `workspace: ..` in `harness.yaml`, `proj/.sophon` is writable. Nested `.git/hooks` likewise.
 - With bubblewrap alone (Windows, a workspace on 9p), an absent `.git`, `.claude`, `.cursor` or `.codex` can be created. In `workspace-write` a protected name that is a link is refused.
 - A child that calls `setsid` leaves the process group and outlives the timeout. It stays confined.
+- `sandbox:` accepts only the four mode names. Any other value, `strict` included, means `full` until the profiles of the next PR (#8) reject unknown names.
+- In a git worktree, a confined command cannot write the git folders outside the workspace, so `git add` and `git commit` fail there as they do below `.git`.
 
 vm, unchanged: KVM is loaded but `/dev/kvm` is root-only, so QEMU still runs TCG. `-nic user` gives the guest unrestricted egress. No workspace share. Every exec pays a fresh ssh handshake. `shell_exec` is auto-allowed.
 
