@@ -103,8 +103,8 @@ def confined_cd(session: ShellSession, path: str | None) -> tuple[bool, str]:
         if not (path or "").strip()
         else session.resolve_path(path)
     )
-    # "builtin cd", not "cd": the runner would take a plain cd as its own host-side directory change.
-    code, out = _run(session, f"builtin cd -- {_arg(session, str(target))} && echo ok")
+    # The && keeps the runner from taking this as a cd of its own. Not "builtin cd": dash lacks it.
+    code, out = _run(session, f"cd -- {_arg(session, str(target))} && echo ok")
     if code != 0 or not out.endswith("ok"):
         return False, f"not a directory the sandbox can enter: {target}"
     session.cwd = target

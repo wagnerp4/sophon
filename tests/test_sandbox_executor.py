@@ -85,6 +85,14 @@ class ConfinedToolTests(unittest.TestCase):
         self.assertTrue(result.handled_as_cd)
         self.assertEqual(self.session.cwd, self.workspace.resolve())
 
+    def test_cd_works_whatever_the_login_shell(self) -> None:
+        # The launcher runs $SHELL. dash has no "builtin", so shell_cd failed for every path.
+        with patch.dict(os.environ, {"SHELL": "/bin/sh"}):
+            self.assertEqual(
+                self._tool("shell_cd", path="src"),
+                str((self.workspace / "src").resolve()),
+            )
+
     def test_profile_timeout_caps_every_command(self) -> None:
         import time
 
@@ -140,7 +148,7 @@ class RoutingTests(unittest.TestCase):
                 self.session.run(command)
         self.assertEqual(self.session.cwd, self.workspace)
         self.assertTrue(
-            all(c.startswith(("builtin cd", "cd x")) for c in self.ran), self.ran
+            all(c.startswith(("cd -- ", "cd x")) for c in self.ran), self.ran
         )
 
     def test_an_unknown_mode_runs_nothing_on_the_host(self) -> None:
