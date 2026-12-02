@@ -123,13 +123,16 @@ class FilesystemTypeTests(unittest.TestCase):
     )
 
     def test_longest_mount_point_wins(self) -> None:
+        self.assertEqual(landlock.mount_type("/mnt/c/Users/x", self.MOUNTINFO), "9p")
+        self.assertEqual(landlock.mount_type("/mnt/cdrom", self.MOUNTINFO), "ext4")
         self.assertEqual(
-            landlock.filesystem_type("/mnt/c/Users/x", self.MOUNTINFO), "9p"
+            landlock.mount_type("/home/me/my disk/a", self.MOUNTINFO), "xfs"
         )
-        self.assertEqual(landlock.filesystem_type("/mnt/cdrom", self.MOUNTINFO), "ext4")
-        self.assertEqual(
-            landlock.filesystem_type("/home/me/my disk/a", self.MOUNTINFO), "xfs"
-        )
+
+    def test_truncated_or_odd_mountinfo_never_raises(self) -> None:
+        for broken in ("1 2 3 / /x rw -", "garbage", "- - - - -", "\x00 - x"):
+            self.assertEqual(landlock.mount_type("/x/y", broken), "")
+        self.assertEqual(landlock.filesystem_type("/tmp\x00/x"), "")
 
     @unittest.skipUnless(
         _HAS_LANDLOCK and landlock.filesystem_type("/mnt/c") == "9p",
