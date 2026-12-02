@@ -3202,7 +3202,7 @@ def _cmd_github(state: _SessionState, arg: str) -> bool:
     return False
 
 
-@_register("key", "Save a required key from chat: /key [github|openai|anthropic|google|cancel].")
+@_register("key", "Save a required key from chat: /key [github|huggingface|openai|anthropic|google|cancel].")
 def _cmd_key(state: _SessionState, arg: str) -> bool:
     from cli.key_prompt import KEY_PROMPTS, begin_key_prompt, missing_key_ids
 
@@ -3220,7 +3220,7 @@ def _cmd_key(state: _SessionState, arg: str) -> bool:
         _emit("Start one with /key " + missing[0])
         return False
     if token not in KEY_PROMPTS:
-        _emit("usage: /key [github|openai|anthropic|google|cancel]")
+        _emit("usage: /key [github|huggingface|openai|anthropic|google|cancel]")
         return False
     _emit(begin_key_prompt(state, token))
     return False

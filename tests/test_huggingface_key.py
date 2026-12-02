@@ -1,0 +1,84 @@
+"""/key huggingface checks HF_TOKEN with the Hub, then saves it."""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+_SRC = Path(__file__).resolve().parents[1] / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+import httpx
+from huggingface_hub.errors import HfHubHTTPError
+
+from cli import key_prompt
+from utils.device import env_bootstrap
+
+TOKEN = "hf_" + "a1B2" * 9
+REPO = "google/gemma-4-12B-it"
+
+
+def _http_error(cls: type, status: int) -> Exception:
+    request = httpx.Request("GET", f"https://huggingface.co/{REPO}")
+    return cls("hub says no", response=httpx.Response(status, request=request))
+
+
+class HuggingfaceKeyTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dotenv = Path(tmp.name) / ".env"
+        patches = (
+            mock.patch.object(env_bootstrap, "DOTENV_LOAD_PATH", self.dotenv),
+            mock.patch.dict(os.environ, {}, clear=False),
+        )
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        os.environ.pop("HF_TOKEN", None)
+        self.state = SimpleNamespace(pending_secret_key="")
+
+    def _paste(self, whoami: object) -> str:
+        self.assertIn(
+            "HF_TOKEN", key_prompt.begin_key_prompt(self.state, "huggingface")
+        )
+        target = "huggingface_hub.HfApi.whoami"
+        options = {"side_effect": whoami} if isinstance(whoami, Exception) else {}
+        with mock.patch(target, return_value=whoami, **options) as call:
+            note = key_prompt.take_pending_secret(self.state, f"  '{TOKEN}' ")
+        call.assert_called_once_with(token=TOKEN)
+        return note or ""
+
+    def test_accepted_token_is_saved(self) -> None:
+        note = self._paste({"name": "someone"})
+        self.assertIn("accepted it as someone", note)
+        self.assertNotIn(TOKEN, note)
+        self.assertEqual(os.environ["HF_TOKEN"], TOKEN)
+        self.assertIn(f"HF_TOKEN={TOKEN}", self.dotenv.read_text(encoding="utf-8"))
+        self.assertEqual(self.state.pending_secret_key, "")
+
+    def test_rejected_token_is_removed_and_asked_again(self) -> None:
+        note = self._paste(_http_error(HfHubHTTPError, 401))
+        self.assertIn("rejected", note)
+        self.assertNotIn("HF_TOKEN", os.environ)
+        self.assertFalse(self.dotenv.exists())
+        self.assertEqual(self.state.pending_secret_key, "huggingface")
+
+    def test_offline_keeps_the_token(self) -> None:
+        note = self._paste(OSError("no network"))
+        self.assertIn("Could not check", note)
+        self.assertEqual(os.environ["HF_TOKEN"], TOKEN)
+
+    def test_token_is_redacted(self) -> None:
+        self.assertEqual(key_prompt.redact_secrets(f"x {TOKEN} y"), "x [redacted] y")
+        self.assertTrue(key_prompt.contains_secret(TOKEN))
+
+
+if __name__ == "__main__":
+    unittest.main()
