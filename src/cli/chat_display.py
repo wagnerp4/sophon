@@ -30,7 +30,6 @@ _MODE_COLORS = {
     "plan": "#eab308",
 }
 
-SESSION_SEPARATOR = "─" * 32
 
 ESSENTIAL_SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/help", "full command list (also ? or F1 in TUI)"),
@@ -314,7 +313,9 @@ def _inventory_line(state: _SessionState) -> str:
     from cli.chat import harness_inventory_counts
 
     n_skills, n_tools, n_mcp, n_injected = harness_inventory_counts(state)
-    return f"skills {n_skills} · tools {n_tools} · mcp {n_mcp} · injected {n_injected}"
+    return (
+        f" Skills: {n_skills} · NexusTools: {n_tools} · MCP: {n_mcp} · Injected: {n_injected}"
+    )
 
 
 def _harness_mode_name(state: _SessionState) -> str:
@@ -435,7 +436,7 @@ def chat_session_header_lines(
     add(_HEADER_HINT, "dim")
     on = [bit for bit in _status_integration_bits(state) if not bit.endswith(" off")]
     runtime = [bit for bit in _status_runtime_bits(state) if not bit.endswith(" off")]
-    add(" · ".join(on + [_inventory_line(state)] + runtime), "dim")
+    add(" · ".join(on + [_inventory_line(state).strip()] + runtime), "dim")
     return lines
 
 
