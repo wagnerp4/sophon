@@ -128,7 +128,7 @@ def parse_profile(name: str, data: object) -> SandboxProfile:
         raise ProfileError(f"{key!r} is a built-in profile and cannot be redefined")
     if not isinstance(data, dict):
         raise ProfileError(f"profile {key!r} must be a mapping")
-    unknown = sorted(set(data) - _KEYS)
+    unknown = sorted(map(str, set(data) - _KEYS))  # keys of any YAML type
     if unknown:
         raise ProfileError(
             f"profile {key!r}: unknown keys {unknown} (allowed: {sorted(_KEYS)})"
@@ -176,7 +176,7 @@ def parse_profile(name: str, data: object) -> SandboxProfile:
 def _parse_limits(key: str, backend: str, raw: object) -> dict[str, int]:
     if not isinstance(raw, dict):
         raise ProfileError(f"profile {key!r}: limits must be a mapping")
-    unknown = sorted(set(raw) - set(_LIMIT_KEYS))
+    unknown = sorted(map(str, set(raw) - set(_LIMIT_KEYS)))
     if unknown:
         raise ProfileError(
             f"profile {key!r}: unknown limits {unknown} (allowed: {sorted(_LIMIT_KEYS)})"
@@ -239,7 +239,7 @@ def parse_bindings(raw: object) -> tuple[list[Binding], list[str]]:
             errors.append(f"assign #{index}: must be a mapping")
             continue
         kinds = [kind for kind in ("model", "agent") if kind in row]
-        unknown = sorted(set(row) - {"model", "agent", "sandbox", "lock"})
+        unknown = sorted(map(str, set(row) - {"model", "agent", "sandbox", "lock"}))
         target = canonical_name(row.get("sandbox"))
         if len(kinds) != 1 or unknown or not target:
             errors.append(

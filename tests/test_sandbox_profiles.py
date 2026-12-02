@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 _SRC = Path(__file__).resolve().parents[1] / "src"
@@ -412,6 +413,67 @@ class ChildFloorTests(unittest.TestCase):
             "vault_read", {"path": "a.md"}, cwd=child.project_root, ask=None
         )
         self.assertFalse(verdict.allowed)
+
+
+class MalformedPolicyTests(unittest.TestCase):
+    """Whatever a repo's harness.yaml holds, the answer is a refusal, never a traceback (PR #8 M3)."""
+
+    WEIRD = (
+        {"sandboxes": {1: "a", "b": {1: "x"}}},
+        {"sandboxes": {"c": {"limits": {2: 3, "timeout_s": 5}}}},
+        {"assign": [{1: "x", "model": "hf:*", "sandbox": "read-only"}]},
+        {"sandboxes": {"d": {"backend": "bwrap", None: 1}}, "sandbox": "d"},
+    )
+
+    def test_mixed_keys_never_raise(self) -> None:
+        from harness.policy import policy_from_mapping
+        from harness.sandbox_commands import sandbox_command
+
+        for raw in self.WEIRD:
+            harness = Harness(
+                project_root=Path(tempfile.mkdtemp()), policy=policy_from_mapping(raw)
+            )
+            harness.route = "hf:x"
+            harness.resolve_sandbox()
+            harness.describe()
+            harness.authorize(
+                "shell_exec", {"command": "ls"}, cwd=harness.project_root, ask=None
+            )
+            for arg in ("", "list", "default", "assign read-only", "read-only"):
+                sandbox_command(harness, arg)
+
+    def test_an_exception_while_resolving_is_a_refusal(self) -> None:
+        harness = _state().harness
+        with unittest.mock.patch(
+            "harness.sandbox_profile.resolve", side_effect=RuntimeError("boom")
+        ):
+            resolution = harness.resolve_sandbox()
+            verdict = harness.authorize(
+                "vault_read", {"path": "a"}, cwd=harness.project_root, ask=None
+            )
+        self.assertIsNone(resolution.profile)
+        self.assertIn("boom", resolution.error)
+        self.assertFalse(verdict.allowed)
+
+    def test_tag_errors_in_yaml_close_the_policy(self) -> None:
+        root = Path(tempfile.mkdtemp())
+        (root / ".sophon").mkdir()
+        for text in ("sandbox: !!int abc\n", "when: !!timestamp nope\n"):
+            (root / ".sophon" / "harness.yaml").write_text(text, encoding="utf-8")
+            self.assertIn("not valid YAML", load_policy(root).problem, text)
+
+    def test_persist_refuses_a_broken_local_file_and_leaves_it_alone(self) -> None:
+        from harness.sandbox_commands import sandbox_command
+
+        harness = _state().harness
+        local = harness.project_root / ".sophon" / "harness.local.yaml"
+        local.parent.mkdir()
+        for text in ("assign: [\n", "\xff\xfe", "assign: {model: x}\n"):
+            local.write_bytes(text.encode("latin-1"))
+            harness.sandbox_override = "read-only"
+            lines, _ = sandbox_command(harness, "persist")
+            self.assertTrue(lines[0].startswith("error: cannot persist"), (text, lines))
+            self.assertEqual(local.read_bytes(), text.encode("latin-1"))
 
 
 if __name__ == "__main__":

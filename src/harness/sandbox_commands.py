@@ -7,7 +7,7 @@ from typing import Any
 import yaml
 
 from harness.gate import Harness
-from harness.policy import harness_local_path
+from harness.policy import PolicyUnusable, harness_local_path, read_policy_mapping
 from harness.sandbox_profile import (
     Binding,
     canonical_name,
@@ -105,10 +105,16 @@ def _assign(harness: Harness, args: list[str]) -> list[str]:
 
 def _persist(harness: Harness) -> list[str]:
     path = harness_local_path(harness.project_root)
-    data: dict[str, Any] = {}
-    if path.is_file():
-        loaded = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        data = loaded if isinstance(loaded, dict) else {}
+    try:
+        data: dict[str, Any] = read_policy_mapping(path) or {}
+    except PolicyUnusable as exc:
+        return [
+            f"error: cannot persist: {path.name}: {exc}. Fix or remove it, then /permissions reload"
+        ]
+    if "assign" in data and not isinstance(data["assign"], list):
+        return [
+            f"error: cannot persist: assign: in {path.name} is not a list. Fix it first"
+        ]
     written: list[str] = []
     if harness.sandbox_override:
         data["sandbox"] = harness.sandbox_override

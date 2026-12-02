@@ -200,6 +200,12 @@ class PolicyUnusable(ValueError):
 
 
 def _read_policy_file(path: Path) -> Policy | None:
+    loaded = read_policy_mapping(path)
+    return None if loaded is None else policy_from_mapping(loaded)
+
+
+def read_policy_mapping(path: Path) -> dict[str, Any] | None:
+    """The mapping in a policy file, None when there is no file. PolicyUnusable for anything else."""
     try:
         # Not os.path.lexists: it says "absent" for any error, and a command that can chmod
         # .sophon to 000 would turn the policy off. Only a missing file counts as absent.
@@ -222,17 +228,20 @@ def _read_policy_file(path: Path) -> Policy | None:
         if len(data) > _MAX_POLICY_BYTES:
             raise PolicyUnusable("larger than 1 MiB")
         loaded = yaml.safe_load(data.decode("utf-8"))
+    except PolicyUnusable:
+        raise
     except OSError as exc:
         raise PolicyUnusable(exc.strerror or type(exc).__name__) from None
     except UnicodeDecodeError:
         raise PolicyUnusable("not UTF-8") from None
-    except (yaml.YAMLError, RecursionError):
+    except (yaml.YAMLError, RecursionError, ValueError, TypeError, AttributeError):
+        # The last three come from tag constructors: !!int abc, !!timestamp x.
         raise PolicyUnusable("not valid YAML") from None
     if loaded is None:
         loaded = {}  # an empty file
     if not isinstance(loaded, dict):
         raise PolicyUnusable("not a mapping")
-    return policy_from_mapping(loaded)
+    return loaded
 
 
 def _string_list(value: object) -> list[str]:
