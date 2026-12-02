@@ -55,11 +55,19 @@ _FILE_RIGHTS = EXECUTE | WRITE_FILE | READ_FILE | TRUNCATE
 DEVICES = ("/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom")
 SYSTEM_ROOTS = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/opt")
 INFO_ROOTS = ("/etc", "/proc", "/sys")  # readable, not executable
+# Named folders, not their parents: ~/.local/share/uv also holds uv's credentials/.
 TOOL_HOMES = (
-    ".local/bin", ".local/lib", ".local/share/uv", ".cargo/bin", ".cargo/registry", ".cargo/git",
-    ".rustup", ".nvm", ".pyenv", ".bun", ".deno", "go",
+    ".local/bin", ".local/lib", ".local/share/uv/python", ".local/share/uv/tools", ".cargo/bin",
+    ".cargo/registry", ".cargo/git", ".rustup", ".nvm", ".pyenv", ".bun", ".deno", "go",
 )  # fmt: skip
-HOME_CONFIG = (".gitconfig", ".config/git")  # git dies on a config file it may not read
+# git dies on a config file it may not read. Named files: ~/.config/git also holds the plaintext
+# store of git-credential-store (credentials).
+HOME_CONFIG = (
+    ".gitconfig",
+    ".config/git/config",
+    ".config/git/ignore",
+    ".config/git/attributes",
+)
 # Workspace entries a confined command may read but never change: harness policy and state,
 # and places where a write would run code outside the sandbox later (git hooks, agent settings).
 READONLY_NAMES = (".sophon", ".git", ".claude", ".cursor", ".codex")
