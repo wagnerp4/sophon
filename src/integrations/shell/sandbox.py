@@ -311,11 +311,28 @@ def _dotenv_keys(workspace: Path) -> set[str]:
         files.append(Path(env_bootstrap.DOTENV_LOAD_PATH))
     keys: set[str] = set()
     for path in files:
-        try:
-            keys.update(env_bootstrap.parse_dotenv_assignments(path.read_text(encoding="utf-8-sig", errors="replace")))
-        except OSError:
-            continue
+        keys.update(env_bootstrap.parse_dotenv_assignments(_read_small_text(path)))
     return keys
+
+
+_DOTENV_MAX_BYTES = 1 << 20
+
+
+def _read_small_text(path: Path) -> str:
+    """A regular file's text, at most 1 MiB of it. "" for anything else.
+
+    The workspace decides what a .env.* entry is: a link to /dev/zero filled memory without end
+    and a FIFO blocked the read for good. Opened non-blocking, then checked on the open file.
+    """
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        with os.fdopen(os.open(path, flags), "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                return ""
+            data = handle.read(_DOTENV_MAX_BYTES)
+    except OSError:
+        return ""
+    return data.decode("utf-8-sig", errors="replace")
 
 
 def confined_env(workspace: Path, *, tmp: str = "") -> dict[str, str]:
