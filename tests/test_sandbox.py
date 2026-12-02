@@ -97,22 +97,78 @@ class PlanTests(unittest.TestCase):
             self.assertFalse(landlock.is_hidden_name(visible), visible)
 
     def test_rules_attach_to_entries_not_to_the_workspace_root(self) -> None:
-        workspace = Path(tempfile.mkdtemp())
+        workspace = Path(tempfile.mkdtemp()).resolve()
         (workspace / "a.txt").write_text("x", encoding="utf-8")
         (workspace / ".env").write_text("SECRET=1", encoding="utf-8")
         (workspace / ".sophon").mkdir()
-        (workspace / "link").symlink_to(tempfile.mkdtemp())
+        (workspace / "d").mkdir()
+        (workspace / "link").symlink_to("d")
         rules = dict(landlock.plan("workspace-write", str(workspace)))
         self.assertEqual(rules[str(workspace)], landlock.READ_DIR)
         self.assertNotIn(str(workspace / ".env"), rules)
         self.assertEqual(rules[str(workspace / ".sophon")], landlock.READ)
-        self.assertEqual(rules[str(workspace / "link")], landlock.READ)
+        listed = landlock.plan("workspace-write", str(workspace))
+        self.assertIn((str(workspace / "d"), landlock.READ | landlock.WRITE), listed)
+        self.assertIn(
+            (str(workspace / "d"), landlock.READ), listed
+        )  # the link, read-only
+        self.assertNotIn(str(workspace / "link"), rules)
         self.assertEqual(
             rules[str(workspace / "a.txt")], landlock.READ | landlock.WRITE
         )
         read_only = dict(landlock.plan("read-only", str(workspace)))
         self.assertEqual(read_only[str(workspace / "a.txt")], landlock.READ)
         self.assertNotIn("/", rules)
+
+    def test_links_at_the_root_grant_nothing_outside_and_no_secret(self) -> None:
+        # Git stores links. Followed as they are, these granted reads on /, the workspace root
+        # (.env included) and .env itself.
+        workspace = Path(tempfile.mkdtemp()).resolve()
+        (workspace / ".env").write_text("SECRET=1", encoding="utf-8")
+        (workspace / "d").mkdir()
+        hostile = {
+            "up": "/",
+            "home": "../..",
+            "me": ".",
+            "plain": ".env",
+            "via": "d/../.env",
+        }
+        for name, target in hostile.items():
+            (workspace / name).symlink_to(target)
+        (workspace / "ok").symlink_to("d")
+        rules = landlock.plan("read-only", str(workspace))
+        paths = [path for path, _ in rules]
+        for path in ("/", str(workspace.parent.parent), str(workspace / ".env")):
+            self.assertNotIn(path, paths)
+        self.assertEqual(
+            paths.count(str(workspace)), 1
+        )  # the READ_DIR rule, nothing more
+        self.assertEqual(
+            paths.count(str(workspace / "d")), 2
+        )  # its own rule and the link's
+
+    def test_a_read_root_that_holds_the_workspace_leaves_it_out(self) -> None:
+        # ~/go, /opt or a venv: a rule on the folder would cover the workspace and its .env.
+        root = Path(tempfile.mkdtemp()).resolve()
+        workspace = root / "src" / "proj"
+        for folder in (workspace, root / "bin", root / "src" / "other"):
+            folder.mkdir(parents=True)
+        (root / "src" / ".env").write_text("A=1", encoding="utf-8")
+        self.assertEqual(
+            landlock._around(str(root), str(workspace)),
+            [
+                str(root / "bin"),
+                str(root / "src" / ".env"),
+                str(root / "src" / "other"),
+            ],
+        )
+        self.assertEqual(landlock._around(str(workspace), str(workspace)), [])
+        self.assertEqual(landlock._around("/usr", str(workspace)), ["/usr"])
+        self.assertEqual(landlock._around(str(workspace / ".env"), str(workspace)), [])
+        self.assertEqual(
+            landlock._around(str(workspace / ".venv"), str(workspace)),
+            [str(workspace / ".venv")],
+        )
 
     def test_path_entries_never_cover_the_workspace(self) -> None:
         workspace = Path(tempfile.mkdtemp()).resolve()
