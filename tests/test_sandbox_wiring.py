@@ -17,6 +17,7 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from cli import chat
+from cli.chat_sandbox import run_vm
 from cli.host.windows_deploy import RSYNC_EXCLUDES
 from harness.gate import Harness
 from harness.policy import Policy
@@ -98,6 +99,18 @@ class VmWiringTests(unittest.TestCase):
             session.run("true")
             session.run("cd /tmp")
         self.assertEqual([argv[-1] for argv in argvs], ["none", "none"])
+
+
+class VmCommandTests(unittest.TestCase):
+    def test_a_refused_up_does_not_claim_the_vm_is_booting(self) -> None:
+        state = SimpleNamespace(
+            harness=None, project_root=tempfile.mkdtemp(), shell_session=None
+        )
+        for code, booting in ((1, False), (0, True)):
+            out: list[str] = []
+            with mock.patch.object(vm, "vm_control", return_value=(code, "vm: up")):
+                run_vm(state, "up", out.append)
+            self.assertEqual(any("booting" in line for line in out), booting, out)
 
 
 class DeployTests(unittest.TestCase):

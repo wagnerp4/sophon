@@ -3528,81 +3528,23 @@ def _cmd_permissions(state: _SessionState, arg: str) -> bool:
     " Profiles and model bindings: .sophon/harness.yaml.",
 )
 def _cmd_sandbox(state: _SessionState, arg: str) -> bool:
-    from harness import ensure_harness
-    from harness.sandbox_commands import sandbox_command
+    from cli.chat_sandbox import run_sandbox
 
-    harness = ensure_harness(state)
-    verb, _, rest = arg.strip().partition(" ")
-    if verb.lower() == "enter":
-        return _enter_sandbox_shell(state, rest.strip())
-    if verb.lower() == "leave":
-        _leave_sandbox_shell(state)
-        return False
-    lines, switched = sandbox_command(harness, arg)
-    for line in lines:
-        _emit(line)
-    if switched and harness.sandbox == "vm":
-        os.environ["SOPHON_SHELL_TOOLS"] = "1"
-        _emit("shell tools: on for this session; shell_exec runs inside the VM without permission prompts")
-        _cmd_vm(state, "up")
-    return False
-
-
-def _enter_sandbox_shell(state: _SessionState, name: str) -> bool:
-    from harness import ensure_harness
-    from harness.sandbox_commands import enter_shell
-
-    lines, profile = enter_shell(state, ensure_harness(state), name)
-    if profile is not None and profile.mode == "vm":
-        _cmd_vm(state, "up")
-    for line in lines:
-        _emit(line)
+    run_sandbox(state, arg, _emit)
     return False
 
 
 def _leave_sandbox_shell(state: _SessionState) -> None:
-    from harness import ensure_harness
-    from harness.sandbox_commands import leave_shell
+    from cli.chat_sandbox import leave_sandbox
 
-    for line in leave_shell(state, ensure_harness(state)):
-        _emit(line)
+    leave_sandbox(state, _emit)
 
 
 @_register("vm", "Sandbox VM: /vm [status|up|wait|down|reset|setup|ssh|exec CMD].")
 def _cmd_vm(state: _SessionState, arg: str) -> bool:
-    from integrations.shell.vm import VM_HOME, vm_control, vm_exec
+    from cli.chat_sandbox import run_vm
 
-    action, _, rest = arg.strip().partition(" ")
-    action = action.lower() or "status"
-    if action == "exec":
-        if not rest.strip():
-            _emit("usage: /vm exec COMMAND")
-            return False
-        session = state.shell_session
-        cwd = str(getattr(session, "vm_cwd", "") or VM_HOME)
-        code, output = vm_exec(rest, cwd=cwd, timeout_s=120)
-        _emit(output)
-        _emit(f"(exit {code})")
-        return False
-    timeouts = {"setup": 900.0, "wait": 960.0, "down": 60.0, "reset": 90.0}
-    if action not in ("status", "up", "wait", "down", "reset", "setup", "ssh"):
-        _emit("usage: /vm [status|up|wait|down|reset|setup|ssh|exec CMD]")
-        return False
-    if action in ("setup", "wait"):
-        _emit(f"(vm {action}: this can take several minutes)")
-    extra: list[str] = []
-    if action == "up":
-        from harness import ensure_harness
-        from integrations.shell.vm import vm_up_args
-
-        profile = ensure_harness(state).sandbox_profile
-        extra = vm_up_args(profile if profile is not None and profile.mode == "vm" else None)
-    _code, output = vm_control(action, *extra, timeout_s=timeouts.get(action, 120.0))
-    _emit(output)
-    if action == "up":
-        _emit("(booting in the background; /vm status shows when ssh is ready)")
-    if action == "ssh":
-        _emit("(run that in a WSL terminal for an interactive shell)")
+    run_vm(state, arg, _emit)
     return False
 
 
