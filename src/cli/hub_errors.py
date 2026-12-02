@@ -20,43 +20,59 @@ def _causes(exc: BaseException) -> list[BaseException]:
     return seen
 
 
-def _token_problem(exc: BaseException) -> bool:
-    """True when the download failed for lack of a working token (not a license)."""
+def _token_problem(exc: BaseException) -> BaseException | None:
+    """The cause when the download failed for lack of a working token (not a license)."""
     try:
         from huggingface_hub.errors import HfHubHTTPError, LocalTokenNotFoundError
     except ImportError:
-        return False
+        return None
     for cause in _causes(exc):
         if isinstance(cause, LocalTokenNotFoundError):
-            return True
+            return cause
         response = getattr(cause, "response", None)
         if (
             isinstance(cause, HfHubHTTPError)
             and getattr(response, "status_code", 0) == 401
         ):
-            return True
-    return False
+            return cause
+    return None
 
 
 def download_failure_reply(state: object, exc: BaseException, preset_key: str) -> str:
     """What chat shows after a failed download; opens the token prompt when that is the fix."""
+    from huggingface_hub.errors import GatedRepoError, RepositoryNotFoundError
+
     from backend.hf.registry import HF_MODEL_PRESETS
 
     repo_id = HF_MODEL_PRESETS[preset_key].repo_id
-    if not _token_problem(exc):
+    cause = _token_problem(exc)
+    if cause is None:
         return download_failure_text(
             exc, repo_id, retry=f"/model-download {preset_key}"
         )
     setattr(state, _RESUME_ATTR, preset_key)
-    lead = (
-        f"Downloading {preset_key} needs a Hugging Face token. "
-        "Paste it below and the download restarts by itself."
-    )
+    if isinstance(cause, RepositoryNotFoundError) and not isinstance(
+        cause, GatedRepoError
+    ):
+        lead = (
+            f"Hugging Face does not show {repo_id} without a token: it is private, "
+            "or the repo id is wrong. Paste a token below and the download restarts by itself."
+        )
+    else:
+        lead = (
+            f"Downloading {preset_key} needs a Hugging Face token. "
+            "Paste it below and the download restarts by itself."
+        )
     return lead + "\n" + begin_key_prompt(state, "huggingface")
 
 
-def take_secret_and_resume(state: object, line: str) -> tuple[str | None, str | None]:
-    """take_pending_secret, plus the preset to download again once an HF token was saved."""
+def take_secret_and_resume(
+    state: object, line: str, *, can_resume: bool = True
+) -> tuple[str | None, str | None]:
+    """take_pending_secret, plus the preset to download again once an HF token was saved.
+
+    A surface that cannot start the download (can_resume=False) gets the command instead.
+    """
     pending = str(getattr(state, "pending_secret_key", "") or "")
     note = take_pending_secret(state, line)
     resume = getattr(state, _RESUME_ATTR, None)
@@ -68,6 +84,8 @@ def take_secret_and_resume(state: object, line: str) -> tuple[str | None, str | 
     if note is None or getattr(state, "pending_secret_key", ""):
         return note, None  # not a token message yet, or the token was rejected
     setattr(state, _RESUME_ATTR, None)
+    if not can_resume:
+        return f"{note} Restart the download with /model-download {resume}.", None
     return note, resume
 
 

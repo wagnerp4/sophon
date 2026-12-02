@@ -19,6 +19,7 @@ from huggingface_hub.errors import (
     GatedRepoError,
     HfHubHTTPError,
     LocalTokenNotFoundError,
+    RepositoryNotFoundError,
 )
 
 from cli import hub_errors, key_prompt
@@ -95,6 +96,28 @@ class DownloadTokenResumeTests(unittest.TestCase):
         )
         key_prompt.begin_key_prompt(self.state, "huggingface")
         self.assertIsNone(hub_errors.take_secret_and_resume(self.state, TOKEN)[1])
+
+    def test_private_or_missing_repo_says_so(self) -> None:
+        reply = hub_errors.download_failure_reply(
+            self.state, _http_error(RepositoryNotFoundError, 401), PRESET
+        )
+        self.assertIn("private, or the repo id is wrong", reply)
+        self.assertEqual(self.state.pending_secret_key, "huggingface")
+        gated = hub_errors.download_failure_reply(
+            self.state, _http_error(GatedRepoError, 401), PRESET
+        )
+        self.assertIn(f"Downloading {PRESET} needs a Hugging Face token", gated)
+
+    def test_editor_gets_the_restart_command(self) -> None:
+        hub_errors.download_failure_reply(
+            self.state, LocalTokenNotFoundError("x"), PRESET
+        )
+        note, resume = hub_errors.take_secret_and_resume(
+            self.state, TOKEN, can_resume=False
+        )
+        self.assertIsNone(resume)
+        self.assertIn(f"Restart the download with /model-download {PRESET}.", note)
+        self.assertNotIn(TOKEN, note)
 
     def test_gated_repo_gives_the_retry_command_without_a_prompt(self) -> None:
         os.environ["HF_TOKEN"] = TOKEN
