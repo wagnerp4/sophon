@@ -934,11 +934,13 @@ class ChatScreen(TranscriptHostMixin, SlashDispatchMixin, PushToTalkMixin, ModeN
         send_line = line
         dropped = list(self._dropped_paths)
         state = app.session_state
-        from cli.key_prompt import take_pending_secret
+        from cli.hub_errors import take_secret_and_resume
 
-        secret_note = take_pending_secret(state, line)
+        secret_note, resume = take_secret_and_resume(state, line)
         if secret_note is not None:
             self._append_system(secret_note)
+            if resume:
+                self.run_worker(lambda: self._download_model_worker(resume), thread=True, exclusive=True)
             self.call_after_refresh(self._focus_prompt)
             return
         if dropped and paths_still_in_text(line, dropped) and not line.strip().startswith("/") and line.strip() != "!":
@@ -1046,7 +1048,12 @@ class ChatScreen(TranscriptHostMixin, SlashDispatchMixin, PushToTalkMixin, ModeN
                         )
             app.call_from_thread(self._append_system, f"(downloaded {preset_key} to {path})")
         except Exception as exc:
-            app.call_from_thread(self._append_system, f"(download failed: {exc})")
+            from functools import partial
+
+            from cli.hub_errors import download_failure_reply
+
+            reply = partial(download_failure_reply, app.session_state, exc, preset_key)
+            app.call_from_thread(lambda: self._append_system(reply()))
         finally:
             app.call_from_thread(self._set_busy, False)
 

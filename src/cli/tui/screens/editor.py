@@ -1373,9 +1373,9 @@ class EditorScreen(TranscriptHostMixin, SlashDispatchMixin, PushToTalkMixin, Mod
         if self.sst_recording() and not line.strip().lower().startswith("/listen"):
             self._cancel_sst_mic()
         self._sync_assist_context()
-        from cli.key_prompt import take_pending_secret
+        from cli.hub_errors import take_secret_and_resume
 
-        secret_note = take_pending_secret(state, line)
+        secret_note, _ = take_secret_and_resume(state, line, can_resume=False)
         if secret_note is not None:
             self.append_chat_system(secret_note)
             return
