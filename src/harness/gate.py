@@ -74,6 +74,14 @@ class Harness:
         return self.policy.mode if self.policy.mode in ("plan", "chat", "agent") else "agent"
 
     def resolve_sandbox(self):
+        from harness.sandbox_profile import Resolution
+
+        try:
+            return self._resolve_sandbox()
+        except Exception as exc:  # noqa: BLE001 - whatever the policy holds, the answer is a refusal
+            return Resolution(None, "error", f"error: sandbox unavailable (policy: {type(exc).__name__}: {exc})")
+
+    def _resolve_sandbox(self):
         from harness.sandbox_profile import parse_bindings, resolve
 
         bindings, _errors = parse_bindings(self.policy.assign)
