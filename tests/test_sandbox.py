@@ -669,6 +669,26 @@ class BackendChoiceTests(unittest.TestCase):
             self.assertIsInstance(result, str)
             self.assertTrue(result.startswith("error: sandbox unavailable"), result)
 
+    def test_a_timed_out_probe_is_asked_again_and_gets_no_secrets(self) -> None:
+        workspace = Path(tempfile.mkdtemp())
+        calls: list[dict[str, str]] = []
+
+        def popen(argv, *, cwd, timeout_s, env=None, isolate=False):
+            calls.append(env)
+            return (124, "timed out") if len(calls) == 1 else (0, "")
+
+        with (
+            patch.object(sandbox, "landlock_supported", return_value=True),
+            patch.object(sandbox, "popen_captured", popen),
+            patch.dict(sandbox.landlock_usable.__dict__, {"cache": {}}),
+            patch.dict(os.environ, {"HF_TOKEN": "hf_" + "x" * 30}),
+        ):
+            self.assertFalse(sandbox.landlock_usable(workspace))
+            self.assertTrue(sandbox.landlock_usable(workspace))
+            self.assertTrue(sandbox.landlock_usable(workspace))
+        self.assertEqual(len(calls), 2)  # the success is kept, the timeout was not
+        self.assertNotIn("HF_TOKEN", calls[0])
+
     @unittest.skipUnless(landlock.abi_version() >= 4, "needs Landlock ABI 4")
     def test_usable_probe_accepts_a_local_workspace(self) -> None:
         self.assertTrue(sandbox.landlock_usable(Path(tempfile.mkdtemp())))
