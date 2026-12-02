@@ -1,4 +1,4 @@
-"""Hub log lines stay inside the chat, never on top of the TUI."""
+"""Download progress reads as a bar, and hub log lines stay inside the chat."""
 
 from __future__ import annotations
 
@@ -13,7 +13,45 @@ _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from utils.download.hf import capture_hub_download_logs
+from utils.download.hf import (
+    capture_hub_download_logs,
+    format_download_bar_line,
+    format_download_progress,
+    normalize_hub_phase,
+)
+
+GIB = 2**30
+
+
+class ProgressTextTests(unittest.TestCase):
+    def test_waiting_phases_read_downloading_once_bytes_arrive(self) -> None:
+        for phase in (
+            "on-disk download",
+            "Downloading (incomplete total...)",
+            "Hub size known",
+        ):
+            self.assertEqual(normalize_hub_phase(phase, 5), "downloading")
+        self.assertIn(
+            "waiting for first bytes",
+            normalize_hub_phase("Downloading (incomplete total...)"),
+        )
+        self.assertEqual(
+            normalize_hub_phase("Fetching 12 files", 5), "Fetching 12 files"
+        )
+        self.assertTrue(
+            format_download_progress(GIB, 22 * GIB, "on-disk download").startswith(
+                "downloading\n"
+            )
+        )
+
+    def test_bar_width_and_numbers(self) -> None:
+        line = format_download_bar_line(
+            11 * GIB, 22 * GIB, bytes_per_s=20 * 2**20, bar_width=40
+        )
+        self.assertTrue(line.startswith("[" + "█" * 20 + "░" * 20 + "] 50"))
+        self.assertIn("11.00 GiB / 22.00 GiB", line)
+        self.assertIn("20.00 MiB/s", line)
+        self.assertIn("ETA", line)
 
 
 class HubLogCaptureTests(unittest.TestCase):

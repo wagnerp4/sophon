@@ -484,7 +484,7 @@ class ChatScreen(TranscriptHostMixin, SlashDispatchMixin, PushToTalkMixin, ModeN
         panel = self._query_widget("#progress-panel", Vertical)
         if panel is not None:
             panel.display = False
-            panel.styles.height = 2
+            panel.styles.height = 3
         curve = self._query_widget("#train-curve", Static)
         if curve is not None:
             curve.update("")
@@ -549,11 +549,11 @@ class ChatScreen(TranscriptHostMixin, SlashDispatchMixin, PushToTalkMixin, ModeN
 
                 curve_widget.update(f"loss {sparkline(losses)} {losses[-1]:.4f}")
                 curve_widget.display = True
-                panel.styles.height = 3
+                panel.styles.height = 4  # three rows plus the bottom border
             else:
                 curve_widget.update("")
                 curve_widget.display = False
-                panel.styles.height = 2
+                panel.styles.height = 3
         status = self._query_widget("#status-bar", Static)
         if status is not None:
             self._update_status_bar("")
@@ -566,17 +566,18 @@ class ChatScreen(TranscriptHostMixin, SlashDispatchMixin, PushToTalkMixin, ModeN
             return
         panel.display = True
         app = self.app
-        clean_phase = normalize_hub_phase(phase)
+        clean_phase = normalize_hub_phase(phase, n)
         if clean_phase.lower().startswith("downloading "):
             clean_phase = clean_phase.split(":", 1)[-1].strip()
         if isinstance(app, SophonTuiApp):
             clean_phase = app.format_with_elapsed(clean_phase)
         phase_widget.update(clean_phase)
         bps = float(getattr(app, "load_progress_bps", 0.0) or 0.0) if isinstance(app, SophonTuiApp) else 0.0
+        width = max(10, min(60, bar_widget.size.width - 64))
         if is_file_count_progress(n, total, phase) or is_file_count_progress(n, total, clean_phase):
-            bar_widget.update(format_download_bar_line(n, total, file_count=True))
+            bar_widget.update(format_download_bar_line(n, total, file_count=True, bar_width=width))
         else:
-            bar_widget.update(format_download_bar_line(n, total, bytes_per_s=bps))
+            bar_widget.update(format_download_bar_line(n, total, bytes_per_s=bps, bar_width=width))
         status = self._query_widget("#status-bar", Static)
         if status is not None:
             self._update_status_bar("")
@@ -1973,7 +1974,7 @@ class SophonTuiApp(App):
         }
 
         #progress-panel {
-            height: 2;
+            height: 3;
             padding: 0 1;
             background: $surface;
             border: solid $primary;

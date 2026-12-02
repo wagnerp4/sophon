@@ -176,8 +176,9 @@ def format_download_bar_line(
     *,
     bytes_per_s: float = 0.0,
     file_count: bool = False,
+    bar_width: int = 20,
 ) -> str:
-    bar = format_progress_bar(n, total)
+    bar = format_progress_bar(n, total, bar_width)
     pct = format_percent(n, total)
     if file_count:
         if total > 0:
@@ -196,8 +197,20 @@ def format_download_bar_line(
     return " · ".join(parts)
 
 
-def normalize_hub_phase(desc: str) -> str:
+_WAITING_PHASES = (
+    "",
+    "on-disk download",
+    "Hub size known",
+    "Hub size hint",
+    "Downloading (incomplete total...)",
+)
+
+
+def normalize_hub_phase(desc: str, n: int = 0) -> str:
+    """A readable phase; once bytes are on disk, the waiting phases read "downloading"."""
     phase = desc.strip()
+    if n > 0 and phase in _WAITING_PHASES:
+        return "downloading"
     if not phase:
         return "preparing download"
     if phase == "Downloading (incomplete total...)":
@@ -236,7 +249,7 @@ def format_download_progress(
     *,
     bytes_per_s: float = 0.0,
 ) -> str:
-    phase = normalize_hub_phase(desc)
+    phase = normalize_hub_phase(desc, n)
     file_count = is_file_count_progress(n, total, desc)
     detail = format_download_bar_line(
         n,
