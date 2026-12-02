@@ -16,7 +16,6 @@ Product constraints and intended architecture: [VISION.md](VISION.md), [directio
     - DONE: profile tools/net filter, no prompt for typed commands in a sandbox (step 7)
     - DONE: VM control connection, net none, limits, free port (step 8)
     - TODO: VM workspace copy-in that skips secrets; bwrap tmpfs over home (step 9); /sandbox check (step 10)
-    - NEXT: engine bench (`direction/engine.md` step 1)
     - Plan: `direction/next-energy-mcp-compact.md`
     - NEXT: stdio MCP + one scrape server (`direction/next-mcp-stdio-scrape.md`)
 - Skills
