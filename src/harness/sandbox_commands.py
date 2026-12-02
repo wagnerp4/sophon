@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 import yaml
@@ -32,7 +33,7 @@ def sandbox_command(harness: Harness, arg: str) -> tuple[list[str], str]:
     if verb == "persist":
         return _persist(harness), ""
     if verb == "default":
-        harness.sandbox_override = None
+        harness.sandbox_override = harness.shell_override = None
         return [
             "(session override cleared; bindings and the sandbox: default apply)",
             _status(harness),
@@ -41,6 +42,7 @@ def sandbox_command(harness: Harness, arg: str) -> tuple[list[str], str]:
         name = harness.set_sandbox(verb)
     except ValueError as exc:
         return [f"error: {exc}"], ""
+    harness.shell_override = None  # chosen on purpose: /sandbox leave keeps it
     return [f"(sandbox = {name}; this session only, /sandbox persist keeps it)"], name
 
 
@@ -123,7 +125,7 @@ def _persist(harness: Harness) -> list[str]:
             f"error: cannot persist: assign: in {path.name} is not a list. Fix it first"
         ]
     written: list[str] = []
-    if harness.sandbox_override:
+    if harness.sandbox_override and harness.sandbox_override != harness.shell_override:
         data["sandbox"] = harness.sandbox_override
         written.append(f"sandbox: {harness.sandbox_override}")
     rows = [
@@ -160,8 +162,12 @@ def enter_shell(state: object, harness: Harness, name: str) -> tuple[list[str], 
     if profile is None:
         harness.sandbox_override = previous
         return [harness.resolve_sandbox().error], None
+    if name:
+        harness.shell_override = harness.sandbox_override
     if not getattr(state, "sandbox_shell_previous", (False, None))[0]:
         state.sandbox_shell_previous = (True, previous)
+        state.sandbox_shell_env = os.environ.get("SOPHON_SHELL_TOOLS")
+    os.environ["SOPHON_SHELL_TOOLS"] = "1"  # the model gets shell tools while inside
     state.shell_mode = True
     return [
         f"(in sandbox {profile.name}: what you type runs inside it. /sandbox leave or ! returns to chat)"
@@ -174,7 +180,17 @@ def leave_shell(state: object, harness: Harness) -> list[str]:
     state.sandbox_shell_previous = (False, None)
     if not entered:
         return ["(shell mode off)"]
-    harness.sandbox_override = previous
+    if (
+        harness.shell_override is not None
+        and harness.sandbox_override == harness.shell_override
+    ):
+        harness.sandbox_override = previous  # not when the human picked a sandbox since
+    harness.shell_override = None
+    env = getattr(state, "sandbox_shell_env", None)
+    if env is None:
+        os.environ.pop("SOPHON_SHELL_TOOLS", None)
+    else:
+        os.environ["SOPHON_SHELL_TOOLS"] = env
     profile = harness.sandbox_profile
     return [
         f"(left the sandbox; sbx={profile.name if profile is not None else 'invalid'})"
