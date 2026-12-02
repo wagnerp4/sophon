@@ -1,12 +1,17 @@
 from __future__ import annotations
 
 import os
-import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
 
 SANDBOX_MODES = ("read-only", "workspace-write", "full", "vm")
+
+# Never looked up on PATH: the project's own .venv/bin can come first there, and a bwrap planted
+# in it would run every confined command unconfined.
+_WSL_BWRAP = "/usr/bin/bwrap"
+_BWRAP_PATHS = (_WSL_BWRAP, "/bin/bwrap", "/run/current-system/sw/bin/bwrap")
 
 
 def normalize_sandbox(value: object) -> str:
@@ -44,6 +49,7 @@ def to_wsl_path(path: Path) -> str:
 def bwrap_argv(
     command: str,
     *,
+    program: str,
     workspace: Path,
     cwd: Path,
     mode: str,
@@ -51,7 +57,7 @@ def bwrap_argv(
 ) -> list[str]:
     ws = path_map(workspace)
     here = path_map(cwd)
-    argv = ["bwrap", "--die-with-parent", "--unshare-net", "--ro-bind", "/", "/"]
+    argv = [program, "--die-with-parent", "--unshare-net", "--ro-bind", "/", "/"]
     if mode == "workspace-write":
         argv.extend(["--bind", ws, ws])
         for path in protected_paths(workspace):
@@ -61,29 +67,76 @@ def bwrap_argv(
     return argv
 
 
-def _which_bwrap_wsl() -> bool:
-    cached = getattr(_which_bwrap_wsl, "cached", None)
+def _root_controlled(name: str) -> Path | None:
+    """The real path behind name, or None if anyone but root could change where it leads.
+
+    Looks at every step: each directory, each symlink on the way, and the file. Judging only the
+    final target would let a user choose which of root's programs a link names.
+    """
+    here = Path("/")
+    todo = list(reversed(Path(name).parts))
+    links = 0
+    while todo:
+        part = todo.pop()
+        if part == "..":
+            here = here.parent
+            continue
+        step = here / part
+        info = os.lstat(step)
+        if info.st_uid != 0:
+            return None
+        if stat.S_ISLNK(info.st_mode):
+            links += 1
+            if links > 40:
+                return None
+            target = Path(os.readlink(step))
+            todo.extend(reversed(target.parts))
+            continue
+        # In a sticky directory (/nix/store) others cannot replace what root put there.
+        sticky_dir = stat.S_ISDIR(info.st_mode) and info.st_mode & stat.S_ISVTX
+        if info.st_mode & (stat.S_IWGRP | stat.S_IWOTH) and not sticky_dir:
+            return None
+        here = step
+    return here
+
+
+def trusted_bwrap() -> str | None:
+    """bubblewrap from a fixed system path that no unprivileged user can alter, or None."""
+    for name in _BWRAP_PATHS:
+        try:
+            real = _root_controlled(name)
+        except OSError:
+            continue
+        if real is not None and real.is_file() and os.access(real, os.X_OK):
+            return str(real)
+    return None
+
+
+def _wsl_bwrap_available() -> bool:
+    cached = getattr(_wsl_bwrap_available, "cached", None)
     if cached is not None:
         return bool(cached)
     try:
         proc = subprocess.run(
-            ["wsl.exe", "-d", "Debian", "--", "which", "bwrap"],
+            ["wsl.exe", "-d", "Debian", "--", "test", "-x", _WSL_BWRAP],
             capture_output=True,
             text=True,
             timeout=8,
             check=False,
         )
-        ok = proc.returncode == 0 and bool((proc.stdout or "").strip())
+        ok = proc.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         ok = False
-    setattr(_which_bwrap_wsl, "cached", ok)
+    setattr(_wsl_bwrap_available, "cached", ok)
     return ok
 
 
 def windows_confined_argv(command: str, *, workspace: Path, cwd: Path, mode: str) -> list[str] | str:
-    if not _which_bwrap_wsl():
+    if not _wsl_bwrap_available():
         return "error: sandbox unavailable"
-    inner = bwrap_argv(command, workspace=workspace, cwd=cwd, mode=mode, path_map=to_wsl_path)
+    inner = bwrap_argv(
+        command, program=_WSL_BWRAP, workspace=workspace, cwd=cwd, mode=mode, path_map=to_wsl_path
+    )
     script = " ".join(_sh_quote(part) for part in inner)
     return ["wsl.exe", "-d", "Debian", "--", "bash", "-lc", script]
 
@@ -95,23 +148,22 @@ def _sh_quote(part: str) -> str:
 def linux_confined_argv(command: str, *, workspace: Path, cwd: Path, mode: str) -> list[str] | str:
     if landlock_supported():
         return ["__landlock__", command]
-    bwrap = shutil.which("bwrap")
+    bwrap = trusted_bwrap() if sys.platform.startswith("linux") else None
     if not bwrap:
         return "error: sandbox unavailable"
-    argv = bwrap_argv(
+    return bwrap_argv(
         command,
+        program=bwrap,
         workspace=workspace,
         cwd=cwd,
         mode=mode,
         path_map=lambda path: str(path.resolve()),
     )
-    argv[0] = bwrap
-    return argv
 
 
 def landlock_supported() -> bool:
-    if sys.platform == "win32":
-        return False
+    if not sys.platform.startswith("linux"):
+        return False  # elsewhere the Landlock syscall numbers mean something else
     cached = getattr(landlock_supported, "cached", None)
     if cached is not None:
         return bool(cached)
