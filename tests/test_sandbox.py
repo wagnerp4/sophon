@@ -747,6 +747,51 @@ class ConfinedEnvTests(unittest.TestCase):
         self.assertNotIn("PAST_THE_CAP", keys)
 
 
+@unittest.skipIf(sys.platform == "win32", "process groups")
+class InterruptTests(unittest.TestCase):
+    def test_ctrl_c_takes_the_isolated_command_and_its_children_down(self) -> None:
+        # The command has its own session, so the terminal's SIGINT reaches sophon only.
+        folder = Path(tempfile.mkdtemp())
+        pidfile = folder / "pid"
+        real = subprocess.Popen.communicate
+        interrupted: list[int] = []
+
+        def communicate(proc, *args, **kwargs):
+            if interrupted:
+                return real(proc, *args, **kwargs)
+            interrupted.append(proc.pid)
+            deadline = time.monotonic() + 10
+            while not pidfile.exists() or not pidfile.read_text().strip():
+                if time.monotonic() > deadline:
+                    break
+                time.sleep(0.02)
+            raise KeyboardInterrupt
+
+        script = f"sleep 60 & echo $! > '{pidfile}'; wait"
+        with (
+            patch.object(subprocess.Popen, "communicate", communicate),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            sandbox.popen_captured(
+                ["sh", "-c", script], cwd=folder, timeout_s=60, isolate=True
+            )
+        child = int(pidfile.read_text())
+        deadline = time.monotonic() + 5
+        while _alive(child) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(_alive(child), "the command's child survived Ctrl-C")
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    ps = ["ps", "-o", "stat=", "-p", str(pid)]
+    state = subprocess.run(ps, capture_output=True, text=True, check=False).stdout
+    return state.strip()[:1] not in ("Z", "")  # a zombie is gone, only not reaped yet
+
+
 class NetworkAndScopeTests(unittest.TestCase):
     def setUp(self) -> None:
         self.workspace = Path(tempfile.mkdtemp())
