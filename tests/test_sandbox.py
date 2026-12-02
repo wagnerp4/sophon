@@ -123,6 +123,29 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(read_only[str(workspace / "a.txt")], landlock.READ)
         self.assertNotIn("/", rules)
 
+    def test_a_git_worktree_can_read_its_git_folders_and_nothing_else(self) -> None:
+        repo = Path(tempfile.mkdtemp()).resolve()
+        gitdir = repo / ".git" / "worktrees" / "wt"
+        gitdir.mkdir(parents=True)
+        workspace = Path(tempfile.mkdtemp()).resolve()
+        (workspace / ".git").write_text(f"gitdir: {gitdir}\n", encoding="utf-8")
+        (gitdir / "gitdir").write_text(f"{workspace}/.git\n", encoding="utf-8")
+        (gitdir / "commondir").write_text("../..\n", encoding="utf-8")
+        self.assertEqual(
+            landlock.worktree_git_dirs(str(repo)), []
+        )  # .git is a folder there
+        rules = landlock.plan("read-only", str(workspace))
+        self.assertIn((str(gitdir), landlock.READ), rules)
+        self.assertIn((str(repo / ".git"), landlock.READ), rules)
+        # A .git file that names another folder, or one that does not point back, grants nothing.
+        secret = Path(tempfile.mkdtemp()).resolve()
+        for text in (f"gitdir: {secret}", f"gitdir: {gitdir}/../.."):
+            (workspace / ".git").write_text(text, encoding="utf-8")
+            self.assertEqual(landlock.worktree_git_dirs(str(workspace)), [], text)
+        (workspace / ".git").write_text(f"gitdir: {gitdir}", encoding="utf-8")
+        (gitdir / "gitdir").write_text(f"{secret}/.git", encoding="utf-8")
+        self.assertEqual(landlock.worktree_git_dirs(str(workspace)), [])
+
     def test_a_linked_policy_folder_stops_workspace_write(self) -> None:
         # .sophon -> d, with d writable: the policy could be rewritten under Landlock alone.
         workspace = Path(tempfile.mkdtemp()).resolve()

@@ -234,6 +234,52 @@ def _writable_except(path: str, protected: list[str]) -> list[tuple[str, int]]:
     return rules
 
 
+def _small_file(path: str) -> str:
+    """A short regular file's text, or "". Not following a link, never blocking on a FIFO."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return ""
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return ""  # .git is a folder outside a worktree
+        return os.read(fd, 4096).decode("utf-8", "replace").strip()
+    finally:
+        os.close(fd)
+
+
+def worktree_git_dirs(workspace: str) -> list[str]:
+    """The git folders outside the workspace that a git worktree's .git file points to.
+
+    Without them git fails in a worktree even in read-only. Granted only when the folders point
+    back: the worktree's folder names this .git file, and the common folder lists that worktree.
+    So a .git file that names ~/.ssh grants nothing.
+    """
+    dot_git = os.path.join(workspace, ".git")
+    text = _small_file(dot_git)
+    if not text.startswith("gitdir: "):
+        return []
+    try:
+        gitdir = os.path.realpath(
+            os.path.join(workspace, text[len("gitdir: ") :]), strict=True
+        )
+        back = os.path.realpath(
+            os.path.join(gitdir, _small_file(os.path.join(gitdir, "gitdir")))
+        )
+        common = os.path.join(
+            gitdir, _small_file(os.path.join(gitdir, "commondir")) or "."
+        )
+        common = os.path.realpath(common, strict=True)
+        listed = os.path.realpath(
+            os.path.join(common, "worktrees", os.path.basename(gitdir))
+        )
+    except (OSError, ValueError):
+        return []
+    if back != dot_git or listed != gitdir:
+        return []
+    return [path for path in (gitdir, common) if _clear_of(path, workspace)]
+
+
 def linked_policy_folder(workspace: str) -> str:
     """The first READONLY_NAMES entry that is a link, or "".
 
@@ -277,6 +323,7 @@ def plan(
             rules += _writable_except(path, [os.path.realpath(p) for p in protect])
         else:
             rules.append((path, READ))
+    rules += [(path, READ) for path in worktree_git_dirs(workspace)]
     if tmp:
         rules.append((tmp, READ | WRITE))
     return rules
