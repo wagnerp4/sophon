@@ -33,7 +33,7 @@ Long-term direction (harness, editor, dashboard, swarms, self-evolution): [docs/
 ## Requirements
 
 - **Python** 3.10+, dependencies per [pyproject.toml](pyproject.toml) (Torch, Transformers, accelerate, bitsandbytes, Pillow)
-- Hugging Face access for gated checkpoints: `/key huggingface` in chat saves an [HF_TOKEN](https://huggingface.co/docs/hub/security-tokens) (or use [hf auth login](https://huggingface.co/docs/huggingface_hub/guides/cli)), and the license must be accepted on the model page
+- Hugging Face: public models download without a token. Gated checkpoints (Llama, some Gemma) need an [HF_TOKEN](https://huggingface.co/docs/hub/security-tokens) and the license accepted on the model page. A download that needs a token asks for it in chat and restarts once it is saved (`/key huggingface` sets it any time, or use [hf auth login](https://huggingface.co/docs/huggingface_hub/guides/cli))
 - Enough **disk / RAM / GPU** for the checkpoint and quantization you pick
 
 ## Quick start

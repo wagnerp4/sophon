@@ -21,7 +21,7 @@ import warnings
 from dataclasses import dataclass, field, replace
 from typing import Callable, Literal
 
-from cli.hub_errors import download_failure_text
+from cli.hub_errors import download_failure_reply, take_secret_and_resume
 from cli.chat_stats import SessionStats, initial_debug_mode_from_env
 from cli.chat_trace import (
     HeartbeatStep,
@@ -2186,7 +2186,7 @@ def _cmd_model_download(state: _SessionState, arg: str) -> bool:
     except Exception as exc:
         sys.stderr.write("\n")
         sys.stderr.flush()
-        _emit(download_failure_text(exc, HF_MODEL_PRESETS[preset_key].repo_id))
+        _emit(download_failure_reply(state, exc, preset_key))
         return False
     finally:
         state.model_switching = False
@@ -4535,11 +4535,11 @@ def _run_shell_mode_command(state: _SessionState, command: str) -> None:
 
 def _dispatch_command(state: _SessionState, line: str) -> tuple[bool, bool]:
     """Returns (handled, should_generate)."""
-    from cli.key_prompt import take_pending_secret
-
-    secret_note = take_pending_secret(state, line)
+    secret_note, resume = take_secret_and_resume(state, line)
     if secret_note is not None:
         _emit(secret_note)
+        if resume:
+            _cmd_model_download(state, resume)
         return True, False
     if not line:
         return True, False
