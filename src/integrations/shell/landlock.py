@@ -180,7 +180,17 @@ def _around(root: str, workspace: str) -> list[str]:
             break
         paths += [os.path.join(here, name) for name in sorted(names) if name != part]
         here = os.path.join(here, part)
-    return paths
+    # A sibling can be a link back to the workspace (~/go/current -> src/proj) or above it.
+    return [path for path in paths if _clear_of(path, workspace)]
+
+
+def _clear_of(path: str, workspace: str) -> bool:
+    real = os.path.realpath(path)
+    return not (
+        real == workspace
+        or f"{workspace}/".startswith(f"{real}/")
+        or real.startswith(f"{workspace}/")
+    )
 
 
 def _entry_target(workspace: str, path: str) -> str:
@@ -188,11 +198,15 @@ def _entry_target(workspace: str, path: str) -> str:
 
     Git stores links: x -> /, x -> ../.. or x -> .env would otherwise grant reads on those.
     """
-    real = os.path.realpath(path)
+    try:
+        # strict: a loop (x -> x/../.env) makes a non-strict realpath stop early, inside the workspace.
+        real = os.path.realpath(path, strict=True)
+    except OSError:
+        return ""
     if not real.startswith(workspace + "/"):
         return ""
     parts = os.path.relpath(real, workspace).split(os.sep)
-    return "" if is_hidden_name(parts[0]) and not os.path.isdir(real) else real
+    return "" if any(is_hidden_name(part) for part in parts) else real
 
 
 def _writable_except(path: str, protected: list[str]) -> list[tuple[str, int]]:
@@ -250,7 +264,9 @@ def plan(
 
 def _add_path_rule(ruleset: int, path: str, access: int) -> None:
     try:
-        fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
+        # Resolved here and opened without following the last step, so a link swapped in after
+        # plan() cannot carry the rule somewhere else.
+        fd = os.open(os.path.realpath(path), os.O_PATH | os.O_CLOEXEC | os.O_NOFOLLOW)
     except OSError:
         return  # a path that is not there grants nothing
     try:
