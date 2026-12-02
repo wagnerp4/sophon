@@ -5,8 +5,10 @@ import math
 import re
 import shutil
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+from rich.cells import cell_len, set_cell_size
 from rich.markup import escape as _escape_markup
 
 from backend.chat_resolve import is_server_backend
@@ -342,8 +344,6 @@ _HEADER_HINT = "/help commands · /models switch model · F1 keys"
 
 
 def _home_short(path: str) -> str:
-    from pathlib import Path
-
     home = str(Path.home())
     if path == home or path.startswith(home + "/"):
         return "~" + path[len(home) :]
@@ -351,35 +351,70 @@ def _home_short(path: str) -> str:
 
 
 def _header_directory() -> str:
-    from cli.host.launch import escape_controls, launch_dir
+    from cli.host.launch import launch_dir
 
     try:
-        return escape_controls(_home_short(str(launch_dir())))
+        return _home_short(str(launch_dir()))
     except OSError:
         return "-"
 
 
+_Segments = list[tuple[str, str]]
+
+
+def _cell_fit(text: str, width: int) -> str:
+    """Cut text to at most width terminal cells, ending in "…" when cut."""
+    text = text.rstrip()
+    if cell_len(text) <= width:
+        return text
+    if width <= 1:
+        return set_cell_size(text, max(width, 0))
+    return set_cell_size(text, width - 1) + "…"
+
+
+def _header_line(segments: _Segments, width: int) -> tuple[str, str]:
+    """Plain text and Textual-safe markup for (text, style) segments, fit to width cells.
+
+    Segment text may come from repo paths or model ids, so control characters are
+    escaped and every "[" is escaped after cutting, never before.
+    """
+    from cli.host.launch import escape_controls, markup_safe_path
+
+    pieces = [(escape_controls(text), style) for text, style in segments]
+    plain = _cell_fit("".join(text for text, _ in pieces), width)
+    markup, start = [], 0
+    for text, style in pieces:
+        part = plain[start : start + len(text)]
+        start += len(text)
+        if part:
+            safe = markup_safe_path(part)
+            markup.append(f"[{style}]{safe}[/]" if style else safe)
+    if plain[start:]:
+        markup.append(markup_safe_path(plain[start:]))
+    return plain, "".join(markup)
+
+
 def _header_box(
-    rows: list[tuple[str, str]], width: int, for_markup: bool
+    rows: list[_Segments], width: int, for_markup: bool
 ) -> list[TranscriptLine]:
-    """A rounded box around (plain, markup) rows, as wide as its content allows."""
-    inner = min(max(len(plain) for plain, _ in rows) + 2, max(width - 2, 10))
+    """A rounded box around segment rows, as wide as its content allows."""
+    longest = max(cell_len(_header_line(row, 10_000)[0]) for row in rows)
+    inner = min(longest + 2, max(width - 2, 10))
+    bar = f"[{_BLUE_DIM}]│[/]"
 
-    def edge(plain: str, markup_body: str | None = None) -> TranscriptLine:
-        if not for_markup:
-            return TranscriptLine(plain=plain, markup=plain)
-        if markup_body is None:
-            return TranscriptLine(plain=plain, markup=f"[{_BLUE_DIM}]{plain}[/]")
-        bar = f"[{_BLUE_DIM}]│[/]"
-        return TranscriptLine(plain=plain, markup=f"{bar} {markup_body} {bar}")
+    def edge(left: str, right: str) -> TranscriptLine:
+        plain = f"{left}{'─' * inner}{right}"
+        markup = f"[{_BLUE_DIM}]{plain}[/]" if for_markup else plain
+        return TranscriptLine(plain=plain, markup=markup)
 
-    lines = [edge(f"╭{'─' * inner}╮")]
-    for plain, markup in rows:
-        text = _fit(plain, inner - 2)
-        pad = " " * (inner - 2 - len(text))
-        body = markup if text == plain else _escape_markup(text)
-        lines.append(edge(f"│ {text}{pad} │", body + pad))
-    lines.append(edge(f"╰{'─' * inner}╯"))
+    lines = [edge("╭", "╮")]
+    for row in rows:
+        text, markup = _header_line(row, inner - 2)
+        pad = " " * (inner - 2 - cell_len(text))
+        plain = f"│ {text}{pad} │"
+        markup = f"{bar} {markup}{pad} {bar}" if for_markup else plain
+        lines.append(TranscriptLine(plain=plain, markup=markup))
+    lines.append(edge("╰", "╯"))
     return lines
 
 
@@ -413,20 +448,16 @@ def chat_session_header_lines(
     )
     color = _MODE_COLORS.get(mode, _BLUE_DIM)
     rows = [
-        (title, f"[bold]{_escape_markup(title)}[/]"),
-        (f"model:     {model}", f"[dim]model:[/]     {_escape_markup(model)}"),
-        (f"directory: {directory}", f"[dim]directory:[/] {_escape_markup(directory)}"),
-        (
-            f"mode:      {mode} · {energy}",
-            f"[dim]mode:[/]      [bold {color}]{_escape_markup(mode)}[/] [dim]· {_escape_markup(energy)}[/]",
-        ),
+        [(title, "bold")],
+        [("model:     ", "dim"), (model, "")],
+        [("directory: ", "dim"), (directory, "")],
+        [("mode:      ", "dim"), (mode, f"bold {color}"), (f" · {energy}", "dim")],
     ]
     lines = _header_box(rows, w, for_markup)
 
     def add(plain: str, style: str) -> None:
-        text = _fit(plain, w)
-        markup = f"[{style}]{_escape_markup(text)}[/]" if for_markup else text
-        lines.append(TranscriptLine(plain=text, markup=markup))
+        text, markup = _header_line([(plain, style)], w)
+        lines.append(TranscriptLine(plain=text, markup=markup if for_markup else text))
 
     if not chat_session_ready(state):
         if is_server_backend(state.backend_id):
