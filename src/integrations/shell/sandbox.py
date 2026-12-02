@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import os
+import re
 import shutil
 import signal
 import stat
@@ -20,8 +21,17 @@ _LAUNCHER_SOURCE = _LANDLOCK_LAUNCHER.read_text(encoding="utf-8")
 _INTERPRETER = os.path.realpath(sys.executable)
 _INTERPRETER_HOME = os.path.realpath(sys.base_prefix)
 _SECRET_WORDS = frozenset(
-    {"KEY", "KEYS", "TOKEN", "TOKENS", "SECRET", "SECRETS", "PASSWORD", "PASSWD", "CREDENTIAL", "CREDENTIALS", "AUTH", "COOKIE"}
+    {"KEY", "KEYS", "TOKEN", "TOKENS", "AUTH", "COOKIE", "PAT", "PATS", "PASS", "DSN", "PRIVATE"}
 )  # fmt: skip
+# Anywhere in a name: PGPASSWORD, OPENAI_APIKEY, AZURE_STORAGE_CONNECTION_STRING.
+_SECRET_PARTS = ("PASSWORD", "PASSWD", "SECRET", "APIKEY", "PASSPHRASE", "CREDENTIAL", "CONNECTION_STRING", "DATABASE_URL")
+# Values that are credentials whatever the name: URL userinfo (a proxy with user:pass) and the
+# token formats of GitHub, GitLab, Hugging Face, OpenAI/Anthropic/Stripe, Slack, AWS and Google.
+_SECRET_VALUE = re.compile(
+    r"://[^/\s@]+@"
+    r"|^(?:gh[pousr]_|github_pat_|glpat-|hf_|sk-|sk_live_|rk_live_|xox[abprs]-)[A-Za-z0-9_-]{16,}"
+    r"|^AKIA[0-9A-Z]{16}|^AIza[0-9A-Za-z_-]{30,}"
+)
 _SECRET_NAMES = frozenset(
     {"XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "GPG_AGENT_INFO", "WSL_INTEROP", "DOCKER_HOST", "KUBECONFIG", "XDG_RUNTIME_DIR"}
 )  # fmt: skip
@@ -345,11 +355,21 @@ def confined_env(workspace: Path, *, tmp: str = "") -> dict[str, str]:
     env = {
         key: value
         for key, value in os.environ.items()
-        if key not in dropped and not key.startswith("SSH_") and not _SECRET_WORDS & set(key.upper().split("_"))
+        if key not in dropped and not _looks_secret(key, value)
     }
     if tmp:
         env.update(TMPDIR=tmp, TMP=tmp, TEMP=tmp)
     return env
+
+
+def _looks_secret(key: str, value: str) -> bool:
+    name = key.upper()
+    words = set(name.split("_"))
+    if name.startswith("SSH_") or words & _SECRET_WORDS or any(part in name for part in _SECRET_PARTS):
+        return True
+    if "PWD" in words and name not in ("PWD", "OLDPWD"):
+        return True  # MYSQL_PWD; PWD itself is the working directory
+    return bool(_SECRET_VALUE.search(value))
 
 
 def run_confined(command: str, *, workspace: Path, cwd: Path, mode: str, timeout_s: float) -> tuple[int, str]:

@@ -707,6 +707,23 @@ class ConfinedEnvTests(unittest.TestCase):
         self.assertEqual(set(env), set(kept) | {"TMPDIR", "TMP", "TEMP"})
         self.assertEqual(env["TMPDIR"], "/scratch")
 
+    def test_credentials_under_other_names_and_in_values_are_dropped(self) -> None:
+        fake = "A" * 24
+        dropped = {
+            "PGPASSWORD": "x", "MYSQL_PWD": "x", "GITHUB_PAT": "x", "GH_PAT": "x", "OPENAI_APIKEY": "x",
+            "PASSPHRASE": "x", "DATABASE_URL": "postgres://db/x", "AZURE_STORAGE_CONNECTION_STRING": "x",
+            "http_proxy": "http://user:pass@proxy:3128", "GIT_REMOTE": f"https://{fake}@github.com/o/r",
+            "SOME_VALUE": f"ghp_{fake}", "OTHER_VALUE": f"hf_{fake}", "THIRD": f"AKIA{'B' * 16}",
+            "SENTRY_DSN": "x",
+        }  # fmt: skip
+        kept = {
+            "PWD": "/w", "OLDPWD": "/v", "PATH": "/usr/bin", "KEYBOARD": "us", "TOKENIZERS_PARALLELISM": "false",
+            "HF_HUB_ENABLE_HF_TRANSFER": "1", "PROXY": "http://proxy:3128", "LANG": "C.UTF-8",
+        }  # fmt: skip
+        with patch.dict(os.environ, {**kept, **dropped}, clear=True):
+            env = confined_env(Path(tempfile.mkdtemp()))
+        self.assertEqual(set(env), set(kept))
+
     @unittest.skipIf(sys.platform == "win32", "FIFOs and /dev/zero")
     def test_hostile_dotenv_entries_neither_hang_nor_fill_memory(self) -> None:
         # A FIFO blocked the read forever and a link to /dev/zero filled memory without end.
