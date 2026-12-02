@@ -185,8 +185,14 @@ class PolicyUnusable(ValueError):
 
 
 def _read_policy_file(path: Path) -> Policy | None:
-    if not os.path.lexists(path):
+    try:
+        # Not os.path.lexists: it says "absent" for any error, and a command that can chmod
+        # .sophon to 000 would turn the policy off. Only a missing file counts as absent.
+        os.lstat(path)
+    except FileNotFoundError:
         return None
+    except OSError:
+        pass  # the open below reports it
     try:
         flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
         with os.fdopen(os.open(path, flags), "rb") as handle:
