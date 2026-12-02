@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -10,6 +12,7 @@ HARNESS_DIRNAME = ".sophon"
 HARNESS_FILE = "harness.yaml"
 HARNESS_LOCAL_FILE = "harness.local.yaml"
 MODES = ("plan", "chat", "agent")
+_MAX_POLICY_BYTES = 1 << 20
 
 @dataclass
 class Policy:
@@ -19,6 +22,8 @@ class Policy:
     allow: list[str] = field(default_factory=list)
     ask: list[str] = field(default_factory=list)
     deny: list[str] = field(default_factory=list)
+    # Set when a policy file is there but cannot be used. The gate then refuses gated tools.
+    problem: str = ""
 
     def workspace_path(self, project_root: Path) -> Path:
         raw = (self.workspace or ".").strip() or "."
@@ -61,7 +66,12 @@ def load_policy(project_root: Path) -> Policy:
     merged = default_policy()
     root = Path(project_root)
     for path in policy_file_paths(root):
-        overlay = _read_policy_file(path)
+        try:
+            overlay = _read_policy_file(path)
+        except PolicyUnusable as exc:
+            # Fail closed. Landlock does not cover chmod, so a confined command can make the file
+            # unreadable, and the defaults would then lift the sandbox and the deny rules it set.
+            return Policy(mode="plan", sandbox="read-only", problem=f"{path.name}: {exc}")
         if overlay is not None:
             merged = merge_policy(merged, overlay, replace_lists=False)
     return merged
@@ -170,15 +180,32 @@ def is_policy_path(path: Path, project_root: Path) -> bool:
     return resolved in protected
 
 
+class PolicyUnusable(ValueError):
+    """A policy file exists but cannot be read as a policy."""
+
+
 def _read_policy_file(path: Path) -> Policy | None:
-    if not path.is_file():
+    if not os.path.lexists(path):
         return None
     try:
-        loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
-        return None
+        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+        with os.fdopen(os.open(path, flags), "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                raise PolicyUnusable("not a regular file")
+            data = handle.read(_MAX_POLICY_BYTES + 1)
+        if len(data) > _MAX_POLICY_BYTES:
+            raise PolicyUnusable("larger than 1 MiB")
+        loaded = yaml.safe_load(data.decode("utf-8"))
+    except OSError as exc:
+        raise PolicyUnusable(exc.strerror or type(exc).__name__) from None
+    except UnicodeDecodeError:
+        raise PolicyUnusable("not UTF-8") from None
+    except (yaml.YAMLError, RecursionError):
+        raise PolicyUnusable("not valid YAML") from None
+    if loaded is None:
+        loaded = {}  # an empty file
     if not isinstance(loaded, dict):
-        return None
+        raise PolicyUnusable("not a mapping")
     return policy_from_mapping(loaded)
 
 

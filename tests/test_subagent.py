@@ -201,6 +201,14 @@ class SandboxInheritanceTests(unittest.TestCase):
             self.assertEqual(child.harness.sandbox, override or from_policy)
             self.assertEqual(child.harness.sandbox, harness.sandbox)
 
+    def test_child_of_a_policy_that_failed_closed_stays_closed(self) -> None:
+        harness = _harness("agent")
+        harness.policy.problem = "harness.yaml: not valid YAML"
+        child = clone_child_session(_parent(harness=harness), depth=1, seed=[], agent_type="general")
+        self.assertEqual(child.harness.policy.problem, harness.policy.problem)
+        verdict = child.harness.authorize("shell_exec", {"command": "ls"}, cwd=harness.project_root, ask=None)
+        self.assertFalse(verdict.allowed)
+
     def test_child_in_a_vm_sandbox_keeps_the_vm_rule_for_shell_exec(self) -> None:
         harness = _harness("agent")
         harness.sandbox_override = "vm"

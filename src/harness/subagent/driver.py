@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import copy
+from dataclasses import replace
 
 from harness.gate import Harness
-from harness.policy import Policy
 from harness.subagent.filter import filter_child_tools
 from harness.subagent.seed import completed_turn_seed
 from harness.subagent.types import DELEGATION_SCOPE, SubagentResult, SubagentRun, SubagentStartRequest
@@ -29,14 +29,8 @@ def clone_child_session(
         policy = parent_harness.policy
         child.harness = Harness(
             project_root=parent_harness.project_root,
-            policy=Policy(
-                workspace=policy.workspace,
-                mode=policy.mode,
-                sandbox=policy.sandbox,
-                allow=list(policy.allow),
-                ask=list(policy.ask),
-                deny=list(policy.deny),
-            ),
+            # Every field, so a policy that failed closed (problem) stays closed in the child.
+            policy=replace(policy, allow=list(policy.allow), ask=list(policy.ask), deny=list(policy.deny)),
             mode_override=parent_harness.mode_override,
             # Without these the child ran as `full`: allow-listed shell_exec left the parent's sandbox.
             sandbox_override=parent_harness.sandbox_override,

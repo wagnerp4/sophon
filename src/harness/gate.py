@@ -113,7 +113,8 @@ class Harness:
     def describe(self) -> str:
         workspace = self.workspace_path()
         shared, local = policy_file_paths(self.project_root)
-        lines = [
+        lines = [f"policy problem: {self.policy.problem}"] if self.policy.problem else []
+        lines += [
             f"mode: {self.mode}",
             f"sandbox: {self.sandbox}",
             f"workspace: {workspace}",
@@ -187,6 +188,10 @@ class Harness:
         if tool in ("editor_propose_edit", "memory_propose") and target is not None:
             if is_policy_path(target, self.project_root):
                 return AuthResult.deny("harness policy files cannot be edited by the model")
+        if self.policy.problem and _is_gated(tool, target, workspace):
+            return AuthResult.deny(
+                f"policy file unusable ({self.policy.problem}); fix it, then /permissions reload"
+            )
         if self.mode in PLAN_LIKE_MODES and _is_gated(tool, target, workspace):
             return AuthResult.deny(f"{self.mode} mode")
         if tool == "shell_exec" and _circuit_breaker(command):
