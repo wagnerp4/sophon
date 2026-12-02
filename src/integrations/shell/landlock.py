@@ -151,26 +151,61 @@ def _tool_dirs(workspace: str = "") -> list[str]:
     return dirs
 
 
+def _around(root: str, workspace: str) -> list[str]:
+    """root as read roots that leave out the workspace and the way down to it.
+
+    A rule on a folder that holds the workspace (~/go, /opt, a venv) covers the whole workspace,
+    .env included. Such a root is replaced by its other entries, level by level.
+    """
+    real = os.path.realpath(root)
+    if real == workspace:
+        return []  # the workspace entries get their own rules
+    if not workspace.startswith(real.rstrip("/") + "/"):
+        inside = os.path.dirname(real) == workspace
+        return [] if inside and is_hidden_name(os.path.basename(real)) else [root]
+    paths, here = [], real
+    for part in os.path.relpath(workspace, real).split(os.sep):
+        try:
+            names = os.listdir(here)
+        except OSError:
+            break
+        paths += [os.path.join(here, name) for name in sorted(names) if name != part]
+        here = os.path.join(here, part)
+    return paths
+
+
+def _entry_target(workspace: str, path: str) -> str:
+    """Where a symlinked workspace entry leads, or "" when it leaves the workspace or is a secret.
+
+    Git stores links: x -> /, x -> ../.. or x -> .env would otherwise grant reads on those.
+    """
+    real = os.path.realpath(path)
+    if not real.startswith(workspace + "/"):
+        return ""
+    parts = os.path.relpath(real, workspace).split(os.sep)
+    return "" if is_hidden_name(parts[0]) and not os.path.isdir(real) else real
+
+
 def plan(
     mode: str, workspace: str, *, tmp: str = "", extra_read: tuple[str, ...] = ()
 ) -> list[tuple[str, int]]:
+    workspace = os.path.realpath(workspace)
     rules = [(dev, READ_FILE | WRITE_FILE | TRUNCATE) for dev in DEVICES]
-    rules += [
-        (root, READ) for root in (*SYSTEM_ROOTS, *_tool_dirs(workspace), *extra_read)
-    ]
-    info = (*INFO_ROOTS, *(os.path.join(_home(), rel) for rel in HOME_CONFIG))
-    rules += [(root, READ_FILE | READ_DIR) for root in info]
+    for root in (*SYSTEM_ROOTS, *_tool_dirs(workspace), *extra_read):
+        rules += [(path, READ) for path in _around(root, workspace)]
+    for root in (*INFO_ROOTS, *(os.path.join(_home(), rel) for rel in HOME_CONFIG)):
+        rules += [(path, READ_FILE | READ_DIR) for path in _around(root, workspace)]
     rules.append((workspace, READ_DIR))
     for name in sorted(os.listdir(workspace)):
         path = os.path.join(workspace, name)
+        if os.path.islink(path):
+            # Granted through its target, read-only, and only when that stays inside.
+            target = _entry_target(workspace, path)
+            rules += [(target, READ)] if target else []
+            continue
         if is_hidden_name(name) and not os.path.isdir(path):
             continue
-        # A symlinked entry is granted through its target, so it stays read-only.
-        writable = (
-            mode == "workspace-write"
-            and name not in READONLY_NAMES
-            and not os.path.islink(path)
-        )
+        writable = mode == "workspace-write" and name not in READONLY_NAMES
         rules.append((path, READ | WRITE if writable else READ))
     if tmp:
         rules.append((tmp, READ | WRITE))
