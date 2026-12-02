@@ -38,11 +38,17 @@ def clone_child_session(
             mode_override=parent_harness.mode_override,
             # A child resolves its own agent binding, but never below the profile its parent runs in.
             sandbox_override=parent_harness.sandbox_override,
-            sandbox_floor=parent_harness.sandbox_profile,
+            sandbox_floor=_floor(parent_harness),
             session_allow=list(parent_harness.session_allow),
             session_bindings=list(parent_harness.session_bindings),
         )
     return child
+
+
+def _floor(parent: Harness) -> object:
+    """The parent's profile, or its error: a parent without a valid profile gets a child without one."""
+    resolution = parent.resolve_sandbox()
+    return resolution.profile if resolution.profile is not None else (resolution.error or "parent profile unresolved")
 
 
 def map_stop_reason(raw: str) -> str:
