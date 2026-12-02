@@ -9,6 +9,7 @@ import yaml
 from harness.gate import Harness
 from harness.policy import PolicyUnusable, harness_local_path, read_policy_mapping
 from harness.sandbox_profile import (
+    literal_pattern,
     Binding,
     canonical_name,
     parse_bindings,
@@ -96,7 +97,10 @@ def _assign(harness: Harness, args: list[str]) -> list[str]:
         return [f"error: {errors.get(name) or f'unknown sandbox profile {name!r}'}"]
     if not route:
         return ["error: no model route yet; name one: /sandbox assign hf:* NAME"]
-    binding = Binding("model", route, name)
+    # The current route as typed: no glob, so Qwen[8B] binds that model and no other.
+    binding = Binding(
+        "model", literal_pattern(route) if len(args) == 1 else route, name
+    )
     harness.session_bindings.insert(0, binding)
     lines = [f"(model={route} -> {name} for this session; /sandbox persist keeps it)"]
     if harness.sandbox_override and binding.matches(harness.route, harness.agent_type):

@@ -209,6 +209,23 @@ def is_policy_path(path: Path, project_root: Path) -> bool:
     return resolved in protected
 
 
+class _StrictLoader(yaml.SafeLoader):
+    """SafeLoader that refuses a key given twice. Last-one-wins would hide which profile is meant."""
+
+
+def _mapping_without_duplicates(loader: _StrictLoader, node: yaml.MappingNode, deep: bool = False) -> dict:
+    seen: list[object] = []
+    for key_node, _value in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        if key in seen:
+            raise yaml.constructor.ConstructorError(None, None, f"duplicate key {key!r}", key_node.start_mark)
+        seen.append(key)
+    return loader.construct_mapping(node, deep=deep)
+
+
+_StrictLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _mapping_without_duplicates)
+
+
 class PolicyUnusable(ValueError):
     """A policy file exists but cannot be read as a policy."""
 
@@ -241,13 +258,15 @@ def read_policy_mapping(path: Path) -> dict[str, Any] | None:
             data = handle.read(_MAX_POLICY_BYTES + 1)
         if len(data) > _MAX_POLICY_BYTES:
             raise PolicyUnusable("larger than 1 MiB")
-        loaded = yaml.safe_load(data.decode("utf-8"))
+        loaded = yaml.load(data.decode("utf-8"), Loader=_StrictLoader)  # a SafeLoader subclass
     except PolicyUnusable:
         raise
     except OSError as exc:
         raise PolicyUnusable(exc.strerror or type(exc).__name__) from None
     except UnicodeDecodeError:
         raise PolicyUnusable("not UTF-8") from None
+    except yaml.constructor.ConstructorError as exc:
+        raise PolicyUnusable(f"not valid YAML: {exc.problem}") from None
     except (yaml.YAMLError, RecursionError, ValueError, TypeError, AttributeError):
         # The last three come from tag constructors: !!int abc, !!timestamp x.
         raise PolicyUnusable("not valid YAML") from None

@@ -17,6 +17,7 @@ from harness.policy import Policy, load_policy
 from harness.sandbox_profile import (
     BUILTINS,
     ProfileError,
+    canonical_name,
     parse_bindings,
     parse_profile,
     combine,
@@ -540,6 +541,47 @@ class MalformedSettingsTests(unittest.TestCase):
         ):
             with self.assertRaises(ProfileError, msg=repr(data)):
                 parse_profile("p", data)
+
+
+class NameTests(unittest.TestCase):
+    """Two spellings of one name, and routes with glob characters (PR #8 M4)."""
+
+    def test_colliding_names_resolve_to_neither(self) -> None:
+        for raw in (
+            {"p": {"backend": "bwrap", "net": "none"}, "P": {"backend": "full"}},
+            {"a_b": {"workspace": "ro"}, "a-b": {"backend": "full"}},
+            {"p": {"backend": "nope"}, "P": {"backend": "full"}},
+        ):
+            name = canonical_name(next(iter(raw)))
+            got = resolve(
+                default=name, raw_profiles=raw, bindings=[], override=None, route="hf:x"
+            )
+            self.assertIsNone(got.profile, raw)
+            self.assertIn("error: sandbox unavailable", got.error)
+
+    def test_a_key_given_twice_closes_the_policy(self) -> None:
+        root = Path(tempfile.mkdtemp())
+        (root / ".sophon").mkdir()
+        text = "sandboxes:\n  p: {backend: bwrap, net: none}\n  p: {backend: full}\nsandbox: p\n"
+        (root / ".sophon" / "harness.yaml").write_text(text, encoding="utf-8")
+        self.assertIn("duplicate key 'p'", load_policy(root).problem)
+
+    def test_routes_with_glob_characters_match_as_written(self) -> None:
+        from harness.sandbox_commands import sandbox_command
+
+        harness = _state(model="Qwen[8B]").harness
+        harness.route = "lmstudio:Qwen[8B]"
+        sandbox_command(harness, "assign read-only")
+        self.assertEqual(harness.resolve_sandbox().profile.name, "read-only")
+        harness.route = "lmstudio:Qwen8"
+        self.assertNotEqual(
+            harness.resolve_sandbox().source.split()[0:2],
+            ["binding", "model=lmstudio:Qwen[[]8B]"],
+        )
+        bindings, _ = parse_bindings(
+            [{"model": "lmstudio:Qwen[8B]", "sandbox": "read-only", "lock": True}]
+        )
+        self.assertTrue(bindings[0].matches("lmstudio:Qwen[8B]", ""))
 
 
 if __name__ == "__main__":
