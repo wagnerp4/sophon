@@ -13,13 +13,13 @@ from pathlib import Path
 
 from integrations.shell.runner import ShellSession, truncate_output
 
-CONFINED_MODES = ("read-only", "workspace-write", "vm")
 _READ_BYTES = 64_000
 _TIMEOUT_S = 30.0
 
 
 def is_confined(session: ShellSession) -> bool:
-    return str(getattr(session, "sandbox_mode", "full") or "full") in CONFINED_MODES
+    # Anything but full: an unknown mode goes to the runner, which refuses it.
+    return str(getattr(session, "sandbox_mode", "full") or "full") != "full"
 
 
 def _vm(session: ShellSession) -> bool:
@@ -30,13 +30,22 @@ def _arg(session: ShellSession, path: str) -> str:
     """Quote a path for the sandbox shell. Inside the VM, paths are the VM's own."""
     raw = (path or "").strip().strip('"').strip("'") or "."
     if _vm(session):
-        return shlex.quote(raw)
+        return _vm_quote(raw)
     resolved = session.resolve_path(raw)
     if sys.platform == "win32":
         from integrations.shell.sandbox import to_wsl_path
 
         return shlex.quote(to_wsl_path(resolved))
     return shlex.quote(str(resolved))
+
+
+def _vm_quote(path: str) -> str:
+    """Quoted for the VM's shell, with a leading ~ left outside the quotes so it still expands."""
+    if path == "~":
+        return "~"
+    if path.startswith("~/"):
+        return "~/" + shlex.quote(path[2:])
+    return shlex.quote(path)
 
 
 def _run(session: ShellSession, script: str) -> tuple[int, str]:
@@ -85,7 +94,9 @@ def confined_read(session: ShellSession, path: str) -> str:
 def confined_cd(session: ShellSession, path: str | None) -> tuple[bool, str]:
     """Change directory only to a place the sandbox can enter."""
     if _vm(session):
-        result = session.run(f"cd {shlex.quote(path or '~')}", timeout_s=_TIMEOUT_S)
+        result = session.run(
+            f"cd {_vm_quote((path or '').strip() or '~')}", timeout_s=_TIMEOUT_S
+        )
         return result.exit_code == 0, result.output.strip()
     target = (
         Path.home().resolve()
