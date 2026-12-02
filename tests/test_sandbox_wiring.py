@@ -5,6 +5,9 @@ Each test fails when its one line of wiring is removed.
 
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -125,6 +128,50 @@ class VmCommandTests(unittest.TestCase):
             with mock.patch.object(vm, "vm_control", return_value=(code, "vm: up")):
                 run_vm(state, "up", out.append)
             self.assertEqual(any("booting" in line for line in out), booting, out)
+
+
+_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "sandbox-vm.sh"
+
+
+@unittest.skipUnless(shutil.which("bash") and sys.platform != "win32", "needs bash")
+class VmScriptTests(unittest.TestCase):
+    """sandbox-vm.sh up against a 'running' VM: this process's pid, no QEMU and no ssh."""
+
+    def _up(self, *args: str) -> subprocess.CompletedProcess:
+        vm_dir = Path(tempfile.mkdtemp())
+        (vm_dir / "disk.qcow2").write_text("")
+        (vm_dir / "qemu.pid").write_text(str(os.getpid()))
+        (vm_dir / "booted").write_text("2222 none 2048 2\n")
+        stubs = Path(tempfile.mkdtemp())
+        (stubs / "ssh").write_text("#!/bin/sh\nexit 255\n")
+        (stubs / "ssh").chmod(0o755)
+        env = {
+            **os.environ,
+            "SOPHON_VM_DIR": str(vm_dir),
+            "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
+        }
+        return subprocess.run(
+            ["bash", str(_SCRIPT), "up", *args],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+
+    def test_up_refuses_other_limits_and_a_missing_value(self) -> None:
+        self.assertIn(
+            "mem=2048M, wanted 4096M", self._up("--net", "none", "--mem", "4096").stderr
+        )
+        self.assertIn(
+            "cpus=2, wanted 8", self._up("--net", "none", "--cpus", "8").stderr
+        )
+        self.assertIn("--net needs a value", self._up("--net").stderr)
+        self.assertEqual(self._up("--net", "none", "--mem", "2048").returncode, 0)
+
+    def test_up_wait_waits_for_a_running_vm(self) -> None:
+        done = self._up("--net", "none", "--wait", "0")
+        self.assertIn("ssh not ready after 0s", done.stderr)
 
 
 class DeployTests(unittest.TestCase):

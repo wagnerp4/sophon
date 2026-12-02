@@ -107,14 +107,16 @@ cmd_setup() {
   kvm_usable || echo "note: /dev/kvm not usable by $(id -un); VM will use slow TCG emulation. Fix: sudo usermod -aG kvm $(id -un), then 'wsl --shutdown'."
 }
 
+has_value() { [[ $# -ge 2 ]] || die "up: $1 needs a value"; }
+
 # up [--net none|full] [--mem MB] [--cpus N] [--wait [s]]
 cmd_up() {
-  local net="full" wait_s=""
+  local net="full" wait_s="" mem="" cpus=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --net) net="$2"; shift 2 ;;
-      --mem) MEM_MB="$2"; shift 2 ;;
-      --cpus) CPUS="$2"; shift 2 ;;
+      --net) has_value "$@"; net="$2"; shift 2 ;;
+      --mem) has_value "$@"; mem="$2"; MEM_MB="$2"; shift 2 ;;
+      --cpus) has_value "$@"; cpus="$2"; CPUS="$2"; shift 2 ;;
       --wait) shift; if [[ $# -gt 0 && "$1" =~ ^[0-9]+$ ]]; then wait_s="$1"; shift; else wait_s=900; fi ;;
       *) die "up: unknown option $1" ;;
     esac
@@ -123,7 +125,11 @@ cmd_up() {
   [[ -f "$DISK" ]] || cmd_setup
   if running; then
     [[ "$(booted 2)" == "$net" ]] || die "VM runs with net=$(booted 2), wanted $net: /vm down first"
+    # Limits apply at boot only: a running VM with others would ignore them.
+    [[ -z "$mem" || "$(booted 3)" == "$mem" ]] || die "VM runs with mem=$(booted 3)M, wanted ${mem}M: /vm down first"
+    [[ -z "$cpus" || "$(booted 4)" == "$cpus" ]] || die "VM runs with cpus=$(booted 4), wanted $cpus: /vm down first"
     echo "already running (pid $(cat "$PIDFILE"), net=$net)"
+    if [[ -n "$wait_s" ]]; then cmd_wait "$wait_s"; fi
     return 0
   fi
   local accel="tcg" cpu="max" port restrict=off
