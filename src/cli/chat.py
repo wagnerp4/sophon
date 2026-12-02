@@ -3553,10 +3553,8 @@ def _enter_sandbox_shell(state: _SessionState, name: str) -> bool:
     from harness.sandbox_commands import enter_shell
 
     lines, profile = enter_shell(state, ensure_harness(state), name)
-    if profile is not None:
-        os.environ["SOPHON_SHELL_TOOLS"] = "1"
-        if profile.mode == "vm":
-            _cmd_vm(state, "up")
+    if profile is not None and profile.mode == "vm":
+        _cmd_vm(state, "up")
     for line in lines:
         _emit(line)
     return False

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 import unittest
@@ -10,6 +11,7 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from types import SimpleNamespace
+from unittest import mock
 
 import yaml
 
@@ -115,6 +117,25 @@ class EnterLeaveTests(unittest.TestCase):
         self.assertEqual(
             leave_shell(state, harness), ["(left the sandbox; sbx=read-only)"]
         )
+
+    def test_leave_keeps_a_sandbox_chosen_inside_and_persist_skips_the_temporary_one(
+        self,
+    ) -> None:
+        harness = _harness()
+        state = SimpleNamespace(shell_mode=False)
+        with mock.patch.dict(os.environ, {}, clear=True):
+            enter_shell(state, harness, "full")
+            self.assertEqual(os.environ.get("SOPHON_SHELL_TOOLS"), "1")
+            self.assertIn(
+                "nothing to persist", sandbox_command(harness, "persist")[0][0]
+            )
+            sandbox_command(harness, "read-only")  # on purpose, "this session only"
+            leave_shell(state, harness)
+            self.assertNotIn(
+                "SOPHON_SHELL_TOOLS", os.environ
+            )  # the model loses the shell tools again
+        self.assertEqual(harness.sandbox_override, "read-only")
+        self.assertIn("sandbox: read-only", sandbox_command(harness, "persist")[0][1])
 
     def test_leave_without_enter_is_plain_shell_off(self) -> None:
         state = SimpleNamespace(shell_mode=True)

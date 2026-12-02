@@ -60,6 +60,7 @@ class Harness:
     policy: Policy
     mode_override: str | None = None
     sandbox_override: str | None = None
+    shell_override: str | None = None  # from /sandbox enter NAME: undone by leave, never persisted
     session_allow: list[str] = field(default_factory=list)
     # Set by ensure_harness on every use, so a /model or /backend switch re-resolves the profile.
     route: str = ""
