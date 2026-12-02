@@ -82,6 +82,20 @@ class ChatWiringTests(unittest.TestCase):
         self.assertIs(calls[0].human, True)
 
 
+class HeaderTests(unittest.TestCase):
+    def test_a_broken_policy_shows_as_invalid_without_raising(self) -> None:
+        from cli.chat_display import _sandbox_name
+
+        root = Path(tempfile.mkdtemp()).resolve()
+        for sandboxes in ({"p": {"net": "maybe"}}, {1: "a", "b": "c"}):
+            policy = Policy(sandbox="p", sandboxes=sandboxes)
+            state = SimpleNamespace(
+                harness=Harness(project_root=root, policy=policy),
+                project_root=str(root),
+            )
+            self.assertEqual(_sandbox_name(state), "invalid", sandboxes)
+
+
 class VmWiringTests(unittest.TestCase):
     def test_the_profiles_network_reaches_the_vm_script(self) -> None:
         session = ShellSession(cwd=Path(tempfile.mkdtemp()))

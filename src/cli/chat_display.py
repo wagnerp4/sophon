@@ -335,10 +335,8 @@ def _harness_mode_name(state: _SessionState) -> str:
 def _sandbox_name(state: _SessionState) -> str:
     from harness import ensure_harness
 
-    try:
-        profile = ensure_harness(state).sandbox_profile
-    except Exception:
-        return "invalid"
+    # Resolution never raises: a broken policy or profile gives None, shown as invalid.
+    profile = ensure_harness(state).sandbox_profile
     return profile.name if profile is not None else "invalid"
 
 
