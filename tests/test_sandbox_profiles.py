@@ -18,9 +18,9 @@ from harness.sandbox_profile import (
     BUILTINS,
     ProfileError,
     canonical_name,
+    combine,
     parse_bindings,
     parse_profile,
-    combine,
     parse_profiles,
     resolve,
 )
