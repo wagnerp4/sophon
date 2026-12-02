@@ -119,9 +119,13 @@ def watch_local_download_bytes(
         thread.join(timeout=interval_s + 1.0)
 
 
-def hub_token_for_snapshot() -> str | bool:
+def hub_token_for_snapshot() -> str | None:
+    """HF_TOKEN when set; else None, so the Hub uses a saved login or goes anonymous.
+
+    Never True: that makes huggingface_hub demand a token even for public models.
+    """
     raw = os.environ.get("HF_TOKEN", "").strip()
-    return raw if raw else True
+    return raw or None
 
 
 def format_byte_count(value: int | float) -> str:
