@@ -766,6 +766,44 @@ class BackendChoiceTests(unittest.TestCase):
         )
         self.assertEqual(sandbox.launcher_problem(Path(tempfile.mkdtemp())), "")
 
+    def test_no_silent_fall_back_to_bubblewrap_alone(self) -> None:
+        # That drops the read allow-list: ~/.ssh would be readable while the docs say denied.
+        workspace = Path(tempfile.mkdtemp()).resolve()
+        timed_out = sandbox.SandboxRefused(
+            "the Landlock check timed out; run the command again"
+        )
+        with (
+            patch.object(sandbox, "landlock_usable", side_effect=timed_out),
+            patch.object(sandbox, "trusted_bwrap", return_value="/usr/bin/bwrap"),
+            patch.object(sandbox.sys, "platform", "linux"),
+        ):
+            result = sandbox.linux_confined_argv(
+                "true", workspace=workspace, cwd=workspace, mode="read-only"
+            )
+        self.assertEqual(
+            result,
+            "error: sandbox unavailable (the Landlock check timed out; run the command again)",
+        )
+        python = str(workspace / ".venv" / "bin" / "python3")
+        with (
+            patch.object(sandbox, "_INTERPRETER", python),
+            patch.object(sandbox, "landlock_supported", return_value=True),
+        ):
+            result = self._choose(
+                bwrap="/usr/bin/bwrap", layered=False, workspace=workspace
+            )
+        self.assertTrue(
+            str(result).startswith("error: sandbox unavailable (python at"), result
+        )
+        with (
+            patch.object(sandbox, "_INTERPRETER", python),
+            patch.object(sandbox, "landlock_supported", return_value=False),
+        ):
+            result = self._choose(
+                bwrap="/usr/bin/bwrap", layered=False, workspace=workspace
+            )
+        self.assertEqual(result[-3:], ["bash", "-lc", "true"])  # no Landlock to lose
+
     def test_an_interpreter_under_tmp_is_bound_back(self) -> None:
         with (
             patch.object(sandbox, "_INTERPRETER", "/tmp/py/bin/python3"),
@@ -821,7 +859,8 @@ class BackendChoiceTests(unittest.TestCase):
             patch.dict(sandbox.landlock_usable.__dict__, {"cache": {}}),
             patch.dict(os.environ, {"HF_TOKEN": "hf_" + "x" * 30}),
         ):
-            self.assertFalse(sandbox.landlock_usable(workspace))
+            with self.assertRaisesRegex(sandbox.SandboxRefused, "timed out"):
+                sandbox.landlock_usable(workspace)
             self.assertTrue(sandbox.landlock_usable(workspace))
             self.assertTrue(sandbox.landlock_usable(workspace))
         self.assertEqual(len(calls), 2)  # the success is kept, the timeout was not
