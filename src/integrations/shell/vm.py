@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import base64
-import os
 import sys
 from pathlib import Path
 
-from integrations.shell.sandbox import popen_captured, to_wsl_path
+from integrations.shell.sandbox import popen_captured, to_wsl_path, wsl_distro
 
 VM_HOME = "/home/sophon/work"
 
@@ -19,8 +18,7 @@ def _script_path() -> Path:
 def _argv(*args: str) -> list[str]:
     script = _script_path()
     if sys.platform == "win32":
-        distro = os.environ.get("SOPHON_WSL_DISTRO", "Debian")
-        return ["wsl.exe", "-d", distro, "--", "bash", to_wsl_path(script), *args]
+        return ["wsl.exe", "-d", wsl_distro(), "--", "bash", to_wsl_path(script), *args]
     return ["bash", str(script), *args]
 
 
