@@ -275,9 +275,15 @@ def linux_confined_argv(
     """
     bwrap = trusted_bwrap() if sys.platform.startswith("linux") else None
     problem = launcher_problem(workspace)
-    layered = not problem and landlock_usable(workspace)
+    try:
+        layered = not problem and landlock_usable(workspace)
+    except SandboxRefused as exc:
+        return f"error: sandbox unavailable ({exc})"
+    if problem and (not bwrap or landlock_supported()):
+        # Not bubblewrap alone in silence: that drops the read allow-list, and ~/.ssh with it.
+        return f"error: sandbox unavailable ({problem})"
     if not bwrap and not layered:
-        return f"error: sandbox unavailable ({problem or _NO_BACKEND})"
+        return f"error: sandbox unavailable ({_NO_BACKEND})"
     if not bwrap and wsl_interop_enabled():
         return (
             "error: sandbox unavailable (this WSL distro can start Windows programs and Landlock"
@@ -346,7 +352,9 @@ def landlock_usable(workspace: Path) -> bool:
         env = confined_env(workspace)  # the probe runs code from disk too: no secrets for it either
         code = popen_captured(probe, cwd=workspace, timeout_s=20, env=env, isolate=True)[0]
         if code == 124:
-            return False  # a slow start says nothing about the filesystem: probe again next time
+            # A slow start says nothing about the filesystem: probe again next time. Falling back
+            # to bubblewrap alone would drop the read allow-list without a word.
+            raise SandboxRefused("the Landlock check timed out; run the command again")
         cache[key] = code == 0
     return cache[key]
 
