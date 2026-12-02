@@ -137,6 +137,8 @@ def _persist(harness: Harness) -> list[str]:
         written += [f"assign: model={row['model']} -> {row['sandbox']}" for row in rows]
     if not written:
         return ["(nothing to persist: no session override or session binding)"]
+    # read_policy_mapping succeeded, so the file is absent or a small readable regular file.
+    old = path.read_text(encoding="utf-8") if path.exists() else ""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8"
@@ -144,7 +146,11 @@ def _persist(harness: Harness) -> list[str]:
     harness.reload()
     harness.sandbox_override = None
     harness.session_bindings.clear()
-    return [f"(wrote {path})", *(f"  {line}" for line in written)]
+    lost = any(
+        line.lstrip().startswith("#") or " #" in line for line in old.splitlines()
+    )
+    note = [f"  (the comments in {path.name} were not kept)"] if lost else []
+    return [f"(wrote {path})", *(f"  {line}" for line in written), *note]
 
 
 def enter_shell(state: object, harness: Harness, name: str) -> tuple[list[str], object]:
