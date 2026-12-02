@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 import unittest
@@ -238,6 +239,52 @@ class GateTests(unittest.TestCase):
             ask=lambda _r: DECISION_DENY,
         )
         self.assertTrue(result.allowed)
+
+
+class BrokenPolicyTests(unittest.TestCase):
+    """A policy file that is there but unusable fails closed instead of falling back to defaults."""
+
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp()).resolve()
+        (self.root / ".sophon").mkdir()
+        self.path = self.root / ".sophon" / "harness.yaml"
+
+    def _breakers(self):
+        yield "not UTF-8", lambda: self.path.write_bytes(b"sandbox: \xff\xfe\n")
+        yield "not valid YAML", lambda: self.path.write_text("sandbox: [\n", encoding="utf-8")
+        yield "not a mapping", lambda: self.path.write_text("- read-only\n", encoding="utf-8")
+        yield "larger than 1 MiB", lambda: self.path.write_text("#" * (1 << 20) + "\n", encoding="utf-8")
+        yield "harness.yaml: ", lambda: self.path.mkdir()  # macOS refuses to open it, Linux opens it
+        yield "not a regular file", lambda: os.mkfifo(self.path)
+        yield "No such file", lambda: self.path.symlink_to(self.root / "gone")
+        if os.geteuid() != 0:  # root reads a mode-000 file anyway
+            yield "Permission denied", lambda: (self.path.write_text("sandbox: read-only\n"), self.path.chmod(0))
+
+    def _reset(self) -> None:
+        if self.path.is_dir() and not self.path.is_symlink():
+            self.path.rmdir()
+        elif os.path.lexists(self.path):
+            self.path.unlink()
+
+    def test_each_unusable_file_closes_the_gated_tools(self) -> None:
+        for reason, breaker in self._breakers():
+            self._reset()
+            breaker()
+            policy = load_policy(self.root)
+            self.assertIn(reason, policy.problem)
+            self.assertEqual((policy.sandbox, policy.mode), ("read-only", "plan"), reason)
+            harness = load_harness(self.root)
+            harness.mode_override = "agent"
+            harness.session_allow.append("shell_exec(*)")
+            verdict = harness.authorize("shell_exec", {"command": "ls"}, cwd=self.root, ask=lambda _r: DECISION_ONCE)
+            self.assertFalse(verdict.allowed, reason)
+            self.assertIn("/permissions reload", verdict.message)
+            self.assertIn("policy problem: harness.yaml", harness.describe())
+
+    def test_an_empty_or_missing_file_is_no_problem(self) -> None:
+        self.assertEqual(load_policy(self.root).problem, "")
+        self.path.write_text("", encoding="utf-8")
+        self.assertEqual(load_policy(self.root).problem, "")
 
 
 if __name__ == "__main__":
