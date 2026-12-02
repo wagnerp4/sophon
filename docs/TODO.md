@@ -16,6 +16,7 @@ Product constraints and intended architecture: [VISION.md](VISION.md), [directio
     - DONE: profile tools/net filter, no prompt for typed commands in a sandbox (step 7)
     - DONE: VM control connection, net none, limits, free port (step 8)
     - TODO: VM workspace copy-in that skips secrets; bwrap tmpfs over home (step 9); /sandbox check (step 10)
+    - Plan: `direction/next-sandbox-engine.md`
     - Plan: `direction/next-energy-mcp-compact.md`
     - NEXT: stdio MCP + one scrape server (`direction/next-mcp-stdio-scrape.md`)
 - Skills
@@ -33,6 +34,7 @@ Product constraints and intended architecture: [VISION.md](VISION.md), [directio
     - Not this plan: unlimited tool-loop policy, swarm overlay (after solve-until-done)
 - Models
     - More Model Options: DeepSeek API for Flash 4.1
+    - NEXT: own engine on HF weights (`direction/engine.md`). Bench and stable prefix first
 - Loop = Agents + Schedule + Context + State Control
     - NEXT: solve-until-done `/loop` + STATE.md evidence gates (`direction/next-solve-until-done.md`)
     - Umbrella next direction: `direction/next-mcp-retrieval-loop.md`
