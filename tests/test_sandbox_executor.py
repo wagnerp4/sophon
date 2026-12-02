@@ -5,13 +5,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from integrations.shell import landlock, sandbox
-from integrations.shell.runner import ShellSession
+from integrations.shell.runner import ShellResult, ShellSession
 from integrations.shell.tools import execute_shell_tool
 
 _CAN_CONFINE = sys.platform.startswith("linux") and (
@@ -103,3 +104,68 @@ class ConfinedToolTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RoutingTests(unittest.TestCase):
+    """Which path a command takes, on any host: the backends themselves are patched out."""
+
+    def setUp(self) -> None:
+        self.workspace = Path(tempfile.mkdtemp()).resolve()
+        self.session = ShellSession(cwd=self.workspace)
+        self.session.sandbox_workspace = self.workspace
+        self.ran: list[str] = []
+
+    def _sandboxed(self, command, *, timeout_s, mode):
+        self.ran.append(command)
+        return ShellResult(exit_code=1, output="error: sandboxed", cwd=self.session.cwd)
+
+    def test_no_cd_form_reaches_the_host_in_a_confined_mode(self) -> None:
+        # CD and Set-Location ran host-side and revealed whether a hidden folder exists.
+        self.session.sandbox_mode = "read-only"
+        with (
+            patch.object(ShellSession, "_run_sandboxed", self._sandboxed),
+            patch.object(
+                ShellSession,
+                "handle_cd_command",
+                side_effect=AssertionError("host-side cd"),
+            ),
+        ):
+            for command in (
+                "CD /Users",
+                "Set-Location /Users/x",
+                "cd x; ls",
+                "cd x &",
+                "chdir /",
+            ):
+                self.session.run(command)
+        self.assertEqual(self.session.cwd, self.workspace)
+        self.assertTrue(
+            all(c.startswith(("builtin cd", "cd x")) for c in self.ran), self.ran
+        )
+
+    def test_an_unknown_mode_runs_nothing_on_the_host(self) -> None:
+        self.session.sandbox_mode = "invalid"
+        (self.workspace / "a.txt").write_text("hello\n", encoding="utf-8")
+        for name, args in (
+            ("shell_ls", {"path": "."}),
+            ("shell_read", {"path": "a.txt"}),
+            ("shell_cd", {"path": "/"}),
+        ):
+            out = execute_shell_tool(self.session, name, args)
+            self.assertRegex(out, "sandbox unavailable|sandbox can enter", name)
+            self.assertNotIn("hello", out)
+        self.assertEqual(self.session.cwd, self.workspace)
+
+    def test_a_vm_home_path_still_expands(self) -> None:
+        self.session.sandbox_mode = "vm"
+        sent: list[str] = []
+
+        def vm_exec(command, *, cwd, timeout_s, net=""):
+            sent.append(command)
+            return 0, "/home/sophon\n"
+
+        with patch("integrations.shell.vm.vm_exec", vm_exec):
+            execute_shell_tool(self.session, "shell_cd", {})
+            execute_shell_tool(self.session, "shell_ls", {"path": "~/my dir"})
+        self.assertTrue(sent[0].startswith("cd ~ "), sent)
+        self.assertIn("~/'my dir'", sent[1])
