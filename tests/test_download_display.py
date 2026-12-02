@@ -78,6 +78,35 @@ class HubLogCaptureTests(unittest.TestCase):
         self.assertEqual(self.terminal.getvalue(), "")
         self.assertIn(self.library_handler, self.hub.handlers)
 
+    def test_hub_problems_are_never_throttled_or_printed_twice(self) -> None:
+        root_stream = io.StringIO()
+        root_handler = logging.StreamHandler(
+            root_stream
+        )  # what configure_hub_verbose adds
+        logging.getLogger().addHandler(root_handler)
+        self.addCleanup(logging.getLogger().removeHandler, root_handler)
+        lines: list[str] = []
+        with capture_hub_download_logs(lines.append, min_interval_s=60):
+            hub = logging.getLogger("huggingface_hub._snapshot_download")
+            hub.info("Fetching 12 files")
+            hub.warning(
+                "Returning existing local_dir as remote repo cannot be accessed in `snapshot_download`"
+            )
+            hub.error("snapshot failed")
+        self.assertEqual(
+            lines,
+            [
+                "hub: Fetching 12 files",
+                (
+                    "hub warning: Returning existing local_dir as remote repo cannot be accessed "
+                    "in `snapshot_download`"
+                ),
+                "hub error: snapshot failed",
+            ],
+        )
+        self.assertEqual(root_stream.getvalue(), "")
+        self.assertTrue(logging.getLogger("huggingface_hub").propagate)
+
     def test_library_handler_is_back_after_an_error(self) -> None:
         with (
             self.assertRaises(RuntimeError),
@@ -90,7 +119,7 @@ class HubLogCaptureTests(unittest.TestCase):
 
 class RedirectLoggingTests(unittest.TestCase):
     def test_terminal_handlers_move_to_the_sink(self) -> None:
-        from cli.tui.io import redirect_logging_streams
+        from cli.tui.io import redirect_logging_streams, restore_logging_streams
 
         to_terminal = logging.StreamHandler(sys.__stderr__)
         elsewhere_stream = io.StringIO()
@@ -105,9 +134,12 @@ class RedirectLoggingTests(unittest.TestCase):
             mock.patch.object(logging.Logger.manager, "loggerDict", isolated),
             mock.patch.object(logging.getLogger(), "handlers", []),
         ):
-            self.assertEqual(redirect_logging_streams(sink), 1)
+            moved = redirect_logging_streams(sink)
+        self.assertEqual(moved, [(to_terminal, sys.__stderr__)])
         self.assertIs(to_terminal.stream, sink)
         self.assertIs(elsewhere.stream, elsewhere_stream)
+        restore_logging_streams(moved)
+        self.assertIs(to_terminal.stream, sys.__stderr__)
 
 
 if __name__ == "__main__":

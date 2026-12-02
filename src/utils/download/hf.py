@@ -306,18 +306,19 @@ def capture_hub_download_logs(
 
     class _HubLogHandler(logging.Handler):
         def emit(self, record: logging.LogRecord) -> None:
-            line = _format_hub_log_line(record.name, record.getMessage())
-            if (
-                line is None
-                and record.levelno >= logging.WARNING
-                and record.name.startswith("huggingface_hub")
-            ):
+            problem = record.levelno >= logging.WARNING and record.name.startswith(
+                "huggingface_hub"
+            )
+            if problem:  # never throttled: nothing else prints hub lines now
+                label = "error" if record.levelno >= logging.ERROR else "warning"
                 text = record.getMessage().strip().removeprefix("Warning: ")
-                line = f"hub warning: {text}" if text else None
+                line = f"hub {label}: {text}" if text else None
+            else:
+                line = _format_hub_log_line(record.name, record.getMessage())
             if line is None or line in state["seen"]:
                 return
             urgent = (
-                line.startswith("hub warning: ")
+                problem
                 or "XET read token" in line
                 or "HEAD model.safetensors" in line
                 or "listing all files" in line
@@ -338,13 +339,16 @@ def capture_hub_download_logs(
     previous_levels = [(logger, logger.level) for logger in targets]
     # huggingface_hub attaches its own stderr handler at import, before a TUI owns the
     # screen. Detach it while capturing, so hub lines arrive once, through emit only.
+    # Root handlers (configure_hub_verbose in the REPL) would print them a second time.
     hub_logger = targets[0]
     detached = [h for h in hub_logger.handlers if type(h) is logging.StreamHandler]
     for stream_handler in detached:
         hub_logger.removeHandler(stream_handler)
+    previous_propagate = [(logger, logger.propagate) for logger in targets]
     for logger in targets:
         logger.addHandler(handler)
         logger.setLevel(logging.INFO)
+        logger.propagate = False
     try:
         yield
     finally:
@@ -352,6 +356,8 @@ def capture_hub_download_logs(
         for logger, level in previous_levels:
             logger.removeHandler(handler)
             logger.setLevel(level)
+        for logger, propagate in previous_propagate:
+            logger.propagate = propagate
         for stream_handler in detached:
             hub_logger.addHandler(stream_handler)
 
