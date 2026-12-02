@@ -1,0 +1,110 @@
+"""The places where a sandbox profile is connected to the chat loop, the runner and the VM.
+
+Each test fails when its one line of wiring is removed.
+"""
+
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+_SRC = Path(__file__).resolve().parents[1] / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+from cli import chat
+from cli.host.windows_deploy import RSYNC_EXCLUDES
+from harness.gate import Harness
+from harness.policy import Policy
+from harness.tools.registry import ListedTool
+from integrations.shell import vm
+from integrations.shell.runner import ShellSession
+
+OFFLINE_VM = {
+    "backend": "vm",
+    "tools": ["shell_*"],
+    "net": "none",
+    "limits": {"timeout_s": 5},
+}
+
+
+def _row(name: str, origin: str = "builtin") -> ListedTool:
+    return ListedTool(
+        name, origin, "", {"type": "function", "function": {"name": name}}
+    )
+
+
+class ChatWiringTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.state = chat._SessionState(processor=None, model=None, meta=None)
+        self.state.project_root = str(Path(tempfile.mkdtemp()).resolve())
+        policy = Policy(sandbox="offline", sandboxes={"offline": dict(OFFLINE_VM)})
+        self.state.harness = Harness(
+            project_root=Path(self.state.project_root), policy=policy
+        )
+
+    def test_the_model_sees_only_the_tools_its_profile_allows(self) -> None:
+        # shell_plug matches shell_* but is injected, which net: none leaves out.
+        rows = [_row("shell_exec"), _row("web_search"), _row("shell_plug", "injected")]
+        with mock.patch.object(chat, "_listed_tools", return_value=rows):
+            tools, _hint = chat._session_tool_bundle(self.state)
+        self.assertEqual([tool["function"]["name"] for tool in tools], ["shell_exec"])
+
+    def test_a_shell_tool_runs_with_the_profiles_backend_net_and_limit(self) -> None:
+        seen: dict[str, object] = {}
+
+        def execute(session, name, args):
+            seen.update(mode=session.sandbox_mode, backend=session.sandbox_backend)
+            seen.update(net=session.sandbox_net, timeout=session.sandbox_timeout_s)
+            return "ok"
+
+        call = SimpleNamespace(name="shell_exec", arguments={"command": "ls"})
+        with mock.patch("integrations.shell.tools.execute_shell_tool", execute):
+            self.assertEqual(chat._execute_one_tool(self.state, call), "ok")
+        self.assertEqual(
+            seen, {"mode": "vm", "backend": "vm", "net": "none", "timeout": 5}
+        )
+
+    def test_a_typed_shell_command_is_marked_human(self) -> None:
+        calls: list[object] = []
+        with (
+            mock.patch.object(
+                chat, "_execute_one_tool", lambda state, call: calls.append(call) or ""
+            ),
+            mock.patch.object(chat, "_emit"),
+        ):
+            chat._run_shell_mode_command(self.state, "ls")
+        self.assertIs(calls[0].human, True)
+
+
+class VmWiringTests(unittest.TestCase):
+    def test_the_profiles_network_reaches_the_vm_script(self) -> None:
+        session = ShellSession(cwd=Path(tempfile.mkdtemp()))
+        session.sandbox_mode, session.sandbox_net = "vm", "none"
+        argvs: list[list[str]] = []
+
+        def popen(argv, *, cwd, timeout_s):
+            argvs.append(argv)
+            return 0, ""
+
+        with (
+            mock.patch.object(vm, "popen_captured", popen),
+            mock.patch.object(vm, "_argv", lambda *a: list(a)),
+        ):
+            session.run("true")
+            session.run("cd /tmp")
+        self.assertEqual([argv[-1] for argv in argvs], ["none", "none"])
+
+
+class DeployTests(unittest.TestCase):
+    def test_a_deploy_keeps_the_local_policy(self) -> None:
+        # rsync --delete would otherwise wipe grants and bindings that exist only on Windows.
+        self.assertIn(".sophon/harness.local.yaml", RSYNC_EXCLUDES)
+
+
+if __name__ == "__main__":
+    unittest.main()
