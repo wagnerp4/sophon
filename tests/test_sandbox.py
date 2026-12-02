@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -684,6 +685,28 @@ class ConfinedEnvTests(unittest.TestCase):
             env = confined_env(workspace, tmp="/scratch")
         self.assertEqual(set(env), set(kept) | {"TMPDIR", "TMP", "TEMP"})
         self.assertEqual(env["TMPDIR"], "/scratch")
+
+    @unittest.skipIf(sys.platform == "win32", "FIFOs and /dev/zero")
+    def test_hostile_dotenv_entries_neither_hang_nor_fill_memory(self) -> None:
+        # A FIFO blocked the read forever and a link to /dev/zero filled memory without end.
+        workspace = Path(tempfile.mkdtemp())
+        os.mkfifo(workspace / ".env.fifo")
+        (workspace / ".env.zero").symlink_to("/dev/zero")
+        (workspace / ".env.dir").mkdir()
+        (workspace / ".env.big").write_text(
+            "BIG=1\n" + "#" * (2 << 20) + "\nPAST_THE_CAP=1\n"
+        )
+        (workspace / ".env").write_text("PLAIN=1\n", encoding="utf-8")
+        found: list[set[str]] = []
+        reader = threading.Thread(
+            target=lambda: found.append(sandbox._dotenv_keys(workspace)), daemon=True
+        )
+        reader.start()
+        reader.join(10)
+        self.assertFalse(reader.is_alive(), "reading the .env entries hung")
+        keys = found[0]
+        self.assertLessEqual({"PLAIN", "BIG"}, keys)
+        self.assertNotIn("PAST_THE_CAP", keys)
 
 
 class NetworkAndScopeTests(unittest.TestCase):
