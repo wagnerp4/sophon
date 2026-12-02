@@ -236,20 +236,28 @@ def restrict(rules: list[tuple[str, int]], *, connect: tuple[int, ...] = ()) -> 
 UNRULY_FILESYSTEMS = frozenset({"9p", "drvfs"})
 
 
-def filesystem_type(path: str, mountinfo: str | None = None) -> str:
+def filesystem_type(path: str) -> str:
     """Filesystem type of the mount holding path, from /proc/self/mountinfo. "" when unknown."""
-    if mountinfo is None:
-        try:
-            with open("/proc/self/mountinfo", encoding="utf-8") as handle:
-                mountinfo = handle.read()
-        except OSError:
-            return ""
-    target = os.path.realpath(path).rstrip("/") + "/"
+    try:
+        with open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as handle:
+            mountinfo = handle.read()
+        target = os.path.realpath(path)
+    except (OSError, ValueError):
+        return ""
+    return mount_type(target, mountinfo)
+
+
+def mount_type(target: str, mountinfo: str) -> str:
+    """Type of the longest mount point holding target, an already resolved path."""
+    target = target.rstrip("/") + "/"
     best, fstype = "", ""
     for line in mountinfo.splitlines():
         fields = line.split()
         if "-" not in fields or len(fields) < 5:
             continue
+        rest = fields[fields.index("-") + 1 :]
+        if not rest:
+            continue  # a truncated line names no type
         point = (
             fields[4]
             .replace("\\040", " ")
@@ -258,7 +266,7 @@ def filesystem_type(path: str, mountinfo: str | None = None) -> str:
         )
         prefix = point.rstrip("/") + "/"
         if target.startswith(prefix) and len(prefix) >= len(best):
-            best, fstype = prefix, fields[fields.index("-") + 1]
+            best, fstype = prefix, rest[0]
     return fstype
 
 
