@@ -38,19 +38,21 @@ def _own_code() -> tuple[str, ...]:
 
 _OWN_CODE = _own_code()
 _SECRET_WORDS = frozenset(
-    {"KEY", "KEYS", "TOKEN", "TOKENS", "AUTH", "COOKIE", "PAT", "PATS", "PASS", "DSN", "PRIVATE"}
+    {"KEY", "KEYS", "TOKEN", "TOKENS", "AUTH", "COOKIE", "PAT", "PATS", "PASS", "DSN", "PRIVATE", "JWT"}
 )  # fmt: skip
 # Anywhere in a name: PGPASSWORD, OPENAI_APIKEY, AZURE_STORAGE_CONNECTION_STRING.
-_SECRET_PARTS = ("PASSWORD", "PASSWD", "SECRET", "APIKEY", "PASSPHRASE", "CREDENTIAL", "CONNECTION_STRING", "DATABASE_URL")
+_SECRET_PARTS = ("PASSWORD", "PASSWD", "SECRET", "APIKEY", "PASSPHRASE", "CREDENTIAL", "CONNECTION_STRING", "DATABASE_URL", "WEBHOOK")
 # Values that are credentials whatever the name: URL userinfo (a proxy with user:pass) and the
-# token formats of GitHub, GitLab, Hugging Face, OpenAI/Anthropic/Stripe, Slack, AWS and Google.
+# token formats of GitHub, GitLab, Hugging Face, OpenAI/Anthropic/Stripe, Slack, AWS, Google and
+# npm, a JWT, and Slack and Discord webhook URLs (the URL is the credential).
 _SECRET_VALUE = re.compile(
-    r"://[^/\s@]+@"
+    r"://[^/\s@]+@|hooks\.slack\.com/services/|discord(?:app)?\.com/api/webhooks/"
+    r"|^eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.|^npm_[A-Za-z0-9]{30,}"
     r"|^(?:gh[pousr]_|github_pat_|glpat-|hf_|sk-|sk_live_|rk_live_|xox[abprs]-)[A-Za-z0-9_-]{16,}"
     r"|^AKIA[0-9A-Z]{16}|^AIza[0-9A-Za-z_-]{30,}"
 )
 _SECRET_NAMES = frozenset(
-    {"XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "GPG_AGENT_INFO", "WSL_INTEROP", "DOCKER_HOST", "KUBECONFIG", "XDG_RUNTIME_DIR"}
+    {"XAUTHORITY", "NETRC", "DBUS_SESSION_BUS_ADDRESS", "GPG_AGENT_INFO", "WSL_INTEROP", "DOCKER_HOST", "KUBECONFIG", "XDG_RUNTIME_DIR"}
 )  # fmt: skip
 
 # Never looked up on PATH: the project's own .venv/bin can come first there, and a bwrap planted

@@ -956,7 +956,9 @@ class ConfinedEnvTests(unittest.TestCase):
             "PASSPHRASE": "x", "DATABASE_URL": "postgres://db/x", "AZURE_STORAGE_CONNECTION_STRING": "x",
             "http_proxy": "http://user:pass@proxy:3128", "GIT_REMOTE": f"https://{fake}@github.com/o/r",
             "SOME_VALUE": f"ghp_{fake}", "OTHER_VALUE": f"hf_{fake}", "THIRD": f"AKIA{'B' * 16}",
-            "SENTRY_DSN": "x",
+            "SENTRY_DSN": "x", "CI_JOB_JWT": "x", "ID": f"eyJ{fake}.eyJ{fake}.{fake}", "N": f"npm_{fake * 2}",
+            "SLACK_WEBHOOK_URL": "x", "HOOK": "https://hooks.slack.com/services/T0/B0/x", "NETRC": "/n",
+            "D": "https://discord.com/api/webhooks/1/x",
         }  # fmt: skip
         kept = {
             "PWD": "/w", "OLDPWD": "/v", "PATH": "/usr/bin", "KEYBOARD": "us", "TOKENIZERS_PARALLELISM": "false",
