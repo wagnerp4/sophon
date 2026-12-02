@@ -1,6 +1,6 @@
 # Sandbox profiles and assignment (`/sandbox`)
 
-Umbrella: [next-sandbox-engine.md](next-sandbox-engine.md). Policy: [harness.md](harness.md). Children: [subagents.md](subagents.md). Model runtime: [engine.md](engine.md).
+Policy: [harness.md](harness.md). Children: [subagents.md](subagents.md). The model runtime has its own plan.
 
 A sandbox is the world a model acts in. Today it is one session flag that reroutes `shell_exec`. Intended: a named profile, bound to a model route or an agent type, that every side-effecting tool runs through.
 
@@ -15,16 +15,20 @@ Two things can be assigned. The vault note keeps them apart, and so does this pl
 | Assigned | Meaning | Spec |
 | --- | --- | --- |
 | Actions | Where a model's tool calls land | this file |
-| Runtime | Where the weights and model code execute | [engine.md](engine.md) step 9 |
+| Runtime | Where the weights and model code execute | the engine plan (separate) |
 
 ## Current behavior
 
-After steps 1 to 3 (branch `sandbox-fixes`, 2026-11-28). WSL checkout: Debian 12, kernel 6.18, Landlock ABI 7, bubblewrap 0.8.
+After steps 1 to 3 and the review fixes (PR #7). Measured on the WSL checkout: Debian 12, kernel 6.18, Landlock ABI 7, bubblewrap 0.8.
 
 - `/sandbox full|workspace-write|read-only|vm` sets one session-wide mode. `sandbox:` in `harness.yaml` is the default. Nothing binds it to a model yet.
 - Only `shell_exec` is rerouted. `shell_ls`, `shell_read`, `shell_cd` and every other pack act on the host in all modes.
-- Linux: bubblewrap outside, the Landlock launcher (`src/integrations/shell/landlock.py`) inside. Either runs alone when the other is missing. No bubblewrap on a WSL distro with interop on, or neither backend: `error: sandbox unavailable`.
-- Windows TUI: bubblewrap through `wsl.exe -d $SOPHON_WSL_DISTRO`, no Landlock layer.
+- Linux: bubblewrap outside, the Landlock launcher (`src/integrations/shell/landlock.py`) inside. Either runs alone when the other is missing. No bubblewrap on a WSL distro with interop on, or neither backend: `error: sandbox unavailable`. bubblewrap is taken only from root-owned system paths, never from `PATH`.
+- The launcher's source and the real interpreter are taken once when sophon starts and passed with `-c`, so a confined command that rewrites `landlock.py` or `.venv/bin/python` changes nothing for the next one. An interpreter inside the workspace is refused for Landlock.
+- Windows TUI: bubblewrap through `wsl.exe -d $SOPHON_WSL_DISTRO --exec`, the argv base64-encoded, so no shell outside the sandbox expands `$(...)` or file names. No Landlock layer.
+- macOS: no confined backend yet. `read-only` and `workspace-write` fail closed.
+- `SOPHON_SANDBOX_READ` (path list, `:`-separated) adds read-only roots to the Landlock allow-list. A root that holds the workspace is narrowed to its other entries.
+- A policy file that is there but unusable (unreadable, not UTF-8, not YAML, not a mapping, not a regular file) closes the gate: plan mode, `read-only`, and every gated tool is refused until the file is fixed and `/permissions reload` runs.
 - A workspace on a Windows drive (9p) skips Landlock: its rules do not match below the mount root. bubblewrap alone handles it.
 - Children inherit the parent's sandbox and session override.
 
@@ -33,7 +37,7 @@ After steps 1 to 3 (branch `sandbox-fixes`, 2026-11-28). WSL checkout: Debian 12
 | Write outside workspace, truncate outside | denied | denied |
 | Write `.sophon/*`, `.git/*`, create `harness.local.yaml` | denied | denied |
 | New entry at the workspace root | denied | allowed |
-| Read `.env` (file and inherited env vars) | denied | file denied |
+| Read `.env` at the workspace root (file and inherited env vars) | denied | file denied |
 | Read rest of home, `~/.ssh` | denied | allowed |
 | Read Windows profile under `/mnt/c` | denied | allowed |
 | Start Windows programs | denied | denied |
@@ -41,6 +45,15 @@ After steps 1 to 3 (branch `sandbox-fixes`, 2026-11-28). WSL checkout: Debian 12
 | TCP / UDP | denied | denied |
 | `/dev/null`, private `/tmp` | work | work |
 | Overhead per command | about 20 ms | about 130 ms |
+
+Limits that hold today:
+
+- Only `.env` files at the workspace root are hidden. A nested `sub/.env` is readable.
+- Environment variables are dropped by name (words such as `TOKEN`, `KEY`, `PAT`, parts such as `PASSWORD`, `SECRET`, `APIKEY`) and by value (URL userinfo, known token formats). A credential under a plain name in a plain format still passes.
+- Pathname unix sockets outside `/run` and `/tmp` stay reachable, for example `~/.docker/desktop/docker.sock`. Neither layer covers them.
+- Only names at the workspace root are protected. With `workspace: ..` in `harness.yaml`, `proj/.sophon` is writable. Nested `.git/hooks` likewise.
+- With bubblewrap alone (Windows, a workspace on 9p), an absent `.git`, `.claude`, `.cursor` or `.codex` can be created. In `workspace-write` a protected name that is a link is refused.
+- A child that calls `setsid` leaves the process group and outlives the timeout. It stays confined.
 
 vm, unchanged: KVM is loaded but `/dev/kvm` is root-only, so QEMU still runs TCG. `-nic user` gives the guest unrestricted egress. No workspace share. Every exec pays a fresh ssh handshake. `shell_exec` is auto-allowed.
 
@@ -104,7 +117,7 @@ Windows TUI: confined backends run inside WSL through `SOPHON_WSL_DISTRO`, as th
 ## Substeps
 
 1. Done. Landlock correctness. Typed syscall arguments, ABI probe, `no_new_privs`, handled set chosen by ABI (write rights, TRUNCATE, REFER). `read-only` handles write rights. Forked-child tests, skipped when the ABI is 0.
-2. Done. Read confinement and policy files under Landlock. Readable-roots allow-list (system dirs, workspace entries). Write rules per top-level workspace entry, skipping `.env`, read-only for `.sophon`, `.git`, `.claude`, `.cursor`, `.codex`. TCP rules from ABI 4, signal scope from ABI 6. Also shipped: bubblewrap hardening (all namespaces, fresh `/dev`, `/proc`, `/tmp`, `/run`, which removes WSL interop), secret env vars dropped, own session and scratch dir per command, group kill on timeout.
+2. Done. Read confinement and policy files under Landlock. Readable-roots allow-list (system dirs, workspace entries). Write rules per top-level workspace entry, skipping `.env`, read-only for `.sophon`, `.git`, `.claude`, `.cursor`, `.codex`. TCP rules from ABI 4, signal scope from ABI 6. Also shipped: bubblewrap hardening (all namespaces, fresh `/dev`, `/proc`, `/tmp`, `/run`, which removes WSL interop), env vars that look like credentials dropped, own session and scratch dir per command, group kill on timeout and on Ctrl-C.
 3. Done. Inheritance. `clone_child_session` carries `sandbox` and the override. `SOPHON_WSL_DISTRO` in `sandbox.py`. Test: the child of a `read-only` parent is `read-only`.
 4. `SandboxProfile`, yaml parser, built-ins, `resolve_backend(profile, host)` over the table above. Pure functions. Table tests include the fail-closed rows.
 5. Bindings. `assign:` parser, `resolve_profile(route, agent_type, session)`, the `/sandbox` verbs, re-resolve on model switch, HUD `sbx=NAME`.

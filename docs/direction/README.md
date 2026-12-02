@@ -17,6 +17,7 @@ This folder is the product map. Implementation status lives in [TODO.md](../TODO
 | [next-mcp-stdio-scrape.md](next-mcp-stdio-scrape.md) | Subplan 1: stdio MCP client + one scrape server |
 | [next-retrieval-ignore-tags.md](next-retrieval-ignore-tags.md) | Subplan 2: corpus `.ignore` + chunk tags |
 | [next-solve-until-done.md](next-solve-until-done.md) | Subplan 3: evidence-gated `/loop` (local + API only) |
+| [sandbox.md](sandbox.md) | Sandbox profiles, model bindings, backends and their guarantees |
 | [subagents.md](subagents.md) | Child spawn, control tools, VRAM/API placement |
 | [editor.md](editor.md) | Files, review, languages, completion |
 | [dashboard.md](dashboard.md) | Idle telemetry tiles vs work surfaces |
@@ -46,6 +47,7 @@ Chat without a harness is a chatbot. A harness without an editor cannot land dif
 | --- | --- | --- |
 | Host | Textual, three modes (`Ctrl+D` / `Ctrl+E` / `Ctrl+G`) | Same three modes plus a swarm/status overlay. No fourth "Workshop" pane (removed) |
 | Harness | Env-gated NexusTools, Claude-style policy, spawn/fork | MCP-first model I/O, NexusTools slash, `/energy`, `/compact` (see [next-energy-mcp-compact.md](next-energy-mcp-compact.md)). Next: stdio MCP + scrape ([next-mcp-retrieval-loop.md](next-mcp-retrieval-loop.md)) |
+| Sandbox | One session flag, `shell_exec` only | Named profiles bound to model routes, every tool through one executor ([sandbox.md](sandbox.md)) |
 | Subagents | `subagent` / `subagent_fork` in-process one-shot, inherit parent, maxDepth=1 | Named catalog, placement solver, continuable control, leftover 2B / JEV later |
 | Editor | Trees + preview + propose/accept changeset | Languages, structural replace, Overleaf write, kernel-less notebooks stay kernel-less until specified |
 | Dashboard | Polling tiles from `.env` | Same tiles plus swarm and scheduler health |
