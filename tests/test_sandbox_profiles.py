@@ -18,6 +18,7 @@ from harness.sandbox_profile import (
     ProfileError,
     parse_bindings,
     parse_profile,
+    combine,
     parse_profiles,
     resolve,
 )
@@ -339,7 +340,7 @@ class ResolutionTests(unittest.TestCase):
             clone_child_session(parent, depth=1, seed=[], agent_type="research")
         )
         self.assertEqual(child.sandbox, "read-only")
-        self.assertIn("raised to parent read-only", child.resolve_sandbox().source)
+        self.assertIn("held to parent read-only", child.resolve_sandbox().source)
         loose = _state(model="gemma-4-12b", subagent_agent_type="")
         ensure_harness(loose).policy.sandbox = "full"
         relaxed = ensure_harness(
@@ -349,6 +350,68 @@ class ResolutionTests(unittest.TestCase):
             (relaxed.sandbox, relaxed.resolve_sandbox().source),
             ("workspace-write", "binding agent=research"),
         )
+
+
+_FLOOR_PROFILES = {
+    "offline": {"backend": "bwrap", "workspace": "ro", "net": "none", "tools": ["shell_*", "subagent*"],
+                "limits": {"timeout_s": 10}},
+    "vmoff": {"backend": "vm", "net": "none"},
+    "slow": {"backend": "auto", "workspace": "ro", "limits": {"timeout_s": 600}},
+}  # fmt: skip
+
+
+class ChildFloorTests(unittest.TestCase):
+    """A child never runs looser than its parent on any axis (review of PR #8, blocker 1)."""
+
+    def _child(self, parent: str, child: str):
+        profiles, _ = parse_profiles(_FLOOR_PROFILES)
+        bindings, _ = parse_bindings([{"agent": "research", "sandbox": child}])
+        return resolve(default="full", raw_profiles=_FLOOR_PROFILES, bindings=bindings, override=None,
+                       route="hf:x", agent_type="research", floor=profiles[parent])  # fmt: skip
+
+    def test_tools_net_and_limits_of_the_parent_hold_in_the_child(self) -> None:
+        for child in ("read-only", "vm", "slow", "full"):
+            got = self._child("offline", child).profile
+            for tool in ("web_search", "gmail_read", "editor_propose_edit"):
+                self.assertFalse(got.allows_tool(tool), (child, tool))
+            self.assertTrue(got.allows_tool("shell_exec"), child)
+            self.assertEqual((got.net, got.timeout_s), ("none", 10), child)
+        self.assertEqual(self._child("offline", "vm").profile.mode, "vm")
+        self.assertEqual(self._child("vmoff", "vm").profile.net, "none")
+
+    def test_a_stricter_parent_keeps_the_child_s_own_limits(self) -> None:
+        got = self._child(
+            "vm", "offline"
+        ).profile  # raised to vm, but still offline's tools and net
+        self.assertEqual(got.mode, "vm")
+        self.assertFalse(got.allows_tool("web_search"))
+        self.assertFalse(got.allows_tool("vault_read"))
+        self.assertIn("held to parent vm", self._child("vm", "offline").source)
+
+    def test_both_tool_lists_have_to_match(self) -> None:
+        a = parse_profile("a", {"tools": ["shell_*", "vault_*"]})
+        b = parse_profile("b", {"tools": ["vault_*", "web_*"]})
+        held = combine(a, b)
+        self.assertEqual(
+            [held.allows_tool(t) for t in ("vault_read", "shell_exec", "web_search")],
+            [True, False, False],
+        )
+        self.assertEqual(
+            combine(BUILTINS["read-only"], BUILTINS["read-only"]), BUILTINS["read-only"]
+        )
+
+    def test_a_parent_without_a_valid_profile_has_a_child_without_one(self) -> None:
+        parent = _state(model="gemma-4-12b")
+        parent.harness.policy.sandbox = "no-such-profile"
+        child = ensure_harness(
+            clone_child_session(parent, depth=1, seed=[], agent_type="research")
+        )
+        self.assertIsNone(child.sandbox_profile)
+        self.assertIn("parent", child.resolve_sandbox().error)
+        verdict = child.authorize(
+            "vault_read", {"path": "a.md"}, cwd=child.project_root, ask=None
+        )
+        self.assertFalse(verdict.allowed)
 
 
 if __name__ == "__main__":

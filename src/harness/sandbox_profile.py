@@ -7,7 +7,7 @@ User profiles come from `sandboxes:` in harness.yaml and may not reuse a built-i
 from __future__ import annotations
 
 import fnmatch
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 BACKENDS = ("auto", "bwrap", "landlock", "vm", "full")
 _KEYS = frozenset({"backend", "workspace", "description", "tools", "net", "limits"})
@@ -40,6 +40,8 @@ class SandboxProfile:
     timeout_s: int | None = None  # per command, every backend
     mem_mb: int | None = None  # vm only
     cpus: int | None = None  # vm only
+    # Further allow-lists that also have to match. A child held to its parent carries the parent's.
+    also_tools: tuple[tuple[str, ...], ...] = ()
 
     @property
     def mode(self) -> str:
@@ -55,9 +57,47 @@ class SandboxProfile:
     def allows_tool(self, name: str) -> bool:
         if self.net == "none" and is_network_tool(name):
             return False
-        return not self.tools or any(
-            fnmatch.fnmatchcase(name, pattern) for pattern in self.tools
+        return all(
+            not patterns or any(fnmatch.fnmatchcase(name, p) for p in patterns)
+            for patterns in (self.tools, *self.also_tools)
         )
+
+
+def combine(child: SandboxProfile, parent: SandboxProfile) -> SandboxProfile:
+    """The child's profile held to everything its parent's forbids: never looser on any axis.
+
+    The stricter mode (and its backend) wins, every tool list has to match, net none wins, and
+    each limit takes the smaller value.
+    """
+    base = child if child.rank > parent.rank else parent
+    lists = [
+        p
+        for p in (child.tools, *child.also_tools, parent.tools, *parent.also_tools)
+        if p
+    ]
+    limits = {
+        key: min(
+            (v for v in (getattr(child, key), getattr(parent, key)) if v is not None),
+            default=None,
+        )
+        for key in ("timeout_s", "mem_mb", "cpus")
+    }
+    if base.backend != "vm":
+        limits.update(mem_mb=None, cpus=None)
+    held = replace(
+        base,
+        tools=lists[0] if lists else (),
+        also_tools=tuple(dict.fromkeys(lists[1:])),
+        net="none" if "none" in (child.net, parent.net) else base.net,
+        **limits,
+    )
+    if held == base:
+        return base
+    return replace(
+        held,
+        name=f"{child.name}+{parent.name}",
+        description=f"{child.name} held to {parent.name}",
+    )
 
 
 def is_network_tool(name: str) -> bool:
@@ -234,9 +274,13 @@ def resolve(
     override: str | None,
     route: str,
     agent_type: str = "",
-    floor: SandboxProfile | None = None,
+    floor: SandboxProfile | str | None = None,
 ) -> Resolution:
-    """Which profile applies: locked binding, session override, first binding, default."""
+    """Which profile applies: locked binding, session override, first binding, default.
+
+    floor is the parent's profile for a subagent, or the parent's error: a parent that has no
+    valid profile has a child with none either.
+    """
     profiles, errors = parse_profiles(raw_profiles)
     matching = [binding for binding in bindings if binding.matches(route, agent_type)]
     locked = next((binding for binding in matching if binding.lock), None)
@@ -254,6 +298,13 @@ def resolve(
         )
     else:
         name, source = canonical_name(default) or "full", "default"
+    if isinstance(floor, str):
+        return Resolution(
+            None,
+            source,
+            f"error: sandbox unavailable (parent: {floor.removeprefix('error: ')})",
+            locked,
+        )
     profile = profiles.get(name)
     if profile is None:
         reason = (
@@ -263,6 +314,8 @@ def resolve(
         return Resolution(
             None, source, f"error: sandbox unavailable ({reason})", locked
         )
-    if floor is not None and profile.rank < floor.rank:
-        profile, source = floor, f"{source}, raised to parent {floor.name}"
+    if floor is not None:
+        held = combine(profile, floor)
+        if held != profile:
+            profile, source = held, f"{source}, held to parent {floor.name}"
     return Resolution(profile, source, "", locked)
