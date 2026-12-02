@@ -11,6 +11,13 @@ from pathlib import Path
 
 SANDBOX_MODES = ("read-only", "workspace-write", "full", "vm")
 _LANDLOCK_LAUNCHER = Path(__file__).with_name("landlock.py")
+# Taken once, before any confined command runs. When sophon's own checkout is the workspace,
+# workspace-write reaches landlock.py and .venv/bin/python, and a command that replaced them
+# would have the next command's launcher run unconfined. The source goes in with -c, and the
+# interpreter is the real file behind the venv's link.
+_LAUNCHER_SOURCE = _LANDLOCK_LAUNCHER.read_text(encoding="utf-8")
+_INTERPRETER = os.path.realpath(sys.executable)
+_INTERPRETER_HOME = os.path.realpath(sys.base_prefix)
 _SECRET_WORDS = frozenset(
     {"KEY", "KEYS", "TOKEN", "TOKENS", "SECRET", "SECRETS", "PASSWORD", "PASSWD", "CREDENTIAL", "CREDENTIALS", "AUTH", "COOKIE"}
 )  # fmt: skip
@@ -180,7 +187,7 @@ def _sh_quote(part: str) -> str:
 def landlock_argv(command: str, *, workspace: Path, mode: str, tmp: str = "") -> list[str]:
     """Launcher argv. It restricts itself and then execs the shell, so no preexec_fn is involved."""
     shell = os.environ.get("SHELL") or shutil.which("bash") or "/bin/sh"
-    argv = [sys.executable, "-I", "-S", str(_LANDLOCK_LAUNCHER), "--mode", mode, "--workspace", str(workspace.resolve())]
+    argv = [_INTERPRETER, "-I", "-S", "-c", _LAUNCHER_SOURCE, "--mode", mode, "--workspace", str(workspace.resolve())]
     if tmp:
         argv += ["--tmp", tmp]
     if sys.prefix != sys.base_prefix:
@@ -201,12 +208,10 @@ def linux_confined_argv(
     the read allow-list bubblewrap lacks. Either one alone is used when the other is missing.
     """
     bwrap = trusted_bwrap() if sys.platform.startswith("linux") else None
-    layered = landlock_usable(workspace)
+    problem = launcher_problem(workspace)
+    layered = not problem and landlock_usable(workspace)
     if not bwrap and not layered:
-        return (
-            "error: sandbox unavailable (needs bubblewrap, or Landlock ABI 4 with the workspace"
-            " on a local filesystem)"
-        )
+        return f"error: sandbox unavailable ({problem or _NO_BACKEND})"
     if not bwrap and wsl_interop_enabled():
         return (
             "error: sandbox unavailable (this WSL distro can start Windows programs and Landlock"
@@ -223,8 +228,31 @@ def linux_confined_argv(
         mode=mode,
         path_map=lambda path: str(path.resolve()),
         binds=(tmp,) if tmp else (),
-        ro_binds=(str(_LANDLOCK_LAUNCHER),) if layered else (),
+        ro_binds=_hidden_interpreter() if layered else (),
     )
+
+
+_NO_BACKEND = "needs bubblewrap, or Landlock ABI 4 with the workspace on a local filesystem"
+
+
+def launcher_problem(workspace: Path) -> str:
+    """Why the Landlock launcher cannot run for this workspace, or "" when it can.
+
+    A confined command can write inside the workspace. An interpreter there could be replaced,
+    and the next launcher would then run whatever was put in its place, before any rule holds.
+    """
+    root = str(workspace.resolve()).rstrip("/") + "/"
+    for path in (_INTERPRETER, _INTERPRETER_HOME):
+        if (path.rstrip("/") + "/").startswith(root):
+            return f"python at {path} is inside the workspace, where a confined command could replace it"
+    return ""
+
+
+def _hidden_interpreter() -> tuple[str, ...]:
+    """The interpreter's home when it is under /tmp or /run, which bubblewrap replaces with an empty tmpfs."""
+    folder = os.path.dirname(_INTERPRETER)
+    paths = [_INTERPRETER_HOME] + ([] if folder.startswith(_INTERPRETER_HOME + "/") else [folder])
+    return tuple(path for path in paths if path.startswith(("/tmp/", "/run/")))
 
 
 def wsl_interop_enabled() -> bool:

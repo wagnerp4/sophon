@@ -449,8 +449,15 @@ class BwrapTests(unittest.TestCase):
 
 
 class BackendChoiceTests(unittest.TestCase):
-    def _choose(self, *, bwrap: str | None, layered: bool, interop: bool = False):
-        workspace = Path(tempfile.mkdtemp())
+    def _choose(
+        self,
+        *,
+        bwrap: str | None,
+        layered: bool,
+        interop: bool = False,
+        workspace: Path | None = None,
+    ):
+        workspace = workspace or Path(tempfile.mkdtemp())
         with (
             patch.object(sandbox.sys, "platform", "linux"),
             patch.object(sandbox, "trusted_bwrap", return_value=bwrap),
@@ -464,7 +471,48 @@ class BackendChoiceTests(unittest.TestCase):
     def test_bubblewrap_wraps_the_landlock_launcher(self) -> None:
         argv = self._choose(bwrap="/usr/bin/bwrap", layered=True)
         self.assertEqual(argv[0], "/usr/bin/bwrap")
-        self.assertIn(str(_LAUNCHER), argv[argv.index("--chdir") :])
+        self.assertIn(sandbox._LAUNCHER_SOURCE, argv[argv.index("--chdir") :])
+
+    def test_launcher_never_comes_from_a_file_the_workspace_can_change(self) -> None:
+        # When sophon's checkout is the workspace, landlock.py and .venv/bin/python are writable.
+        argv = sandbox.landlock_argv(
+            "true", workspace=Path(tempfile.mkdtemp()), mode="read-only"
+        )
+        self.assertEqual(
+            argv[:5],
+            [
+                sandbox._INTERPRETER,
+                "-I",
+                "-S",
+                "-c",
+                _LAUNCHER.read_text(encoding="utf-8"),
+            ],
+        )
+        self.assertEqual(sandbox._INTERPRETER, os.path.realpath(sys.executable))
+        self.assertNotIn(str(_LAUNCHER), argv)
+
+    def test_an_interpreter_inside_the_workspace_is_refused(self) -> None:
+        workspace = Path(tempfile.mkdtemp()).resolve()
+        with patch.object(
+            sandbox, "_INTERPRETER", str(workspace / ".venv" / "bin" / "python3")
+        ):
+            self.assertIn("inside the workspace", sandbox.launcher_problem(workspace))
+            result = self._choose(bwrap=None, layered=True, workspace=workspace)
+        self.assertTrue(
+            result.startswith("error: sandbox unavailable (python at"), result
+        )
+        self.assertEqual(sandbox.launcher_problem(Path(tempfile.mkdtemp())), "")
+
+    def test_an_interpreter_under_tmp_is_bound_back(self) -> None:
+        with (
+            patch.object(sandbox, "_INTERPRETER", "/tmp/py/bin/python3"),
+            patch.object(sandbox, "_INTERPRETER_HOME", "/tmp/py"),
+        ):
+            argv = self._choose(bwrap="/usr/bin/bwrap", layered=True)
+        self.assertIn(
+            ["--ro-bind", "/tmp/py", "/tmp/py"],
+            [argv[i : i + 3] for i in range(len(argv))],
+        )
 
     def test_launcher_can_read_the_running_venv(self) -> None:
         with (
@@ -477,10 +525,13 @@ class BackendChoiceTests(unittest.TestCase):
         self.assertIn("/opt/venv", argv[argv.index("--read") + 1])
 
     def test_each_backend_runs_alone_when_the_other_is_missing(self) -> None:
-        self.assertEqual(self._choose(bwrap=None, layered=True)[3], str(_LAUNCHER))
+        self.assertEqual(
+            self._choose(bwrap=None, layered=True)[3:5],
+            ["-c", sandbox._LAUNCHER_SOURCE],
+        )
         alone = self._choose(bwrap="/usr/bin/bwrap", layered=False)
         self.assertEqual(alone[-3:], ["bash", "-lc", "true"])
-        self.assertNotIn(str(_LAUNCHER), alone)
+        self.assertNotIn(sandbox._LAUNCHER_SOURCE, alone)
 
     def test_fails_closed_without_a_backend_or_with_wsl_interop_and_no_bubblewrap(
         self,
