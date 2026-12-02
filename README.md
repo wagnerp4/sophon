@@ -33,7 +33,7 @@ Long-term direction (harness, editor, dashboard, swarms, self-evolution): [docs/
 ## Requirements
 
 - **Python** 3.10+, dependencies per [pyproject.toml](pyproject.toml) (Torch, Transformers, accelerate, bitsandbytes, Pillow)
-- Hugging Face access for gated checkpoints ([HF_TOKEN](https://huggingface.co/docs/hub/security-tokens) or [hf auth login](https://huggingface.co/docs/huggingface_hub/guides/cli))
+- Hugging Face access for gated checkpoints: `/key huggingface` in chat saves an [HF_TOKEN](https://huggingface.co/docs/hub/security-tokens) (or use [hf auth login](https://huggingface.co/docs/huggingface_hub/guides/cli)), and the license must be accepted on the model page
 - Enough **disk / RAM / GPU** for the checkpoint and quantization you pick
 
 ## Quick start

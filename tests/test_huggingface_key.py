@@ -1,4 +1,4 @@
-"""/key huggingface checks HF_TOKEN with the Hub, then saves it."""
+"""/key huggingface saves HF_TOKEN, and a failed download says what to do."""
 
 from __future__ import annotations
 
@@ -15,9 +15,14 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 import httpx
-from huggingface_hub.errors import HfHubHTTPError
+from huggingface_hub.errors import (
+    GatedRepoError,
+    HfHubHTTPError,
+    LocalTokenNotFoundError,
+)
 
 from cli import key_prompt
+from cli.hub_errors import download_failure_text
 from utils.device import env_bootstrap
 
 TOKEN = "hf_" + "a1B2" * 9
@@ -27,6 +32,35 @@ REPO = "google/gemma-4-12B-it"
 def _http_error(cls: type, status: int) -> Exception:
     request = httpx.Request("GET", f"https://huggingface.co/{REPO}")
     return cls("hub says no", response=httpx.Response(status, request=request))
+
+
+class DownloadFailureTests(unittest.TestCase):
+    def test_gated_repo_points_to_the_license(self) -> None:
+        text = download_failure_text(_http_error(GatedRepoError, 403), REPO)
+        self.assertIn(f"https://huggingface.co/{REPO}", text)
+        self.assertIn("/key huggingface", text)
+
+    def test_missing_token_even_when_wrapped(self) -> None:
+        try:
+            try:
+                raise LocalTokenNotFoundError("Token is required")
+            except LocalTokenNotFoundError as inner:
+                raise RuntimeError("snapshot failed") from inner
+        except RuntimeError as exc:
+            text = download_failure_text(exc, REPO)
+        self.assertIn("needs a token", text)
+        self.assertIn("/key huggingface", text)
+
+    def test_rejected_token(self) -> None:
+        text = download_failure_text(_http_error(HfHubHTTPError, 401), REPO)
+        self.assertIn("rejected the token", text)
+        other = download_failure_text(_http_error(HfHubHTTPError, 500), REPO)
+        self.assertNotIn("rejected", other)
+
+    def test_other_errors_never_show_a_token(self) -> None:
+        text = download_failure_text(OSError(f"bad url ?token={TOKEN}"), REPO)
+        self.assertIn("[redacted]", text)
+        self.assertNotIn(TOKEN, text)
 
 
 class HuggingfaceKeyTests(unittest.TestCase):

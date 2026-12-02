@@ -1046,7 +1046,11 @@ class ChatScreen(TranscriptHostMixin, SlashDispatchMixin, PushToTalkMixin, ModeN
                         )
             app.call_from_thread(self._append_system, f"(downloaded {preset_key} to {path})")
         except Exception as exc:
-            app.call_from_thread(self._append_system, f"(download failed: {exc})")
+            from backend.hf.registry import HF_MODEL_PRESETS
+            from cli.hub_errors import download_failure_text
+
+            repo_id = HF_MODEL_PRESETS[preset_key].repo_id
+            app.call_from_thread(self._append_system, download_failure_text(exc, repo_id))
         finally:
             app.call_from_thread(self._set_busy, False)
 
