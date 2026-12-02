@@ -1,0 +1,76 @@
+"""Hub log lines stay inside the chat, never on top of the TUI."""
+
+from __future__ import annotations
+
+import io
+import logging
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+_SRC = Path(__file__).resolve().parents[1] / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+from utils.download.hf import capture_hub_download_logs
+
+
+class HubLogCaptureTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.terminal = io.StringIO()
+        self.library_handler = logging.StreamHandler(self.terminal)
+        self.hub = logging.getLogger("huggingface_hub")
+        self.hub.addHandler(self.library_handler)
+        self.addCleanup(self.hub.removeHandler, self.library_handler)
+
+    def test_warnings_reach_the_chat_once_and_never_the_terminal(self) -> None:
+        lines: list[str] = []
+        with capture_hub_download_logs(lines.append):
+            warn = logging.getLogger("huggingface_hub.utils._http").warning
+            warn("Warning: You are sending unauthenticated requests to the HF Hub.")
+            warn("Warning: You are sending unauthenticated requests to the HF Hub.")
+            logging.getLogger("huggingface_hub.utils._fixes").info(
+                "Still waiting to acquire lock on /x/.gitignore.lock (elapsed: 10.0 seconds)"
+            )
+        self.assertEqual(
+            lines,
+            ["hub warning: You are sending unauthenticated requests to the HF Hub."],
+        )
+        self.assertEqual(self.terminal.getvalue(), "")
+        self.assertIn(self.library_handler, self.hub.handlers)
+
+    def test_library_handler_is_back_after_an_error(self) -> None:
+        with (
+            self.assertRaises(RuntimeError),
+            capture_hub_download_logs(lambda _line: None),
+        ):
+            self.assertNotIn(self.library_handler, self.hub.handlers)
+            raise RuntimeError("download failed")
+        self.assertIn(self.library_handler, self.hub.handlers)
+
+
+class RedirectLoggingTests(unittest.TestCase):
+    def test_terminal_handlers_move_to_the_sink(self) -> None:
+        from cli.tui.io import redirect_logging_streams
+
+        to_terminal = logging.StreamHandler(sys.__stderr__)
+        elsewhere_stream = io.StringIO()
+        elsewhere = logging.StreamHandler(elsewhere_stream)
+        logger = logging.getLogger("sophon.test.redirect")
+        for handler in (to_terminal, elsewhere):
+            logger.addHandler(handler)
+            self.addCleanup(logger.removeHandler, handler)
+        sink = io.StringIO()
+        isolated = {"sophon.test.redirect": logger}
+        with (
+            mock.patch.object(logging.Logger.manager, "loggerDict", isolated),
+            mock.patch.object(logging.getLogger(), "handlers", []),
+        ):
+            self.assertEqual(redirect_logging_streams(sink), 1)
+        self.assertIs(to_terminal.stream, sink)
+        self.assertIs(elsewhere.stream, elsewhere_stream)
+
+
+if __name__ == "__main__":
+    unittest.main()

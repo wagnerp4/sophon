@@ -294,10 +294,18 @@ def capture_hub_download_logs(
     class _HubLogHandler(logging.Handler):
         def emit(self, record: logging.LogRecord) -> None:
             line = _format_hub_log_line(record.name, record.getMessage())
+            if (
+                line is None
+                and record.levelno >= logging.WARNING
+                and record.name.startswith("huggingface_hub")
+            ):
+                text = record.getMessage().strip().removeprefix("Warning: ")
+                line = f"hub warning: {text}" if text else None
             if line is None or line in state["seen"]:
                 return
             urgent = (
-                "XET read token" in line
+                line.startswith("hub warning: ")
+                or "XET read token" in line
                 or "HEAD model.safetensors" in line
                 or "listing all files" in line
             )
@@ -315,6 +323,12 @@ def capture_hub_download_logs(
         logging.getLogger("httpx"),
     ]
     previous_levels = [(logger, logger.level) for logger in targets]
+    # huggingface_hub attaches its own stderr handler at import, before a TUI owns the
+    # screen. Detach it while capturing, so hub lines arrive once, through emit only.
+    hub_logger = targets[0]
+    detached = [h for h in hub_logger.handlers if type(h) is logging.StreamHandler]
+    for stream_handler in detached:
+        hub_logger.removeHandler(stream_handler)
     for logger in targets:
         logger.addHandler(handler)
         logger.setLevel(logging.INFO)
@@ -325,6 +339,8 @@ def capture_hub_download_logs(
         for logger, level in previous_levels:
             logger.removeHandler(handler)
             logger.setLevel(level)
+        for stream_handler in detached:
+            hub_logger.addHandler(stream_handler)
 
 
 def throttled_progress_callback(

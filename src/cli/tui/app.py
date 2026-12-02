@@ -56,7 +56,7 @@ from cli.chat_display import (
 )
 from cli.host.session_log import TuiSessionLog
 from cli.tui.footer import NexusFooter
-from cli.tui.io import TuiStderrSink, copy_text_to_system_clipboard
+from cli.tui.io import TuiStderrSink, copy_text_to_system_clipboard, redirect_logging_streams
 from cli.tui.paste_drop import (
     build_message_with_attachments,
     describe_dropped_paths,
@@ -2019,6 +2019,7 @@ class SophonTuiApp(App):
 
     async def on_mount(self) -> None:
         sys.stderr = TuiStderrSink(self.session_log)  # type: ignore[assignment]
+        redirect_logging_streams(sys.stderr)
         configure_chat_io(self._wrap_chat_io())
         initial_mode = "chat" if self.params.chat_first else "dashboard"
         self._apply_window_title(CHAT_TITLE if initial_mode == "chat" else DASHBOARD_TITLE)
