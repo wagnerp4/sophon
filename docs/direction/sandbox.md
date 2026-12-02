@@ -39,7 +39,7 @@ After steps 1 to 8 (PRs #7 and #8). Measured on the WSL checkout: Debian 12, ker
 - A workspace on a Windows drive (9p) skips Landlock: its rules do not match below the mount root. bubblewrap alone handles it.
 - Children inherit the parent's profiles, bindings and override, and never run looser than the parent.
 - A broken profile, or a name that is not a profile, denies every tool with the reason. It never falls back to `full`.
-- `tools:` and `net: none` remove tools from the model's schema and deny them at execution. Commands the human types in shell mode skip the 1/2/3 prompt inside a confined profile; deny rules still apply.
+- `tools:` and `net: none` remove tools from the model's schema and deny them at execution. Commands the human types in shell mode run inside a confined profile without the 1/2/3 prompt. That also skips ask rules, the circuit breaker, plan mode and the profile's `tools:` list. Deny rules still apply, with the matcher's limits: `git  push`, `env git push` and `bash -c '...'` do not match `git push *`. In `full` the prompt stays.
 
 | Probe | Linux (bwrap + Landlock) | Windows TUI (bwrap) |
 | --- | --- | --- |
@@ -68,8 +68,7 @@ Limits that hold today:
 - Submodules and `--separate-git-dir` checkouts have a `.git` file without a back-pointer, so git fails under Landlock there even in `read-only`.
 - Git hooks in a tracked folder (`core.hooksPath`, husky's `.husky/`) are writable in `workspace-write` and run at the next host-side `git commit`. Only `.git/hooks` is protected.
 
-vm: KVM works (boot to ssh in 30 s), and every shell tool sees the VM's disk. About 330 ms per call, one ssh handshake each. `-nic user` gives the guest unrestricted egress. No workspace share. Every exec pays a fresh ssh handshake. `shell_exec` is auto-allowed.
-vm: KVM works (boot to ssh in 25 s), every shell tool sees the VM's disk, and one reused ssh connection makes a call about 22 ms. `net: none` boots the guest with no route or DNS. The port moves up from 2222 when that is taken. No workspace share yet. `-nic user` gives the guest unrestricted egress. No workspace share. Every exec pays a fresh ssh handshake. `shell_exec` is auto-allowed.
+vm: KVM works (boot to ssh in 25 s), every shell tool sees the VM's disk, and one reused ssh connection makes a call about 22 ms. `net: none` boots the guest with no route or DNS; otherwise `-nic user` gives it unrestricted egress. The port moves up from 2222 when that is taken. `up` refuses a running VM booted with another network, memory or CPU count. No workspace share yet. `shell_exec` is auto-allowed.
 
 ## Locks
 
@@ -108,6 +107,8 @@ assign:
 Built-in profiles: `full`, `workspace-write`, `read-only`, `vm`. They cannot be redefined. The route is `backend:model`: the server model name, or the preset (else the folder name) for `hf`. `net: engine` is rejected until the engine exists. The shell is offline in every confined backend whatever `net` says; `net` governs the tool packs.
 
 Resolution order: locked binding, `/sandbox NAME` session override, first matching binding (session bindings first, then `harness.local.yaml`, then `harness.yaml`), `sandbox:`. A child takes its parent's active profile as a floor.
+
+A lock binds what can be changed from chat, not the files: `harness.local.yaml` is human-written and can redefine a locked profile (even as `{backend: full}`) or add a locked binding that matches first. An empty route (no model loaded) matches no binding, not even a locked `*`.
 
 ```text
 /sandbox                     profile, mode, backend, source, route

@@ -68,8 +68,8 @@ sophon-cli finetune --recipe config/finetune/qa-chain.yaml
 | Obsidian | Read-only vault tools via Local REST API | `SOPHON_OBSIDIAN_TOOLS=1`, `/obsidian-status` |
 | Zotero | Library tree, search, read, metrics | on when reachable, `/zotero-status` |
 | arXiv | `arxiv_search`, `arxiv_get_paper` for local models | `SOPHON_ARXIV_TOOLS` (default on), `/arxiv-status` |
-| Shell | Workspace shell with Landlock/bwrap sandbox | `SOPHON_SHELL_TOOLS=1`, `/sandbox full\|workspace-write\|read-only` |
-| VM sandbox | `shell_exec` inside a disposable QEMU Ubuntu VM | `/sandbox vm`, `/vm status\|up\|down\|reset\|exec` |
+| Shell | Workspace shell with Landlock/bwrap sandbox | `SOPHON_SHELL_TOOLS=1`, `/sandbox [NAME\|list\|assign\|persist\|enter\|leave]`, profiles in `.sophon/harness.yaml` |
+| VM sandbox | `shell_exec` inside a disposable QEMU Ubuntu VM | `/sandbox vm` or a `backend: vm` profile, `/vm status\|up\|down\|reset\|exec` |
 | Harness | Plan / chat / agent modes, allow/ask/deny rules | `/mode`, `/permissions`, `.sophon/harness.yaml` |
 | Agent rules | `AGENTS.md` compiled from an Obsidian rules vault (repo layer, then across-repo layer); `CLAUDE.md` imports it | `sophon-cli rules sync\|check\|list`, vault path `SOPHON_AGENT_VAULT` (default `~/Linux-PC/Agents`) |
 | Repo rules in chat | The current repo's `AGENTS.md` (and nested ones for the open editor file) is injected into each chat turn, capped by size, only after you trust the repo (`~/.sophon/trusted-rules.txt`; separate per OS user, so WSL ≠ Windows) | `/rules`, `/rules trust`, `/rules show`, `/rules off`, `SOPHON_RULES`, `SOPHON_RULES_CHARS` |
