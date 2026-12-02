@@ -150,6 +150,31 @@ class PlanTests(unittest.TestCase):
             paths.count(str(workspace / "d")), 2
         )  # its own rule and the link's
 
+    def test_a_link_loop_does_not_stop_the_check_early(self) -> None:
+        # Non-strict realpath stops at a loop: x -> x/../.env came back as <ws>/.env, and with
+        # .env -> / that granted reads on /.
+        for target in ("/", "."):
+            ws = Path(tempfile.mkdtemp()).resolve()
+            (ws / ".env").symlink_to(target)
+            (ws / "x").symlink_to("x/../.env")
+            (ws / "y").symlink_to(".env/etc")
+            rules = landlock.plan("read-only", str(ws))
+            reals = [os.path.realpath(path) for path, _ in rules]
+            self.assertNotIn("/", reals, target)
+            self.assertEqual(reals.count(str(ws)), 1, target)  # only the READ_DIR rule
+
+    def test_a_sibling_that_leads_back_to_the_workspace_is_left_out(self) -> None:
+        root = Path(tempfile.mkdtemp()).resolve()
+        workspace = root / "src" / "proj"
+        workspace.mkdir(parents=True)
+        (root / "current").symlink_to("src/proj")
+        (root / "up").symlink_to(".")
+        (root / "inside").symlink_to("src/proj/sub")
+        (root / "bin").mkdir()
+        self.assertEqual(
+            landlock._around(str(root), str(workspace)), [str(root / "bin")]
+        )
+
     def test_a_read_root_that_holds_the_workspace_leaves_it_out(self) -> None:
         # ~/go, /opt or a venv: a rule on the folder would cover the workspace and its .env.
         root = Path(tempfile.mkdtemp()).resolve()
