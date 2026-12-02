@@ -150,17 +150,42 @@ def take_pending_secret(state: object, line: str) -> str | None:
     return f"Saved {spec.env_key}. It is not shown again."
 
 
-def _check_huggingface(value: str) -> tuple[bool, str]:
-    """Ask the Hub who the token belongs to, before anything is saved."""
-    try:
-        from huggingface_hub import HfApi
-        from huggingface_hub.errors import HfHubHTTPError
+_HF_CHECK_TIMEOUT_S = 10.0
 
-        info = HfApi().whoami(token=value)
-    except HfHubHTTPError:
-        return False, "Hugging Face rejected that token. Paste a valid one, or /key cancel."
-    except (ImportError, OSError) as exc:  # no network: keep it, say so
-        return True, f"Saved HF_TOKEN. Could not check it now ({type(exc).__name__})."
+
+def _check_huggingface(value: str) -> tuple[bool, str]:
+    """Ask the Hub who the token belongs to, before anything is saved.
+
+    Runs in a daemon thread with a time limit, so a stalled connection cannot freeze
+    the TUI or hold up exit. Only a 401/403 counts as a rejection; any other failure
+    saves the token with a note.
+    """
+    import threading
+
+    outcome: dict[str, object] = {}
+
+    def ask() -> None:
+        try:
+            from huggingface_hub import HfApi
+
+            outcome["info"] = HfApi().whoami(token=value)
+        # An escaping exception would show this frame, and the token, in a traceback.
+        except Exception as exc:  # noqa: BLE001
+            outcome["error"] = exc
+
+    worker = threading.Thread(target=ask, name="hf-token-check", daemon=True)
+    worker.start()
+    worker.join(_HF_CHECK_TIMEOUT_S)
+    saved = "Saved HF_TOKEN. Could not check it now"
+    if worker.is_alive():
+        return True, f"{saved} (no answer in {_HF_CHECK_TIMEOUT_S:.0f}s)."
+    error = outcome.get("error")
+    if error is not None:
+        status = getattr(getattr(error, "response", None), "status_code", 0)
+        if status in (401, 403):
+            return False, "Hugging Face rejected that token. Paste a valid one, or /key cancel."
+        return True, f"{saved} ({type(error).__name__}{f' {status}' if status else ''})."
+    info = outcome.get("info")
     name = info.get("name", "") if isinstance(info, dict) else ""
     return True, f"Saved HF_TOKEN. Hugging Face accepted it as {name}."
 

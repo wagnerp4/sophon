@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -105,8 +106,34 @@ class HuggingfaceKeyTests(unittest.TestCase):
         self.assertEqual(self.state.pending_secret_key, "huggingface")
 
     def test_offline_keeps_the_token(self) -> None:
-        note = self._paste(OSError("no network"))
-        self.assertIn("Could not check", note)
+        request = httpx.Request("GET", "https://huggingface.co/api/whoami-v2")
+        for error in (
+            OSError("no network"),
+            httpx.ConnectError("name resolution failed", request=request),
+            httpx.ReadTimeout("timed out", request=request),
+            _http_error(HfHubHTTPError, 503),
+        ):
+            os.environ.pop("HF_TOKEN", None)
+            note = self._paste(error)
+            self.assertIn("Could not check", note)
+            self.assertNotIn(TOKEN, note)
+            self.assertEqual(os.environ["HF_TOKEN"], TOKEN)
+            self.assertEqual(self.state.pending_secret_key, "")
+
+    def test_a_stalled_check_does_not_hang(self) -> None:
+        def stall(*_args: object, **_kwargs: object) -> dict:
+            time.sleep(2)
+            return {"name": "late"}
+
+        key_prompt.begin_key_prompt(self.state, "huggingface")
+        with (
+            mock.patch.object(key_prompt, "_HF_CHECK_TIMEOUT_S", 0.1),
+            mock.patch("huggingface_hub.HfApi.whoami", side_effect=stall),
+        ):
+            started = time.monotonic()
+            note = key_prompt.take_pending_secret(self.state, TOKEN) or ""
+        self.assertLess(time.monotonic() - started, 1.5)
+        self.assertIn("no answer", note)
         self.assertEqual(os.environ["HF_TOKEN"], TOKEN)
 
     def test_token_is_redacted(self) -> None:
