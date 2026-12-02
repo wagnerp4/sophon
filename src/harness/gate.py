@@ -118,8 +118,8 @@ class Harness:
             f"mode: {self.mode}",
             f"sandbox: {self.sandbox}",
             f"workspace: {workspace}",
-            f"policy: {shared} ({'yes' if shared.is_file() else 'missing'})",
-            f"local: {local} ({'yes' if local.is_file() else 'missing'})",
+            f"policy: {shared} ({_file_state(shared)})",
+            f"local: {local} ({_file_state(local)})",
             f"allow: {_format_rules(self.policy.allow)}",
             f"ask: {_format_rules(self.policy.ask)}",
             f"deny: {_format_rules(self.policy.deny)}",
@@ -275,6 +275,13 @@ def _summary(tool: str, *, command: str, target: Path | None) -> str:
     if target is not None:
         return str(target)
     return tool
+
+
+def _file_state(path: Path) -> str:
+    try:
+        return "yes" if path.is_file() else "missing"
+    except OSError as exc:  # a mode-000 .sophon: newer Pythons raise instead of saying False
+        return exc.strerror or type(exc).__name__
 
 
 def _format_rules(rules: list[str]) -> str:

@@ -259,8 +259,11 @@ class BrokenPolicyTests(unittest.TestCase):
         yield "No such file", lambda: self.path.symlink_to(self.root / "gone")
         if os.geteuid() != 0:  # root reads a mode-000 file anyway
             yield "Permission denied", lambda: (self.path.write_text("sandbox: read-only\n"), self.path.chmod(0))
+            # A mode-000 folder hides whether the file is there, which is not "absent".
+            yield "Permission denied", lambda: (self.path.write_text("sandbox: read-only\n"), self.path.parent.chmod(0))
 
     def _reset(self) -> None:
+        self.path.parent.chmod(0o755)
         if self.path.is_dir() and not self.path.is_symlink():
             self.path.rmdir()
         elif os.path.lexists(self.path):
