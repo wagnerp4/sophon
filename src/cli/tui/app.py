@@ -47,11 +47,9 @@ from cli.chat import (
     transcribe_audio_paths,
 )
 from cli.chat_display import (
-    SESSION_SEPARATOR,
     chat_prompt_placeholder,
     chat_session_header_lines,
     format_speech_clip_line,
-    nexus_wordmark_markup,
     format_turn_trace_lines,
     format_user_turn_line,
     unpack_assistant_pending,
@@ -357,7 +355,6 @@ class ChatScreen(TranscriptHostMixin, SlashDispatchMixin, PushToTalkMixin, ModeN
 
     def compose(self) -> ComposeResult:
         with Vertical(id="chat-column"):
-            yield Static(nexus_wordmark_markup(), id="chat-toolbar-title", markup=True)
             yield ChatLogPane(transcript_id="transcript", prompt_id="prompt")
             with Vertical(id="progress-panel"):
                 yield Static("", id="download-phase")
@@ -426,7 +423,6 @@ class ChatScreen(TranscriptHostMixin, SlashDispatchMixin, PushToTalkMixin, ModeN
             for line in chat_session_header_lines(app.session_state, for_markup=True):
                 if line.plain:
                     self._write_transcript(line)
-            self._append_system(SESSION_SEPARATOR)
             stamp = self._session_started_at.strftime("%Y-%m-%d %H:%M:%S")
             self._append_system(f"session started {stamp}")
             self._started = True
@@ -1335,15 +1331,6 @@ class SophonTuiApp(App):
             height: 1fr;
             border: solid $primary;
             scrollbar-gutter: stable;
-        }
-
-        #chat-toolbar-title {
-            width: 100%;
-            height: auto;
-            min-height: 8;
-            padding: 0 1;
-            background: $background;
-            color: $text;
         }
 
         .chat-log-wrap {

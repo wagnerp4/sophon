@@ -24,45 +24,13 @@ _META_LABEL_WIDTH = 10
 _BLUE = "#60a5fa"
 _BLUE_DIM = "#93c5fd"
 _BLUE_DEEP = "#3b82f6"
-_NEXUS_BLUE = (
-    "#bae6fd",
-    "#7dd3fc",
-    "#38bdf8",
-    "#1d4ed8",
-    "#172554",
-)
-
 _MODE_COLORS = {
     "chat": "#22c55e",
     "agent": "#f8fafc",
     "plan": "#eab308",
 }
 
-_NEXUS_WORDMARK = (
-    "███╗   ██╗███████╗██╗  ██╗██╗   ██╗███████╗",
-    "████╗  ██║██╔════╝╚██╗██╔╝██║   ██║██╔════╝",
-    "██╔██╗ ██║█████╗   ╚███╔╝ ██║   ██║███████╗",
-    "██║╚██╗██║██╔══╝   ██╔██╗ ██║   ██║╚════██║",
-    "██║ ╚████║███████╗██╔╝ ██╗╚██████╔╝███████║",
-)
-_NEXUS_TAGLINE = "harness · control central"
 SESSION_SEPARATOR = "─" * 32
-
-
-def nexus_wordmark_markup() -> str:
-    from utils.device.env_bootstrap import sophon_agent_root, sophon_version_string
-
-    parts: list[str] = []
-    for i, body in enumerate(_NEXUS_WORDMARK):
-        color = _NEXUS_BLUE[min(i, len(_NEXUS_BLUE) - 1)]
-        parts.append(f"[bold {color}]{_escape_markup(body)}[/]")
-    version = sophon_version_string().lstrip("v")
-    tag = f"{_NEXUS_TAGLINE}  v{version}"
-    parts.append(f"[dim]{_escape_markup(tag)}[/]")
-    root = str(sophon_agent_root())
-    parts.append(f"[dim]{_escape_markup(root)}[/]")
-    parts.append(f"[dim]{_escape_markup(SESSION_SEPARATOR)}[/]")
-    return "\n".join(parts)
 
 ESSENTIAL_SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/help", "full command list (also ? or F1 in TUI)"),
