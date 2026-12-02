@@ -113,6 +113,40 @@ class TuiStderrSink:
         return getattr(sys.__stderr__, name)
 
 
+def redirect_logging_streams(sink: TextIO) -> list[tuple[object, TextIO]]:
+    """Point logging handlers that write to the real terminal at sink.
+
+    Returns (handler, old stream) pairs for restore_logging_streams.
+
+    Libraries create their StreamHandler at import, before the TUI swaps sys.stderr,
+    so their lines would otherwise land on top of the screen.
+    """
+    import logging
+
+    terminals = (sys.__stderr__, sys.__stdout__)
+    loggers = [logging.getLogger()]
+    loggers += [
+        logger
+        for logger in logging.Logger.manager.loggerDict.values()
+        if isinstance(logger, logging.Logger)
+    ]
+    moved: list[tuple[object, TextIO]] = []
+    for logger in loggers:
+        for handler in logger.handlers:
+            if type(handler) is logging.StreamHandler and any(
+                handler.stream is stream for stream in terminals
+            ):
+                moved.append((handler, handler.stream))
+                handler.setStream(sink)
+    return moved
+
+
+def restore_logging_streams(moved: list[tuple[object, TextIO]]) -> None:
+    """Undo redirect_logging_streams, e.g. when the TUI exits."""
+    for handler, stream in moved:
+        handler.setStream(stream)  # type: ignore[attr-defined]
+
+
 @contextmanager
 def capture_tui_stderr(session_log: TuiSessionLog | None = None) -> Iterator[TextIO]:
     previous = sys.stderr

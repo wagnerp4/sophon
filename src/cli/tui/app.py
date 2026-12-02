@@ -56,7 +56,12 @@ from cli.chat_display import (
 )
 from cli.host.session_log import TuiSessionLog
 from cli.tui.footer import NexusFooter
-from cli.tui.io import TuiStderrSink, copy_text_to_system_clipboard
+from cli.tui.io import (
+    TuiStderrSink,
+    copy_text_to_system_clipboard,
+    redirect_logging_streams,
+    restore_logging_streams,
+)
 from cli.tui.paste_drop import (
     build_message_with_attachments,
     describe_dropped_paths,
@@ -484,7 +489,7 @@ class ChatScreen(TranscriptHostMixin, SlashDispatchMixin, PushToTalkMixin, ModeN
         panel = self._query_widget("#progress-panel", Vertical)
         if panel is not None:
             panel.display = False
-            panel.styles.height = 2
+            panel.styles.height = 3
         curve = self._query_widget("#train-curve", Static)
         if curve is not None:
             curve.update("")
@@ -549,11 +554,11 @@ class ChatScreen(TranscriptHostMixin, SlashDispatchMixin, PushToTalkMixin, ModeN
 
                 curve_widget.update(f"loss {sparkline(losses)} {losses[-1]:.4f}")
                 curve_widget.display = True
-                panel.styles.height = 3
+                panel.styles.height = 4  # three rows plus the bottom border
             else:
                 curve_widget.update("")
                 curve_widget.display = False
-                panel.styles.height = 2
+                panel.styles.height = 3
         status = self._query_widget("#status-bar", Static)
         if status is not None:
             self._update_status_bar("")
@@ -566,17 +571,18 @@ class ChatScreen(TranscriptHostMixin, SlashDispatchMixin, PushToTalkMixin, ModeN
             return
         panel.display = True
         app = self.app
-        clean_phase = normalize_hub_phase(phase)
+        clean_phase = normalize_hub_phase(phase, n)
         if clean_phase.lower().startswith("downloading "):
             clean_phase = clean_phase.split(":", 1)[-1].strip()
         if isinstance(app, SophonTuiApp):
             clean_phase = app.format_with_elapsed(clean_phase)
         phase_widget.update(clean_phase)
         bps = float(getattr(app, "load_progress_bps", 0.0) or 0.0) if isinstance(app, SophonTuiApp) else 0.0
-        if is_file_count_progress(n, total, phase) or is_file_count_progress(n, total, clean_phase):
-            bar_widget.update(format_download_bar_line(n, total, file_count=True))
-        else:
-            bar_widget.update(format_download_bar_line(n, total, bytes_per_s=bps))
+        file_count = is_file_count_progress(n, total, phase) or is_file_count_progress(n, total, clean_phase)
+        rate = 0.0 if file_count else bps
+        text_only = format_download_bar_line(n, total, bytes_per_s=rate, file_count=file_count, bar_width=0)
+        width = max(4, min(60, bar_widget.size.width - 2 - len(text_only)))  # 2: padding
+        bar_widget.update(format_download_bar_line(n, total, bytes_per_s=rate, file_count=file_count, bar_width=width))
         status = self._query_widget("#status-bar", Static)
         if status is not None:
             self._update_status_bar("")
@@ -1973,7 +1979,7 @@ class SophonTuiApp(App):
         }
 
         #progress-panel {
-            height: 2;
+            height: 3;
             padding: 0 1;
             background: $surface;
             border: solid $primary;
@@ -2019,6 +2025,7 @@ class SophonTuiApp(App):
 
     async def on_mount(self) -> None:
         sys.stderr = TuiStderrSink(self.session_log)  # type: ignore[assignment]
+        self._moved_log_streams = redirect_logging_streams(sys.stderr)
         configure_chat_io(self._wrap_chat_io())
         initial_mode = "chat" if self.params.chat_first else "dashboard"
         self._apply_window_title(CHAT_TITLE if initial_mode == "chat" else DASHBOARD_TITLE)
@@ -2033,6 +2040,7 @@ class SophonTuiApp(App):
         if self.session_state is not None:
             close_chat_session(self.session_state)
         reset_chat_io()
+        restore_logging_streams(getattr(self, "_moved_log_streams", []))
         sys.stderr = self._stderr_prev
         if self.session_log is not None:
             self.session_log.close()

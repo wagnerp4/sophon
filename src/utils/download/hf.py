@@ -176,8 +176,9 @@ def format_download_bar_line(
     *,
     bytes_per_s: float = 0.0,
     file_count: bool = False,
+    bar_width: int = 20,
 ) -> str:
-    bar = format_progress_bar(n, total)
+    bar = format_progress_bar(n, total, bar_width)
     pct = format_percent(n, total)
     if file_count:
         if total > 0:
@@ -196,8 +197,20 @@ def format_download_bar_line(
     return " · ".join(parts)
 
 
-def normalize_hub_phase(desc: str) -> str:
+_WAITING_PHASES = (
+    "",
+    "on-disk download",
+    "Hub size known",
+    "Hub size hint",
+    "Downloading (incomplete total...)",
+)
+
+
+def normalize_hub_phase(desc: str, n: int = 0) -> str:
+    """A readable phase; once bytes are on disk, the waiting phases read "downloading"."""
     phase = desc.strip()
+    if n > 0 and phase in _WAITING_PHASES:
+        return "downloading"
     if not phase:
         return "preparing download"
     if phase == "Downloading (incomplete total...)":
@@ -236,7 +249,7 @@ def format_download_progress(
     *,
     bytes_per_s: float = 0.0,
 ) -> str:
-    phase = normalize_hub_phase(desc)
+    phase = normalize_hub_phase(desc, n)
     file_count = is_file_count_progress(n, total, desc)
     detail = format_download_bar_line(
         n,
@@ -293,11 +306,20 @@ def capture_hub_download_logs(
 
     class _HubLogHandler(logging.Handler):
         def emit(self, record: logging.LogRecord) -> None:
-            line = _format_hub_log_line(record.name, record.getMessage())
+            problem = record.levelno >= logging.WARNING and record.name.startswith(
+                "huggingface_hub"
+            )
+            if problem:  # never throttled: nothing else prints hub lines now
+                label = "error" if record.levelno >= logging.ERROR else "warning"
+                text = record.getMessage().strip().removeprefix("Warning: ")
+                line = f"hub {label}: {text}" if text else None
+            else:
+                line = _format_hub_log_line(record.name, record.getMessage())
             if line is None or line in state["seen"]:
                 return
             urgent = (
-                "XET read token" in line
+                problem
+                or "XET read token" in line
                 or "HEAD model.safetensors" in line
                 or "listing all files" in line
             )
@@ -315,9 +337,18 @@ def capture_hub_download_logs(
         logging.getLogger("httpx"),
     ]
     previous_levels = [(logger, logger.level) for logger in targets]
+    # huggingface_hub attaches its own stderr handler at import, before a TUI owns the
+    # screen. Detach it while capturing, so hub lines arrive once, through emit only.
+    # Root handlers (configure_hub_verbose in the REPL) would print them a second time.
+    hub_logger = targets[0]
+    detached = [h for h in hub_logger.handlers if type(h) is logging.StreamHandler]
+    for stream_handler in detached:
+        hub_logger.removeHandler(stream_handler)
+    previous_propagate = [(logger, logger.propagate) for logger in targets]
     for logger in targets:
         logger.addHandler(handler)
         logger.setLevel(logging.INFO)
+        logger.propagate = False
     try:
         yield
     finally:
@@ -325,6 +356,10 @@ def capture_hub_download_logs(
         for logger, level in previous_levels:
             logger.removeHandler(handler)
             logger.setLevel(level)
+        for logger, propagate in previous_propagate:
+            logger.propagate = propagate
+        for stream_handler in detached:
+            hub_logger.addHandler(stream_handler)
 
 
 def throttled_progress_callback(
