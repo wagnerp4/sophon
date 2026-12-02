@@ -234,6 +234,18 @@ def _writable_except(path: str, protected: list[str]) -> list[tuple[str, int]]:
     return rules
 
 
+def linked_policy_folder(workspace: str) -> str:
+    """The first READONLY_NAMES entry that is a link, or "".
+
+    In workspace-write the link's target is protected but the link is not: a command can point it
+    at a writable folder, or the target may already be one.
+    """
+    for name in READONLY_NAMES:
+        if os.path.islink(os.path.join(workspace, name)):
+            return f"{name} in the workspace is a link, which a confined command could replace"
+    return ""
+
+
 def plan(
     mode: str,
     workspace: str,
@@ -244,6 +256,8 @@ def plan(
 ) -> list[tuple[str, int]]:
     """protect: paths in the workspace that stay read-only, such as the code sophon runs from."""
     workspace = os.path.realpath(workspace)
+    if mode == "workspace-write" and linked_policy_folder(workspace):
+        raise ValueError(linked_policy_folder(workspace))
     rules = [(dev, READ_FILE | WRITE_FILE | TRUNCATE) for dev in DEVICES]
     for root in (*SYSTEM_ROOTS, *_tool_dirs(workspace), *extra_read):
         rules += [(path, READ) for path in _around(root, workspace)]

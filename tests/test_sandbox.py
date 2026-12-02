@@ -123,6 +123,18 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(read_only[str(workspace / "a.txt")], landlock.READ)
         self.assertNotIn("/", rules)
 
+    def test_a_linked_policy_folder_stops_workspace_write(self) -> None:
+        # .sophon -> d, with d writable: the policy could be rewritten under Landlock alone.
+        workspace = Path(tempfile.mkdtemp()).resolve()
+        (workspace / "d").mkdir()
+        (workspace / ".sophon").symlink_to("d")
+        with self.assertRaisesRegex(ValueError, r"\.sophon in the workspace is a link"):
+            landlock.plan("workspace-write", str(workspace))
+        self.assertIn(
+            (str(workspace / "d"), landlock.READ),
+            landlock.plan("read-only", str(workspace)),
+        )
+
     def test_links_at_the_root_grant_nothing_outside_and_no_secret(self) -> None:
         # Git stores links. Followed as they are, these granted reads on /, the workspace root
         # (.env included) and .env itself.

@@ -107,14 +107,17 @@ def bwrap_argv(
     are fresh: device files work, the command sees only its own processes, and the sockets
     under /run (docker, agents, WSL interop to Windows programs) are not there.
     """
-    from integrations.shell.landlock import READONLY_NAMES, is_hidden_name
+    from integrations.shell.landlock import (
+        READONLY_NAMES,
+        is_hidden_name,
+        linked_policy_folder,
+    )
 
     writable = mode == "workspace-write"
     if writable:
-        for name in READONLY_NAMES:
-            # bubblewrap binds a link's target. The link itself stays in a writable folder.
-            if (workspace / name).is_symlink():
-                raise SandboxRefused(f"{name} in the workspace is a link, which a confined command could replace")
+        # bubblewrap binds a link's target. The link itself stays in a writable folder.
+        if problem := linked_policy_folder(str(workspace)):
+            raise SandboxRefused(problem)
         if os.path.lexists(workspace / ".sophon") and not (workspace / ".sophon").is_dir():
             raise SandboxRefused(".sophon in the workspace is not a folder")
         # The policy folder has to exist to be bound read-only, else harness.local.yaml could be created.
