@@ -410,6 +410,10 @@ def popen_captured(
     except subprocess.TimeoutExpired:
         _kill(proc, group=isolate)
         return 124, f"error: command timed out after {timeout_s:.0f}s"
+    except BaseException:
+        # Ctrl-C reaches sophon only: an isolated command has its own session. Take it down too.
+        _kill(proc, group=isolate)
+        raise
     output = (stdout or "") + (stderr or "")
     text = output.rstrip() if output.strip() else f"(exit {proc.returncode})"
     return int(proc.returncode), text
