@@ -102,6 +102,7 @@ def bwrap_argv(
     path_map,
     binds: tuple[str, ...] = (),
     ro_binds: tuple[str, ...] = (),
+    landlock_inside: bool = False,
 ) -> list[str]:
     """bubblewrap prefix followed by the command to run inside it.
 
@@ -124,6 +125,13 @@ def bwrap_argv(
             raise SandboxRefused(".sophon in the workspace is not a folder")
         # The policy folder has to exist to be bound read-only, else harness.local.yaml could be created.
         (workspace / ".sophon").mkdir(exist_ok=True)
+        if _protected_in(workspace) and not landlock_inside:
+            # bubblewrap binds the workspace root writable. A new setup.py or setup.cfg there runs
+            # on the host at the next `uv run`, and renaming a parent swaps the protected code.
+            raise SandboxRefused(
+                "sophon's own code is in this workspace and bubblewrap alone cannot keep new files"
+                " out of it: use read-only, or Linux 6.7+ for Landlock"
+            )
     ws = path_map(workspace)
     argv = [program, "--die-with-parent", "--new-session", "--unshare-all", "--ro-bind", "/", "/"]
     argv += ["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run"]
@@ -304,6 +312,7 @@ def linux_confined_argv(
             path_map=lambda path: str(path.resolve()),
             binds=(tmp,) if tmp else (),
             ro_binds=_hidden_interpreter() if layered else (),
+            landlock_inside=layered,
         )
     except (SandboxRefused, OSError, RuntimeError) as exc:
         # OSError: .sophon cannot be created. RuntimeError: a link loop where a bind needs the target.
