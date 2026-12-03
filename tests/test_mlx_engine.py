@@ -11,9 +11,10 @@ _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
+import torch
 
 from backend.hf import mlx_engine
-from backend.hf.mlx_engine import engine_for, mlx_dir, sampling
+from backend.hf.mlx_engine import MlxCausalLM, engine_for, mlx_dir, sampling
 
 
 class EngineChoiceTests(unittest.TestCase):
@@ -49,3 +50,71 @@ class SamplingTests(unittest.TestCase):
         self.assertEqual(
             sampling(None, **none)["temp"], 0.0
         )  # transformers' default is greedy
+
+
+class GenerateTests(unittest.TestCase):
+    """generate() against a fake generate_step: no MLX and no weights needed."""
+
+    def _generate(self, tokens: list[int], **kwargs):
+        calls: dict[str, object] = {}
+
+        def generate_step(prompt, model, **kw):
+            calls.update(kw, prompt=prompt)
+            yield from ((t, None) for t in tokens)
+
+        fake_mx = SimpleNamespace(array=list)
+        fake_modules = {
+            "mlx": SimpleNamespace(core=fake_mx),
+            "mlx.core": fake_mx,
+            "mlx_lm": SimpleNamespace(),
+            "mlx_lm.generate": SimpleNamespace(generate_step=generate_step),
+            "mlx_lm.sample_utils": SimpleNamespace(
+                make_sampler=lambda **kw: ("sampler", kw),
+                make_logits_processors=lambda **kw: ["rep"],
+            ),
+        }
+        model = MlxCausalLM(
+            object(),
+            model_type="gemma4_unified",
+            generation_config=SimpleNamespace(eos_token_id=[1, 106]),
+        )
+        with mock.patch.dict(sys.modules, fake_modules):
+            out = model.generate(
+                torch.tensor([[2, 5, 7]]),
+                max_new_tokens=8,
+                attention_mask=torch.ones(1, 3),
+                **kwargs,
+            )
+        return out, calls
+
+    def test_returns_prompt_and_new_ids_and_stops_at_eos(self) -> None:
+        out, calls = self._generate([11, 12, 106, 13])
+        self.assertEqual(out.tolist(), [[2, 5, 7, 11, 12, 106]])
+        self.assertEqual(calls["prompt"], [2, 5, 7])
+        self.assertEqual(calls["max_tokens"], 8)
+        self.assertEqual(
+            calls["sampler"], ("sampler", {"temp": 0.0, "top_p": 0.0, "top_k": 0})
+        )
+        self.assertIsNone(calls["logits_processors"])
+
+    def test_sampling_and_repetition_penalty_reach_mlx(self) -> None:
+        _out, calls = self._generate(
+            [3],
+            do_sample=True,
+            temperature=0.7,
+            top_p=0.9,
+            top_k=40,
+            repetition_penalty=1.1,
+        )
+        self.assertEqual(
+            calls["sampler"], ("sampler", {"temp": 0.7, "top_p": 0.9, "top_k": 40})
+        )
+        self.assertEqual(calls["logits_processors"], ["rep"])
+
+    def test_images_are_refused_not_dropped(self) -> None:
+        with self.assertRaisesRegex(NotImplementedError, "SOPHON_HF_ENGINE=torch"):
+            self._generate([3], pixel_values=torch.zeros(1))
+
+
+if __name__ == "__main__":
+    unittest.main()
