@@ -104,9 +104,9 @@ assign:
     sandbox: read-only
 ```
 
-Built-in profiles: `full`, `workspace-write`, `read-only`, `vm`. They cannot be redefined. The route is `backend:model`: the server model name, or the preset (else the folder name) for `hf`. `net: engine` is rejected until the engine exists. The shell is offline in every confined backend whatever `net` says; `net` governs the tool packs.
+Built-in profiles: `full`, `workspace-write`, `read-only`, `vm`. They cannot be redefined. The route is `backend:model`: the server model name, or the preset (else the folder name) for `hf`. `net: engine` is rejected until the engine exists. Under bubblewrap the shell is offline whatever `net` says. Landlock alone (no bubblewrap on the host, or `backend: landlock`) stops TCP but not UDP or local sockets, so `net: none` runs the shell in bubblewrap and refuses where it is missing; `backend: landlock` with `net: none` is rejected. `net: none` also drops the built-in tool packs that reach the network. It does not cover MCP tools: leave them out with `tools:`.
 
-Resolution order: locked binding, `/sandbox NAME` session override, first matching binding (session bindings first, then `harness.local.yaml`, then `harness.yaml`), `sandbox:`. A child takes its parent's active profile as a floor.
+Resolution order: locked binding, `/sandbox NAME` session override, first matching binding (session bindings first, then `harness.local.yaml`, then `harness.yaml`), `sandbox:`. A child takes its parent's active profile as a floor: the stricter mode on the host backend with more layers (Landlock alone < `auto` < `bwrap`), both tool lists, `net: none` if either has it, and the smaller limits. A VM held to a host shell profile, either way round, is offline.
 
 A lock binds what can be changed from chat, not the files: `harness.local.yaml` is human-written and can redefine a locked profile (even as `{backend: full}`) or add a locked binding that matches first. An empty route (no model loaded) matches no binding, not even a locked `*`.
 

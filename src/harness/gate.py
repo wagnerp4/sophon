@@ -317,7 +317,7 @@ def _describe_sandbox(harness: Harness) -> str:
     if resolution.profile is None:
         return f"{resolution.error} [{resolution.source}]"
     profile = resolution.profile
-    return f"{profile.name} (mode {profile.mode}, backend {profile.backend}) [{resolution.source}]"
+    return f"{profile.name} (mode {profile.mode}, backend {profile.shell_backend}) [{resolution.source}]"
 
 
 def _is_gated(tool: str, target: Path | None, workspace: Path) -> bool:

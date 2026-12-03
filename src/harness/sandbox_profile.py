@@ -54,6 +54,14 @@ class SandboxProfile:
         return "workspace-write" if self.workspace == "rw" else "read-only"
 
     @property
+    def shell_backend(self) -> str:
+        """The backend the shell runs on. net: none needs bubblewrap's empty network namespace:
+        Landlock alone stops TCP but leaves UDP and local sockets open."""
+        if self.net == "none" and self.backend in ("auto", "landlock"):
+            return "bwrap"
+        return self.backend
+
+    @property
     def rank(self) -> int:
         return _RANK[self.mode]
 
@@ -185,6 +193,11 @@ def parse_profile(name: str, data: object) -> SandboxProfile:
         )
     if net not in ("none", "full"):
         raise ProfileError(f"profile {key!r}: net must be none or full")
+    if net == "none" and backend == "landlock":
+        raise ProfileError(
+            f"profile {key!r}: net: none needs bubblewrap (Landlock alone leaves UDP and local"
+            " sockets open); use backend auto or bwrap"
+        )
     limits = _parse_limits(key, backend, data.get("limits", {}))
     description = str(data.get("description") or "")
     return SandboxProfile(
