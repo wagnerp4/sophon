@@ -146,6 +146,28 @@ class PlanTests(unittest.TestCase):
         (gitdir / "gitdir").write_text(f"{secret}/.git", encoding="utf-8")
         self.assertEqual(landlock.worktree_git_dirs(str(workspace)), [])
 
+    @unittest.skipUnless(hasattr(os, "O_PATH"), "O_PATH is Linux-only")
+    def test_a_link_swapped_in_after_planning_grants_nothing(self) -> None:
+        # A process left running swapped sub/d for a link to / between plan() and restrict().
+        # realpath then followed it, and 1 in 150 commands read ~/.ssh.
+        workspace = Path(tempfile.mkdtemp()).resolve()
+        (workspace / "sub" / "d").mkdir(parents=True)
+        planned = str(workspace / "sub" / "d")
+        os.close(landlock._open_rule_path(planned, str(workspace)))
+        (workspace / "sub" / "d").rmdir()
+        (workspace / "sub" / "d").symlink_to("/")
+        with self.assertRaises(OSError):
+            landlock._open_rule_path(planned, str(workspace))
+        (workspace / "sub" / "d").unlink()
+        (workspace / "sub").rename(workspace / "real")
+        (workspace / "sub").symlink_to("real")  # a folder higher up swapped
+        (workspace / "real" / "d").mkdir()
+        with self.assertRaises(OSError):
+            landlock._open_rule_path(planned, str(workspace))
+        os.close(
+            landlock._open_rule_path("/bin", str(workspace))
+        )  # system links still resolve
+
     def test_a_linked_policy_folder_stops_workspace_write(self) -> None:
         # .sophon -> d, with d writable: the policy could be rewritten under Landlock alone.
         workspace = Path(tempfile.mkdtemp()).resolve()
