@@ -52,7 +52,7 @@ def _status(harness: Harness) -> str:
     if resolution.profile is None:
         return f"sandbox: {resolution.error} [{resolution.source}] route={route}"
     profile = resolution.profile
-    return f"sandbox: {profile.name} (mode {profile.mode}, backend {profile.backend}) [{resolution.source}] route={route}"
+    return f"sandbox: {profile.name} (mode {profile.mode}, backend {profile.shell_backend}) [{resolution.source}] route={route}"
 
 
 def _list(harness: Harness) -> list[str]:
@@ -64,7 +64,7 @@ def _list(harness: Harness) -> list[str]:
         profiles.items(), key=lambda item: (item[1].rank, item[0])
     ):
         mark = "*" if active is not None and active.name == name else " "
-        detail = f"mode {profile.mode}, backend {profile.backend}"
+        detail = f"mode {profile.mode}, backend {profile.shell_backend}"
         lines.append(
             f" {mark} {name:16s} {detail}{'  ' + profile.description if profile.description else ''}"
         )

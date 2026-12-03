@@ -22,6 +22,7 @@ if str(_SRC) not in sys.path:
 from cli import chat
 from cli.chat_sandbox import run_vm
 from cli.host.windows_deploy import RSYNC_EXCLUDES
+from harness.approval import AuthResult
 from harness.gate import Harness
 from harness.policy import Policy
 from harness.tools.registry import ListedTool
@@ -72,6 +73,25 @@ class ChatWiringTests(unittest.TestCase):
         self.assertEqual(
             seen, {"mode": "vm", "backend": "vm", "net": "none", "timeout": 5}
         )
+
+    def test_an_offline_host_profile_runs_the_shell_in_bubblewrap(self) -> None:
+        self.state.harness.policy.sandboxes = {
+            "offline": {"workspace": "rw", "net": "none"}
+        }
+        seen: dict[str, object] = {}
+
+        def execute(session, name, args):
+            seen.update(mode=session.sandbox_mode, backend=session.sandbox_backend)
+            return "ok"
+
+        call = SimpleNamespace(name="shell_exec", arguments={"command": "ls"})
+        allow = AuthResult.allow("test")  # workspace-write would ask first
+        with (
+            mock.patch("integrations.shell.tools.execute_shell_tool", execute),
+            mock.patch.object(Harness, "authorize", return_value=allow),
+        ):
+            chat._execute_one_tool(self.state, call)
+        self.assertEqual(seen, {"mode": "workspace-write", "backend": "bwrap"})
 
     def test_a_typed_shell_command_is_marked_human(self) -> None:
         calls: list[object] = []

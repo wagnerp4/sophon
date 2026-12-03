@@ -78,6 +78,20 @@ class ProfileTests(unittest.TestCase):
             all(profile.allows_tool("web_search") for profile in BUILTINS.values())
         )
 
+    def test_net_none_runs_the_shell_in_bubblewrap(self) -> None:
+        # Round 3, N2: backend landlock with net: none kept UDP and local sockets.
+        with self.assertRaisesRegex(ProfileError, "needs bubblewrap"):
+            parse_profile("p", {"backend": "landlock", "net": "none"})
+        offline = parse_profile("p", {"workspace": "rw", "net": False})
+        self.assertEqual((offline.backend, offline.shell_backend), ("auto", "bwrap"))
+        self.assertEqual(parse_profile("p", {"workspace": "rw"}).shell_backend, "auto")
+        self.assertEqual(
+            parse_profile("p", {"backend": "vm", "net": "none"}).shell_backend, "vm"
+        )
+        # A child on Landlock alone held to an offline parent gets bubblewrap too.
+        ll = parse_profile("ll", {"backend": "landlock"})
+        self.assertEqual(combine(ll, offline).shell_backend, "bwrap")
+
     def test_limits(self) -> None:
         box = parse_profile(
             "box",
