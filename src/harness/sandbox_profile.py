@@ -23,6 +23,9 @@ NETWORK_TOOLS = (
 )
 # How far a profile keeps the host out of reach. A child never runs below its parent.
 _RANK = {"full": 0, "workspace-write": 1, "read-only": 2, "vm": 3}
+# Host shell backends by the layers they stack: Landlock alone < auto (bubblewrap with Landlock
+# inside where both exist) < bubblewrap required.
+_SHELL_LAYERS = {"landlock": 0, "auto": 1, "bwrap": 2}
 
 
 class ProfileError(ValueError):
@@ -66,10 +69,18 @@ class SandboxProfile:
 def combine(child: SandboxProfile, parent: SandboxProfile) -> SandboxProfile:
     """The child's profile held to everything its parent's forbids: never looser on any axis.
 
-    The stricter mode (and its backend) wins, every tool list has to match, net none wins, and
-    each limit takes the smaller value.
+    The stricter mode wins, on the host backend that stacks more layers: a read-only child on
+    Landlock alone under a bubblewrap parent still runs in bubblewrap. Every tool list has to
+    match, net none wins, and each limit takes the smaller value. A VM held to a host shell
+    profile is offline: that shell had no network, and the guest reaches the host's loopback.
     """
-    base = child if child.rank > parent.rank else parent
+    base, other = (child, parent) if child.rank > parent.rank else (parent, child)
+    backend = base.backend
+    if backend in _SHELL_LAYERS and other.backend in _SHELL_LAYERS:
+        backend = max(backend, other.backend, key=_SHELL_LAYERS.__getitem__)
+    offline = "none" in (child.net, parent.net) or (
+        backend == "vm" and other.backend in _SHELL_LAYERS
+    )
     lists = [
         p
         for p in (child.tools, *child.also_tools, parent.tools, *parent.also_tools)
@@ -86,9 +97,10 @@ def combine(child: SandboxProfile, parent: SandboxProfile) -> SandboxProfile:
         limits.update(mem_mb=None, cpus=None)
     held = replace(
         base,
+        backend=backend,
         tools=lists[0] if lists else (),
         also_tools=tuple(dict.fromkeys(lists[1:])),
-        net="none" if "none" in (child.net, parent.net) else base.net,
+        net="none" if offline else base.net,
         **limits,
     )
     if held == base:
