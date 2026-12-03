@@ -271,6 +271,27 @@ class PlanTests(unittest.TestCase):
         self.assertFalse([r for r in roots if r.startswith(f"{ws}/")], roots)
         self.assertIn("/usr/bin", roots)
 
+    def test_path_entries_reaching_the_workspace_through_links_are_left_out(
+        self,
+    ) -> None:
+        # With the folder swapped for a link to ~/.ssh, the full path no longer shows the workspace.
+        base = Path(tempfile.mkdtemp()).resolve()
+        ws, secret = base / "data" / "ws", base / "ssh"
+        (ws / "build").mkdir(parents=True)
+        secret.mkdir()
+        (ws / ".venv").mkdir()
+        (ws / ".venv" / "bin").symlink_to(secret)
+        (ws / "build" / "bin").symlink_to(secret)
+        (base / "ws").symlink_to(ws)  # the workspace through a linked folder
+        (base / "current").symlink_to(ws / "build")  # an outside folder that points in
+        path = os.pathsep.join(
+            [f"{base}/ws/.venv/bin", f"{base}/current/bin", "/usr/bin"]
+        )
+        with patch.dict(os.environ, {"PATH": path}):
+            roots = landlock._tool_dirs(str(ws))
+        self.assertNotIn(str(secret), roots)
+        self.assertIn("/usr/bin", roots)
+
     def test_credential_stores_under_home_are_not_granted(self) -> None:
         home = Path(tempfile.mkdtemp()).resolve()
         for rel in (

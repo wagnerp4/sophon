@@ -156,15 +156,27 @@ def _tool_dirs(workspace: str = "") -> list[str]:
         covers = any(
             (root + "/").startswith(real.rstrip("/") + "/") for root in keep_out
         )
-        # Nor an entry in the workspace (.venv/bin under uv run): a command can make it a link to
-        # ~/.ssh for the next one. The workspace's own rules already cover a real folder there.
-        inside = workspace and any(
-            path.startswith(keep_out[-1] + "/")
-            for path in (real, os.path.abspath(entry))
-        )
+        # Nor an entry that reaches into the workspace (.venv/bin under uv run), however it is
+        # spelled: a command can make it a link to ~/.ssh for the next one. The workspace's own
+        # rules already cover a real folder there.
+        inside = workspace and _reaches_into(entry, keep_out[-1])
         if not real.startswith("/mnt/") and not covers and not inside:
             dirs.append(real)
     return dirs
+
+
+def _reaches_into(entry: str, workspace: str) -> bool:
+    """Whether entry, or any folder on its way, resolves to the workspace or into it.
+
+    Catches a linked spelling (~/ws -> data/ws) and an outside link that points in
+    (~/tools/current -> <ws>/build), which the full path no longer shows once swapped.
+    """
+    parts = os.path.abspath(entry).split(os.sep)
+    for end in range(2, len(parts) + 1):
+        real = os.path.realpath(os.sep.join(parts[:end]))
+        if real == workspace or real.startswith(workspace + "/"):
+            return True
+    return False
 
 
 def _around(root: str, workspace: str) -> list[str]:
