@@ -1,0 +1,77 @@
+name: ci
+
+# Light repo checks: what runs without the project's heavy dependencies (torch, textual,
+# huggingface_hub). The full suite stays a local G3 step: `uv run --extra tui --with pytest pytest -q`.
+# Tool versions are pinned so a new release cannot turn every PR red; bump them on purpose.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  RUFF: ruff@0.17.6
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0 # new files are found against the PR base
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: "0.13.9"
+          enable-cache: true
+          cache-dependency-glob: .github/workflows/ci.yml
+
+      - name: Sandbox tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bubblewrap
+          # Ubuntu 24.04 blocks unprivileged user namespaces, which bubblewrap needs.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Undefined or redefined names
+        run: uvx "$RUFF" check src --select F821,F811,F823
+
+      - name: New Python files are linted and formatted
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          # Added and renamed files, NUL-separated so any file name survives.
+          git diff -z --name-only --diff-filter=AR "origin/$BASE...HEAD" -- '*.py' > "$RUNNER_TEMP/new"
+          tr '\0' '\n' < "$RUNNER_TEMP/new"
+          xargs -0 -r uvx "$RUFF" check < "$RUNNER_TEMP/new"
+          xargs -0 -r uvx "$RUFF" format --check < "$RUNNER_TEMP/new"
+
+      - name: Tests without heavy dependencies
+        # These modules need torch, textual, huggingface_hub, httpx, rich or click at import.
+        run: >-
+          uv run --no-project --python "$(cat .python-version)"
+          --with pytest==9.2.0 --with pyyaml==6.0.4 --with python-dotenv==1.2.4
+          pytest -q -rs tests
+          --ignore=tests/test_download_display.py
+          --ignore=tests/test_download_token_resume.py
+          --ignore=tests/test_hub_token.py
+          --ignore=tests/test_huggingface_key.py
+          --ignore=tests/test_keybinds_policy.py
+          --ignore=tests/test_launch_dir.py
+          --ignore=tests/test_rules_session.py
+          --ignore=tests/test_sandbox_wiring.py
+          --ignore=tests/test_session_header.py
+
+      - name: Wheel builds
+        run: uv build --wheel -o dist
