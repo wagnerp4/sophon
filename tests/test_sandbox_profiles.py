@@ -222,7 +222,10 @@ class ResolveFunctionTests(unittest.TestCase):
         self.assertEqual(name("lmstudio:qwen3"), "scratch")
         self.assertEqual(name("lmstudio:gemma"), "workspace-write")
         self.assertIn("backend must be one of", name("ollama:llama3"))
-        self.assertEqual(name("lmstudio:gemma", floor=BUILTINS["vm"]), "vm")
+        # Raised to the VM, and offline: the child's own host shell had no network.
+        self.assertEqual(
+            name("lmstudio:gemma", floor=BUILTINS["vm"]), "workspace-write+vm"
+        )
         self.assertEqual(
             name("lmstudio:gemma", agent="research", floor=BUILTINS["full"]),
             "workspace-write",
@@ -380,6 +383,22 @@ class ChildFloorTests(unittest.TestCase):
             self.assertEqual((got.net, got.timeout_s), ("none", 10), child)
         self.assertEqual(self._child("offline", "vm").profile.mode, "vm")
         self.assertEqual(self._child("vmoff", "vm").profile.net, "none")
+
+    def test_a_child_keeps_every_layer_its_parent_runs_in(self) -> None:
+        # Round 3, N1: a read-only child on Landlock alone under a bubblewrap parent dropped
+        # bubblewrap, and with it the empty network namespace.
+        ll = parse_profile("ll", {"backend": "landlock", "workspace": "ro"})
+        for parent, backend in (("workspace-write", "auto"), ("read-only", "auto")):
+            held = combine(ll, BUILTINS[parent])
+            self.assertEqual((held.mode, held.backend), ("read-only", backend))
+        held = combine(ll, parse_profile("bw", {"backend": "bwrap", "workspace": "rw"}))
+        self.assertEqual(held.backend, "bwrap")
+        self.assertEqual(combine(BUILTINS["read-only"], ll).backend, "auto")
+        # A VM under a host shell profile, or a host shell profile under a VM, is offline.
+        for child, parent in (("vm", "workspace-write"), ("read-only", "vm")):
+            held = combine(BUILTINS[child], BUILTINS[parent])
+            self.assertEqual((held.mode, held.net), ("vm", "none"), (child, parent))
+        self.assertEqual(combine(BUILTINS["vm"], BUILTINS["full"]).net, "full")
 
     def test_a_stricter_parent_keeps_the_child_s_own_limits(self) -> None:
         got = self._child(
