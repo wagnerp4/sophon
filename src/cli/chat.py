@@ -1636,6 +1636,8 @@ def format_model_catalog(
 
 def _unload_model_weights(state: _SessionState) -> None:
     state.processor = None
+    if getattr(state.model, "engine", "") == "mlx":
+        state.model.close()  # MLX keeps freed buffers cached until told
     state.model = None
     state.tts_engine = None
     state.sst_engine = None

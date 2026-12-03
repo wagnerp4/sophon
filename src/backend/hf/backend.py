@@ -551,6 +551,8 @@ def generate_response(
 
     if seed is not None:
         torch.manual_seed(int(seed))
+        if getattr(model, "engine", "") == "mlx":
+            gen_kwargs["seed"] = int(seed)  # MLX samples from its own generator
         if torch.cuda.is_available():
             torch.cuda.manual_seed_all(int(seed))
 
