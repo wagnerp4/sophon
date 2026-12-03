@@ -71,6 +71,8 @@ tui = [
     "google-auth-httplib2>=0.2.0",
 ]
 finetune = ["datasets>=3.0.0", "peft>=0.14.0", "trl>=0.15.0"]
+# Apple Silicon engine for local HF models: 4-bit MLX weights instead of bf16 PyTorch on MPS.
+mlx = ["mlx-lm==0.32.2; sys_platform == 'darwin' and platform_machine == 'arm64'"]
 finetune-unsloth = ["unsloth"]
 
 [tool.setuptools]
