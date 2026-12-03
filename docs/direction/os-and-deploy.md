@@ -36,7 +36,7 @@ If Windows Terminal reports `0x8007010b` (startingDirectory missing), the Window
 
 On a Linux host with no Windows copy, one checkout is the runtime. Leave `SOPHON_WINDOWS_ROOT` unset.
 
-Prerequisites: `uv`, Python 3.10+, optional NVIDIA + LM Studio / Ollama / local HF weights.
+Prerequisites: `uv`, Python 3.11+, optional NVIDIA + LM Studio / Ollama / local HF weights.
 
 ```bash
 uv sync --extra tui --extra finetune

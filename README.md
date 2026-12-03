@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/python-3.10+-C9A227?style=for-the-badge&logo=python&logoColor=white&labelColor=0D0D0D" alt="Python 3.10+">
+  <img src="https://img.shields.io/badge/python-3.11+-C9A227?style=for-the-badge&logo=python&logoColor=white&labelColor=0D0D0D" alt="Python 3.11+">
   <img src="https://img.shields.io/badge/model-Gemma%204%2031B-0D0D0D?style=for-the-badge&logo=huggingface&logoColor=C9A227&labelColor=C9A227" alt="Gemma 4 31B">
   <img src="https://img.shields.io/badge/tooling-uv-C9A227?style=for-the-badge&labelColor=0D0D0D" alt="uv">
   <img src="https://img.shields.io/badge/stack-Transformers-0D0D0D?style=for-the-badge&logo=huggingface&logoColor=C9A227&labelColor=C9A227" alt="Transformers">
@@ -32,7 +32,7 @@ Long-term direction (harness, editor, dashboard, swarms, self-evolution): [docs/
 
 ## Requirements
 
-- **Python** 3.10+, dependencies per [pyproject.toml](pyproject.toml) (Torch, Transformers, accelerate, bitsandbytes, Pillow)
+- **Python** 3.11+, dependencies per [pyproject.toml](pyproject.toml) (Torch, Transformers, accelerate, bitsandbytes, Pillow)
 - Hugging Face: public models download without a token. Gated checkpoints (Llama, some Gemma) need an [HF_TOKEN](https://huggingface.co/docs/hub/security-tokens) and the license accepted on the model page. A download that needs a token asks for it in chat and restarts once it is saved (`/key huggingface` sets it any time, or use [hf auth login](https://huggingface.co/docs/huggingface_hub/guides/cli))
 - Enough **disk / RAM / GPU** for the checkpoint and quantization you pick
 
