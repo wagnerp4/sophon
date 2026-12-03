@@ -77,7 +77,7 @@ Textual itself is cross-platform. Sophon is a single CLI (`sophon-cli`) plus ext
 
 - Paths in skills, `STATE.md`, and RAG must record **which root** (WSL vs Windows) they were built on.
 - Editor disk trees (`C:\`, `/`, `/mnt/h`) are host-specific. Do not serialize them into promoted skills.
-- Public install is git + `uv` until PyPI. The stub site is [wagnerp4.github.io/sophon](https://wagnerp4.github.io/sophon/). After the first Actions run, set the GitHub repo Pages source to **GitHub Actions**.
+- Public install is git + `uv` until PyPI. The stub page in `site/` is not published while the repo is private (Pages needs a public repo or a paid plan); its deploy workflow was removed.
 - Headless SSH: REPL + CLI eval must work without WT.
 
 ## Future direction
