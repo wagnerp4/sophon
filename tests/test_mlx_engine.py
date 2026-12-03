@@ -11,7 +11,10 @@ _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-import torch
+try:
+    import torch
+except ImportError:  # the light CI runs without torch
+    raise unittest.SkipTest("needs torch") from None
 
 from backend.hf import mlx_engine
 from backend.hf.mlx_engine import MlxCausalLM, engine_for, mlx_dir, sampling
