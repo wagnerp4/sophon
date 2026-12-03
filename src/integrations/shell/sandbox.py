@@ -361,11 +361,19 @@ def landlock_usable(workspace: Path) -> bool:
     if key not in cache:
         probe = landlock_argv("exit 0", workspace=workspace, mode="read-only")
         env = confined_env(workspace)  # the probe runs code from disk too: no secrets for it either
-        code = popen_captured(probe, cwd=workspace, timeout_s=20, env=env, isolate=True)[0]
+        code, output = popen_captured(probe, cwd=workspace, timeout_s=20, env=env, isolate=True)
         if code == 124:
             # A slow start says nothing about the filesystem: probe again next time. Falling back
             # to bubblewrap alone would drop the read allow-list without a word.
             raise SandboxRefused("the Landlock check timed out; run the command again")
+        if code != 0:
+            from integrations.shell.landlock import UNRULY_FILESYSTEMS, filesystem_type
+
+            if filesystem_type(str(workspace)) not in UNRULY_FILESYSTEMS:
+                # Only a Windows drive is an expected failure. Anything else (a shell outside the
+                # read roots, as on NixOS) must not quietly drop the read allow-list.
+                last = (output.strip().splitlines() or ["no output"])[-1]
+                raise SandboxRefused(f"the Landlock check failed: {last}")
         cache[key] = code == 0
     return cache[key]
 

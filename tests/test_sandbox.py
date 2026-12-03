@@ -898,6 +898,27 @@ class BackendChoiceTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)  # the success is kept, the timeout was not
         self.assertNotIn("HF_TOKEN", calls[0])
 
+    def test_a_failed_probe_refuses_except_on_a_windows_drive(self) -> None:
+        # A shell outside the read roots failed the probe, and bubblewrap alone ran without the
+        # read allow-list: ~/.ssh was readable.
+        def failed(*_args, **_kwargs):
+            return 127, "bash: /home/u/myshell/bash: Permission denied"
+
+        for fstype, refused in (("ext4", True), ("9p", False)):
+            with (
+                patch.object(sandbox, "landlock_supported", return_value=True),
+                patch.object(sandbox, "popen_captured", failed),
+                patch.object(landlock, "filesystem_type", return_value=fstype),
+                patch.dict(sandbox.landlock_usable.__dict__, {"cache": {}}),
+            ):
+                if refused:
+                    with self.assertRaisesRegex(
+                        sandbox.SandboxRefused, "check failed: bash: /home/u/myshell"
+                    ):
+                        sandbox.landlock_usable(Path(tempfile.mkdtemp()))
+                else:
+                    self.assertFalse(sandbox.landlock_usable(Path(tempfile.mkdtemp())))
+
     @unittest.skipUnless(landlock.abi_version() >= 4, "needs Landlock ABI 4")
     def test_usable_probe_accepts_a_local_workspace(self) -> None:
         self.assertTrue(sandbox.landlock_usable(Path(tempfile.mkdtemp())))
