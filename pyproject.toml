@@ -39,6 +39,7 @@ sophon-benchmark = "sophon.eval.benchmark:main"
 sophon-rag-index = "sophon.cli.rag_index:main"
 sophon-sync-shims = "sophon.utils.device.platform:sync_shims_main"
 sophon-finetune = "sophon.training.finetune.cli:main"
+sophon-mlx-convert = "sophon.backend.hf.mlx_engine:main"
 
 [project.optional-dependencies]
 rag = []
