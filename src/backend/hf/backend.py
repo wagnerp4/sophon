@@ -467,11 +467,14 @@ def _resolve_eos_ids(model: nn.Module, override: list[int] | None) -> list[int]:
         return [int(x) for x in override]
     gc = getattr(model, "generation_config", None)
     raw = getattr(gc, "eos_token_id", None) if gc is not None else None
-    if isinstance(raw, int):
-        return [raw]
+    ids = [raw] if isinstance(raw, int) else []
     if isinstance(raw, list):
-        return [int(x) for x in raw if isinstance(x, int)]
-    return []
+        ids = [int(x) for x in raw if isinstance(x, int)]
+    # The MLX engine also stops on the tokenizer's eos.
+    extra = getattr(model, "eos", None)
+    if isinstance(extra, (set, frozenset)):
+        ids += sorted(int(x) for x in extra if x not in ids)
+    return ids
 
 
 def generate_response(

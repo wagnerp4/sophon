@@ -397,5 +397,91 @@ class ThreadTests(unittest.TestCase):
         self.assertEqual((seen[-1], lm.model, lm._worker), ("cleared", None, None))
 
 
+class InterruptTests(unittest.TestCase):
+    """Ctrl+C reaches a turn on the worker thread (review of PR #20, round 2, N1)."""
+
+    def _engine(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        return MlxCausalLM(
+            object(),
+            model_type="gemma4",
+            generation_config=None,
+            worker=ThreadPoolExecutor(max_workers=1),
+        )
+
+    def test_sigint_stops_a_running_turn_within_a_second(self) -> None:
+        import signal
+        import threading
+        import time
+
+        lm = self._engine()
+        tokens: list[int] = []
+
+        def long_turn(prompt, **kw):
+            lm._stop.clear()
+            while not lm._stop.is_set() and len(tokens) < 500:  # 5 s without a stop
+                tokens.append(1)
+                time.sleep(0.01)
+            return tokens
+
+        lm._generate = long_turn
+        # From another thread, as a terminal's Ctrl+C may land: a plain wait never wakes.
+        threading.Timer(0.3, signal.raise_signal, (signal.SIGINT,)).start()
+        start = time.monotonic()
+        with self.assertRaises(KeyboardInterrupt):
+            lm.generate(torch.tensor([[2]]))
+        self.assertLess(time.monotonic() - start, 1.5)
+        self.assertLess(len(tokens), 150)  # the worker stopped too, not only the wait
+        lm._worker.shutdown(wait=True)
+
+    def test_the_token_loop_stops_on_the_flag(self) -> None:
+        lm = MlxCausalLM(object(), model_type="gemma4", generation_config=None)
+
+        def generate_step(prompt, model, **kw):
+            for i in range(100):
+                if i == 2:
+                    lm._stop.set()
+                yield (10 + i, None)
+
+        fake_mx = SimpleNamespace(array=list, eval=lambda arrays: None)
+        fakes = {
+            "mlx": SimpleNamespace(core=fake_mx),
+            "mlx.core": fake_mx,
+            "mlx_lm": SimpleNamespace(),
+            "mlx_lm.generate": SimpleNamespace(generate_step=generate_step),
+            "mlx_lm.models": SimpleNamespace(),
+            "mlx_lm.models.cache": SimpleNamespace(make_prompt_cache=lambda m: []),
+            "mlx_lm.sample_utils": SimpleNamespace(
+                make_sampler=lambda **kw: None, make_logits_processors=lambda **kw: []
+            ),
+        }
+        with mock.patch.dict(sys.modules, fakes):
+            out = lm.generate(torch.tensor([[2]]), max_new_tokens=50)
+        self.assertEqual(out.tolist(), [[2, 10, 11]])
+
+    def test_a_closed_engine_refuses_turns_clearly(self) -> None:
+        lm = self._engine()
+        fake_mx = SimpleNamespace(clear_cache=lambda: None)
+        with mock.patch.dict(
+            sys.modules, {"mlx": SimpleNamespace(core=fake_mx), "mlx.core": fake_mx}
+        ):
+            lm.close()
+        with self.assertRaisesRegex(RuntimeError, "unloaded"):
+            lm.generate(torch.tensor([[2]]))
+        lm.closed = False  # a turn that got past the check before close()
+        with self.assertRaisesRegex(RuntimeError, "unloaded"):
+            lm.generate(torch.tensor([[2]]))
+
+    def test_the_stop_reason_knows_the_tokenizer_eos(self) -> None:
+        from backend.hf.backend import _resolve_eos_ids
+
+        lm = MlxCausalLM(
+            object(), model_type="gemma4", generation_config=None, eos={50}
+        )
+        self.assertEqual(_resolve_eos_ids(lm, None), [50])
+        self.assertEqual(_resolve_eos_ids(lm, [7]), [7])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -15,7 +15,8 @@ import platform
 import shutil
 import sys
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import TimeoutError as FuturesTimeout
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -138,11 +139,26 @@ class MlxCausalLM:
         # MLX streams belong to the thread that made them, and the TUI loads in one worker
         # thread and runs each turn in another: every MLX call goes through this one thread.
         self._worker = worker
+        self._stop = (
+            threading.Event()
+        )  # set by Ctrl+C in the caller, read between tokens
+        self.closed = False
 
     def _on_worker(self, fn: Any, *args: Any, **kwargs: Any) -> Any:
         if self._worker is None:
             return fn(*args, **kwargs)
-        return self._worker.submit(fn, *args, **kwargs).result()
+        job = self._worker.submit(fn, *args, **kwargs)
+        try:
+            while True:
+                try:
+                    # A plain result() blocks SIGINT on macOS until the turn ends.
+                    return job.result(timeout=0.1)
+                except FuturesTimeout:
+                    continue
+        except KeyboardInterrupt:
+            self._stop.set()
+            wait([job], timeout=30)  # the token loop stops at the next token
+            raise
 
     def close(self) -> None:
         """Free the weights and MLX's buffer cache, then stop the worker thread."""
@@ -156,6 +172,7 @@ class MlxCausalLM:
             gc.collect()  # the module tree holds cycles; free the arrays before the cache
             mx.clear_cache()
 
+        self.closed = True
         self._on_worker(free)
         if self._worker is not None:
             self._worker.shutdown(wait=True)
@@ -220,6 +237,8 @@ class MlxCausalLM:
         if cut <= start:
             return start
         for i in range(start, cut, PREFILL_STEP):
+            if self._stop.is_set():
+                raise KeyboardInterrupt  # nothing saved: the cache is half filled
             self.model(
                 mx.array(prompt[i : min(i + PREFILL_STEP, cut)])[None], cache=cache
             )
@@ -249,6 +268,8 @@ class MlxCausalLM:
                 "images need the PyTorch engine: set SOPHON_HF_ENGINE=torch"
             )
         prompt = [int(t) for t in input_ids[0].tolist()]
+        if self.closed:
+            raise RuntimeError("this MLX model was unloaded; load it again")
         out = self._on_worker(
             self._generate, prompt, max_new_tokens=int(max_new_tokens), temperature=temperature,
             top_p=top_p, top_k=top_k, do_sample=do_sample, repetition_penalty=repetition_penalty,
@@ -272,6 +293,9 @@ class MlxCausalLM:
         from mlx_lm.generate import generate_step
         from mlx_lm.sample_utils import make_logits_processors, make_sampler
 
+        if self.model is None:  # queued behind close()
+            raise RuntimeError("this MLX model was unloaded; load it again")
+        self._stop.clear()
         if seed is not None:
             mx.random.seed(int(seed))
         args = sampling(
@@ -303,6 +327,8 @@ class MlxCausalLM:
             logits_processors=processors or None, prompt_cache=cache,
         )  # fmt: skip
         for token, _logprobs in steps:
+            if self._stop.is_set():
+                break
             out.append(int(token.item() if hasattr(token, "item") else token))
             if out[-1] in self.eos:
                 break
