@@ -125,7 +125,9 @@ def _persist(harness: Harness) -> list[str]:
             f"error: cannot persist: assign: in {path.name} is not a list. Fix it first"
         ]
     written: list[str] = []
-    if harness.sandbox_override and harness.sandbox_override != harness.shell_override:
+    # Inside /sandbox enter NAME the override is the temporary one: neither written nor cleared.
+    own = harness.sandbox_override != harness.shell_override
+    if harness.sandbox_override and own:
         data["sandbox"] = harness.sandbox_override
         written.append(f"sandbox: {harness.sandbox_override}")
     rows = [
@@ -144,7 +146,8 @@ def _persist(harness: Harness) -> list[str]:
         yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8"
     )
     harness.reload()
-    harness.sandbox_override = None
+    if own:
+        harness.sandbox_override = None
     harness.session_bindings.clear()
     lost = any(
         line.lstrip().startswith("#") or " #" in line for line in old.splitlines()

@@ -309,9 +309,11 @@ def parse_bindings(raw: object) -> tuple[list[Binding], list[str]]:
         if not pattern:
             errors.append(f"assign #{index}: empty {kinds[0]} pattern")
             continue
-        bindings.append(
-            Binding(kinds[0], pattern, target, bool(row.get("lock", False)))
-        )
+        lock = row.get("lock", False)
+        if not isinstance(lock, bool):
+            errors.append(f"assign #{index}: lock must be true or false, not {lock!r}")
+            continue
+        bindings.append(Binding(kinds[0], pattern, target, lock))
     return bindings, errors
 
 

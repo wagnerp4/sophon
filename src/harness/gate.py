@@ -296,7 +296,9 @@ def ensure_harness(state: object) -> Harness:
         current = load_harness(Path(root) if root is not None else Path.cwd())
         setattr(state, "harness", current)
     current.route = route_of(state)
-    current.agent_type = str(getattr(state, "subagent_agent_type", "") or "")
+    # agent: rows name subagent types; the top-level chat is no subagent, whatever the field says.
+    child = int(getattr(state, "delegation_depth", 0) or 0) > 0
+    current.agent_type = str(getattr(state, "subagent_agent_type", "") or "") if child else ""
     return current
 
 
