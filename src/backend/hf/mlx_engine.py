@@ -8,15 +8,20 @@ for the slice of the transformers model API that generate_response uses.
 from __future__ import annotations
 
 import argparse
+import copy
 import os
 import platform
 import shutil
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 MLX_SUFFIX = "-mlx-4bit"
+# Tokens that open a chat turn (Gemma 4, Gemma 2/3, ChatML, Llama 3): the prompt-cache cut point.
+TURN_TOKENS = ("<|turn>", "<start_of_turn>", "<|im_start|>", "<|start_header_id|>")
+PREFILL_STEP = 2048
 
 
 def mlx_dir(model_path: str) -> Path:
@@ -43,6 +48,11 @@ def engine_for(model_path: str) -> str:
     if (mlx_dir(model_path) / "config.json").is_file() and mlx_supported():
         return "mlx"
     return "torch"
+
+
+def turn_start_id(tokenizer: object | None) -> int | None:
+    vocab = getattr(tokenizer, "get_vocab", dict)()
+    return next((vocab[t] for t in TURN_TOKENS if t in vocab), None)
 
 
 def _eos_ids(generation_config: object | None) -> set[int]:
@@ -81,7 +91,12 @@ class MlxCausalLM:
     """An MLX model behind model.generate(input_ids, ...) -> tensor of prompt + new ids."""
 
     def __init__(
-        self, model: Any, *, model_type: str | None, generation_config: object | None
+        self,
+        model: Any,
+        *,
+        model_type: str | None,
+        generation_config: object | None,
+        turn_start: int | None = None,
     ) -> None:
         import torch
 
@@ -93,9 +108,15 @@ class MlxCausalLM:
         )  # the token ids stay host-side; MLX owns the weights
         self.dtype = None
         self.engine = "mlx"
+        self.turn_start = turn_start
+        # The KV cache of the last prompt up to its final turn opening, and those tokens.
+        self._prefix: tuple[list[int], list[Any]] | None = None
+        self._prefix_lock = threading.Lock()
 
     @classmethod
-    def load(cls, model_path: str, *, model_type: str | None) -> MlxCausalLM:
+    def load(
+        cls, model_path: str, *, model_type: str | None, tokenizer: object | None = None
+    ) -> MlxCausalLM:
         from mlx_lm.utils import load_model
         from transformers import GenerationConfig
 
@@ -104,7 +125,48 @@ class MlxCausalLM:
             gen = GenerationConfig.from_pretrained(model_path, local_files_only=True)
         except OSError:
             gen = None
-        return cls(model, model_type=model_type, generation_config=gen)
+        return cls(
+            model,
+            model_type=model_type,
+            generation_config=gen,
+            turn_start=turn_start_id(tokenizer),
+        )
+
+    def _cache_for(self, prompt: list[int]) -> tuple[list[Any], int]:
+        """A cache already holding the saved prefix when prompt extends it, and its length."""
+        from mlx_lm.models.cache import make_prompt_cache
+
+        with self._prefix_lock:
+            saved = self._prefix
+        if (
+            saved
+            and len(saved[0]) < len(prompt)
+            and prompt[: len(saved[0])] == saved[0]
+        ):
+            return copy.deepcopy(saved[1]), len(saved[0])
+        return make_prompt_cache(self.model), 0
+
+    def _prefill(self, cache: list[Any], prompt: list[int], start: int) -> int:
+        """Run the prompt up to its last turn opening into cache and save that as the prefix.
+
+        The next request re-renders everything before that point the same way: the history
+        and the latest user or tool message. What follows it (the generation header, an
+        empty thought channel) changes, and Gemma's sliding-window caches cannot be trimmed
+        back, so the cut has to happen before it.
+        """
+        import mlx.core as mx
+
+        cut = max((i for i, t in enumerate(prompt) if t == self.turn_start), default=0)
+        if cut <= start:
+            return start
+        for i in range(start, cut, PREFILL_STEP):
+            self.model(
+                mx.array(prompt[i : min(i + PREFILL_STEP, cut)])[None], cache=cache
+            )
+            mx.eval([c.state for c in cache])
+        with self._prefix_lock:
+            self._prefix = (prompt[:cut], copy.deepcopy(cache))
+        return cut
 
     def generate(
         self,
@@ -143,9 +205,12 @@ class MlxCausalLM:
         )
         eos = _eos_ids(self.generation_config)
         out: list[int] = []
+        cache, start = self._cache_for(prompt)
+        start = self._prefill(cache, prompt, start)
+        # A repetition penalty sees only the uncached tail; it looks back 20 tokens anyway.
         steps = generate_step(
-            mx.array(prompt), self.model, max_tokens=int(max_new_tokens), sampler=make_sampler(**args),
-            logits_processors=processors,
+            mx.array(prompt[start:]), self.model, max_tokens=int(max_new_tokens), sampler=make_sampler(**args),
+            logits_processors=processors, prompt_cache=cache,
         )  # fmt: skip
         for token, _logprobs in steps:
             out.append(int(token.item() if hasattr(token, "item") else token))
