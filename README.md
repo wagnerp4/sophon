@@ -63,6 +63,7 @@ sophon-cli finetune --recipe config/finetune/qa-chain.yaml
 
 | Area | What | Toggle / commands |
 | --- | --- | --- |
+| MLX | Local HF models through 4-bit MLX on Apple Silicon, over 10x faster than PyTorch on MPS ([install](docs/reference/install.md#macos-apple-silicon-single-tree)) | `uv sync --extra mlx`, `sophon-mlx-convert models/<name>`, `SOPHON_HF_ENGINE=torch` |
 | TTS | Pipecat Kokoro (local ONNX), replay per session | `uv sync --extra tts`, `/speak`, `/tts on\|off`, `/play`, `/clips` |
 | SST | Press-to-talk mic capture | `uv sync --extra sst`, TUI **Speak** / `Ctrl+L`, REPL `/listen` |
 | Obsidian | Read-only vault tools via Local REST API | `SOPHON_OBSIDIAN_TOOLS=1`, `/obsidian-status` |

@@ -87,7 +87,20 @@ uv run sophon-cli chat --no-spawn-window
 
 `uv sync` pulls torch from PyPI on macOS. The CUDA index in `pyproject.toml` only applies to Linux and Windows. Headless: `--interface repl`.
 
-**Backends.** Same `auto` order as elsewhere: Ollama (`brew install ollama`), then LM Studio (start its local server on port 1234), then Hugging Face presets. HF weights load onto MPS, and sophon sets `PYTORCH_ENABLE_MPS_FALLBACK=1` for ops MPS lacks. bitsandbytes needs CUDA, so `--qbit 4|8` and `--quantization 4bit|8bit` fail with an error on HF weights. Size models for unified memory at full precision (bf16 takes about 2 bytes per parameter). For a 4-bit 27–31B model, use a quantized GGUF or MLX build in LM Studio or Ollama instead.
+**Backends.** Same `auto` order as elsewhere: Ollama (`brew install ollama`), then LM Studio (start its local server on port 1234), then Hugging Face presets. HF weights load onto MPS, and sophon sets `PYTORCH_ENABLE_MPS_FALLBACK=1` for ops MPS lacks. bitsandbytes needs CUDA, so `--qbit 4|8` and `--quantization 4bit|8bit` fail with an error on HF weights. Size models for unified memory at full precision (bf16 takes about 2 bytes per parameter). For a 4-bit 27–31B model, use a quantized build in LM Studio or Ollama, or try the MLX engine below (tested with Gemma 4 12B only).
+
+**MLX engine (faster local HF models).** Convert a downloaded HF model to 4-bit MLX once, and sophon loads it through [MLX](https://github.com/ml-explore/mlx) instead of PyTorch on MPS:
+
+```bash
+uv sync --extra tui --extra mlx
+uv run sophon-mlx-convert models/google-gemma-4-12b-it   # writes models/google-gemma-4-12b-it-mlx-4bit
+```
+
+The conversion reads the local weights; it downloads nothing. For Gemma 4 12B it took 8 s and peaked at 9.8 GB. Selecting the model as before then logs `engine=mlx`. The HF processor still builds prompts and parses tool calls. Follow-up turns reuse the cached prompt up to the latest message, so only the new part is processed. On an M5 Pro, Gemma 4 12B went from 1.2–1.7 tok/s (bf16, MPS) to about 32 tok/s while generating and 1,000 tok/s on the prompt, in 8 GiB.
+
+- Images and LoRA adapters need PyTorch. An adapter loads through PyTorch on its own, and an image is refused with a hint. `SOPHON_HF_ENGINE=torch` forces PyTorch for everything.
+- The MLX build is text only. Delete the `-mlx-4bit` folder to go back to PyTorch.
+- `--quantization` does not apply: the MLX weights are 4-bit already.
 
 **Spawned window.** Without `--no-spawn-window`, sophon opens the TUI in a new Terminal.app window through `osascript`. macOS may ask once for permission to control Terminal. iTerm2 and Ghostty are not wired up yet.
 
