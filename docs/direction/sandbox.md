@@ -24,9 +24,12 @@ After steps 1 to 3 and the review fixes (PR #7). Measured on the WSL checkout: D
 - `/sandbox full|workspace-write|read-only|vm` sets one session-wide mode. `sandbox:` in `harness.yaml` is the default. Nothing binds it to a model yet.
 - Only `shell_exec` is rerouted. `shell_ls`, `shell_read`, `shell_cd` and every other pack act on the host in all modes.
 - Linux: bubblewrap outside, the Landlock launcher (`src/integrations/shell/landlock.py`) inside. Either runs alone when the other is missing. No bubblewrap on a WSL distro with interop on, or neither backend: `error: sandbox unavailable`. bubblewrap is taken only from root-owned system paths, never from `PATH`.
-- The launcher's source and the real interpreter are taken once when sophon starts and passed with `-c`, so a confined command that rewrites `landlock.py` or `.venv/bin/python` changes nothing for the next one. An interpreter inside the workspace is refused while Landlock is there, also when bubblewrap could run alone: that would drop the read allow-list without a word. A Landlock check that times out refuses the command too ("run the command again").
+- The launcher's source and the real interpreter are taken once when sophon starts and passed with `-c`, so a confined command that rewrites `landlock.py` or `.venv/bin/python` changes nothing for the next one. An interpreter inside the workspace is refused while Landlock is there, also when bubblewrap could run alone: that would drop the read allow-list without a word. A Landlock check that times out refuses the command too ("run the command again"), and so does one that fails for any reason but a Windows drive (9p), with the check's last line as the reason.
 - In `workspace-write` the code sophon runs from stays read-only: its package, the venv, and in a checkout `scripts/`, `pyproject.toml`, `uv.lock` and `.python-version`. Through Landlock rules and, with bubblewrap, read-only binds. In sophon's own checkout this leaves those paths unwritable for confined commands.
-- `PATH` entries inside the workspace (`.venv/bin` under `uv run`) are not tool folders for Landlock: a command could make one a link to `~/.ssh`. The workspace rules cover a real folder there.
+- `PATH` entries that reach into the workspace (`.venv/bin` under `uv run`, also through a linked spelling or an outside link that points in) are not tool folders for Landlock: a command could make one a link to `~/.ssh`. The workspace rules cover a real folder there.
+- Rule paths inside the workspace are opened step by step without following links, so a folder swapped for a link after the rules were planned grants nothing.
+- When sophon's own code is in the workspace, `workspace-write` needs Landlock. bubblewrap alone binds the workspace root writable, and a new `setup.py` or `setup.cfg` there would run on the host at the next `uv run`. On the Windows route and on Linux before 6.7 that checkout is `read-only` only.
+- A policy file that is a link is refused like a broken one: its target may lie where a confined command can write.
 - In a git worktree, `.git` is a file that points outside the workspace. Landlock grants read on the worktree's git folder and the main repo's `.git` when both point back at this worktree, so read-only `git status` and `git log` work.
 - Windows TUI: bubblewrap through `wsl.exe -d $SOPHON_WSL_DISTRO --exec`, the argv base64-encoded, so no shell outside the sandbox expands `$(...)` or file names. No Landlock layer.
 - macOS: no confined backend yet. `read-only` and `workspace-write` fail closed.
@@ -60,6 +63,8 @@ Limits that hold today:
 - A child that calls `setsid` leaves the process group and outlives the timeout. It stays confined.
 - `sandbox:` accepts only the four mode names. Any other value, `strict` included, means `full` until the profiles of the next PR (#8) reject unknown names.
 - In a git worktree, a confined command cannot write the git folders outside the workspace, so `git add` and `git commit` fail there as they do below `.git`.
+- Submodules and `--separate-git-dir` checkouts have a `.git` file without a back-pointer, so git fails under Landlock there even in `read-only`.
+- Git hooks in a tracked folder (`core.hooksPath`, husky's `.husky/`) are writable in `workspace-write` and run at the next host-side `git commit`. Only `.git/hooks` is protected.
 
 vm, unchanged: KVM is loaded but `/dev/kvm` is root-only, so QEMU still runs TCG. `-nic user` gives the guest unrestricted egress. No workspace share. Every exec pays a fresh ssh handshake. `shell_exec` is auto-allowed.
 
