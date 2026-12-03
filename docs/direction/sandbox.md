@@ -119,8 +119,9 @@ A lock binds what can be changed from chat, not the files: `harness.local.yaml` 
 /sandbox persist             write override and session bindings to harness.local.yaml
 /sandbox enter [NAME]        human shell mode inside the profile (NAME until leave)
 /sandbox leave               back to chat, previous override restored
-/sandbox check               confinement self-test (step 10)
 ```
+
+`/sandbox check`, a confinement self-test, is planned for step 10 and does not exist yet.
 
 | Backend | Write confine | Read confine | Policy files | Net | Limits | Needs |
 | --- | --- | --- | --- | --- | --- | --- |
