@@ -101,6 +101,8 @@ The conversion reads the local weights; it downloads nothing. For Gemma 4 12B it
 - Images and LoRA adapters need PyTorch. An adapter loads through PyTorch on its own, and an image is refused with a hint. `SOPHON_HF_ENGINE=torch` forces PyTorch for everything.
 - The MLX build is text only. Delete the `-mlx-4bit` folder to go back to PyTorch.
 - `--quantization` does not apply: the MLX weights are 4-bit already.
+- A repetition penalty (`/rep`) covers the whole conversation, as in PyTorch, so those turns skip the prompt cache.
+- `sophon-mlx-convert` only takes a local folder with a `config.json`.
 
 **Spawned window.** Without `--no-spawn-window`, sophon opens the TUI in a new Terminal.app window through `osascript`. macOS may ask once for permission to control Terminal. iTerm2 and Ghostty are not wired up yet.
 
