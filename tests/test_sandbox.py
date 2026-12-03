@@ -758,6 +758,13 @@ class BackendChoiceTests(unittest.TestCase):
             )
             argv = self._choose(
                 bwrap="/usr/bin/bwrap",
+                layered=True,
+                workspace=ws,
+                mode="workspace-write",
+            )
+            # bubblewrap alone binds the root writable: a new setup.py would run at the next uv run.
+            alone = self._choose(
+                bwrap="/usr/bin/bwrap",
                 layered=False,
                 workspace=ws,
                 mode="workspace-write",
@@ -765,6 +772,8 @@ class BackendChoiceTests(unittest.TestCase):
             read_only = self._choose(
                 bwrap="/usr/bin/bwrap", layered=False, workspace=ws
             )
+        self.assertIn("sophon's own code is in this workspace", alone)
+        self.assertIsInstance(read_only, list)
         self.assertEqual(
             [launcher[i + 1] for i, a in enumerate(launcher) if a == "--protect"],
             [str(ws / "src")],
