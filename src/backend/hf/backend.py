@@ -334,7 +334,11 @@ def load_processor_and_model(
             # Already 4-bit, so the quantization setting does not apply. LoRA adapters need PyTorch.
             processor = AutoProcessor.from_pretrained(model_path, local_files_only=True)
             _log_load(on_load_progress, f"loading MLX weights from {mlx_engine.mlx_dir(model_path)} ...")
-            model = mlx_engine.MlxCausalLM.load(model_path, model_type=_read_model_type(model_path))
+            model = mlx_engine.MlxCausalLM.load(
+                model_path,
+                model_type=_read_model_type(model_path),
+                tokenizer=getattr(processor, "tokenizer", processor),
+            )
             _log_load(on_load_progress, "model load finished (engine=mlx).")
             return processor, model
         bnb = bitsandbytes_config(quantization)

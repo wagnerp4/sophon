@@ -56,7 +56,9 @@ class LoadTests(unittest.TestCase):
             got = backend.load_processor_and_model("/models/g", "4bit")
             self.assertEqual(got, ("processor", loaded))
             processor.assert_called_once_with("/models/g", local_files_only=True)
-            load.assert_called_once_with("/models/g", model_type="gemma4_unified")
+            load.assert_called_once_with(
+                "/models/g", model_type="gemma4_unified", tokenizer="processor"
+            )
             with (
                 mock.patch.object(
                     backend,
@@ -138,12 +140,14 @@ class GenerateTests(unittest.TestCase):
             calls.update(kw, prompt=prompt)
             yield from ((t, None) for t in tokens)
 
-        fake_mx = SimpleNamespace(array=list)
+        fake_mx = SimpleNamespace(array=list, eval=lambda arrays: None)
         fake_modules = {
             "mlx": SimpleNamespace(core=fake_mx),
             "mlx.core": fake_mx,
             "mlx_lm": SimpleNamespace(),
             "mlx_lm.generate": SimpleNamespace(generate_step=generate_step),
+            "mlx_lm.models": SimpleNamespace(),
+            "mlx_lm.models.cache": SimpleNamespace(make_prompt_cache=lambda m: []),
             "mlx_lm.sample_utils": SimpleNamespace(
                 make_sampler=lambda **kw: ("sampler", kw),
                 make_logits_processors=lambda **kw: ["rep"],
@@ -190,6 +194,63 @@ class GenerateTests(unittest.TestCase):
     def test_images_are_refused_not_dropped(self) -> None:
         with self.assertRaisesRegex(NotImplementedError, "SOPHON_HF_ENGINE=torch"):
             self._generate([3], pixel_values=torch.zeros(1))
+
+
+class PrefixCacheTests(unittest.TestCase):
+    T = 9  # the turn-opening token
+
+    def test_a_prompt_extending_the_last_one_prefills_only_the_new_part(self) -> None:
+        prefilled, tails, caches = [], [], []
+
+        class Arr(list):
+            def __getitem__(self, i):
+                return self if i is None else list.__getitem__(self, i)
+
+        def model(x, cache):
+            prefilled.append(list(x))
+            cache.append(SimpleNamespace(state=len(x)))
+
+        def generate_step(prompt, _model, **kw):
+            tails.append(list(prompt))
+            caches.append([c.state for c in kw["prompt_cache"]])
+            # Generation must not leak into the saved prefix.
+            kw["prompt_cache"].append(SimpleNamespace(state="generated"))
+            yield (1, None)
+
+        fake_mx = SimpleNamespace(array=Arr, eval=lambda arrays: None)
+        fakes = {
+            "mlx": SimpleNamespace(core=fake_mx),
+            "mlx.core": fake_mx,
+            "mlx_lm": SimpleNamespace(),
+            "mlx_lm.generate": SimpleNamespace(generate_step=generate_step),
+            "mlx_lm.models": SimpleNamespace(),
+            "mlx_lm.models.cache": SimpleNamespace(make_prompt_cache=lambda m: []),
+            "mlx_lm.sample_utils": SimpleNamespace(
+                make_sampler=lambda **kw: None, make_logits_processors=lambda **kw: None
+            ),
+        }
+        lm = MlxCausalLM(
+            model,
+            model_type="gemma4",
+            generation_config=SimpleNamespace(eos_token_id=1),
+            turn_start=self.T,
+        )
+        T = self.T
+        first = [2, 5, T, 6, 7, T, 8]  # system, user turn, generation header
+        # The answer re-rendered without its thought channel, a new user turn, the header.
+        second = first[:5] + [T, 8, 30, 31, T, 6, 40, T, 8]
+        with mock.patch.dict(sys.modules, fakes):
+            # A retry sends the same prompt again: it reuses the prefix, prefilling nothing.
+            for prompt in (first, second, second, second, [3, T, 8]):
+                lm.generate(torch.tensor([prompt]), max_new_tokens=4)
+        self.assertEqual(prefilled, [[2, 5, T, 6, 7], [T, 8, 30, 31, T, 6, 40], [3]])
+        self.assertEqual(tails, [[T, 8]] * 5)
+        self.assertEqual(caches, [[5], [5, 7], [5, 7], [5, 7], [1]])
+
+    def test_turn_token_lookup(self) -> None:
+        tok = SimpleNamespace(get_vocab=lambda: {"<|turn>": 105, "<|im_start|>": 3})
+        self.assertEqual(mlx_engine.turn_start_id(tok), 105)
+        self.assertIsNone(mlx_engine.turn_start_id(None))
 
 
 if __name__ == "__main__":
