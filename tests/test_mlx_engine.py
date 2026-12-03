@@ -448,10 +448,10 @@ class InterruptTests(unittest.TestCase):
     T = 9  # the turn-opening token
 
     def _turn(self, lm, prompt, stop, *, penalty=None):
-        args = dict(temperature=None, top_p=None, top_k=None, do_sample=None, seed=None)
         return lm._generate(
-            prompt, max_new_tokens=50, repetition_penalty=penalty, stop=stop, **args
-        )
+            prompt, max_new_tokens=50, repetition_penalty=penalty, stop=stop,
+            temperature=None, top_p=None, top_k=None, do_sample=None, seed=None,
+        )  # fmt: skip
 
     def _fakes(self, generate_step):
         class Arr(list):
@@ -529,6 +529,12 @@ class InterruptTests(unittest.TestCase):
             decode = iter(lambda: stop.set() or 1, None)
             self._turn(lm, second, stop)
             self.assertIs(lm._prefix, kept)
+            # A turn that fails, or is interrupted with no worker to set its flag, too.
+            for error in (RuntimeError("Metal"), KeyboardInterrupt()):
+                decode = iter(lambda e=error: (_ for _ in ()).throw(e), None)
+                with self.assertRaises(type(error)):
+                    self._turn(lm, second, threading.Event())
+                self.assertIs(lm._prefix, kept)
             # A turn that finishes keeps its own prefix.
             decode = [1]
             self._turn(lm, second, threading.Event())
