@@ -256,7 +256,10 @@ class BrokenPolicyTests(unittest.TestCase):
         yield "larger than 1 MiB", lambda: self.path.write_text("#" * (1 << 20) + "\n", encoding="utf-8")
         yield "harness.yaml: ", lambda: self.path.mkdir()  # macOS refuses to open it, Linux opens it
         yield "not a regular file", lambda: os.mkfifo(self.path)
-        yield "No such file", lambda: self.path.symlink_to(self.root / "gone")
+        yield "a link", lambda: self.path.symlink_to(self.root / "gone")
+        # The target can sit in a folder that workspace-write may change.
+        (self.root / "cfg.yaml").write_text("sandbox: full\n", encoding="utf-8")
+        yield "a link", lambda: self.path.symlink_to(self.root / "cfg.yaml")
         if os.geteuid() != 0:  # root reads a mode-000 file anyway
             yield "Permission denied", lambda: (self.path.write_text("sandbox: read-only\n"), self.path.chmod(0))
             # A mode-000 folder hides whether the file is there, which is not "absent".

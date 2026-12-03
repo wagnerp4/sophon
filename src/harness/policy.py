@@ -188,13 +188,18 @@ def _read_policy_file(path: Path) -> Policy | None:
     try:
         # Not os.path.lexists: it says "absent" for any error, and a command that can chmod
         # .sophon to 000 would turn the policy off. Only a missing file counts as absent.
-        os.lstat(path)
+        info = os.lstat(path)
     except FileNotFoundError:
         return None
     except OSError:
-        pass  # the open below reports it
+        info = None  # the open below reports it
+    if info is not None and stat.S_ISLNK(info.st_mode):
+        # The target may lie in a folder a confined command can write, which would let it
+        # rewrite the policy.
+        raise PolicyUnusable("a link; keep policy files as regular files in .sophon")
     try:
         flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+        flags |= getattr(os, "O_NOFOLLOW", 0)
         with os.fdopen(os.open(path, flags), "rb") as handle:
             if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
                 raise PolicyUnusable("not a regular file")
