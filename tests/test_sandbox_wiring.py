@@ -93,6 +93,33 @@ class ChatWiringTests(unittest.TestCase):
             chat._execute_one_tool(self.state, call)
         self.assertEqual(seen, {"mode": "workspace-write", "backend": "bwrap"})
 
+    def test_the_human_mark_reaches_the_gate(self) -> None:
+        seen: list[bool] = []
+
+        def authorize(self, name, args, **kw):
+            seen.append(kw.get("human"))
+            return AuthResult.deny("stop here")
+
+        for human in (True, False):
+            call = SimpleNamespace(
+                name="shell_exec", arguments={"command": "ls"}, human=human
+            )
+            with mock.patch.object(Harness, "authorize", authorize):
+                chat._execute_one_tool(self.state, call)
+        self.assertEqual(seen, [True, False])
+
+    def test_a_child_inherits_the_session_override_and_bindings(self) -> None:
+        from harness.sandbox_profile import Binding
+        from harness.subagent.driver import clone_child_session
+
+        parent = self.state.harness
+        parent.sandbox_override = "read-only"
+        parent.session_bindings.append(Binding("model", "hf:*", "vm"))
+        child = clone_child_session(self.state, depth=1, seed=[], agent_type="general")
+        self.assertEqual(child.harness.sandbox_override, "read-only")
+        self.assertEqual(child.harness.session_bindings, parent.session_bindings)
+        self.assertIsNot(child.harness.session_bindings, parent.session_bindings)
+
     def test_a_typed_shell_command_is_marked_human(self) -> None:
         calls: list[object] = []
         with (

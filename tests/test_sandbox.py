@@ -738,6 +738,7 @@ class ChooseLayersTests(unittest.TestCase):
             backend="landlock",
         )
         self.assertTrue(message.startswith("error: sandbox unavailable"))
+        self.assertIn("not available from Windows", message)
 
 
 class BackendChoiceTests(unittest.TestCase):
