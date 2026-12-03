@@ -64,6 +64,24 @@ def _eos_ids(generation_config: object | None) -> set[int]:
     return {int(x) for x in raw or () if isinstance(x, int)}
 
 
+def _suppressor(generation_config: object | None) -> list[Any]:
+    """A logits processor for generation_config.suppress_tokens, as transformers applies it."""
+    ids = sorted(
+        {int(t) for t in getattr(generation_config, "suppress_tokens", None) or ()}
+    )
+    if not ids:
+        return []
+    import mlx.core as mx
+
+    blocked = mx.array(ids)
+
+    def suppress(_tokens: Any, logits: Any) -> Any:
+        logits[..., blocked] = -float("inf")
+        return logits
+
+    return [suppress]
+
+
 def sampling(
     generation_config: object | None,
     *,
@@ -99,6 +117,7 @@ class MlxCausalLM:
         model_type: str | None,
         generation_config: object | None,
         turn_start: int | None = None,
+        eos: set[int] | None = None,
         worker: ThreadPoolExecutor | None = None,
     ) -> None:
         import torch
@@ -115,7 +134,7 @@ class MlxCausalLM:
         # The KV cache of the last prompt up to its final turn opening, and those tokens.
         self._prefix: tuple[list[int], list[Any]] | None = None
         self._prefix_lock = threading.Lock()
-        self.eos = _eos_ids(generation_config)
+        self.eos = _eos_ids(generation_config) | set(eos or ())
         # MLX streams belong to the thread that made them, and the TUI loads in one worker
         # thread and runs each turn in another: every MLX call goes through this one thread.
         self._worker = worker
@@ -163,11 +182,13 @@ class MlxCausalLM:
             gen = GenerationConfig.from_pretrained(model_path, local_files_only=True)
         except OSError:
             gen = None
+        eos = getattr(tokenizer, "eos_token_id", None)
         return cls(
             model,
             model_type=model_type,
             generation_config=gen,
             turn_start=turn_start_id(tokenizer),
+            eos={eos} if isinstance(eos, int) else set(),
             worker=worker,
         )
 
@@ -217,6 +238,7 @@ class MlxCausalLM:
         top_k: int | None = None,
         do_sample: bool | None = None,
         repetition_penalty: float | None = None,
+        seed: int | None = None,
         pixel_values: Any = None,
         **_unused: Any,  # attention_mask and token type ids: MLX builds its own masks
     ) -> Any:
@@ -230,6 +252,7 @@ class MlxCausalLM:
         out = self._on_worker(
             self._generate, prompt, max_new_tokens=int(max_new_tokens), temperature=temperature,
             top_p=top_p, top_k=top_k, do_sample=do_sample, repetition_penalty=repetition_penalty,
+            seed=seed,
         )  # fmt: skip
         return torch.tensor([prompt + out], dtype=torch.long)
 
@@ -243,11 +266,14 @@ class MlxCausalLM:
         top_k: int | None,
         do_sample: bool | None,
         repetition_penalty: float | None,
+        seed: int | None,
     ) -> list[int]:
         import mlx.core as mx
         from mlx_lm.generate import generate_step
         from mlx_lm.sample_utils import make_logits_processors, make_sampler
 
+        if seed is not None:
+            mx.random.seed(int(seed))
         args = sampling(
             self.generation_config,
             temperature=temperature,
@@ -255,18 +281,26 @@ class MlxCausalLM:
             top_k=top_k,
             do_sample=do_sample,
         )
-        processors = (
-            make_logits_processors(repetition_penalty=repetition_penalty)
-            if repetition_penalty
-            else None
-        )
+        penalty = repetition_penalty not in (None, 1.0)
+        processors = list(_suppressor(self.generation_config))
+        if penalty:
+            # transformers penalises every token so far, the prompt too: so does this, and it
+            # needs the whole prompt in view, so the cached prefix is not used.
+            processors += make_logits_processors(
+                repetition_penalty=repetition_penalty,
+                repetition_context_size=len(prompt) + max_new_tokens,
+            )
         out: list[int] = []
-        cache, start = self._cache_for(prompt)
-        start = self._prefill(cache, prompt, start)
-        # A repetition penalty sees only the uncached tail; it looks back 20 tokens anyway.
+        if penalty:
+            from mlx_lm.models.cache import make_prompt_cache
+
+            cache, start = make_prompt_cache(self.model), 0
+        else:
+            cache, start = self._cache_for(prompt)
+            start = self._prefill(cache, prompt, start)
         steps = generate_step(
             mx.array(prompt[start:]), self.model, max_tokens=max_new_tokens, sampler=make_sampler(**args),
-            logits_processors=processors, prompt_cache=cache,
+            logits_processors=processors or None, prompt_cache=cache,
         )  # fmt: skip
         for token, _logprobs in steps:
             out.append(int(token.item() if hasattr(token, "item") else token))

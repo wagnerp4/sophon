@@ -140,7 +140,11 @@ class GenerateTests(unittest.TestCase):
             calls.update(kw, prompt=prompt)
             yield from ((t, None) for t in tokens)
 
-        fake_mx = SimpleNamespace(array=list, eval=lambda arrays: None)
+        fake_mx = SimpleNamespace(
+            array=list,
+            eval=lambda arrays: None,
+            random=SimpleNamespace(seed=calls.setdefault("seeds", []).append),
+        )
         fake_modules = {
             "mlx": SimpleNamespace(core=fake_mx),
             "mlx.core": fake_mx,
@@ -150,13 +154,14 @@ class GenerateTests(unittest.TestCase):
             "mlx_lm.models.cache": SimpleNamespace(make_prompt_cache=lambda m: []),
             "mlx_lm.sample_utils": SimpleNamespace(
                 make_sampler=lambda **kw: ("sampler", kw),
-                make_logits_processors=lambda **kw: ["rep"],
+                make_logits_processors=lambda **kw: calls.update(rep=kw) or ["rep"],
             ),
         }
         model = MlxCausalLM(
             object(),
             model_type="gemma4_unified",
             generation_config=SimpleNamespace(eos_token_id=[1, 106]),
+            eos={50},
         )
         with mock.patch.dict(sys.modules, fake_modules):
             out = model.generate(
@@ -190,6 +195,15 @@ class GenerateTests(unittest.TestCase):
             calls["sampler"], ("sampler", {"temp": 0.7, "top_p": 0.9, "top_k": 40})
         )
         self.assertEqual(calls["logits_processors"], ["rep"])
+        # transformers penalises the whole sequence, the prompt included.
+        self.assertEqual(calls["rep"]["repetition_context_size"], 3 + 8)
+
+    def test_seed_reaches_mlx_and_tokenizer_eos_stops(self) -> None:
+        out, calls = self._generate([11, 50, 12], seed=7)
+        self.assertEqual(calls["seeds"], [7])
+        self.assertEqual(out.tolist(), [[2, 5, 7, 11, 50]])
+        _out, calls = self._generate([3], repetition_penalty=1.0)
+        self.assertIsNone(calls["logits_processors"])  # 1.0 is no penalty
 
     def test_images_are_refused_not_dropped(self) -> None:
         with self.assertRaisesRegex(NotImplementedError, "SOPHON_HF_ENGINE=torch"):
@@ -251,6 +265,73 @@ class PrefixCacheTests(unittest.TestCase):
         tok = SimpleNamespace(get_vocab=lambda: {"<|turn>": 105, "<|im_start|>": 3})
         self.assertEqual(mlx_engine.turn_start_id(tok), 105)
         self.assertIsNone(mlx_engine.turn_start_id(None))
+
+
+class ParityTests(unittest.TestCase):
+    def test_suppress_tokens_get_no_probability(self) -> None:
+        try:
+            import mlx.core as mx
+        except ImportError:
+            self.skipTest("needs the mlx extra")
+        (suppress,) = mlx_engine._suppressor(SimpleNamespace(suppress_tokens=[1, 3]))
+        got = suppress(None, mx.zeros((1, 5))).tolist()[0]
+        self.assertEqual(got, [0.0, float("-inf"), 0.0, float("-inf"), 0.0])
+        self.assertEqual(mlx_engine._suppressor(None), [])
+
+    def test_generate_response_passes_the_seed_to_mlx_only(self) -> None:
+        from backend.hf.backend import generate_response
+
+        class Proc:
+            def apply_chat_template(self, messages, **kw):
+                return "t"
+
+            def __call__(self, text, return_tensors):
+                return SimpleNamespace(
+                    to=lambda device: {"input_ids": torch.tensor([[1, 2]])}
+                )
+
+            def decode(self, ids, skip_special_tokens=False):
+                return "x"
+
+        seen: list[dict] = []
+        for engine in ("mlx", "torch"):
+            model = SimpleNamespace(
+                engine=engine, device="cpu", generation_config=None,
+                generate=lambda **kw: seen.append(kw) or torch.tensor([[1, 2, 3]]),
+            )  # fmt: skip
+            msgs = [{"role": "user", "content": [{"type": "text", "text": "hi"}]}]
+            generate_response(Proc(), model, msgs, 4, False, seed=7)
+        self.assertEqual([kw.get("seed") for kw in seen], [7, None])
+
+    def test_unloading_closes_an_mlx_model(self) -> None:
+        from cli import chat
+
+        closed: list[bool] = []
+        state = SimpleNamespace(processor=1, tts_engine=None, sst_engine=None)
+        state.model = SimpleNamespace(engine="mlx", close=lambda: closed.append(True))
+        chat._unload_model_weights(state)
+        self.assertEqual((closed, state.model), ([True], None))
+
+    def test_eval_records_the_engine(self) -> None:
+        from eval import runner
+
+        out = Path(tempfile.mkdtemp())
+        task = SimpleNamespace(id="t", defaults=SimpleNamespace(max_examples=1))
+        config = SimpleNamespace(
+            backend="hf", limit=0, out_dir=out, run_id="r", split="test"
+        )
+        model = SimpleNamespace(engine="mlx")
+        with (
+            mock.patch.object(runner, "_serialize_config", return_value={}),
+            mock.patch.object(runner, "_prepare_hf", return_value=(None, model, None)),
+            mock.patch.object(runner, "_resolved_generation_params", return_value=dict.fromkeys(
+                ("max_new_tokens", "temperature", "top_p", "top_k"))),
+            mock.patch.object(runner, "iter_examples", return_value=[]),
+            mock.patch.object(runner, "_emit"),
+        ):  # fmt: skip
+            config.repetition_penalty = config.seed = None
+            result = runner.run_task(task, config)
+        self.assertEqual(result.config["engine"], "mlx")
 
 
 class ThreadTests(unittest.TestCase):

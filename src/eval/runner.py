@@ -263,6 +263,8 @@ def run_task(task: BenchmarkTask, config: RunConfig) -> TaskResult:
     model: object | None = None
     if config.backend == "hf":
         processor, model, meta = _prepare_hf(config)
+        # MLX runs its 4-bit conversion whatever quantization says.
+        cfg_record["engine"] = getattr(model, "engine", "torch")
     elif config.backend == "ollama":
         _prepare_ollama(config)
     elif config.backend == "lmstudio":
