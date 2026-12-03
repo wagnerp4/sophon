@@ -35,6 +35,39 @@ class EngineChoiceTests(unittest.TestCase):
         )
 
 
+class LoadTests(unittest.TestCase):
+    def test_load_takes_the_mlx_weights_and_keeps_the_hf_processor(self) -> None:
+        from backend.hf import backend
+
+        loaded = MlxCausalLM(
+            object(), model_type="gemma4_unified", generation_config=None
+        )
+        with (
+            mock.patch.object(mlx_engine, "engine_for", return_value="mlx"),
+            mock.patch.object(
+                backend.AutoProcessor, "from_pretrained", return_value="processor"
+            ) as processor,
+            mock.patch.object(MlxCausalLM, "load", return_value=loaded) as load,
+            mock.patch.object(
+                backend, "_read_model_type", return_value="gemma4_unified"
+            ),
+        ):
+            # 4bit would need CUDA on the PyTorch path; the MLX weights are 4-bit already.
+            got = backend.load_processor_and_model("/models/g", "4bit")
+            self.assertEqual(got, ("processor", loaded))
+            processor.assert_called_once_with("/models/g", local_files_only=True)
+            load.assert_called_once_with("/models/g", model_type="gemma4_unified")
+            with (
+                mock.patch.object(
+                    backend,
+                    "bitsandbytes_config",
+                    side_effect=RuntimeError("torch path"),
+                ),
+                self.assertRaisesRegex(RuntimeError, "torch path"),
+            ):  # an adapter needs PyTorch
+                backend.load_processor_and_model("/models/g", "none", adapter_path="/a")
+
+
 class SamplingTests(unittest.TestCase):
     def test_caller_values_win_and_generation_config_fills_the_rest(self) -> None:
         gen = SimpleNamespace(do_sample=True, temperature=1.0, top_p=0.95, top_k=64)
