@@ -322,12 +322,15 @@ class MlxCausalLM:
             )
         with self._prefix_lock:
             before = self._prefix
+        finished = False
         try:
-            return self._run(prompt, max_new_tokens, args, processors, penalty, stop)
+            out = self._run(prompt, max_new_tokens, args, processors, penalty, stop)
+            finished = not stop.is_set()
+            return out
         finally:
-            if stop.is_set():
-                # The caller drops a cancelled turn, so its prompt will not come back: keep
-                # the prefix it replaced, which the next prompt still extends.
+            if not finished:
+                # The caller drops a cancelled or failed turn, so its prompt will not come
+                # back: keep the prefix it replaced, which the next prompt still extends.
                 with self._prefix_lock:
                     self._prefix = before
 
