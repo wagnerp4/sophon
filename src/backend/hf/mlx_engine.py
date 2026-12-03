@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import argparse
 import copy
+import gc
 import os
 import platform
 import shutil
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -97,6 +99,7 @@ class MlxCausalLM:
         model_type: str | None,
         generation_config: object | None,
         turn_start: int | None = None,
+        worker: ThreadPoolExecutor | None = None,
     ) -> None:
         import torch
 
@@ -112,15 +115,50 @@ class MlxCausalLM:
         # The KV cache of the last prompt up to its final turn opening, and those tokens.
         self._prefix: tuple[list[int], list[Any]] | None = None
         self._prefix_lock = threading.Lock()
+        self.eos = _eos_ids(generation_config)
+        # MLX streams belong to the thread that made them, and the TUI loads in one worker
+        # thread and runs each turn in another: every MLX call goes through this one thread.
+        self._worker = worker
+
+    def _on_worker(self, fn: Any, *args: Any, **kwargs: Any) -> Any:
+        if self._worker is None:
+            return fn(*args, **kwargs)
+        return self._worker.submit(fn, *args, **kwargs).result()
+
+    def close(self) -> None:
+        """Free the weights and MLX's buffer cache, then stop the worker thread."""
+
+        def free() -> None:
+            import mlx.core as mx
+
+            self.model = None
+            with self._prefix_lock:
+                self._prefix = None
+            gc.collect()  # the module tree holds cycles; free the arrays before the cache
+            mx.clear_cache()
+
+        self._on_worker(free)
+        if self._worker is not None:
+            self._worker.shutdown(wait=True)
+            self._worker = None
 
     @classmethod
     def load(
         cls, model_path: str, *, model_type: str | None, tokenizer: object | None = None
     ) -> MlxCausalLM:
-        from mlx_lm.utils import load_model
         from transformers import GenerationConfig
 
-        model, _config = load_model(mlx_dir(model_path))
+        def load() -> Any:
+            from mlx_lm.utils import load_model
+
+            return load_model(mlx_dir(model_path))[0]
+
+        worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sophon-mlx")
+        try:
+            model = worker.submit(load).result()
+        except BaseException:
+            worker.shutdown(wait=False)
+            raise
         try:
             gen = GenerationConfig.from_pretrained(model_path, local_files_only=True)
         except OSError:
@@ -130,6 +168,7 @@ class MlxCausalLM:
             model_type=model_type,
             generation_config=gen,
             turn_start=turn_start_id(tokenizer),
+            worker=worker,
         )
 
     def _cache_for(self, prompt: list[int]) -> tuple[list[Any], int]:
@@ -181,16 +220,34 @@ class MlxCausalLM:
         pixel_values: Any = None,
         **_unused: Any,  # attention_mask and token type ids: MLX builds its own masks
     ) -> Any:
-        import mlx.core as mx
         import torch
-        from mlx_lm.generate import generate_step
-        from mlx_lm.sample_utils import make_logits_processors, make_sampler
 
         if pixel_values is not None:
             raise NotImplementedError(
                 "images need the PyTorch engine: set SOPHON_HF_ENGINE=torch"
             )
         prompt = [int(t) for t in input_ids[0].tolist()]
+        out = self._on_worker(
+            self._generate, prompt, max_new_tokens=int(max_new_tokens), temperature=temperature,
+            top_p=top_p, top_k=top_k, do_sample=do_sample, repetition_penalty=repetition_penalty,
+        )  # fmt: skip
+        return torch.tensor([prompt + out], dtype=torch.long)
+
+    def _generate(
+        self,
+        prompt: list[int],
+        *,
+        max_new_tokens: int,
+        temperature: float | None,
+        top_p: float | None,
+        top_k: int | None,
+        do_sample: bool | None,
+        repetition_penalty: float | None,
+    ) -> list[int]:
+        import mlx.core as mx
+        from mlx_lm.generate import generate_step
+        from mlx_lm.sample_utils import make_logits_processors, make_sampler
+
         args = sampling(
             self.generation_config,
             temperature=temperature,
@@ -203,20 +260,19 @@ class MlxCausalLM:
             if repetition_penalty
             else None
         )
-        eos = _eos_ids(self.generation_config)
         out: list[int] = []
         cache, start = self._cache_for(prompt)
         start = self._prefill(cache, prompt, start)
         # A repetition penalty sees only the uncached tail; it looks back 20 tokens anyway.
         steps = generate_step(
-            mx.array(prompt[start:]), self.model, max_tokens=int(max_new_tokens), sampler=make_sampler(**args),
+            mx.array(prompt[start:]), self.model, max_tokens=max_new_tokens, sampler=make_sampler(**args),
             logits_processors=processors, prompt_cache=cache,
         )  # fmt: skip
         for token, _logprobs in steps:
             out.append(int(token.item() if hasattr(token, "item") else token))
-            if out[-1] in eos:
+            if out[-1] in self.eos:
                 break
-        return torch.tensor([prompt + out], dtype=torch.long)
+        return out
 
 
 def convert(model_path: str, *, bits: int = 4) -> Path:

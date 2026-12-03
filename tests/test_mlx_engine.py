@@ -253,5 +253,50 @@ class PrefixCacheTests(unittest.TestCase):
         self.assertIsNone(mlx_engine.turn_start_id(None))
 
 
+class ThreadTests(unittest.TestCase):
+    """MLX streams belong to the thread that made them (review of PR #20, blocker 1)."""
+
+    def test_load_and_every_turn_run_on_one_thread(self) -> None:
+        import threading
+
+        seen: list[str] = []
+
+        def fake_load(path):
+            seen.append(threading.current_thread().name)
+            return object(), {}
+
+        def fake_generate(prompt, **kw):
+            seen.append(threading.current_thread().name)
+            return [1]
+
+        fake_utils = SimpleNamespace(load_model=fake_load)
+        with (
+            mock.patch.dict(
+                sys.modules, {"mlx_lm": SimpleNamespace(), "mlx_lm.utils": fake_utils}
+            ),
+            mock.patch(
+                "transformers.GenerationConfig.from_pretrained", side_effect=OSError
+            ),
+        ):
+            lm = MlxCausalLM.load("/models/g", model_type="gemma4", tokenizer=None)
+        lm._generate = fake_generate
+        turns = [
+            threading.Thread(target=lm.generate, args=(torch.tensor([[2, 3]]),))
+            for _ in range(2)
+        ]
+        for t in turns:
+            t.start()
+            t.join()
+        self.assertEqual(len(seen), 3)
+        self.assertEqual(len(set(seen)), 1)
+        self.assertTrue(seen[0].startswith("sophon-mlx"))
+        fake_mx = SimpleNamespace(clear_cache=lambda: seen.append("cleared"))
+        with mock.patch.dict(
+            sys.modules, {"mlx": SimpleNamespace(core=fake_mx), "mlx.core": fake_mx}
+        ):
+            lm.close()
+        self.assertEqual((seen[-1], lm.model, lm._worker), ("cleared", None, None))
+
+
 if __name__ == "__main__":
     unittest.main()
