@@ -15,6 +15,7 @@ import torch.nn as nn
 import transformers.modeling_utils as modeling_utils
 from transformers import AutoModelForCausalLM, AutoProcessor
 
+from backend.hf import mlx_engine
 from backend.hf.const import BUILTIN_SPECIAL_TOKEN_PATTERNS
 from backend.shared import bitsandbytes_config
 
@@ -329,6 +330,13 @@ def load_processor_and_model(
     try:
         _log_load(on_load_progress, "loading processor (local files)...")
         _maybe_load_phase(on_load_progress, "Loading tokenizer and processor (disk I/O)...")
+        if not adapter_path and mlx_engine.engine_for(model_path) == "mlx":
+            # Already 4-bit, so the quantization setting does not apply. LoRA adapters need PyTorch.
+            processor = AutoProcessor.from_pretrained(model_path, local_files_only=True)
+            _log_load(on_load_progress, f"loading MLX weights from {mlx_engine.mlx_dir(model_path)} ...")
+            model = mlx_engine.MlxCausalLM.load(model_path, model_type=_read_model_type(model_path))
+            _log_load(on_load_progress, "model load finished (engine=mlx).")
+            return processor, model
         bnb = bitsandbytes_config(quantization)
         model_kw: dict[str, object] = {
             "low_cpu_mem_usage": True,
