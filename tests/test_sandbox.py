@@ -1271,16 +1271,30 @@ class RunnerTests(unittest.TestCase):
         self.assertFalse(Path(scratch).exists())
 
     def test_timeout_takes_background_children_down(self) -> None:
-        result = self._run(
-            "workspace-write", "sleep 30 & echo $! > src/pid; wait", timeout_s=1.5
-        )
+        # Found by its command line, not $!: under bubblewrap that is a pid in the sandbox's
+        # own namespace, and the same number on the host is some other process.
+        marker = f"30.{os.getpid()}"
+        result = self._run("workspace-write", f"sleep {marker} & wait", timeout_s=1.5)
         self.assertEqual(result.exit_code, 124)
-        pid = int((self.workspace / "src" / "pid").read_text(encoding="utf-8"))
+        wanted = f"sleep\0{marker}\0".encode()
+
+        def alive() -> bool:
+            for proc in Path("/proc").iterdir():
+                try:
+                    if (
+                        proc.name.isdigit()
+                        and (proc / "cmdline").read_bytes() == wanted
+                    ):
+                        return True
+                except OSError:
+                    continue
+            return False
+
         for _ in range(20):
-            if not Path(f"/proc/{pid}").exists():
+            if not alive():
                 break
             time.sleep(0.1)
-        self.assertFalse(Path(f"/proc/{pid}").exists())
+        self.assertFalse(alive())
 
     def test_read_only_session_runs_but_cannot_write(self) -> None:
         result = self._run("read-only", "echo x > src/in.txt; echo ran")
