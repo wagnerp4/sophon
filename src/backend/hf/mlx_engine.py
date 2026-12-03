@@ -83,6 +83,12 @@ def _suppressor(generation_config: object | None) -> list[Any]:
     return [suppress]
 
 
+def _check(stop: threading.Event) -> None:
+    """Raise in the worker when the caller pressed Ctrl+C."""
+    if stop.is_set():
+        raise KeyboardInterrupt
+
+
 def sampling(
     generation_config: object | None,
     *,
@@ -139,12 +145,10 @@ class MlxCausalLM:
         # MLX streams belong to the thread that made them, and the TUI loads in one worker
         # thread and runs each turn in another: every MLX call goes through this one thread.
         self._worker = worker
-        self._stop = (
-            threading.Event()
-        )  # set by Ctrl+C in the caller, read between tokens
         self.closed = False
 
     def _on_worker(self, fn: Any, *args: Any, **kwargs: Any) -> Any:
+        """Run fn on the worker. Ctrl+C sets the turn's own stop event (kwargs["stop"])."""
         if self._worker is None:
             return fn(*args, **kwargs)
         job = self._worker.submit(fn, *args, **kwargs)
@@ -156,8 +160,10 @@ class MlxCausalLM:
                 except FuturesTimeout:
                     continue
         except KeyboardInterrupt:
-            self._stop.set()
-            wait([job], timeout=30)  # the token loop stops at the next token
+            stop = kwargs.get("stop")
+            if stop is not None:
+                stop.set()
+            wait([job], timeout=30)  # the loops stop at the next token or prefill chunk
             raise
 
     def close(self) -> None:
@@ -223,7 +229,9 @@ class MlxCausalLM:
             return copy.deepcopy(saved[1]), len(saved[0])
         return make_prompt_cache(self.model), 0
 
-    def _prefill(self, cache: list[Any], prompt: list[int], start: int) -> int:
+    def _prefill(
+        self, cache: list[Any], prompt: list[int], start: int, stop: threading.Event
+    ) -> int:
         """Run the prompt up to its last turn opening into cache and save that as the prefix.
 
         The next request re-renders everything before that point the same way: the history
@@ -237,8 +245,7 @@ class MlxCausalLM:
         if cut <= start:
             return start
         for i in range(start, cut, PREFILL_STEP):
-            if self._stop.is_set():
-                raise KeyboardInterrupt  # nothing saved: the cache is half filled
+            _check(stop)  # nothing saved: the cache is half filled
             self.model(
                 mx.array(prompt[i : min(i + PREFILL_STEP, cut)])[None], cache=cache
             )
@@ -273,7 +280,7 @@ class MlxCausalLM:
         out = self._on_worker(
             self._generate, prompt, max_new_tokens=int(max_new_tokens), temperature=temperature,
             top_p=top_p, top_k=top_k, do_sample=do_sample, repetition_penalty=repetition_penalty,
-            seed=seed,
+            seed=seed, stop=threading.Event(),
         )  # fmt: skip
         return torch.tensor([prompt + out], dtype=torch.long)
 
@@ -288,14 +295,13 @@ class MlxCausalLM:
         do_sample: bool | None,
         repetition_penalty: float | None,
         seed: int | None,
+        stop: threading.Event,
     ) -> list[int]:
         import mlx.core as mx
-        from mlx_lm.generate import generate_step
-        from mlx_lm.sample_utils import make_logits_processors, make_sampler
+        from mlx_lm.sample_utils import make_logits_processors
 
         if self.model is None:  # queued behind close()
             raise RuntimeError("this MLX model was unloaded; load it again")
-        self._stop.clear()
         if seed is not None:
             mx.random.seed(int(seed))
         args = sampling(
@@ -314,20 +320,44 @@ class MlxCausalLM:
                 repetition_penalty=repetition_penalty,
                 repetition_context_size=len(prompt) + max_new_tokens,
             )
-        out: list[int] = []
-        if penalty:
-            from mlx_lm.models.cache import make_prompt_cache
+        with self._prefix_lock:
+            before = self._prefix
+        try:
+            return self._run(prompt, max_new_tokens, args, processors, penalty, stop)
+        finally:
+            if stop.is_set():
+                # The caller drops a cancelled turn, so its prompt will not come back: keep
+                # the prefix it replaced, which the next prompt still extends.
+                with self._prefix_lock:
+                    self._prefix = before
 
+    def _run(
+        self,
+        prompt: list[int],
+        max_new_tokens: int,
+        args: dict[str, Any],
+        processors: list[Any],
+        penalty: bool,
+        stop: threading.Event,
+    ) -> list[int]:
+        import mlx.core as mx
+        from mlx_lm.generate import generate_step
+        from mlx_lm.models.cache import make_prompt_cache
+        from mlx_lm.sample_utils import make_sampler
+
+        if penalty:
             cache, start = make_prompt_cache(self.model), 0
         else:
             cache, start = self._cache_for(prompt)
-            start = self._prefill(cache, prompt, start)
+            start = self._prefill(cache, prompt, start, stop)
         steps = generate_step(
             mx.array(prompt[start:]), self.model, max_tokens=max_new_tokens, sampler=make_sampler(**args),
             logits_processors=processors or None, prompt_cache=cache,
+            prompt_progress_callback=lambda _done, _total: _check(stop),
         )  # fmt: skip
+        out: list[int] = []
         for token, _logprobs in steps:
-            if self._stop.is_set():
+            if stop.is_set():
                 break
             out.append(int(token.item() if hasattr(token, "item") else token))
             if out[-1] in self.eos:

@@ -421,9 +421,11 @@ class InterruptTests(unittest.TestCase):
         lm = self._engine()
         tokens: list[int] = []
 
-        def long_turn(prompt, **kw):
-            lm._stop.clear()
-            while not lm._stop.is_set() and len(tokens) < 500:  # 5 s without a stop
+        stops: list[threading.Event] = []
+
+        def long_turn(prompt, *, stop, **kw):
+            stops.append(stop)
+            while not stop.is_set() and len(tokens) < 500:  # 5 s without a stop
                 tokens.append(1)
                 time.sleep(0.01)
             return tokens
@@ -436,19 +438,28 @@ class InterruptTests(unittest.TestCase):
             lm.generate(torch.tensor([[2]]))
         self.assertLess(time.monotonic() - start, 1.5)
         self.assertLess(len(tokens), 150)  # the worker stopped too, not only the wait
+        # The next turn gets its own flag, so the interrupt cannot reach it (round 3, 1).
+        tokens.clear()
+        lm.generate(torch.tensor([[2]]))
+        self.assertEqual(len(tokens), 500)
+        self.assertIsNot(stops[1], stops[0])
         lm._worker.shutdown(wait=True)
 
-    def test_the_token_loop_stops_on_the_flag(self) -> None:
-        lm = MlxCausalLM(object(), model_type="gemma4", generation_config=None)
+    T = 9  # the turn-opening token
 
-        def generate_step(prompt, model, **kw):
-            for i in range(100):
-                if i == 2:
-                    lm._stop.set()
-                yield (10 + i, None)
+    def _turn(self, lm, prompt, stop, *, penalty=None):
+        args = dict(temperature=None, top_p=None, top_k=None, do_sample=None, seed=None)
+        return lm._generate(
+            prompt, max_new_tokens=50, repetition_penalty=penalty, stop=stop, **args
+        )
 
-        fake_mx = SimpleNamespace(array=list, eval=lambda arrays: None)
-        fakes = {
+    def _fakes(self, generate_step):
+        class Arr(list):
+            def __getitem__(self, i):
+                return self if i is None else list.__getitem__(self, i)
+
+        fake_mx = SimpleNamespace(array=Arr, eval=lambda arrays: None)
+        return {
             "mlx": SimpleNamespace(core=fake_mx),
             "mlx.core": fake_mx,
             "mlx_lm": SimpleNamespace(),
@@ -459,9 +470,69 @@ class InterruptTests(unittest.TestCase):
                 make_sampler=lambda **kw: None, make_logits_processors=lambda **kw: []
             ),
         }
-        with mock.patch.dict(sys.modules, fakes):
-            out = lm.generate(torch.tensor([[2]]), max_new_tokens=50)
-        self.assertEqual(out.tolist(), [[2, 10, 11]])
+
+    def test_the_token_loop_stops_on_the_turn_flag(self) -> None:
+        import threading
+
+        lm = MlxCausalLM(object(), model_type="gemma4", generation_config=None)
+        stop = threading.Event()
+
+        def generate_step(prompt, model, **kw):
+            for i in range(100):
+                if i == 2:
+                    stop.set()
+                yield (10 + i, None)
+
+        with mock.patch.dict(sys.modules, self._fakes(generate_step)):
+            self.assertEqual(self._turn(lm, [2], stop), [10, 11])
+
+    def test_ctrl_c_stops_the_prefill_and_keeps_the_last_prefix(self) -> None:
+        """Round 3, 1 to 3: both prefills stop, and the cancelled prompt saves nothing."""
+        import threading
+
+        T, stop = self.T, threading.Event()
+        chunks: list[list[int]] = []
+
+        def model(x, cache):
+            chunks.append(list(x))
+            cache.append(SimpleNamespace(state=len(x)))
+            if armed:
+                stop.set()
+
+        def generate_step(prompt, _model, **kw):
+            kw["prompt_progress_callback"](0, len(prompt))  # mlx_lm's prefill loop
+            yield from ((t, None) for t in decode)
+
+        lm = MlxCausalLM(
+            model, model_type="gemma4", generation_config=None, turn_start=T
+        )
+        first = [2, 5, T, 6, T, 8]
+        second = first + [30, T, 7, T, 8]
+        with (
+            mock.patch.dict(sys.modules, self._fakes(generate_step)),
+            mock.patch.object(mlx_engine, "PREFILL_STEP", 2),
+        ):
+            armed, decode = False, [1]
+            self._turn(lm, first, stop)
+            kept = lm._prefix
+            self.assertEqual(kept[0], [2, 5, T, 6])
+            armed = True  # Ctrl+C during the first chunk of the new part
+            with self.assertRaises(KeyboardInterrupt):
+                self._turn(lm, second, stop)
+            self.assertEqual(len(chunks), 3)  # stopped before the second chunk
+            self.assertIs(lm._prefix, kept)
+            # The penalty path prefills inside generate_step: its callback stops it.
+            with self.assertRaises(KeyboardInterrupt):
+                self._turn(lm, second, stop, penalty=1.1)
+            # Cancelled while decoding: the prefix the cancelled prompt saved is dropped.
+            armed, stop = False, threading.Event()
+            decode = iter(lambda: stop.set() or 1, None)
+            self._turn(lm, second, stop)
+            self.assertIs(lm._prefix, kept)
+            # A turn that finishes keeps its own prefix.
+            decode = [1]
+            self._turn(lm, second, threading.Event())
+            self.assertEqual(lm._prefix[0], second[:-2])
 
     def test_a_closed_engine_refuses_turns_clearly(self) -> None:
         lm = self._engine()
