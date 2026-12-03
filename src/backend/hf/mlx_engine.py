@@ -7,8 +7,10 @@ for the slice of the transformers model API that generate_response uses.
 
 from __future__ import annotations
 
+import argparse
 import os
 import platform
+import shutil
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -150,3 +152,41 @@ class MlxCausalLM:
             if out[-1] in eos:
                 break
         return torch.tensor([prompt + out], dtype=torch.long)
+
+
+def convert(model_path: str, *, bits: int = 4) -> Path:
+    """Quantize the HF weights into <model>-mlx-4bit. Written to a .part folder first, so a
+    conversion that stops half way never switches the model to MLX."""
+    from mlx_lm.convert import convert as mlx_convert
+
+    target = mlx_dir(model_path)
+    if target.exists():
+        raise FileExistsError(f"{target} exists; delete it to convert again")
+    part = target.with_name(target.name + ".part")
+    shutil.rmtree(part, ignore_errors=True)
+    mlx_convert(
+        hf_path=str(model_path),
+        mlx_path=str(part),
+        quantize=True,
+        q_bits=bits,
+        q_group_size=64,
+    )
+    part.rename(target)
+    return target
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="sophon-mlx-convert",
+        description="Convert a local HF model to 4-bit MLX next to it; sophon then loads it through MLX.",
+    )
+    parser.add_argument(
+        "model_path",
+        help="folder with the HF weights, e.g. models/google-gemma-4-12b-it",
+    )
+    args = parser.parse_args(argv)
+    if not mlx_supported():
+        print("error: needs Apple Silicon and `uv sync --extra mlx`", file=sys.stderr)
+        return 1
+    print(f"wrote {convert(args.model_path)}")
+    return 0

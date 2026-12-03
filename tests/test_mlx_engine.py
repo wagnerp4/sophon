@@ -68,6 +68,49 @@ class LoadTests(unittest.TestCase):
                 backend.load_processor_and_model("/models/g", "none", adapter_path="/a")
 
 
+class ConvertTests(unittest.TestCase):
+    def test_writes_next_to_the_weights_and_only_when_complete(self) -> None:
+        model = Path(tempfile.mkdtemp()) / "m"
+        model.mkdir()
+        seen: dict[str, object] = {}
+
+        def fake_convert(**kwargs):
+            seen.update(kwargs)
+            Path(kwargs["mlx_path"]).mkdir()
+            (Path(kwargs["mlx_path"]) / "config.json").write_text(
+                "{}", encoding="utf-8"
+            )
+
+        with mock.patch.dict(
+            sys.modules, {"mlx_lm.convert": SimpleNamespace(convert=fake_convert)}
+        ):
+            self.assertEqual(mlx_engine.convert(str(model)), mlx_dir(str(model)))
+            self.assertTrue(str(seen["mlx_path"]).endswith("m-mlx-4bit.part"))
+            self.assertEqual((seen["quantize"], seen["q_bits"]), (True, 4))
+            self.assertTrue((mlx_dir(str(model)) / "config.json").is_file())
+            with self.assertRaises(FileExistsError):
+                mlx_engine.convert(str(model))
+
+    def test_a_failed_conversion_leaves_the_model_on_pytorch(self) -> None:
+        model = Path(tempfile.mkdtemp()) / "m"
+        model.mkdir()
+
+        def broken(**kwargs):
+            Path(kwargs["mlx_path"]).mkdir()
+            raise MemoryError("out of memory")
+
+        with (
+            mock.patch.dict(
+                sys.modules, {"mlx_lm.convert": SimpleNamespace(convert=broken)}
+            ),
+            mock.patch.object(mlx_engine, "mlx_supported", return_value=True),
+            self.assertRaises(MemoryError),
+        ):
+            mlx_engine.convert(str(model))
+        with mock.patch.object(mlx_engine, "mlx_supported", return_value=True):
+            self.assertEqual(engine_for(str(model)), "torch")
+
+
 class SamplingTests(unittest.TestCase):
     def test_caller_values_win_and_generation_config_fills_the_rest(self) -> None:
         gen = SimpleNamespace(do_sample=True, temperature=1.0, top_p=0.95, top_k=64)
