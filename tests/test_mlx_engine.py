@@ -74,6 +74,7 @@ class ConvertTests(unittest.TestCase):
     def test_writes_next_to_the_weights_and_only_when_complete(self) -> None:
         model = Path(tempfile.mkdtemp()) / "m"
         model.mkdir()
+        (model / "config.json").write_text("{}", encoding="utf-8")
         seen: dict[str, object] = {}
 
         def fake_convert(**kwargs):
@@ -96,6 +97,7 @@ class ConvertTests(unittest.TestCase):
     def test_a_failed_conversion_leaves_the_model_on_pytorch(self) -> None:
         model = Path(tempfile.mkdtemp()) / "m"
         model.mkdir()
+        (model / "config.json").write_text("{}", encoding="utf-8")
 
         def broken(**kwargs):
             Path(kwargs["mlx_path"]).mkdir()
@@ -111,6 +113,22 @@ class ConvertTests(unittest.TestCase):
             mlx_engine.convert(str(model))
         with mock.patch.object(mlx_engine, "mlx_supported", return_value=True):
             self.assertEqual(engine_for(str(model)), "torch")
+        self.assertFalse(Path(str(mlx_dir(str(model))) + ".part").exists())
+
+    def test_only_local_folders_convert_and_errors_are_one_line(self) -> None:
+        # mlx_lm would take a missing folder for a Hub repo id and download it.
+        with (
+            mock.patch.dict(
+                sys.modules, {"mlx_lm.convert": SimpleNamespace(convert=None)}
+            ),
+            mock.patch.object(mlx_engine, "mlx_supported", return_value=True),
+            mock.patch("sys.stderr") as err,
+        ):
+            self.assertEqual(mlx_engine.main(["fakeorg/not-a-local-dir"]), 1)
+        self.assertIn(
+            "not a local HF model folder",
+            "".join(str(c) for c in err.write.call_args_list),
+        )
 
 
 class SamplingTests(unittest.TestCase):

@@ -314,18 +314,27 @@ def convert(model_path: str, *, bits: int = 4) -> Path:
     conversion that stops half way never switches the model to MLX."""
     from mlx_lm.convert import convert as mlx_convert
 
+    if not (Path(model_path) / "config.json").is_file():
+        # mlx_lm takes anything else for a Hub repo id and downloads it.
+        raise FileNotFoundError(
+            f"{model_path} is not a local HF model folder (no config.json)"
+        )
     target = mlx_dir(model_path)
     if target.exists():
         raise FileExistsError(f"{target} exists; delete it to convert again")
     part = target.with_name(target.name + ".part")
     shutil.rmtree(part, ignore_errors=True)
-    mlx_convert(
-        hf_path=str(model_path),
-        mlx_path=str(part),
-        quantize=True,
-        q_bits=bits,
-        q_group_size=64,
-    )
+    try:
+        mlx_convert(
+            hf_path=str(model_path),
+            mlx_path=str(part),
+            quantize=True,
+            q_bits=bits,
+            q_group_size=64,
+        )
+    except BaseException:
+        shutil.rmtree(part, ignore_errors=True)  # several GB of half-written weights
+        raise
     part.rename(target)
     return target
 
@@ -343,5 +352,9 @@ def main(argv: list[str] | None = None) -> int:
     if not mlx_supported():
         print("error: needs Apple Silicon and `uv sync --extra mlx`", file=sys.stderr)
         return 1
-    print(f"wrote {convert(args.model_path)}")
+    try:
+        print(f"wrote {convert(args.model_path)}")
+    except (FileExistsError, FileNotFoundError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     return 0
