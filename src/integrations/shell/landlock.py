@@ -22,6 +22,7 @@ mount namespace.
 from __future__ import annotations
 
 import ctypes
+import errno
 import os
 import stat
 import sys
@@ -329,13 +330,35 @@ def plan(
     return rules
 
 
-def _add_path_rule(ruleset: int, path: str, access: int) -> None:
+def _open_rule_path(path: str, workspace: str) -> int:
+    """An O_PATH fd for a planned rule path.
+
+    plan() gives real paths. Inside the workspace a command (or one it left running) can swap a
+    folder for a link before the rules apply, so each step there is opened without following a
+    link. Outside it, nothing confined can write, and system links (/bin -> usr/bin) resolve.
+    """
+    flags = os.O_PATH | os.O_CLOEXEC | os.O_NOFOLLOW
+    if not workspace or not path.startswith(workspace + "/"):
+        return os.open(os.path.realpath(path), flags)
+    fd = os.open(workspace, flags | os.O_DIRECTORY)
     try:
-        # Resolved here and opened without following the last step, so a link swapped in after
-        # plan() cannot carry the rule somewhere else.
-        fd = os.open(os.path.realpath(path), os.O_PATH | os.O_CLOEXEC | os.O_NOFOLLOW)
+        for part in os.path.relpath(path, workspace).split(os.sep):
+            step = os.open(part, flags, dir_fd=fd)
+            os.close(fd)
+            fd = step
+            if stat.S_ISLNK(os.fstat(fd).st_mode):
+                raise OSError(errno.ELOOP, f"{path} became a link after planning")
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _add_path_rule(ruleset: int, path: str, access: int, workspace: str = "") -> None:
+    try:
+        fd = _open_rule_path(path, workspace)
     except OSError:
-        return  # a path that is not there grants nothing
+        return  # a path that is not there, or no longer the planned one, grants nothing
     try:
         if not stat.S_ISDIR(os.fstat(fd).st_mode):
             access &= _FILE_RIGHTS
@@ -352,7 +375,9 @@ def _add_path_rule(ruleset: int, path: str, access: int) -> None:
         os.close(fd)
 
 
-def restrict(rules: list[tuple[str, int]], *, connect: tuple[int, ...] = ()) -> None:
+def restrict(
+    rules: list[tuple[str, int]], *, connect: tuple[int, ...] = (), workspace: str = ""
+) -> None:
     """Apply the rules to this process and everything it starts. Irreversible."""
     abi = abi_version()
     if abi < 1:
@@ -372,7 +397,7 @@ def restrict(rules: list[tuple[str, int]], *, connect: tuple[int, ...] = ()) -> 
     )
     try:
         for path, access in rules:
-            _add_path_rule(ruleset, path, access & handled)
+            _add_path_rule(ruleset, path, access & handled, workspace)
         for port in connect if net else ():
             port_attr = _NetPortAttr(NET_CONNECT_TCP, port)
             _syscall(
@@ -468,6 +493,7 @@ def main(argv: list[str] | None = None) -> int:
                 protect=tuple(options.get("--protect", [])),
             ),
             connect=connect,
+            workspace=workspace,
         )
         try:
             os.listdir(workspace)
