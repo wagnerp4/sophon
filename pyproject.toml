@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "sophon"
 version = "0.1.0"
 description = "Local-first terminal harness: Textual TUI, chat, editor, and dashboard."
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = { text = "MIT" }
 readme = "README.md"
 authors = [{ name = "wagnerp4" }]

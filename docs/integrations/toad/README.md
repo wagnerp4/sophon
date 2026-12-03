@@ -4,7 +4,7 @@ Toad ([batrachianai/toad](https://github.com/batrachianai/toad)) is a separate T
 
 ## Install Toad (once)
 
-Toad needs **Python 3.14** and its own `uv tool` env (separate from sophon's 3.10 venv).
+Toad needs **Python 3.14** and its own `uv tool` env (separate from sophon's 3.11 venv).
 
 ```powershell
 uv python install 3.14
