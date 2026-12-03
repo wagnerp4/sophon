@@ -153,6 +153,20 @@ class EnterLeaveTests(unittest.TestCase):
         self.assertEqual(harness.sandbox_override, "read-only")
         self.assertIn("sandbox: read-only", sandbox_command(harness, "persist")[0][1])
 
+    def test_persist_inside_enter_keeps_both_overrides(self) -> None:
+        # Round 3, minor 1: persist cleared the temporary override, and leave then could not
+        # restore the human's read-only, so the session fell to the default.
+        harness = _harness("sandbox: full\n")
+        state = SimpleNamespace(shell_mode=False)
+        with mock.patch.dict(os.environ, {}, clear=True):
+            sandbox_command(harness, "read-only")
+            enter_shell(state, harness, "workspace-write")
+            sandbox_command(harness, "assign ollama:* vm")
+            self.assertIn("wrote", sandbox_command(harness, "persist")[0][0])
+            self.assertEqual(harness.sandbox, "workspace-write")
+            leave_shell(state, harness)
+        self.assertEqual(harness.sandbox, "read-only")
+
     def test_leave_without_enter_is_plain_shell_off(self) -> None:
         state = SimpleNamespace(shell_mode=True)
         self.assertEqual(leave_shell(state, _harness()), ["(shell mode off)"])

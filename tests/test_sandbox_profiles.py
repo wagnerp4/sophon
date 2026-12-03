@@ -160,6 +160,25 @@ class BindingTests(unittest.TestCase):
         self.assertFalse(bindings[1].matches("research", ""))
 
 
+class BindingEdgeTests(unittest.TestCase):
+    def test_a_quoted_lock_is_an_error_not_a_lock(self) -> None:
+        bindings, errors = parse_bindings(
+            [{"model": "hf:*", "sandbox": "vm", "lock": "no"}]
+        )
+        self.assertEqual(bindings, [])
+        self.assertIn("lock must be true or false", errors[0])
+
+    def test_agent_rows_do_not_match_the_top_level_chat(self) -> None:
+        # Round 3, minor 2: the top-level chat's agent type field defaults to "general".
+        parent = _state(model="gemma-4-12b")
+        parent.harness.policy.assign = [{"agent": "general", "sandbox": "full"}]
+        parent.harness.policy.sandbox = "read-only"
+        parent.subagent_agent_type = "general"
+        self.assertEqual(ensure_harness(parent).sandbox, "read-only")
+        child = clone_child_session(parent, depth=1, seed=[], agent_type="general")
+        self.assertEqual(ensure_harness(child).sandbox_profile.name, "read-only")
+
+
 class PolicyFileTests(unittest.TestCase):
     def test_profiles_and_bindings_load_and_local_bindings_come_first(self) -> None:
         root = Path(tempfile.mkdtemp())
