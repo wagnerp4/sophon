@@ -11,6 +11,8 @@ import os
 import platform
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 MLX_SUFFIX = "-mlx-4bit"
 
@@ -71,3 +73,80 @@ def sampling(
         "top_p": float(top_p or 0.0),
         "top_k": int(top_k or 0),
     }
+
+
+class MlxCausalLM:
+    """An MLX model behind model.generate(input_ids, ...) -> tensor of prompt + new ids."""
+
+    def __init__(
+        self, model: Any, *, model_type: str | None, generation_config: object | None
+    ) -> None:
+        import torch
+
+        self.model = model
+        self.config = SimpleNamespace(model_type=model_type)
+        self.generation_config = generation_config
+        self.device = torch.device(
+            "cpu"
+        )  # the token ids stay host-side; MLX owns the weights
+        self.dtype = None
+        self.engine = "mlx"
+
+    @classmethod
+    def load(cls, model_path: str, *, model_type: str | None) -> MlxCausalLM:
+        from mlx_lm.utils import load_model
+        from transformers import GenerationConfig
+
+        model, _config = load_model(mlx_dir(model_path))
+        try:
+            gen = GenerationConfig.from_pretrained(model_path, local_files_only=True)
+        except OSError:
+            gen = None
+        return cls(model, model_type=model_type, generation_config=gen)
+
+    def generate(
+        self,
+        input_ids: Any,
+        *,
+        max_new_tokens: int = 256,
+        temperature: float | None = None,
+        top_p: float | None = None,
+        top_k: int | None = None,
+        do_sample: bool | None = None,
+        repetition_penalty: float | None = None,
+        pixel_values: Any = None,
+        **_unused: Any,  # attention_mask and token type ids: MLX builds its own masks
+    ) -> Any:
+        import mlx.core as mx
+        import torch
+        from mlx_lm.generate import generate_step
+        from mlx_lm.sample_utils import make_logits_processors, make_sampler
+
+        if pixel_values is not None:
+            raise NotImplementedError(
+                "images need the PyTorch engine: set SOPHON_HF_ENGINE=torch"
+            )
+        prompt = [int(t) for t in input_ids[0].tolist()]
+        args = sampling(
+            self.generation_config,
+            temperature=temperature,
+            top_p=top_p,
+            top_k=top_k,
+            do_sample=do_sample,
+        )
+        processors = (
+            make_logits_processors(repetition_penalty=repetition_penalty)
+            if repetition_penalty
+            else None
+        )
+        eos = _eos_ids(self.generation_config)
+        out: list[int] = []
+        steps = generate_step(
+            mx.array(prompt), self.model, max_tokens=int(max_new_tokens), sampler=make_sampler(**args),
+            logits_processors=processors,
+        )  # fmt: skip
+        for token, _logprobs in steps:
+            out.append(int(token.item() if hasattr(token, "item") else token))
+            if out[-1] in eos:
+                break
+        return torch.tensor([prompt + out], dtype=torch.long)
