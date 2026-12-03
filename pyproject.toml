@@ -10,7 +10,7 @@ requires-python = ">=3.11"
 license = { text = "MIT" }
 readme = "README.md"
 authors = [{ name = "wagnerp4" }]
-urls = { Homepage = "https://wagnerp4.github.io/sophon/", Repository = "https://github.com/wagnerp4/sophon", Issues = "https://github.com/wagnerp4/sophon/issues" }
+urls = { Homepage = "https://github.com/wagnerp4/sophon", Repository = "https://github.com/wagnerp4/sophon", Issues = "https://github.com/wagnerp4/sophon/issues" }
 dependencies = [
     "accelerate>=1.12.0",
     "bitsandbytes>=0.45.0",
