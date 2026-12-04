@@ -37,17 +37,56 @@ class EngineChoiceTests(unittest.TestCase):
             mlx_dir(str(model) + "/").name, "google-gemma-4-12b-it-mlx-4bit"
         )
 
-
     def test_the_conversion_folder_loads_from_its_hf_folder(self) -> None:
         # /model on models/<name>-mlx-4bit failed: the processor looked for its files there.
         model = Path(tempfile.mkdtemp()) / "google-gemma-4-12b-it"
         conversion = mlx_dir(str(model))
         self.assertEqual(mlx_engine.source_dir(str(model)), str(model))
-        with self.assertRaisesRegex(FileNotFoundError, "load its HF folder instead"):
+        with self.assertRaisesRegex(
+            FileNotFoundError, "needs its HF folder next to it"
+        ):
             mlx_engine.source_dir(str(conversion))
         model.mkdir()
         (model / "config.json").write_text("{}", encoding="utf-8")
         self.assertEqual(mlx_engine.source_dir(str(conversion) + "/"), str(model))
+
+
+class ModelCommandTests(unittest.TestCase):
+    def test_model_on_a_conversion_checks_before_unloading_and_loads_the_hf_folder(
+        self,
+    ) -> None:
+        from cli import chat
+
+        model = Path(tempfile.mkdtemp()) / "google-gemma-4-12b-it"
+        conversion = mlx_dir(str(model))
+        conversion.mkdir(parents=True)
+        state = SimpleNamespace(backend_id="hf", project_root=str(model.parent))
+        said: list[str] = []
+
+        class Reached(Exception):
+            pass
+
+        with (
+            mock.patch.object(
+                chat, "_resolve_model_target", return_value=(None, conversion)
+            ),
+            mock.patch.object(chat, "_unload_model_weights") as unload,
+            mock.patch.object(chat, "_emit", said.append),
+            mock.patch.object(
+                chat, "model_dir_has_complete_weights", side_effect=Reached
+            ),
+        ):
+            chat.switch_session_model(state, "hf:conversion")
+            unload.assert_not_called()
+            self.assertIn("needs its HF folder next to it", said[-1])
+            model.mkdir()
+            (model / "config.json").write_text("{}", encoding="utf-8")
+            with self.assertRaises(Reached):
+                chat.switch_session_model(state, "hf:conversion")
+            self.assertEqual(
+                chat.model_dir_has_complete_weights.call_args.args, (model,)
+            )
+            self.assertIn(f"loading {model}", said[-1])
 
 
 class LoadTests(unittest.TestCase):

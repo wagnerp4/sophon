@@ -1700,6 +1700,17 @@ def switch_session_model(
         if hint:
             raise ValueError(f"{exc}. {hint}") from exc
         raise
+    from backend.hf.mlx_engine import source_dir
+
+    try:
+        # Checked before anything is unloaded: a conversion without its HF folder cannot load.
+        source = Path(source_dir(str(model_dir)))
+    except FileNotFoundError as exc:
+        _emit(f"(model not loaded: {exc})")
+        return
+    if source != model_dir:
+        _emit(f"({model_dir.name} is an MLX conversion: loading {source}, which picks the engine)")
+        model_dir = source
     has_config = (model_dir / "config.json").is_file()
     has_weights = model_dir_has_complete_weights(model_dir) if has_config else False
     if preset_key is not None:

@@ -100,6 +100,7 @@ The conversion reads the local weights; it downloads nothing. For Gemma 4 12B it
 
 - Images and LoRA adapters need PyTorch. An adapter loads through PyTorch on its own, and an image is refused with a hint. `SOPHON_HF_ENGINE=torch` forces PyTorch for everything.
 - The MLX build is text only. Delete the `-mlx-4bit` folder to go back to PyTorch.
+- Load the HF folder (`/model models/google-gemma-4-12b-it`). `/model` on the `-mlx-4bit` folder itself loads that HF folder too, which has to stay next to the conversion: the processor and chat template come from it. With `SOPHON_HF_ENGINE=torch`, on Linux or Windows, or with a LoRA adapter, that means the full PyTorch weights.
 - `--quantization` does not apply: the MLX weights are 4-bit already.
 - A repetition penalty (`/rep`) covers the whole conversation, as in PyTorch, so those turns skip the prompt cache.
 - `sophon-mlx-convert` only takes a local folder with a `config.json`.

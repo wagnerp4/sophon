@@ -327,7 +327,10 @@ def load_processor_and_model(
     on_load_progress: Callable[[int, int, str], None] | None = None,
     adapter_path: str | None = None,
 ) -> tuple[AutoProcessor, nn.Module]:
-    model_path = mlx_engine.source_dir(model_path)
+    source = mlx_engine.source_dir(model_path)
+    if source != model_path:
+        _log_load(on_load_progress, f"{model_path} is an MLX conversion: loading from {source}")
+        model_path = source
     os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
     install_mps_allocator_warmup_shim()
     import transformers.utils.logging as _tr_logging
