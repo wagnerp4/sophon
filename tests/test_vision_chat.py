@@ -87,6 +87,30 @@ class ImageRoutingTests(unittest.TestCase):
             SimpleNamespace()
         )  # a text-only processor has no budget to set
 
+    def test_a_reply_of_only_tool_calls_has_no_text(self) -> None:
+        from backend.hf.tool_parse import parsed_to_display_text
+
+        self.assertEqual(
+            parsed_to_display_text({"role": "assistant", "tool_calls": [_CALL]}), ""
+        )
+        self.assertEqual(
+            parsed_to_display_text({"content": "hi", "tool_calls": [_CALL]}), "hi"
+        )
+        self.assertEqual(parsed_to_display_text({"other": 1}), "{'other': 1}")
+        self.assertEqual(parsed_to_display_text("plain"), "plain")
+
+    def test_quantization_skips_are_full_module_paths(self) -> None:
+        from backend.hf.const import QUANTIZATION_SKIPS
+
+        # The quantizer matches from the start of a module's path: "embed_vision" alone skips nothing.
+        for names in QUANTIZATION_SKIPS.values():
+            self.assertTrue(
+                all(name == "lm_head" or name.startswith("model.") for name in names),
+                names,
+            )
+        self.assertIn("model.embed_vision", QUANTIZATION_SKIPS["gemma4_unified"])
+        self.assertIn("lm_head", QUANTIZATION_SKIPS["gemma4_unified"])
+
     def test_servers_get_the_image_after_the_tool_results(self) -> None:
         out = agent_runtime.messages_for_server(
             self.turn + [{"role": "user", "content": "and this", "images": [self.shot]}]
