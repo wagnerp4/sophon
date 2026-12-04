@@ -38,6 +38,18 @@ class EngineChoiceTests(unittest.TestCase):
         )
 
 
+    def test_the_conversion_folder_loads_from_its_hf_folder(self) -> None:
+        # /model on models/<name>-mlx-4bit failed: the processor looked for its files there.
+        model = Path(tempfile.mkdtemp()) / "google-gemma-4-12b-it"
+        conversion = mlx_dir(str(model))
+        self.assertEqual(mlx_engine.source_dir(str(model)), str(model))
+        with self.assertRaisesRegex(FileNotFoundError, "load its HF folder instead"):
+            mlx_engine.source_dir(str(conversion))
+        model.mkdir()
+        (model / "config.json").write_text("{}", encoding="utf-8")
+        self.assertEqual(mlx_engine.source_dir(str(conversion) + "/"), str(model))
+
+
 class LoadTests(unittest.TestCase):
     def test_load_takes_the_mlx_weights_and_keeps_the_hf_processor(self) -> None:
         from backend.hf import backend
@@ -62,6 +74,9 @@ class LoadTests(unittest.TestCase):
             load.assert_called_once_with(
                 "/models/g", model_type="gemma4_unified", tokenizer="processor"
             )
+            with mock.patch.object(mlx_engine, "source_dir", return_value="/models/g"):
+                backend.load_processor_and_model("/models/g-mlx-4bit", "none")
+            self.assertEqual(load.call_args.args, ("/models/g",))
             with (
                 mock.patch.object(
                     backend,

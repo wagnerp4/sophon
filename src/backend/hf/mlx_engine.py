@@ -31,6 +31,21 @@ def mlx_dir(model_path: str) -> Path:
     return Path(str(model_path).rstrip("/\\") + MLX_SUFFIX)
 
 
+def source_dir(model_path: str) -> str:
+    """The HF folder a model loads from. /model on the conversion itself means its source: the
+    processor, chat template and tool parsing come from there, and the engine is picked from it."""
+    path = str(model_path).rstrip("/\\")
+    if not path.endswith(MLX_SUFFIX):
+        return model_path
+    source = path[: -len(MLX_SUFFIX)]
+    if not (Path(source) / "config.json").is_file():
+        raise FileNotFoundError(
+            f"{path} is an MLX conversion; load its HF folder instead ({source}), which it needs"
+            " for the processor"
+        )
+    return source
+
+
 def mlx_supported() -> bool:
     if sys.platform != "darwin" or platform.machine() != "arm64":
         return False
