@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import base64
+import os
 import re
 import sys
+import time
 from pathlib import Path
 
 from integrations.shell.sandbox import (
@@ -79,10 +81,13 @@ def vm_exec(
 
 # Verbs that see and drive a VM from outside the guest: usage after /vm, and how long each may take.
 DESKTOP_VERBS: dict[str, tuple[str, float]] = {
+    "screenshot": ("screenshot [FILE]", 30.0),
     "type": ("type TEXT", 150.0),
     "key": ("key COMBO   (ctrl+alt+f2, super+ret, esc)", 30.0),
     "click": ("click X Y [left|right|middle]", 30.0),
+    "reboot": ("reboot [--hard]", 150.0),
     "snapshot": ("snapshot NAME", 300.0),
+    "restore": ("restore NAME", 300.0),
     "snapshots": ("snapshots", 30.0),
     "forget": ("forget NAME", 60.0),
 }
@@ -93,9 +98,42 @@ _KEY_COMBO = re.compile(r"^[A-Za-z0-9+_]{1,60}$")
 _PIXEL = re.compile(r"^\d{1,5}$")
 
 
+def shot_path(name: str = "", label: str = "") -> Path:
+    """A new file data/vm/NAME[-LABEL]-DATE-TIME[-N].png under the project root, created empty so
+    no other screenshot gets its name: each result keeps its own image. data/ is not tracked by git."""
+    from utils.device.env_bootstrap import sophon_project_root
+
+    folder = Path(sophon_project_root()) / "data" / "vm"
+    folder.mkdir(parents=True, exist_ok=True)
+    stem = "-".join(part for part in (name or "vm", label, time.strftime("%Y%m%d-%H%M%S")) if part)
+    for n in range(1, 1000):
+        path = folder / (f"{stem}.png" if n == 1 else f"{stem}-{n}.png")
+        try:
+            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        except FileExistsError:
+            continue
+        return path
+    raise OSError(f"no free screenshot name for {stem} in {folder}")
+
+
+def _for_script(path: Path) -> str:
+    """The path as the VM script sees it: QEMU runs in WSL when sophon runs on Windows."""
+    return to_wsl_path(path) if sys.platform == "win32" else str(path)
+
+
 def _desktop_args(verb: str, rest: str, name: str) -> tuple[list[str], Path | None] | None:
-    """Script arguments for a verb, and the file QEMU may write. None when the arguments are not acceptable."""
+    """Script arguments for a verb, and the file QEMU may write: the screenshot, or the watchdog's
+    when the guest stays away. None when the arguments are not acceptable."""
     words = rest.split()
+    if verb == "screenshot":
+        if not rest.strip():
+            shot = shot_path(name)
+        else:  # a file the human names on /vm
+            shot = Path(rest.strip()).expanduser().resolve()
+            if shot.suffix.lower() != ".png":
+                shot = shot.with_name(shot.name + ".png")
+            shot.parent.mkdir(parents=True, exist_ok=True)
+        return ["screenshot", _for_script(shot)], shot
     if verb == "type" and rest:
         return ["type-b64", _b64(rest)], None
     if verb == "key" and len(words) == 1 and _KEY_COMBO.match(words[0]):
@@ -107,6 +145,12 @@ def _desktop_args(verb: str, rest: str, name: str) -> tuple[list[str], Path | No
         and words[2:] in ([], ["left"], ["right"], ["middle"])
     ):
         return ["click", *words], None
+    if verb == "reboot" and words in ([], ["--hard"]):
+        shot = shot_path(name, "watchdog")
+        return ["reboot", *words, "--shot", _for_script(shot)], shot
+    if verb == "restore" and len(words) == 1 and _SNAPSHOT_NAME.match(words[0]):
+        shot = shot_path(name, "watchdog")
+        return ["restore", words[0], "--shot", _for_script(shot)], shot
     if verb in ("snapshot", "forget") and len(words) == 1 and _SNAPSHOT_NAME.match(words[0]):
         return [verb, words[0]], None
     if verb == "snapshots" and not words:
@@ -117,8 +161,9 @@ def _desktop_args(verb: str, rest: str, name: str) -> tuple[list[str], Path | No
 def vm_desktop(verb: str, rest: str = "", *, name: str = "", net: str = "") -> tuple[int, str, Path | None]:
     """Screen, input, reboot and snapshots of a VM, from outside the guest. Behind /vm and the vm_* tools.
 
-    Returns the exit code, the output, and the image this call made. With net, a VM booted with
-    another network is refused.
+    Returns the exit code, the output, and the image this call made: the screenshot, or the watchdog's
+    view of a guest that did not come back. Only that file is ever attached, never a path the output
+    names: the output carries the guest's boot log. With net, a VM booted with another network is refused.
     """
     if verb not in DESKTOP_VERBS:
         return 2, f"unknown verb {verb!r}", None
@@ -127,4 +172,13 @@ def vm_desktop(verb: str, rest: str = "", *, name: str = "", net: str = "") -> t
         return 2, f"usage: /vm {DESKTOP_VERBS[verb][0]}", None
     args, shot = planned
     code, output = vm_control(*args, name=name, net=net, timeout_s=DESKTOP_VERBS[verb][1])
-    return code, output.strip(), None
+    if shot is None:
+        return code, output.strip(), None
+    output = output.replace(_for_script(shot), str(shot))
+    written = shot.is_file() and shot.stat().st_size > 0
+    reserved = verb != "screenshot" or not rest.strip()  # by shot_path, not named by the human
+    if reserved and not written:
+        shot.unlink(missing_ok=True)
+    if verb == "screenshot" and code == 0:
+        output = f"screenshot {output.split(' ', 1)[0]}: {shot}"
+    return code, output.strip(), shot if written and (reserved or code == 0) else None
