@@ -17,7 +17,8 @@ Product constraints and intended architecture: [VISION.md](VISION.md), [directio
     - DONE: VM control connection, net none, limits, free port (step 8)
     - TODO: VM workspace copy-in that skips secrets; bwrap tmpfs over home (step 9); /sandbox check (step 10)
     - DONE: desktop VM profile (Debian 13, display, control socket, `/vm provision desktop`), D1
-    - TODO: `/vm screenshot|type|key|click|reboot` (D2), snapshots and watchdog (D3), `net: allowlist` (D4)
+    - DONE: `/vm screenshot|type|key|click|reboot` and `vm_*` tools (D2), snapshots and watchdog (D3)
+    - TODO: `net: allowlist` proxy (D4), credentials added by the proxy (D5)
     - Plan: `direction/next-energy-mcp-compact.md`
     - NEXT: stdio MCP + one scrape server (`direction/next-mcp-stdio-scrape.md`)
 - Skills

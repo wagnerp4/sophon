@@ -25,6 +25,17 @@ If Obsidian tools are also enabled, vault_* and shell_* are available in the sam
 | `shell_read` | Read text file (truncated) |
 | `shell_exec` | Run a command (PowerShell on Windows) |
 
+Only while the active sandbox profile is a VM, the model also gets tools that act on that VM from outside the guest:
+
+| Tool | Role |
+|------|------|
+| `vm_screenshot` | Whole display to a new PNG under `data/vm/` |
+| `vm_type`, `vm_key`, `vm_click` | Keyboard (US layout) and pointer |
+| `vm_reboot` | Reboot and wait, with a report when the guest stays away |
+| `vm_snapshot`, `vm_restore`, `vm_snapshots` | Checkpoints of disk and memory |
+
+Each asks first until an allow rule names it; the prompt shows the arguments, such as the text `vm_type` would type. The same verbs exist as `/vm` commands. Worked example: entry 8 in [reference/sandbox-workflows.md](../../reference/sandbox-workflows.md).
+
 Interactive shell typing lives in the Editor Terminal tab. Chat uses tool calls through the model.
 
 The LM Studio tool loop is unlimited by default. Cap or uncap in chat with `/tool-rounds 6` or `/unlimited`. Persist with `SOPHON_TOOL_MAX_ROUNDS` in `.env`.
