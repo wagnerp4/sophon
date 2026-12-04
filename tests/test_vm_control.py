@@ -1,0 +1,124 @@
+from __future__ import annotations
+
+import json
+import socket
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+_SRC = Path(__file__).resolve().parents[1] / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+from integrations.shell import qmp
+
+_PNG = (
+    b"\x89PNG\r\n\x1a\n"
+    + b"\x00\x00\x00\rIHDR"
+    + (1280).to_bytes(4, "big")
+    + (800).to_bytes(4, "big")
+)
+
+
+class FakeQemu:
+    """A control socket that records commands. screendump writes a PNG header, `fail` names a command
+    to refuse. `odd` is the raw reply to every command after the handshake; "" sends events forever."""
+
+    def __init__(self, folder: str, fail: str = "", odd: str | None = None) -> None:
+        self.path = str(Path(folder) / "qmp.sock")
+        self.fail = fail
+        self.odd = odd
+        self.seen: list[dict] = []
+        self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.server.bind(self.path)
+        self.server.listen(1)
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self) -> None:
+        try:
+            conn, _ = self.server.accept()
+        except OSError:  # closed before anyone connected
+            return
+        with conn, conn.makefile("rw", encoding="utf-8") as stream:
+            try:
+                self._answer(stream)
+            except OSError:  # the client gave up and closed
+                pass
+
+    def _answer(self, stream) -> None:
+        stream.write(json.dumps({"QMP": {"version": {}}}) + "\n")
+        stream.flush()
+        for line in stream:
+            message = json.loads(line)
+            self.seen.append(message)
+            if self.odd is not None and len(self.seen) > 1:
+                while not self.odd:
+                    stream.write(json.dumps({"event": "NOISE"}) + "\n")
+                    stream.flush()
+                stream.write(self.odd + "\n")
+                stream.flush()
+                continue
+            if message["execute"] == "screendump":
+                Path(message["arguments"]["filename"]).write_bytes(_PNG)
+            stream.write(
+                json.dumps({"event": "NOISE"}) + "\n"
+            )  # events arrive between replies
+            reply = (
+                {"error": {"desc": "refused"}}
+                if message["execute"] == self.fail
+                else {"return": {}}
+            )
+            stream.write(json.dumps(reply) + "\n")
+            stream.flush()
+
+    def commands(self) -> list[str]:
+        return [
+            message["execute"] for message in self.seen[1:]
+        ]  # without the handshake
+
+
+class ClientTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+
+    def pair(self, fail: str = "") -> tuple[FakeQemu, qmp.Qmp]:
+        fake = FakeQemu(self.folder.name, fail)
+        self.addCleanup(fake.server.close)
+        client = qmp.Qmp(fake.path)
+        self.addCleanup(client.close)
+        return fake, client
+
+    def test_errors_from_qemu_and_a_missing_socket(self) -> None:
+        _fake, client = self.pair(fail="system_reset")
+        with self.assertRaisesRegex(qmp.QmpError, "refused"):
+            client.cmd("system_reset")
+        with self.assertRaisesRegex(qmp.QmpError, "no control socket"):
+            qmp.Qmp(str(Path(self.folder.name) / "absent.sock"))
+
+    def test_odd_replies_and_endless_events_end_in_an_error(self) -> None:
+        for reply, expected in (
+            ("[1]", "not an object"),
+            ("nope", "not JSON"),
+            (json.dumps({"error": "plain"}), "plain"),
+        ):
+            with self.subTest(reply=reply):
+                fake = FakeQemu(self.folder.name, odd=reply)
+                self.addCleanup(fake.server.close)
+                client = qmp.Qmp(fake.path)
+                self.addCleanup(client.close)
+                with self.assertRaisesRegex(qmp.QmpError, expected):
+                    client.cmd("system_reset")
+                Path(fake.path).unlink()
+        fake = FakeQemu(self.folder.name, odd="")  # nothing but events
+        self.addCleanup(fake.server.close)
+        client = qmp.Qmp(fake.path, timeout_s=0.3)
+        self.addCleanup(client.close)
+        with self.assertRaisesRegex(qmp.QmpError, "in time"):
+            client.cmd("system_reset")
+
+
+if __name__ == "__main__":
+    unittest.main()
