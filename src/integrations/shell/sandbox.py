@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import os
+import posixpath
 import re
 import shutil
 import signal
@@ -301,10 +302,19 @@ _LOGIN_MARK = "--sophon-login--"
 _WSL_SYSTEM_PATH = ("/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin")
 
 
+def _posix(path: str) -> str:
+    """A WSL path in one spelling: //mnt, /home//u, ~/ and /home/u/. all reach the same folder, and
+    the checks below compare text. Relative paths stay as they are, to be left out."""
+    if not path.startswith("/"):
+        return path
+    return posixpath.normpath("/" + path.lstrip("/"))
+
+
 def _wsl_path(home: str, login_path: str) -> list[str]:
     """The login shell's PATH without relative entries and the Windows directories WSL appends
     (they are hidden in there). The usual tool folders when the login shell did not answer."""
-    entries = [e for e in login_path.split(":") if e.startswith("/") and not _within(e, "/mnt")]
+    entries = [_posix(e) for e in login_path.split(":")]
+    entries = [e for e in entries if e.startswith("/") and not _within(e, "/mnt")]
     if not entries:
         entries = [f"{home}/.local/bin", f"{home}/.cargo/bin", f"{home}/go/bin", *_WSL_SYSTEM_PATH]
     return list(dict.fromkeys(entries))
@@ -320,16 +330,18 @@ def _wsl_keep(home: str, path: list[str], workspace: Path) -> tuple[str, ...]:
     """What comes back into the emptied WSL home: the tool folders and git config Landlock
     allows, PATH entries in home, SOPHON_SANDBOX_READ, and a git worktree's folders.
 
-    Links cannot be checked from Windows, so nothing on a Windows drive comes back: a project
-    opened in workspace-write could hold a link to a host file there. The WSL home is safe: the
-    sandbox never writes it.
+    Links cannot be checked from Windows, so nothing named on a Windows drive comes back: a
+    project opened in workspace-write could hold a link to a host file there. The exception is a
+    git worktree's folders, which git needs. The WSL home is safe: the sandbox never writes it.
+    A link in it that points into /mnt is followed, though: it is the user's own.
     """
     from integrations.shell.landlock import HOME_CONFIG, TOOL_HOMES
 
+    home = _posix(home)
     named = [f"{home}/{rel}" for rel in (*TOOL_HOMES, *HOME_CONFIG)]
-    named += [entry for entry in path if _within(entry, home) and entry != home]
+    named += [e for e in map(_posix, path) if _within(e, home) and e != home]
     for entry in (e.strip() for e in os.environ.get("SOPHON_SANDBOX_READ", "").split(os.pathsep)):
-        entry = home + entry[1:] if entry == "~" or entry.startswith("~/") else entry
+        entry = _posix(home + entry[1:] if entry == "~" or entry.startswith("~/") else entry)
         # Not on a Windows drive, and not the home or above it: that would undo the emptying.
         if entry.startswith("/") and not _within(entry, "/mnt") and not _within(home, entry):
             named.append(entry)
