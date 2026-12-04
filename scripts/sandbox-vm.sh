@@ -6,7 +6,10 @@ set -euo pipefail
 die() { echo "error: $*" >&2; exit 1; }
 
 VM_NAME=""
-if [[ "${1:-}" == "--name" ]]; then VM_NAME="${2:-}"; shift 2; fi
+if [[ "${1:-}" == "--name" ]]; then
+  [[ -n "${2:-}" ]] || die "--name needs a value"
+  VM_NAME="$2"; shift 2
+fi
 [[ -z "$VM_NAME" || "$VM_NAME" =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]] || die "VM name must be lowercase letters, digits, hyphens"
 [[ "$VM_NAME" != images ]] || die "VM name images is taken by the base images' folder"
 VM_ROOT="${SOPHON_VM_DIR:-$HOME/.local/share/sophon/vm}"
@@ -43,15 +46,32 @@ image_url() {
   esac
 }
 
-# The default VM keeps its own base.img from before images were shared.
-base_image() { if [[ -f "$VM_DIR/base.img" ]]; then echo "$VM_DIR/base.img"; else echo "$IMAGES/$1.img"; fi; }
-vm_image() { cat "$VM_DIR/image" 2>/dev/null || echo ubuntu; }
+# The default VM keeps its own Ubuntu base.img from before images were shared.
+base_image() {
+  if [[ "$1" == ubuntu && -f "$VM_DIR/base.img" ]]; then echo "$VM_DIR/base.img"; else echo "$IMAGES/$1.img"; fi
+}
+# The image this VM was built from, recorded with its disk. A disk without the record predates
+# images: Ubuntu. A VM with no disk yet takes the image asked for.
+vm_image() {
+  if [[ -f "$VM_DIR/image" ]]; then cat "$VM_DIR/image"
+  elif [[ -f "$DISK" ]]; then echo ubuntu
+  else echo "$IMAGE"; fi
+}
+same_image() {
+  [[ "$(vm_image)" == "$IMAGE" ]] \
+    || die "this VM was built from $(vm_image), not $IMAGE: /vm reset rebuilds it from $IMAGE (its disk is lost)"
+}
+has_value() { [[ $# -ge 2 ]] || die "$1 needs a value"; }
+no_options() { [[ $# -eq 0 ]] || die "unexpected $1"; }
 
 # expected_sum URL: "TOOL HASH" for the image, from the checksum list published next to it.
 # It comes over the same HTTPS as the image: it catches a truncated or corrupted download.
 expected_sum() {
   local url="$1" name="${1##*/}" list tool hash
-  if [[ -n "${SOPHON_VM_IMAGE_SHA256:-}" ]]; then echo "sha256 $SOPHON_VM_IMAGE_SHA256"; return; fi
+  # The checksum belongs to the custom Ubuntu URL, not to the Debian image.
+  if [[ -n "${SOPHON_VM_IMAGE_SHA256:-}" && "$url" == "${SOPHON_VM_IMAGE_URL:-}" ]]; then
+    echo "sha256 $SOPHON_VM_IMAGE_SHA256"; return
+  fi
   case "$url" in
     https://cloud-images.ubuntu.com/*) list=SHA256SUMS; tool=sha256 ;;
     https://cloud.debian.org/*) list=SHA512SUMS; tool=sha512 ;;
@@ -120,19 +140,28 @@ EOF
 }
 
 new_disk() {
+  local image
+  image="$(vm_image)"
   rm -f "$DISK"
-  qemu-img create -q -f qcow2 -F qcow2 -b "$(base_image "$(vm_image)")" "$DISK" "$DISK_SIZE"
+  qemu-img create -q -f qcow2 -F qcow2 -b "$(base_image "$image")" "$DISK" "$DISK_SIZE"
+  echo "$image" >"$VM_DIR/image"
   write_seed
 }
 
+# setup [--image ubuntu|debian]
 cmd_setup() {
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --image) has_value "$@"; IMAGE="$2"; image_url "$IMAGE" >/dev/null; same_image; shift 2 ;;
+      *) die "setup: unknown option $1" ;;
+    esac
+  done
   need qemu-system-x86_64 qemu-system-x86
   need qemu-img qemu-utils
   need xorriso xorriso
   need ssh openssh-client
   mkdir -p "$VM_DIR" "$IMAGES"
   [[ -f "$KEY" ]] || ssh-keygen -q -t ed25519 -N "" -C sophon-sandbox -f "$KEY"
-  [[ -f "$VM_DIR/image" || -f "$DISK" ]] || echo "$IMAGE" >"$VM_DIR/image"
   local base url found=""
   base="$(base_image "$(vm_image)")"
   if [[ ! -f "$base" ]]; then
@@ -163,8 +192,6 @@ cmd_setup() {
   kvm_usable || echo "note: /dev/kvm not usable by $(id -un); VM will use slow TCG emulation. Fix: sudo usermod -aG kvm $(id -un), then 'wsl --shutdown'."
 }
 
-has_value() { [[ $# -ge 2 ]] || die "up: $1 needs a value"; }
-
 # up [--net none|full] [--mem MB] [--cpus N] [--disk SIZE] [--image ubuntu|debian] [--display] [--wait [s]]
 cmd_up() {
   local net="full" wait_s="" mem="" cpus="" gpu=()
@@ -183,7 +210,7 @@ cmd_up() {
   [[ "$net" == none || "$net" == full ]] || die "up: --net must be none or full"
   image_url "$IMAGE" >/dev/null
   [[ -f "$DISK" ]] || cmd_setup
-  [[ "$(vm_image)" == "$IMAGE" ]] || die "this VM was built from $(vm_image), not $IMAGE: use another --name (reset keeps the image)"
+  same_image
   if running; then
     [[ "$(booted 2)" == "$net" ]] || die "VM runs with net=$(booted 2), wanted $net: /vm down first"
     # Limits apply at boot only: a running VM with others would ignore them.
@@ -256,8 +283,21 @@ cmd_down() {
   echo "stopped"
 }
 
+# reset [--image ubuntu|debian]: a clean disk, from another image when one is named.
 cmd_reset() {
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --image) has_value "$@"; IMAGE="$2"; image_url "$IMAGE" >/dev/null; shift 2 ;;
+      *) die "reset: unknown option $1" ;;
+    esac
+  done
   cmd_down
+  if [[ ! -f "$DISK" || "$(vm_image)" != "$IMAGE" ]]; then
+    rm -f "$DISK" "$VM_DIR/image"
+    cmd_setup
+    echo "disk rebuilt from $IMAGE"
+    return
+  fi
   new_disk
   echo "disk reset to a clean base image"
 }
@@ -277,7 +317,7 @@ cmd_exec_b64() {
 # provision RECIPE: run scripts/vm-provision/RECIPE.sh inside the guest.
 cmd_provision() {
   local recipe="${1:-}" file
-  [[ "$recipe" =~ ^[a-z0-9-]+$ ]] || die "usage: provision RECIPE"
+  [[ "$recipe" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "usage: provision RECIPE"
   file="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/vm-provision/$recipe.sh"
   [[ -f "$file" ]] || die "no recipe '$recipe' in scripts/vm-provision"
   running || die "VM is not running (/vm up)"
@@ -290,14 +330,14 @@ cmd_ssh_hint() {
 }
 
 case "${1:-status}" in
-  setup) cmd_setup ;;
+  setup) shift; cmd_setup "$@" ;;
   up) shift; cmd_up "$@" ;;
   wait) shift; cmd_wait "$@" ;;
-  status) cmd_status ;;
-  down) cmd_down ;;
-  reset) cmd_reset ;;
+  status) shift; no_options "$@"; cmd_status ;;
+  down) shift; no_options "$@"; cmd_down ;;
+  reset) shift; cmd_reset "$@" ;;
   exec-b64) shift; cmd_exec_b64 "$@" ;;
   provision) shift; cmd_provision "$@" ;;
   ssh) shift; if [[ $# -gt 0 ]]; then ssh_base "$@"; else cmd_ssh_hint; fi ;;
-  *) die "usage: sandbox-vm.sh [--name NAME] setup|up [--net none|full] [--mem MB] [--cpus N] [--disk SIZE] [--image ubuntu|debian] [--display] [--wait [s]]|wait [s]|status|down|reset|ssh [cmd]|provision RECIPE|exec-b64 T CWD CMD [NET]" ;;
+  *) die "usage: sandbox-vm.sh [--name NAME] setup|up [--net none|full] [--mem MB] [--cpus N] [--disk SIZE] [--image ubuntu|debian] [--display] [--wait [s]]|wait [s]|status|down|reset [--image ubuntu|debian]|ssh [cmd]|provision RECIPE|exec-b64 T CWD CMD [NET]" ;;
 esac
