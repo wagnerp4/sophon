@@ -1,13 +1,30 @@
-"""Drive a VM through QEMU's control socket, from outside the guest. Stdlib only: the VM script
-runs this file with the system python3. Keys assume a US layout in the guest.
+"""Drive a VM through QEMU's control socket: screenshots, keyboard, pointer, reset, monitor commands.
+
+Nothing inside the guest takes part, so this works whatever state the guest is in. Stdlib only:
+the VM script runs this file with the system python3, inside WSL when sophon runs on Windows.
+
+    qmp.py SOCKET screenshot FILE
+    qmp.py SOCKET type-b64 TEXT_BASE64
+    qmp.py SOCKET key COMBO              ctrl+alt+f2, super+ret, esc
+    qmp.py SOCKET click X Y [left|right|middle]
+    qmp.py SOCKET reset
+    qmp.py SOCKET hmp COMMAND...         savevm NAME, loadvm NAME, delvm NAME
+
+Keys assume a US layout in the guest.
 """
 
 from __future__ import annotations
 
+import base64
 import json
+import os
 import socket
+import struct
+import sys
+import tempfile
 import time
 
+ABS_MAX = 0x7FFF  # QEMU's range for absolute pointer axes
 KEY_DELAY_S = 0.012  # QEMU spaces queued key events 10 ms apart
 TYPE_LIMIT = 2000
 
@@ -75,6 +92,22 @@ def combo_keys(combo: str) -> list[str]:
     return keys
 
 
+def png_size(path: str) -> tuple[int, int]:
+    with open(path, "rb") as handle:
+        head = handle.read(24)
+    if len(head) < 24 or head[:8] != b"\x89PNG\r\n\x1a\n":
+        raise QmpError(f"{path} is not a PNG")
+    width, height = struct.unpack(">II", head[16:24])
+    return width, height
+
+
+def abs_axis(pixel: int, size: int) -> int:
+    """Pixel position to QEMU's 0..0x7fff axis range."""
+    if not 0 <= pixel < size:
+        raise QmpError(f"{pixel} is outside 0..{size - 1}")
+    return round(pixel * ABS_MAX / max(1, size - 1))
+
+
 class Qmp:
     def __init__(self, path: str, timeout_s: float = 120.0) -> None:
         self.timeout_s = timeout_s
@@ -132,6 +165,10 @@ class Qmp:
             if "return" in reply:  # anything else is an event
                 return reply["return"]
 
+    def screenshot(self, path: str) -> tuple[int, int]:
+        self.cmd("screendump", filename=path, format="png")
+        return png_size(path)
+
     def send_keys(self, keys: list[str]) -> None:
         self.cmd("send-key", keys=[{"type": "qcode", "data": key} for key in keys])
         time.sleep(
@@ -147,3 +184,67 @@ class Qmp:
         for keys in strokes:
             self.send_keys(keys)
         return len(strokes)
+
+    def click(self, x: int, y: int, button: str = "left") -> tuple[int, int]:
+        if button not in ("left", "right", "middle"):
+            raise QmpError("button must be left, right or middle")
+        with tempfile.TemporaryDirectory(prefix="sophon-qmp-") as tmp:
+            width, height = self.screenshot(os.path.join(tmp, "size.png"))
+        move = [("x", abs_axis(x, width)), ("y", abs_axis(y, height))]
+        self.cmd(
+            "input-send-event",
+            events=[{"type": "abs", "data": {"axis": a, "value": v}} for a, v in move],
+        )
+        for down in (True, False):
+            time.sleep(0.05)
+            self.cmd(
+                "input-send-event",
+                events=[{"type": "btn", "data": {"down": down, "button": button}}],
+            )
+        return width, height
+
+    def hmp(self, line: str) -> str:
+        return str(self.cmd("human-monitor-command", **{"command-line": line})).strip()
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) < 2:
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    path, action, rest = argv[0], argv[1], argv[2:]
+    qmp = None
+    try:
+        qmp = Qmp(path)
+        if action == "screenshot" and len(rest) == 1:
+            width, height = qmp.screenshot(rest[0])
+            print(f"{width}x{height} {rest[0]}")
+        elif action == "type-b64" and len(rest) == 1:
+            print(
+                f"typed {qmp.type_text(base64.b64decode(rest[0]).decode('utf-8'))} characters"
+            )
+        elif action == "key" and len(rest) == 1:
+            keys = combo_keys(rest[0])
+            qmp.send_keys(keys)
+            print(f"pressed {'+'.join(keys)}")
+        elif action == "click" and len(rest) in (2, 3):
+            width, height = qmp.click(int(rest[0]), int(rest[1]), *rest[2:])
+            print(f"clicked {rest[0]},{rest[1]} on a {width}x{height} display")
+        elif action == "reset" and not rest:
+            qmp.cmd("system_reset")
+            print("reset")
+        elif action == "hmp" and rest:
+            print(qmp.hmp(" ".join(rest)))
+        else:
+            print(__doc__.strip(), file=sys.stderr)
+            return 2
+    except (QmpError, ValueError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        if qmp is not None:
+            qmp.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
