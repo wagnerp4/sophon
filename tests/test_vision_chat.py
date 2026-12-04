@@ -86,6 +86,78 @@ class ImageRoutingTests(unittest.TestCase):
             SimpleNamespace()
         )  # a text-only processor has no budget to set
 
+    def test_servers_get_the_image_after_the_tool_results(self) -> None:
+        out = agent_runtime.messages_for_server(
+            self.turn + [{"role": "user", "content": "and this", "images": [self.shot]}]
+        )
+        self.assertEqual(
+            [m["role"] for m in out], ["user", "assistant", "tool", "user", "user"]
+        )
+        self.assertEqual(out[2]["content"], "screenshot 1x1")
+        self.assertEqual(
+            [part["type"] for part in out[3]["content"]], ["image_url", "text"]
+        )
+        self.assertEqual(out[4]["content"][1], {"type": "text", "text": "and this"})
+
+    def test_the_setting_decides_what_goes_out(self) -> None:
+        state = SimpleNamespace(backend_id="lmstudio", vision="")
+        self.assertFalse(agent_runtime.vision_on(state))
+        self.assertIn(
+            "this model does not take images",
+            agent_runtime.prepare_images(state, self.turn)[2]["content"],
+        )
+        state.vision = "on"
+        self.assertEqual(
+            agent_runtime.prepare_images(state, self.turn)[2]["images"], [self.shot]
+        )
+        with mock.patch.dict(os.environ, {"SOPHON_VISION": "off"}):
+            self.assertTrue(
+                agent_runtime.vision_on(state)
+            )  # /vision wins over the environment
+            self.assertFalse(
+                agent_runtime.vision_on(
+                    SimpleNamespace(backend_id="anthropic", vision="")
+                )
+            )
+        plain = [{"role": "user", "content": "hi"}]
+        self.assertIs(agent_runtime.prepare_images(state, plain), plain)
+
+    def test_the_tool_loop_attaches_what_a_tool_shows(self) -> None:
+        state = SimpleNamespace(
+            backend_id="anthropic",
+            vision="",
+            tool_images=[],
+            quiet=True,
+            tool_max_rounds=None,
+        )
+        seen: list[list[dict]] = []
+
+        def complete(
+            _state: object, messages: list[dict], _tools: object
+        ) -> SimpleNamespace:
+            seen.append(messages)
+            calls = (
+                [SimpleNamespace(id="c1", name="vm_screenshot", arguments={})]
+                if len(seen) == 1
+                else []
+            )
+            return SimpleNamespace(text="done", tool_calls=calls)
+
+        def execute(run_state: SimpleNamespace, _call: object) -> str:
+            run_state.tool_images = [self.shot]
+            return "screenshot 1x1"
+
+        outcome = agent_runtime.run_tool_loop(
+            state,
+            self.turn[:1],
+            tools=[{}],
+            execute_tool=execute,
+            complete_turn=complete,
+        )
+        self.assertEqual(outcome.working[-1]["images"], [self.shot])
+        self.assertEqual(seen[1][-1]["content"], "screenshot 1x1")
+        self.assertEqual(state.tool_images, [])
+
 
 if __name__ == "__main__":
     unittest.main()

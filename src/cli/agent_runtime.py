@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -26,10 +27,46 @@ def content_to_text(content: object) -> str:
     return str(content)
 
 
+def vision_on(state: object) -> bool:
+    """Whether the model of this session is sent images. /vision or SOPHON_VISION override auto."""
+    from processing.vision.images import vision_enabled
+
+    backend_id = str(getattr(state, "backend_id", "hf") or "hf")
+    takes = False
+    if backend_id == "hf":
+        from backend.hf.backend import model_takes_images
+
+        takes = model_takes_images(getattr(state, "model", None))
+    override = str(getattr(state, "vision", "") or os.environ.get("SOPHON_VISION", "") or "auto").strip().lower()
+    return vision_enabled(backend_id, hf_takes_images=takes, override=override)
+
+
+def prepare_images(state: object, messages: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Attached images for this call: none for a model that takes none, else only the latest few."""
+    from processing.vision.images import image_keep, message_images, prepare
+
+    if not any(message_images(message) for message in messages):
+        return messages
+    return prepare(messages, vision=vision_on(state), keep=image_keep())
+
+
 def messages_for_server(messages: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Messages in the OpenAI chat format. A tool message cannot hold an image there, so what the
+    tool results show follows them in one user message."""
+    from processing.vision.images import message_images, openai_content
+
     out: list[dict[str, object]] = []
+    shown: list[str] = []
+
+    def flush_shown() -> None:
+        if shown:
+            out.append({"role": "user", "content": openai_content("What the tool results above show.", list(shown))})
+            shown.clear()
+
     for msg in messages:
         role = str(msg.get("role") or "user")
+        if role != "tool":
+            flush_shown()
         item: dict[str, object] = {"role": role}
         if role == "tool":
             item["content"] = content_to_text(msg.get("content"))
@@ -39,6 +76,7 @@ def messages_for_server(messages: list[dict[str, object]]) -> list[dict[str, obj
             name = msg.get("name")
             if name is not None:
                 item["name"] = str(name)
+            shown.extend(message_images(msg))
         elif role == "assistant" and msg.get("tool_calls"):
             content = msg.get("content")
             if content is None:
@@ -46,9 +84,12 @@ def messages_for_server(messages: list[dict[str, object]]) -> list[dict[str, obj
             else:
                 item["content"] = content_to_text(content)
             item["tool_calls"] = msg["tool_calls"]
+        elif role == "user" and message_images(msg):
+            item["content"] = openai_content(content_to_text(msg.get("content")), message_images(msg))
         else:
             item["content"] = content_to_text(msg.get("content"))
         out.append(item)
+    flush_shown()
     return out
 
 
@@ -124,6 +165,7 @@ def complete_chat_turn(state: object, messages: list[dict[str, object]], tools: 
     blocked = guard_completion(state, max_new_tokens, purpose=purpose)
     if blocked:
         return ChatCompletionResult(text=blocked, finish_reason="energy")
+    messages = prepare_images(state, messages)
     if backend_id == "hf":
         from backend.hf.backend import hf_chat_complete
 
@@ -240,14 +282,17 @@ def run_tool_loop(
             )
             if emit_tool is not None and not quiet:
                 emit_tool(name or "unknown", args, str(result), latency)
-            working.append(
-                {
-                    "role": "tool",
-                    "tool_call_id": str(getattr(call, "id", None) or name),
-                    "name": str(name),
-                    "content": result,
-                }
-            )
+            tool_message: dict[str, object] = {
+                "role": "tool",
+                "tool_call_id": str(getattr(call, "id", None) or name),
+                "name": str(name),
+                "content": result,
+            }
+            images = list(getattr(state, "tool_images", None) or [])  # left there by the tool's executor
+            if images:
+                tool_message["images"] = images
+                state.tool_images = []
+            working.append(tool_message)
         round_i += 1
         if max_rounds is not None and round_i >= max_rounds:
             if emit_line is not None and not quiet:
