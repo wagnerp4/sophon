@@ -329,7 +329,7 @@ cmd_reset() {
     return
   fi
   new_disk
-  echo "disk reset to a clean base image"
+  echo "disk reset to a clean base image (its snapshots are gone too)"
 }
 
 # exec-b64 <timeout_s> <cwd_b64> <command_b64> [net]; base64 keeps quoting intact through wsl.exe and ssh.
@@ -385,7 +385,7 @@ await_guest() {
   if qmp screenshot "$shot" >/dev/null 2>&1; then echo "screen: $shot" >&2; fi
   echo "boot log, last lines:" >&2
   boot_tail >&2 || true
-  echo "next: /vm reboot --hard resets, /vm reset gives a clean disk" >&2
+  echo "next: /vm restore NAME rolls back, /vm reboot --hard resets, /vm reset gives a clean disk" >&2
   exit 1
 }
 
@@ -413,6 +413,99 @@ cmd_reboot() {
   await_guest "$old" "$limit" "$shot"
 }
 
+# Snapshots live inside the VM's disk file. Taken while the VM runs they hold the memory too,
+# so a restore puts the running machine back as it was, without a boot. Names start with a letter:
+# qemu-img matches a number against snapshot ids first.
+snap_arg() {
+  [[ "${1:-}" =~ ^[a-z][a-z0-9-]{0,30}$ ]] || die "usage: $2 NAME (a lowercase letter, then letters, digits, hyphens)"
+  [[ -f "$DISK" ]] || die "no disk (run setup)"
+}
+snap_rows() { qemu-img snapshot -U -l "$DISK" | awk 'NR>2'; }   # ID TAG SIZE UNIT DATE TIME CLOCK
+snap_exists() { snap_rows | awk -v n="$1" '$2 == n {found=1} END {exit !found}'; }
+snap_has_memory() { snap_rows | awk -v n="$1" '$2 == n && $3 != "0" {found=1} END {exit !found}'; }
+# Monitor commands that print only when they fail.
+hmp_quiet() { local out; out="$(qmp hmp "$@")" || exit 1; [[ -z "$out" ]] || die "$out"; }
+
+# End the QEMU process without asking the guest, after which its disk can be rolled back.
+stop_now() {
+  local pid; pid="$(cat "$PIDFILE")"
+  drop_ssh
+  kill "$pid" 2>/dev/null || true
+  for _ in $(seq 1 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+  ! kill -0 "$pid" 2>/dev/null || die "QEMU (pid $pid) did not stop: /vm down"
+  rm -f "$PIDFILE" "$BOOTED" "$CTL" "$QMP"
+}
+
+# A name is never reused: replacing a checkpoint would delete it before the new one exists,
+# and the model would be able to destroy the one the human keeps. /vm forget frees a name.
+cmd_snapshot() {
+  [[ $# -eq 1 ]] || die "usage: snapshot NAME"
+  snap_arg "$1" snapshot
+  ! snap_exists "$1" || die "snapshot $1 exists: /vm forget $1 first, or pick another name"
+  if running; then
+    # Flush first: when the memory cannot be loaded later, the disk part has to stand on its own.
+    ssh_base sync >/dev/null 2>&1 || true
+    hmp_quiet savevm "$1"
+    echo "snapshot $1 saved (disk and memory)"
+  else
+    qemu-img snapshot -c "$1" "$DISK"
+    echo "snapshot $1 saved (disk only, the VM is stopped)"
+  fi
+}
+
+# restore NAME [--wait S] [--shot FILE]
+cmd_restore() {
+  local name="${1:-}" limit=90 shot="$VM_DIR/watchdog.png" again=() why=""
+  snap_arg "$name" restore; shift
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --wait) has_value "$@"; [[ "$2" =~ ^[0-9]+$ ]] || die "--wait takes seconds"; limit="$2"; shift 2 ;;
+      --shot) has_value "$@"; shot="$2"; shift 2 ;;
+      *) die "restore: unknown option $1" ;;
+    esac
+  done
+  snap_exists "$name" || die "no snapshot '$name' (/vm snapshots)"
+  if ! running; then
+    qemu-img snapshot -a "$name" "$DISK"
+    echo "disk restored to $name; /vm up boots it"
+    return 0
+  fi
+  same_net
+  if snap_has_memory "$name"; then
+    why="$(qmp hmp loadvm "$name" 2>&1)" || true
+    if [[ -z "$why" ]]; then
+      await_guest "" "$limit" "$shot"
+      ssh_base "sudo date -u -s @$(date +%s)" >/dev/null 2>&1 || true   # the guest woke up with the snapshot's clock
+      echo "restored $name: disk and memory are back at the snapshot"
+      return 0
+    fi
+    # Memory only loads into a machine built like the one it was saved from (memory size, devices, acceleration).
+    echo "the memory of $name did not load (${why//$'\n'/ }): rolling the disk back and booting instead"
+  fi
+  # Disk only: stop without asking the guest (its disk is discarded anyway), roll back, boot as before.
+  again=(--net "$(booted 2)" --mem "$(booted 3)" --cpus "$(booted 4)" --image "$(booted 6)")
+  if [[ "$(booted 5)" == 1 ]]; then again+=(--display); fi
+  stop_now
+  qemu-img snapshot -a "$name" "$DISK"
+  cmd_up "${again[@]}" >/dev/null
+  await_guest "" "$limit" "$shot"
+  echo "restored $name: the disk is back at the snapshot and the guest was booted again"
+}
+
+cmd_snapshots() {
+  [[ -f "$DISK" ]] || die "no disk (run setup)"
+  snap_rows | awk '{printf "%-24s %-11s %s %s\n", $2, ($3 == "0" ? "disk only" : $3" "$4), $5, $6} END {if (!NR) print "(no snapshots)"}'
+  echo "disk file on the host: $(du -h "$DISK" | cut -f1)"
+}
+
+cmd_forget() {
+  [[ $# -eq 1 ]] || die "usage: forget NAME"
+  snap_arg "$1" forget
+  snap_exists "$1" || die "no snapshot '$1' (/vm snapshots)"
+  if running; then hmp_quiet delvm "$1"; else qemu-img snapshot -d "$1" "$DISK"; fi
+  echo "snapshot $1 deleted"
+}
+
 cmd_ssh_hint() {
   echo "ssh -i $KEY -p $(booted 1 || echo "$SSH_PORT") -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null $VM_USER@127.0.0.1"
 }
@@ -429,6 +522,10 @@ case "${1:-status}" in
   screenshot|type-b64|key) [[ $# -eq 2 ]] || die "usage: $1 ARG"; qmp "$@" ;;
   click) shift; cmd_click "$@" ;;
   reboot) shift; cmd_reboot "$@" ;;
+  snapshot) shift; cmd_snapshot "$@" ;;
+  restore) shift; cmd_restore "$@" ;;
+  snapshots) shift; no_options "$@"; cmd_snapshots ;;
+  forget) shift; cmd_forget "$@" ;;
   ssh) shift; if [[ $# -gt 0 ]]; then ssh_base "$@"; else cmd_ssh_hint; fi ;;
-  *) die "usage: sandbox-vm.sh [--name NAME] [--want-net none|full] setup|up [--net none|full] [--mem MB] [--cpus N] [--disk SIZE] [--image ubuntu|debian] [--display] [--wait [s]]|wait [s]|status|down|reset [--image ubuntu|debian]|ssh [cmd]|provision RECIPE|exec-b64 T CWD CMD [NET]|screenshot FILE|type-b64 TEXT|key COMBO|click X Y [BUTTON]|reboot [--hard] [--wait S] [--shot FILE]" ;;
+  *) die "usage: sandbox-vm.sh [--name NAME] [--want-net none|full] setup|up [--net none|full] [--mem MB] [--cpus N] [--disk SIZE] [--image ubuntu|debian] [--display] [--wait [s]]|wait [s]|status|down|reset [--image ubuntu|debian]|ssh [cmd]|provision RECIPE|exec-b64 T CWD CMD [NET]|screenshot FILE|type-b64 TEXT|key COMBO|click X Y [BUTTON]|reboot [--hard] [--wait S] [--shot FILE]|snapshot NAME|restore NAME [--wait S] [--shot FILE]|snapshots|forget NAME" ;;
 esac
