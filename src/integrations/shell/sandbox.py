@@ -141,6 +141,8 @@ def bwrap_argv(
                 " out of it: use read-only, or Linux 6.7+ for Landlock"
             )
     ws = path_map(workspace)
+    if home and _within(path_map(cwd), home) and not any(_within(path_map(cwd), p) for p in (ws, *keep)):
+        raise SandboxRefused(f"the working directory {path_map(cwd)} is hidden in the sandbox: cd into the workspace")
     argv = [program, "--die-with-parent", "--new-session", "--unshare-all", "--ro-bind", "/", "/"]
     argv += ["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run"]
     emptied = (home, *(("/mnt",) if mnt else ())) if home else ()
@@ -358,9 +360,8 @@ def landlock_argv(command: str, *, workspace: Path, mode: str, tmp: str = "") ->
     if sys.prefix != sys.base_prefix:
         # The launcher runs with -S and cannot see this venv. Without it, the venv's python fails inside.
         argv += ["--read", sys.prefix]
-    for extra in os.environ.get("SOPHON_SANDBOX_READ", "").split(os.pathsep):
-        if extra.strip():
-            argv += ["--read", extra.strip()]
+    for extra in _sandbox_read():
+        argv += ["--read", extra]
     return [*argv, "--", shell, "-c", command]
 
 
@@ -424,6 +425,8 @@ def linux_confined_argv(
     if "bwrap" not in layers:
         return inner
     home = "" if layered else os.path.realpath(os.path.expanduser("~"))
+    if home == "/":
+        return "error: sandbox unavailable (the home directory is /, which bubblewrap alone cannot empty)"
     try:
         return bwrap_argv(
             inner,
