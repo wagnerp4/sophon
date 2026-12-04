@@ -11,7 +11,11 @@ from collections.abc import Callable
 
 Emit = Callable[[str], None]
 
-VM_USAGE = "usage: /vm [status|up|wait|down|reset|setup|ssh|exec CMD|provision RECIPE]"
+VM_USAGE = (
+    "usage: /vm [status|up|wait|down|reset|setup|ssh|exec CMD|provision RECIPE]\n"
+    "       /vm [screenshot [FILE]|type TEXT|key COMBO|click X Y|reboot [--hard]]\n"
+    "       /vm [snapshot NAME|restore NAME|snapshots|forget NAME]"
+)
 # The first up of a VM downloads its base image, so it gets the long limit too.
 _VM_TIMEOUTS = {"setup": 900.0, "up": 900.0, "wait": 960.0, "down": 60.0, "reset": 900.0, "provision": 3600.0}
 
@@ -53,7 +57,15 @@ def leave_sandbox(state: object, emit: Emit) -> None:
 
 def run_vm(state: object, arg: str, emit: Emit) -> None:
     from harness import ensure_harness
-    from integrations.shell.vm import VM_HOME, vm_control, vm_exec, vm_name, vm_up_args
+    from integrations.shell.vm import (
+        DESKTOP_VERBS,
+        VM_HOME,
+        vm_control,
+        vm_desktop,
+        vm_exec,
+        vm_name,
+        vm_up_args,
+    )
 
     # Every verb acts on the VM of the active profile: a named one, or the default VM.
     resolution = ensure_harness(state).resolve_sandbox()
@@ -78,6 +90,15 @@ def run_vm(state: object, arg: str, emit: Emit) -> None:
         )
         emit(output)
         emit(f"(exit {code})")
+        return
+    if action in DESKTOP_VERBS:  # screen, input, reboot and snapshots, from outside the guest
+        try:
+            _code, output, _image = vm_desktop(
+                action, rest, name=name, net=profile.net if profile.mode == "vm" else ""
+            )
+        except (OSError, RuntimeError, ValueError) as exc:  # a FILE that cannot be made, ~nouser
+            output = f"error: {exc}"
+        emit(output)
         return
     if action not in ("status", "up", "wait", "down", "reset", "setup", "ssh", "provision"):
         emit(VM_USAGE)
