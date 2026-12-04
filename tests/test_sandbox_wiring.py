@@ -229,6 +229,7 @@ class VmScriptTests(unittest.TestCase):
         self.assertEqual(self._up("--net", "none").returncode, 0)
         named = subprocess.run(
             ["bash", str(_SCRIPT), "--name", "images", "status"],
+            env={**os.environ, "SOPHON_VM_DIR": tempfile.mkdtemp()},
             capture_output=True,
             text=True,
             timeout=30,
@@ -252,8 +253,11 @@ class VmImageTests(unittest.TestCase):
 
     def _setup(self, sums: str, **env: str) -> tuple[subprocess.CompletedProcess, Path]:
         home = Path(tempfile.mkdtemp())
+        return self._script(home, sums, "setup", **env), home / "vm-images" / "ubuntu.img"
+
+    def _script(self, home: Path, sums: str, *args: str, **env: str) -> subprocess.CompletedProcess:
         stubs = home / "stubs"
-        stubs.mkdir()
+        stubs.mkdir(exist_ok=True)
         for tool in ("qemu-system-x86_64", "qemu-img", "xorriso", "ssh", "ssh-keygen"):
             (stubs / tool).write_text("#!/bin/sh\nexit 0\n")
         (stubs / "curl").write_text(_CURL)
@@ -261,8 +265,8 @@ class VmImageTests(unittest.TestCase):
             stub.chmod(0o755)
         (home / "sums").write_text(sums)
         (home / "key.pub").write_text("")
-        done = subprocess.run(
-            ["bash", str(_SCRIPT), "setup"],
+        return subprocess.run(
+            ["bash", str(_SCRIPT), *args],
             env={
                 **os.environ,
                 "HOME": str(home),
@@ -276,7 +280,6 @@ class VmImageTests(unittest.TestCase):
             timeout=30,
             check=False,
         )
-        return done, home / "vm-images" / "ubuntu.img"
 
     def test_a_matching_image_is_kept(self) -> None:
         digest = hashlib.sha256(b"image bytes").hexdigest()
@@ -297,6 +300,54 @@ class VmImageTests(unittest.TestCase):
         digest = hashlib.sha256(b"image bytes").hexdigest()
         done, image = self._setup("", SOPHON_VM_IMAGE_SHA256=digest, **url)
         self.assertTrue(image.is_file(), done.stderr)
+
+
+    def test_the_image_is_recorded_with_the_disk_and_reset_can_change_it(self) -> None:
+        home = Path(tempfile.mkdtemp())
+        debian = hashlib.sha512(b"image bytes").hexdigest()
+        sums = f"{debian}  debian-13-generic-amd64.qcow2\n"
+        # A first setup with a failed download records nothing, so another image still works.
+        failed = self._script(home, "", "setup", "--image", "debian")
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertFalse((home / "vm" / "image").exists())
+        done = self._script(home, sums, "setup", "--image", "debian")
+        self.assertEqual((home / "vm" / "image").read_text().strip(), "debian", done.stderr)
+        (home / "vm" / "disk.qcow2").write_text("")  # qemu-img is a stub
+        refused = self._script(home, sums, "setup", "--image", "ubuntu")
+        self.assertIn("/vm reset rebuilds it from ubuntu", refused.stderr)
+        ubuntu = hashlib.sha256(b"image bytes").hexdigest()
+        rebuilt = self._script(
+            home, f"{ubuntu} *jammy-server-cloudimg-amd64.img\n", "reset", "--image", "ubuntu"
+        )
+        self.assertIn("rebuilt from ubuntu", rebuilt.stdout, rebuilt.stderr)
+        self.assertEqual((home / "vm" / "image").read_text().strip(), "ubuntu")
+
+    def test_the_custom_checksum_is_not_used_for_debian(self) -> None:
+        home = Path(tempfile.mkdtemp())
+        debian = hashlib.sha512(b"image bytes").hexdigest()
+        done = self._script(
+            home,
+            f"{debian}  debian-13-generic-amd64.qcow2\n",
+            "setup",
+            "--image",
+            "debian",
+            SOPHON_VM_IMAGE_URL="https://example.invalid/my.img",
+            SOPHON_VM_IMAGE_SHA256="0" * 64,
+        )
+        self.assertTrue((home / "vm-images" / "debian.img").is_file(), done.stderr)
+
+    def test_stray_arguments_are_refused(self) -> None:
+        home = Path(tempfile.mkdtemp())
+        for args, said in (
+            (("reset", "--name", "desk"), "reset: unknown option --name"),
+            (("status", "now"), "unexpected now"),
+            (("--name",), "--name needs a value"),
+            (("--name", "", "status"), "--name needs a value"),
+            (("provision", "-x"), "usage: provision RECIPE"),
+        ):
+            done = self._script(home, "", *args)
+            self.assertIn(said, done.stderr, args)
+            self.assertNotEqual(done.returncode, 0, args)
 
 
 class DeployTests(unittest.TestCase):
