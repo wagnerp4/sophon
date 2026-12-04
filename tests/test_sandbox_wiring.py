@@ -181,7 +181,10 @@ class VmCommandTests(unittest.TestCase):
         # The default VM is not a stand-in for the machine a broken profile may have meant.
         state = self._state("{backend: vm, vm: desk, typo: 1}")
         out: list[str] = []
-        with mock.patch.object(vm, "vm_control") as control, mock.patch.object(vm, "vm_exec") as run:
+        with (
+            mock.patch.object(vm, "vm_control") as control,
+            mock.patch.object(vm, "vm_exec") as run,
+        ):
             for verb in ("reset", "up", "exec ls"):
                 run_vm(state, verb, out.append)
         control.assert_not_called()
@@ -194,6 +197,8 @@ class VmCommandTests(unittest.TestCase):
             with mock.patch.object(vm, "vm_control", return_value=(0, "")) as control:
                 run_vm(state, verb, lambda _line: None)
             self.assertEqual(control.call_args.args, (verb, "--image", "debian"))
+            # Either can download a base image: the long limit, not the 90 s of a disk reset.
+            self.assertGreaterEqual(control.call_args.kwargs["timeout_s"], 900)
             self.assertEqual(control.call_args.kwargs["name"], "desk")
 
     def test_a_refused_up_does_not_claim_the_vm_is_booting(self) -> None:
@@ -250,9 +255,10 @@ class VmScriptTests(unittest.TestCase):
         done = self._up("--net", "none", "--wait", "0")
         self.assertIn("ssh not ready after 0s", done.stderr)
 
-
     def test_up_refuses_another_display_and_the_images_name(self) -> None:
-        self.assertIn("display=, wanted 1", self._up("--net", "none", "--display").stderr)
+        self.assertIn(
+            "display=, wanted 1", self._up("--net", "none", "--display").stderr
+        )
         self.assertEqual(self._up("--net", "none").returncode, 0)
         named = subprocess.run(
             ["bash", str(_SCRIPT), "--name", "images", "status"],
@@ -280,9 +286,13 @@ class VmImageTests(unittest.TestCase):
 
     def _setup(self, sums: str, **env: str) -> tuple[subprocess.CompletedProcess, Path]:
         home = Path(tempfile.mkdtemp())
-        return self._script(home, sums, "setup", **env), home / "vm-images" / "ubuntu.img"
+        return self._script(
+            home, sums, "setup", **env
+        ), home / "vm-images" / "ubuntu.img"
 
-    def _script(self, home: Path, sums: str, *args: str, **env: str) -> subprocess.CompletedProcess:
+    def _script(
+        self, home: Path, sums: str, *args: str, **env: str
+    ) -> subprocess.CompletedProcess:
         stubs = home / "stubs"
         stubs.mkdir(exist_ok=True)
         for tool in ("qemu-system-x86_64", "qemu-img", "xorriso", "ssh", "ssh-keygen"):
@@ -328,7 +338,6 @@ class VmImageTests(unittest.TestCase):
         done, image = self._setup("", SOPHON_VM_IMAGE_SHA256=digest, **url)
         self.assertTrue(image.is_file(), done.stderr)
 
-
     def test_the_image_is_recorded_with_the_disk_and_reset_can_change_it(self) -> None:
         home = Path(tempfile.mkdtemp())
         debian = hashlib.sha512(b"image bytes").hexdigest()
@@ -338,13 +347,19 @@ class VmImageTests(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0)
         self.assertFalse((home / "vm" / "image").exists())
         done = self._script(home, sums, "setup", "--image", "debian")
-        self.assertEqual((home / "vm" / "image").read_text().strip(), "debian", done.stderr)
+        self.assertEqual(
+            (home / "vm" / "image").read_text().strip(), "debian", done.stderr
+        )
         (home / "vm" / "disk.qcow2").write_text("")  # qemu-img is a stub
         refused = self._script(home, sums, "setup", "--image", "ubuntu")
         self.assertIn("/vm reset rebuilds it from ubuntu", refused.stderr)
         ubuntu = hashlib.sha256(b"image bytes").hexdigest()
         rebuilt = self._script(
-            home, f"{ubuntu} *jammy-server-cloudimg-amd64.img\n", "reset", "--image", "ubuntu"
+            home,
+            f"{ubuntu} *jammy-server-cloudimg-amd64.img\n",
+            "reset",
+            "--image",
+            "ubuntu",
         )
         self.assertIn("rebuilt from ubuntu", rebuilt.stdout, rebuilt.stderr)
         self.assertEqual((home / "vm" / "image").read_text().strip(), "ubuntu")
@@ -363,6 +378,43 @@ class VmImageTests(unittest.TestCase):
         )
         self.assertTrue((home / "vm-images" / "debian.img").is_file(), done.stderr)
 
+    def test_reset_keeps_the_image_unless_named_and_the_disk_until_the_new_base_is_there(
+        self,
+    ) -> None:
+        home = Path(tempfile.mkdtemp())
+        vm_dir = home / "vm"
+        debian = hashlib.sha512(b"image bytes").hexdigest()
+        sums = f"{debian}  debian-13-generic-amd64.qcow2\n"
+        self._script(home, sums, "setup", "--image", "debian")
+        (vm_dir / "disk.qcow2").write_text("old disk")  # qemu-img is a stub
+        done = self._script(home, sums, "reset")
+        self.assertIn("reset to a clean base image", done.stdout, done.stderr)
+        self.assertEqual((vm_dir / "image").read_text().strip(), "debian")
+        (vm_dir / "disk.qcow2").write_text("old disk")
+        failed = self._script(
+            home, "", "reset", "--image", "ubuntu"
+        )  # no checksum list
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual((vm_dir / "disk.qcow2").read_text(), "old disk")
+        self.assertEqual((vm_dir / "image").read_text().strip(), "debian")
+
+    def test_an_image_record_without_a_disk_is_not_trusted(self) -> None:
+        home = Path(tempfile.mkdtemp())
+        (home / "vm").mkdir()
+        (home / "vm" / "image").write_text(
+            "ubuntu\n"
+        )  # left by a disk that was never made
+        debian = hashlib.sha512(b"image bytes").hexdigest()
+        done = self._script(
+            home,
+            f"{debian}  debian-13-generic-amd64.qcow2\n",
+            "setup",
+            "--image",
+            "debian",
+        )
+        self.assertTrue((home / "vm-images" / "debian.img").is_file(), done.stderr)
+        self.assertEqual((home / "vm" / "image").read_text().strip(), "debian")
+
     def test_stray_arguments_are_refused(self) -> None:
         home = Path(tempfile.mkdtemp())
         for args, said in (
@@ -371,6 +423,10 @@ class VmImageTests(unittest.TestCase):
             (("--name",), "--name needs a value"),
             (("--name", "", "status"), "--name needs a value"),
             (("provision", "-x"), "usage: provision RECIPE"),
+            (("provision", "desktop", "--name", "desk"), "usage: provision RECIPE"),
+            (("wait", "10", "--name"), "usage: wait [SECONDS]"),
+            (("wait", "soon"), "usage: wait [SECONDS]"),
+            (("exec-b64", "1", "x"), "usage: exec-b64"),
         ):
             done = self._script(home, "", *args)
             self.assertIn(said, done.stderr, args)
