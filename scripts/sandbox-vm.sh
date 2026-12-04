@@ -4,12 +4,16 @@
 set -euo pipefail
 
 die() { echo "error: $*" >&2; exit 1; }
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-VM_NAME=""
-if [[ "${1:-}" == "--name" ]]; then
-  [[ -n "${2:-}" ]] || die "--name needs a value"
-  VM_NAME="$2"; shift 2
-fi
+# --want-net NET: the network the active profile asks for. Verbs that drive a running VM refuse one
+# booted with another: a net=none profile never acts on an open VM.
+VM_NAME="" WANT_NET=""
+while [[ "${1:-}" == --name || "${1:-}" == --want-net ]]; do
+  [[ -n "${2:-}" ]] || die "$1 needs a value"
+  if [[ "$1" == --name ]]; then VM_NAME="$2"; else WANT_NET="$2"; fi
+  shift 2
+done
 [[ -z "$VM_NAME" || "$VM_NAME" =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]] || die "VM name must be lowercase letters, digits, hyphens"
 [[ "$VM_NAME" != images ]] || die "VM name images is taken by the base images' folder"
 VM_ROOT="${SOPHON_VM_DIR:-$HOME/.local/share/sophon/vm}"
@@ -102,6 +106,7 @@ ssh_base() {
   ssh -i "$KEY" -p "$(booted 1 || echo "$SSH_PORT")" \
     -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
     -o LogLevel=ERROR -o BatchMode=yes -o ConnectTimeout=5 \
+    -o ServerAliveInterval=5 -o ServerAliveCountMax=3 \
     -o ControlMaster=auto -o ControlPath="$CTL" -o ControlPersist=600 \
     "$VM_USER@127.0.0.1" "$@"
 }
@@ -115,6 +120,21 @@ free_port() {
 }
 
 ssh_ready() { ssh_base true >/dev/null 2>&1; }
+# The reused connection belongs to one boot of the guest: drop it when the guest restarts or is rolled back.
+drop_ssh() { ssh -O exit -o ControlPath="$CTL" x >/dev/null 2>&1 || true; rm -f "$CTL"; }
+
+same_net() {
+  [[ -z "$WANT_NET" || "$(booted 2)" == "$WANT_NET" ]] \
+    || die "VM runs with net=$(booted 2) but the profile wants net=$WANT_NET: /vm down, then /vm up"
+}
+
+# QEMU's control socket: works whatever state the guest is in. Client: src/integrations/shell/qmp.py.
+qmp() {
+  running || die "VM is not running (/vm up)"
+  same_net
+  need python3 python3
+  python3 "$HERE/../src/integrations/shell/qmp.py" "$QMP" "$@"
+}
 
 write_seed() {
   local tmp
@@ -281,7 +301,7 @@ cmd_down() {
   running || { echo "not running"; rm -f "$PIDFILE"; return 0; }
   local pid; pid="$(cat "$PIDFILE")"
   ssh_base 'sudo poweroff' >/dev/null 2>&1 || true
-  ssh -O exit -o ControlPath="$CTL" x >/dev/null 2>&1 || true
+  drop_ssh
   for _ in $(seq 1 20); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
   kill -0 "$pid" 2>/dev/null && kill "$pid" 2>/dev/null || true
   rm -f "$PIDFILE" "$BOOTED" "$CTL" "$QMP"
@@ -337,6 +357,13 @@ cmd_provision() {
   ssh_base 'bash -s' <"$file"
 }
 
+cmd_click() {
+  [[ $# -ge 2 && $# -le 3 ]] || die "usage: click X Y [left|right|middle]"
+  running || die "VM is not running (/vm up)"
+  [[ "$(booted 5)" == 1 ]] || die "this VM has no pointer device: boot a profile with display: true"
+  qmp click "$@"
+}
+
 cmd_ssh_hint() {
   echo "ssh -i $KEY -p $(booted 1 || echo "$SSH_PORT") -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null $VM_USER@127.0.0.1"
 }
@@ -350,6 +377,8 @@ case "${1:-status}" in
   reset) shift; cmd_reset "$@" ;;
   exec-b64) shift; cmd_exec_b64 "$@" ;;
   provision) shift; cmd_provision "$@" ;;
+  screenshot|type-b64|key) [[ $# -eq 2 ]] || die "usage: $1 ARG"; qmp "$@" ;;
+  click) shift; cmd_click "$@" ;;
   ssh) shift; if [[ $# -gt 0 ]]; then ssh_base "$@"; else cmd_ssh_hint; fi ;;
-  *) die "usage: sandbox-vm.sh [--name NAME] setup|up [--net none|full] [--mem MB] [--cpus N] [--disk SIZE] [--image ubuntu|debian] [--display] [--wait [s]]|wait [s]|status|down|reset [--image ubuntu|debian]|ssh [cmd]|provision RECIPE|exec-b64 T CWD CMD [NET]" ;;
+  *) die "usage: sandbox-vm.sh [--name NAME] [--want-net none|full] setup|up [--net none|full] [--mem MB] [--cpus N] [--disk SIZE] [--image ubuntu|debian] [--display] [--wait [s]]|wait [s]|status|down|reset [--image ubuntu|debian]|ssh [cmd]|provision RECIPE|exec-b64 T CWD CMD [NET]|screenshot FILE|type-b64 TEXT|key COMBO|click X Y [BUTTON]" ;;
 esac

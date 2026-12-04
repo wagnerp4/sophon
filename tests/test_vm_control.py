@@ -1,20 +1,26 @@
 from __future__ import annotations
 
+import base64
 import contextlib
 import io
 import json
+import os
+import shlex
+import shutil
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from integrations.shell import qmp
+from integrations.shell import qmp, vm
 
 _PNG = (
     b"\x89PNG\r\n\x1a\n"
@@ -197,6 +203,126 @@ class ClientTests(unittest.TestCase):
         self.addCleanup(client.close)
         with self.assertRaisesRegex(qmp.QmpError, "in time"):
             client.cmd("system_reset")
+
+
+_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "sandbox-vm.sh"
+_LOG_ARGS = '#!/bin/sh\necho "$(basename "$0") $*" >>"$CALLS"\n'
+
+
+@unittest.skipUnless(shutil.which("bash") and sys.platform != "win32", "needs bash")
+class ControlScriptTests(unittest.TestCase):
+    """The script's screen, input and snapshot verbs against a 'running' VM: this process's pid,
+    stubs for python3 (the control client), qemu-img and ssh. They log their arguments."""
+
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.vm_dir = Path(folder.name) / "vm"
+        self.vm_dir.mkdir()
+        (self.vm_dir / "disk.qcow2").write_text("")
+        self.stubs = Path(folder.name) / "bin"
+        self.stubs.mkdir()
+        self.calls = Path(folder.name) / "calls"
+        self.calls.write_text("")
+        self.snapshots = (
+            ""  # what `qemu-img snapshot -l` lists after its two header lines
+        )
+        for tool in ("python3", "ssh"):
+            self.stub(tool, _LOG_ARGS + ("exit 255\n" if tool == "ssh" else ""))
+        self.stub(
+            "qemu-img",
+            _LOG_ARGS + 'case "$*" in *" -l "*) printf "h\\nh\\n%s" "$SNAPS" ;; esac\n',
+        )
+
+    def stub(self, name: str, body: str) -> None:
+        (self.stubs / name).write_text(body)
+        (self.stubs / name).chmod(0o755)
+
+    def boot(self, booted: str = "2222 full 2048 2 1") -> None:
+        (self.vm_dir / "qemu.pid").write_text(str(os.getpid()))
+        (self.vm_dir / "booted").write_text(booted + "\n")
+
+    def run_script(self, *args: str) -> tuple[int, str, list[str]]:
+        env = {
+            **os.environ,
+            "SOPHON_VM_DIR": str(self.vm_dir),
+            "PATH": f"{self.stubs}{os.pathsep}{os.environ['PATH']}",
+            "CALLS": str(self.calls),
+            "SNAPS": self.snapshots,
+        }
+        done = subprocess.run(
+            ["bash", str(_SCRIPT), *args],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        return (
+            done.returncode,
+            done.stdout + done.stderr,
+            self.calls.read_text().splitlines(),
+        )
+
+    def test_input_goes_to_the_control_socket_of_a_vm_with_the_profiles_network(
+        self,
+    ) -> None:
+        self.boot()
+        code, _out, calls = self.run_script("--want-net", "full", "key", "esc")
+        self.assertEqual(code, 0)
+        client = _SCRIPT.parent / "../src/integrations/shell/qmp.py"
+        self.assertEqual(
+            calls, [f"python3 {client} {self.vm_dir / 'qmp.sock'} key esc"]
+        )
+
+    def test_a_vm_with_another_network_is_not_driven(self) -> None:
+        self.boot()
+        verbs = [
+            ("type-b64", "aGk="),
+            ("key", "esc"),
+            ("click", "1", "2"),
+            ("screenshot", "/x.png"),
+        ]
+        for verb in verbs:
+            code, out, calls = self.run_script("--want-net", "none", *verb)
+            self.assertEqual(code, 1, verb)
+            self.assertIn(
+                "runs with net=full but the profile wants net=none", out, verb
+            )
+            self.assertFalse(
+                [call for call in calls if call.startswith(("python3", "ssh"))], verb
+            )
+
+    def test_click_needs_a_display_and_verbs_need_a_running_vm(self) -> None:
+        self.assertIn("not running", self.run_script("key", "esc")[1])
+        self.boot("2222 full 2048 2 0")
+        self.assertIn("no pointer device", self.run_script("click", "1", "2")[1])
+
+
+class ArgvTests(unittest.TestCase):
+    def test_from_windows_the_script_runs_without_an_outer_shell(self) -> None:
+        with (
+            mock.patch.object(vm.sys, "platform", "win32"),
+            mock.patch.object(vm, "to_wsl_path", lambda path: "/mnt/c/s.sh"),
+        ):
+            argv = vm._argv("key", "$(reboot)", name="desk", net="none")
+        self.assertEqual(
+            argv[:6], ["wsl.exe", "-d", vm.wsl_distro(), "--exec", "bash", "-lc"]
+        )
+        script = base64.b64decode(argv[6].split()[2]).decode("utf-8")
+        self.assertEqual(
+            shlex.split(script),
+            [
+                "bash",
+                "/mnt/c/s.sh",
+                "--name",
+                "desk",
+                "--want-net",
+                "none",
+                "key",
+                "$(reboot)",
+            ],
+        )
 
 
 if __name__ == "__main__":
