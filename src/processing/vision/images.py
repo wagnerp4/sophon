@@ -61,3 +61,74 @@ def image_keep() -> int:
     return int(raw) if raw.isdigit() else 3
 
 
+def _noted(message: dict, paths: list[str], reason: str) -> dict:
+    out = {key: value for key, value in message.items() if key != "images"}
+    text = str(out.get("content") or "")
+    names = ", ".join(Path(path).name for path in paths)
+    out["content"] = (
+        text + "\n" if text else ""
+    ) + f"[image not shown: {names} ({reason})]"
+    return out
+
+
+def prepare(messages: list[dict], *, vision: bool, keep: int = 3) -> list[dict]:
+    """The messages for one call: no images for a model that takes none, else only the latest `keep`."""
+    out: list[dict] = []
+    left = max(0, keep)
+    for message in reversed(messages):
+        paths = message_images(message)
+        if not paths:
+            out.append(message)
+        elif not vision:
+            out.append(_noted(message, paths, "this model does not take images"))
+        else:
+            usable = [path for path in paths if not image_error(path)]
+            shown = usable[len(usable) - left :] if left else []
+            left -= len(shown)
+            dropped = [path for path in paths if path not in shown]
+            item = (
+                _noted(message, dropped, "older or missing, no longer attached")
+                if dropped
+                else dict(message)
+            )
+            if shown:
+                item["images"] = shown
+            else:
+                item.pop("images", None)
+            out.append(item)
+    out.reverse()
+    return out
+
+
+def hf_content(message: dict) -> object:
+    """Content for a transformers chat template: parts when the message shows images, else unchanged."""
+    paths = message_images(message)
+    if not paths:
+        return message.get("content")
+    text = [{"type": "text", "text": str(message.get("content") or "")}]
+    images = [{"type": "image", "path": path} for path in paths]
+    # A tool result reads as its text, then what it shows. A user turn puts the image first.
+    return text + images if message.get("role") == "tool" else images + text
+
+
+def data_url(path: str | Path) -> str:
+    file = Path(path)
+    return f"data:{IMAGE_TYPES[file.suffix.lower()]};base64," + base64.b64encode(
+        file.read_bytes()
+    ).decode("ascii")
+
+
+def split_data_url(url: str) -> tuple[str, str]:
+    """("image/png", base64) of a data URL, or ("", "") for anything else."""
+    head, sep, data = str(url).partition(";base64,")
+    if not sep or not head.startswith("data:"):
+        return "", ""
+    return head[len("data:") :], data
+
+
+def openai_content(text: str, paths: list[str]) -> list[dict]:
+    """Content parts in the OpenAI chat format, images as data URLs."""
+    parts: list[dict] = [
+        {"type": "image_url", "image_url": {"url": data_url(path)}} for path in paths
+    ]
+    return parts + [{"type": "text", "text": text}]
