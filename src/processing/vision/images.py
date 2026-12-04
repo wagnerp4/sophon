@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import base64
 import os
+import shlex
 from pathlib import Path
 
 IMAGE_TYPES = {
@@ -35,6 +36,47 @@ def image_error(path: str | Path) -> str:
     if file.stat().st_size > MAX_IMAGE_BYTES:
         return f"{file.name}: larger than {MAX_IMAGE_BYTES // (1024 * 1024)} MB"
     return ""
+
+
+def attachments(text: str, root: str | Path) -> tuple[list[str], list[str]]:
+    """The files named after /image and the reasons others were refused. The text is one path that
+    may hold spaces or quotes, or several paths in shell quoting. Relative ones start at root.
+
+    Never raises: a path the system cannot look at (unknown ~user, too long, no permission) or an
+    unbalanced quote is a refusal, not an end to the session.
+    """
+
+    def place(word: str) -> Path:
+        path = Path(word).expanduser()
+        return path if path.is_absolute() else Path(root) / path
+
+    def check(word: str) -> tuple[str, str]:
+        try:
+            path = place(word)
+            return (
+                ("", problem)
+                if (problem := image_error(path))
+                else (str(path.resolve()), "")
+            )
+        except (OSError, RuntimeError, ValueError) as exc:
+            return "", f"{word}: cannot be read ({exc})"
+
+    whole, _ = check(text)
+    if whole:
+        return [whole], []
+    try:
+        words = shlex.split(text)
+    except ValueError:  # an apostrophe in a name: what's up.png
+        words = [text]
+    paths: list[str] = []
+    errors: list[str] = []
+    for word in words:
+        path, problem = check(word)
+        if path:
+            paths.append(path)
+        else:
+            errors.append(problem)
+    return paths, errors
 
 
 def message_images(message: dict) -> list[str]:
