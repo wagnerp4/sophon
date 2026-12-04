@@ -99,6 +99,38 @@ class ImageRoutingTests(unittest.TestCase):
         )
         self.assertEqual(out[4]["content"][1], {"type": "text", "text": "and this"})
 
+    def test_anthropic_puts_results_and_image_in_one_user_turn(self) -> None:
+        from backend.anthropic.backend import openai_messages_to_anthropic
+
+        _system, out = openai_messages_to_anthropic(
+            agent_runtime.messages_for_server(self.turn)
+        )
+        self.assertEqual([m["role"] for m in out], ["user", "assistant", "user"])
+        self.assertEqual(
+            [block["type"] for block in out[2]["content"]],
+            ["tool_result", "image", "text"],
+        )
+        self.assertEqual(
+            out[2]["content"][1]["source"],
+            {"type": "base64", "media_type": "image/png", "data": "iVBORw=="},
+        )
+        self.assertEqual(out[0]["content"], "look at the desktop")
+
+    def test_ollama_gets_base64_next_to_the_text(self) -> None:
+        from backend.ollama.backend import _native_messages
+
+        out = _native_messages(agent_runtime.messages_for_server(self.turn))
+        self.assertEqual(
+            out[3],
+            {
+                "role": "user",
+                "content": "What the tool results above show.",
+                "images": ["iVBORw=="],
+            },
+        )
+        self.assertIs(out[0], out[0])
+        self.assertEqual(out[2]["content"], "screenshot 1x1")
+
     def test_the_setting_decides_what_goes_out(self) -> None:
         state = SimpleNamespace(backend_id="lmstudio", vision="")
         self.assertFalse(agent_runtime.vision_on(state))

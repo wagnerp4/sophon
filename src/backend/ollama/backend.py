@@ -155,6 +155,27 @@ def chat_complete(
     ).text
 
 
+def _native_messages(messages: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Ollama takes a message's images as base64 strings next to its text, not as content parts."""
+    from processing.vision.images import split_data_url
+
+    out: list[dict[str, object]] = []
+    for msg in messages:
+        content = msg.get("content")
+        if not isinstance(content, list):
+            out.append(msg)
+            continue
+        parts = [part for part in content if isinstance(part, dict)]
+        text = "".join(str(part.get("text") or "") for part in parts if part.get("type") == "text")
+        urls = [part.get("image_url") for part in parts if part.get("type") == "image_url"]
+        images = [split_data_url(url.get("url", "") if isinstance(url, dict) else str(url or ""))[1] for url in urls]
+        item = {**msg, "content": text}
+        if any(images):
+            item["images"] = [data for data in images if data]
+        out.append(item)
+    return out
+
+
 def chat_complete_result(
     model: str,
     messages: list[dict[str, object]],
@@ -170,7 +191,7 @@ def chat_complete_result(
     url = f"{base}/api/chat"
     body_obj: dict[str, object] = {
         "model": model,
-        "messages": messages,
+        "messages": _native_messages(messages),
         "stream": False,
         "options": {"num_predict": max_new_tokens},
     }
