@@ -1,5 +1,13 @@
 from __future__ import annotations
 
+# Modules bitsandbytes must not quantize, per model type. Gemma 4 unified casts pixels to the dtype
+# of its patch layer's weight, which is uint8 once quantized, and then fails on the first image.
+# Names match from the start of the module path, hence the "model." prefix. Naming any module
+# replaces the quantizer's own default, the output head, so that is listed too.
+QUANTIZATION_SKIPS: dict[str, tuple[str, ...]] = {
+    "gemma4_unified": ("model.embed_vision", "model.embed_audio", "lm_head"),
+}
+
 BUILTIN_SPECIAL_TOKEN_PATTERNS: tuple[str, ...] = (
     r"</s>",
     r"<s>",
