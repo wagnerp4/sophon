@@ -115,13 +115,11 @@ def bwrap_argv(
     under /run (docker, agents, WSL interop to Windows programs) are not there.
 
     With home, the home directory and /mnt (the Windows drives under WSL) are empty too, apart
-    from the tool directories Landlock also allows and the paths in keep: no ~/.ssh, no browser
-    profile, no other project. With env, the command starts from exactly that environment.
+    from the paths in keep, bound back read-only: no ~/.ssh, no browser profile, no other
+    project. With env, the command starts from exactly that environment.
     """
     from integrations.shell.landlock import (
-        HOME_CONFIG,
         READONLY_NAMES,
-        TOOL_HOMES,
         is_hidden_name,
         linked_policy_folder,
     )
@@ -145,10 +143,11 @@ def bwrap_argv(
     ws = path_map(workspace)
     argv = [program, "--die-with-parent", "--new-session", "--unshare-all", "--ro-bind", "/", "/"]
     argv += ["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run"]
-    if home:
-        argv += ["--tmpfs", home, *(("--tmpfs", "/mnt") if mnt else ())]
-        for path in (*(f"{home}/{rel}" for rel in (*TOOL_HOMES, *HOME_CONFIG)), *keep):
-            argv += ["--ro-bind-try", path, path]  # only what exists
+    emptied = (home, *(("/mnt",) if mnt else ())) if home else ()
+    for path in emptied:
+        argv += ["--tmpfs", path]
+    for path in keep if home else ():
+        argv += ["--ro-bind-try", path, path]  # only what exists
     if env is not None:
         argv.append("--clearenv")
         for name, value in env.items():
@@ -168,6 +167,10 @@ def bwrap_argv(
     for path in ro_binds:
         argv += ["--ro-bind", path, path]
     return [*argv, "--chdir", path_map(cwd), *inner]
+
+
+def _within(path: str, root: str) -> bool:
+    return path == root or path.startswith(root.rstrip("/") + "/")
 
 
 def _root_controlled(name: str) -> Path | None:
@@ -256,7 +259,7 @@ def windows_confined_argv(
         # Not a login shell: with the home directory emptied there is no profile to read.
         inner = bwrap_argv(
             ["bash", "-c", command], program=_WSL_BWRAP, workspace=workspace, cwd=cwd, mode=mode,
-            path_map=to_wsl_path, home=home, env=_wsl_env(home), keep=_git_dirs(workspace, to_wsl_path),
+            path_map=to_wsl_path, home=home, env=_wsl_env(home), keep=_wsl_keep(home, workspace),
         )  # fmt: skip
     except (SandboxRefused, OSError, RuntimeError) as exc:
         return f"error: sandbox unavailable ({exc})"
@@ -278,6 +281,15 @@ def wsl_home() -> str:
         found = ""
     cache["home"] = found if found.startswith("/") and found != "/" else ""
     return cache["home"]
+
+
+def _wsl_keep(home: str, workspace: Path) -> tuple[str, ...]:
+    """What comes back into the emptied WSL home: the tool folders and git config Landlock
+    allows, and a git worktree's folders."""
+    from integrations.shell.landlock import HOME_CONFIG, TOOL_HOMES
+
+    named = [f"{home}/{rel}" for rel in (*TOOL_HOMES, *HOME_CONFIG)]
+    return (*named, *_git_dirs(workspace, to_wsl_path))
 
 
 def _wsl_env(home: str) -> dict[str, str]:
@@ -389,10 +401,6 @@ def linux_confined_argv(
     if "bwrap" not in layers:
         return inner
     home = "" if layered else os.path.realpath(os.path.expanduser("~"))
-
-    def resolve(path: Path) -> str:
-        return str(path.resolve())
-
     try:
         return bwrap_argv(
             inner,
@@ -400,13 +408,13 @@ def linux_confined_argv(
             workspace=workspace,
             cwd=cwd,
             mode=mode,
-            path_map=resolve,
+            path_map=lambda path: str(path.resolve()),
             binds=(tmp,) if tmp else (),
             ro_binds=_hidden_interpreter() if layered else (),
             landlock_inside=layered,
             home=home,
             mnt=os.path.isdir("/mnt"),
-            keep=(*_kept_paths(home, workspace), *_git_dirs(workspace, resolve)) if home else (),
+            keep=_home_binds(home, workspace) if home else (),
         )
     except (SandboxRefused, OSError, RuntimeError) as exc:
         # OSError: .sophon cannot be created. RuntimeError: a link loop where a bind needs the target.
@@ -429,23 +437,65 @@ def launcher_problem(workspace: Path) -> str:
     return ""
 
 
-def _kept_paths(home: str, workspace: Path) -> tuple[str, ...]:
-    """Paths under the emptied home directory or /mnt that a command still needs to run: this
-    interpreter and its venv, SOPHON_SANDBOX_READ, and PATH entries inside the home directory.
+def _home_binds(home: str, workspace: Path) -> tuple[str, ...]:
+    """What comes back, read-only, into the home directory and /mnt that bubblewrap alone empties:
+    the tool folders and git config Landlock allows, this interpreter and its venv,
+    SOPHON_SANDBOX_READ, PATH entries inside home, and a git worktree's folders.
 
-    Never the home directory itself, no folder that holds the workspace (~/code for ~/code/proj
-    would bring back the projects next to it), no relative entry, and no Windows directory just
-    because it is on PATH."""
-    named = [sys.prefix, sys.base_prefix, *os.environ.get("SOPHON_SANDBOX_READ", "").split(os.pathsep)]
-    on_path = os.environ.get("PATH", "").split(os.pathsep)
-    ws = str(workspace.resolve()).rstrip("/") + "/"
+    Each is bound by its real path, and only when nothing on the way there can be steered: a link
+    that lies in home or leads into it, or a step into the workspace, is something a confined
+    command may have planted (.venv/bin -> ~/.ssh) for the next one. A folder that holds the
+    workspace (~/go for ~/go/src/proj) comes back as its other entries, never whole: the projects
+    next to the workspace stay out.
+    """
+    from integrations.shell.landlock import HOME_CONFIG, TOOL_HOMES, worktree_git_dirs
+
+    ws = os.path.realpath(workspace)
+    named = [sys.prefix, sys.base_prefix, *_sandbox_read()]
+    on_path = [e for e in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(e)]
+    tools = [os.path.join(home, rel) for rel in (*TOOL_HOMES, *HOME_CONFIG)]
+    wanted = [e for e in named if _within(os.path.abspath(e), home) or _within(os.path.abspath(e), "/mnt")]
+    wanted += [e for e in on_path if _within(os.path.abspath(e), home)]
+    wanted += worktree_git_dirs(ws)
     kept: list[str] = []
-    for entry, roots in [(e, (home + "/", "/mnt/")) for e in named] + [(e, (home + "/",)) for e in on_path]:
-        real = os.path.realpath(entry.strip()) if os.path.isabs(entry.strip()) else ""
-        holds_workspace = ws.startswith(real.rstrip("/") + "/")
-        if real.startswith(roots) and not holds_workspace and real not in kept:
-            kept.append(real)
+    for path in [*tools, *wanted]:
+        real = _unsteered(path, home, ws)
+        if not real or real == home or not os.path.exists(real):
+            continue
+        if _within(ws, real):  # it holds the workspace
+            if path not in tools:
+                continue  # ~/code on PATH would bring back every project next to it
+            first = os.path.relpath(ws, real).split(os.sep)[0]
+            try:
+                parts = [os.path.join(real, name) for name in sorted(os.listdir(real)) if name != first]
+            except OSError:
+                parts = []
+        else:
+            parts = [real]
+        kept += [part for part in parts if _unsteered(part, home, ws) == part and part not in kept]
     return tuple(kept)
+
+
+def _unsteered(path: str, home: str, workspace: str) -> str:
+    """path's real location, or "" when a confined command could have changed where it leads:
+    a link on the way that lies in home or points into it, or a step that reaches into the
+    workspace (the workspace is bound as it is, so nothing in it needs keeping either)."""
+    parts = os.path.abspath(path).split(os.sep)
+    for end in range(2, len(parts) + 1):
+        step = os.sep.join(parts[:end])
+        real = os.path.realpath(step)
+        if _within(real, workspace):
+            return ""
+        if os.path.islink(step) and (_within(os.path.realpath(os.path.dirname(step)), home) or _within(real, home)):
+            return ""
+    return os.path.realpath(path)
+
+
+def _sandbox_read() -> list[str]:
+    """SOPHON_SANDBOX_READ entries, ~ expanded. Relative ones are ignored: they would depend on
+    where sophon was started."""
+    entries = [os.path.expanduser(e.strip()) for e in os.environ.get("SOPHON_SANDBOX_READ", "").split(os.pathsep)]
+    return [e for e in entries if os.path.isabs(e)]
 
 
 def _hidden_interpreter() -> tuple[str, ...]:
