@@ -5477,6 +5477,7 @@ def _execute_one_tool(state: _SessionState, call) -> str:
     from integrations.zotero.tools import ZOTERO_TOOL_NAMES, execute_zotero_tool
     from integrations.shell.runner import ShellSession
     from integrations.shell.tools import SHELL_TOOL_NAMES, execute_shell_tool
+    from integrations.shell.vm_tools import VM_TOOL_NAMES, run_vm_tool
     from processing.audio.speech.tools import SPEAK_TOOL_NAME, TRANSCRIBE_TOOL_NAME
     from processing.text.memory.tools import (
         MEMORY_PROPOSE,
@@ -5588,6 +5589,9 @@ def _execute_one_tool(state: _SessionState, call) -> str:
             return execute_github_tool(str(name), args)
         except Exception as exc:
             return f"error: {exc}"
+    if name in VM_TOOL_NAMES:
+        progress(name, args.get("text") or args.get("combo") or args.get("name") or "")
+        return run_vm_tool(state, str(name), args)  # turns its own failures into an error result
     if name in SHELL_TOOL_NAMES:
         if state.shell_session is None:
             state.shell_session = ShellSession(cwd=Path(state.project_root).resolve())
