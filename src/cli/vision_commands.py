@@ -1,0 +1,62 @@
+"""`/vision` and `/image`: whether the model is sent images, and which go with the next message."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+
+def handle_vision(state: Any, arg: str, emit: Callable[[str], None]) -> None:
+    from cli.agent_runtime import vision_on
+
+    choice = arg.strip().lower()
+    if choice in ("on", "off", "auto"):
+        state.vision = "" if choice == "auto" else choice
+    elif choice:
+        emit("usage: /vision [on|off|auto]")
+        return
+    setting = (
+        state.vision or os.environ.get("SOPHON_VISION", "").strip().lower() or "auto"
+    )
+    sent = vision_on(state)
+    emit(
+        f"vision: {setting}. Images are {'sent to' if sent else 'not sent to'} {state.backend_id}."
+    )
+    if setting == "on" and not sent:
+        if getattr(getattr(state, "model", None), "engine", "") == "mlx":
+            emit(
+                "(the MLX engine takes no images yet: SOPHON_HF_ENGINE=torch for this model)"
+            )
+        else:
+            emit("(this local model's chat template takes no images)")
+    if setting == "auto" and not sent and state.backend_id in ("lmstudio", "ollama"):
+        emit(
+            "(a local server does not say whether its model takes images: /vision on if it does)"
+        )
+
+
+def handle_image(state: Any, arg: str, emit: Callable[[str], None]) -> None:
+    from processing.vision.images import attachments
+
+    text = arg.strip()
+    if text == "clear":
+        state.pending_images.clear()
+    elif text:
+        paths, errors = attachments(text, state.project_root)
+        for problem in errors:
+            emit(f"error: {problem}")
+        state.pending_images.extend(paths)
+    names = ", ".join(Path(path).name for path in state.pending_images) or "none"
+    emit(f"images for your next message: {names}")
+
+
+def user_message(state: Any, text: str) -> dict[str, object]:
+    """The user's turn with its prepared text, and the images /image collected for it."""
+    message: dict[str, object] = {"role": "user", "content": text}
+    pending = getattr(state, "pending_images", None)
+    if pending:
+        message["images"] = list(pending)
+        pending.clear()
+    return message
