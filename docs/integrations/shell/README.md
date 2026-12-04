@@ -34,7 +34,7 @@ Only while the active sandbox profile is a VM, the model also gets tools that ac
 | `vm_reboot` | Reboot and wait, with a report when the guest stays away |
 | `vm_snapshot`, `vm_restore`, `vm_snapshots` | Checkpoints of disk and memory |
 
-Each asks first until an allow rule names it; the prompt shows the arguments, such as the text `vm_type` would type. The same verbs exist as `/vm` commands. Worked example: entry 8 in [reference/sandbox-workflows.md](../../reference/sandbox-workflows.md).
+Each asks first until an allow rule names it; the prompt shows the arguments as plain text, such as the whole text `vm_type` would type (at most 500 characters per call). The same verbs exist as `/vm` commands. Worked example: entry 8 in [reference/sandbox-workflows.md](../../reference/sandbox-workflows.md).
 
 Interactive shell typing lives in the Editor Terminal tab. Chat uses tool calls through the model.
 

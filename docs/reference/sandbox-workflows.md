@@ -179,8 +179,8 @@ Work, as commands for you and as tools for the model:
 
 | Command | Tool | Does |
 | --- | --- | --- |
-| `/vm screenshot [FILE]` | `vm_screenshot` | Whole display to a new PNG under `data/vm/` |
-| `/vm type TEXT` | `vm_type` | Types on the VM's keyboard, US layout. In the tool a newline presses Enter |
+| `/vm screenshot [FILE.png]` | `vm_screenshot` | Whole display to a new PNG under `data/vm/`, or to the file you name |
+| `/vm type TEXT` | `vm_type` | Types on the VM's keyboard, US layout, at most 500 characters at once. In the tool a newline presses Enter |
 | `/vm key COMBO` | `vm_key` | One combination: `super+ret`, `ctrl+alt+f2`, `esc` |
 | `/vm click X Y [BUTTON]` | `vm_click` | Click at a pixel, top left is 0,0 |
 | `/vm reboot [--hard]` | `vm_reboot` | Reboots and waits for the guest. `--hard` resets without asking it |
@@ -201,7 +201,8 @@ Expect, measured on the KVM host:
 - Keys sent right after the desktop session starts are lost: give the compositor a second or two.
 - The desktop session runs whatever command is in `~/desktop/compositor` (sway at first) and never starts at boot, so a broken build cannot block a reboot. Software rendering only.
 - A checkpoint's memory loads only into a VM booted with the same settings and acceleration. Otherwise `/vm restore` says so, rolls the disk back and boots.
-- The `vm_*` tools exist only while a VM profile is active, and each asks first (1 this time, 2 allow-list, 3 decline). The prompt shows the arguments: the text to type, the checkpoint to restore. Answering 2 once per tool, or listing them under `permissions.allow` in `.sophon/harness.local.yaml`, lets a model drive the desktop unattended. Plan and chat mode refuse the six that change the VM.
+- The `vm_*` tools exist only while a VM profile is active, and each asks first (1 this time, 2 allow-list, 3 decline). The prompt shows the arguments as plain text with control characters escaped: the whole text to type, the checkpoint to restore. Answering 2 once per tool, or listing them under `permissions.allow` in `.sophon/harness.local.yaml`, lets a model drive the desktop unattended. Plan and chat mode refuse the six that change the VM.
+- Screenshots stay in `data/vm/` (git-ignored) until you delete them; each is a full PNG.
 - Every verb carries the profile's network: switching to a `net: none` profile while this VM runs online refuses `vm_type`, `/vm key` and the rest until `/vm down` and `/vm up`.
 
 The model sees the image `vm_screenshot` made, and a watchdog screenshot, when it takes images ([integrations/vision](../integrations/vision/README.md)). Gemma 4 12B got layout and focus right and misread small terminal text, so read text through the shell tools.
