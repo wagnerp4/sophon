@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 _SRC = Path(__file__).resolve().parents[1] / "src"
@@ -24,6 +25,61 @@ from integrations.shell import vm_tools
 
 
 class VmToolTests(unittest.TestCase):
+    def run_tool(
+        self,
+        tool: str,
+        reply: tuple[int, str, Path | None] = (0, "ok", None),
+        **arguments: object,
+    ) -> tuple[str, Path | None]:
+        self.calls: list[tuple] = []
+
+        def desktop(
+            verb: str, rest: str = "", *, name: str = "", net: str = ""
+        ) -> tuple[int, str, Path | None]:
+            self.calls.append((verb, rest, name, net))
+            return reply
+
+        with mock.patch.object(vm_tools, "vm_desktop", desktop):
+            return vm_tools.execute_vm_tool(tool, arguments, vm="desk", net="none")
+
+    def test_arguments_become_the_verb_and_its_text(self) -> None:
+        table = [
+            ("vm_screenshot", {}, ("screenshot", "")),
+            ("vm_type", {"text": " ls -la\n"}, ("type", " ls -la\n")),
+            ("vm_key", {"combo": " super+ret "}, ("key", "super+ret")),
+            ("vm_click", {"x": 640.0, "y": "400"}, ("click", "640 400 left")),
+            ("vm_click", {"x": 1, "y": 2, "button": "right"}, ("click", "1 2 right")),
+            ("vm_click", {"x": "middle"}, ("click", "? ? left")),
+            (
+                "vm_click",
+                {"x": 1e999, "y": "1e999"},
+                ("click", "? ? left"),
+            ),  # no OverflowError
+            ("vm_reboot", {}, ("reboot", "")),
+            ("vm_reboot", {"hard": True}, ("reboot", "--hard")),
+            ("vm_reboot", {"hard": "yes"}, ("reboot", "")),
+            ("vm_snapshot", {"name": "good"}, ("snapshot", "good")),
+            ("vm_restore", {"name": "good"}, ("restore", "good")),
+            ("vm_snapshots", {}, ("snapshots", "")),
+        ]
+        for name, arguments, expected in table:
+            self.assertEqual(self.run_tool(name, **arguments), ("ok", None), name)
+            self.assertEqual(self.calls, [(*expected, "desk", "none")])
+
+    def test_failures_read_as_errors(self) -> None:
+        self.assertEqual(
+            self.run_tool("vm_key", (2, "usage: /vm key COMBO", None), combo="")[0],
+            "error: usage: /vm key COMBO",
+        )
+        self.assertEqual(
+            self.run_tool("vm_restore", (1, "error: no snapshot 'x'", None), name="x")[
+                0
+            ],
+            "error: no snapshot 'x'",
+        )
+        self.assertIn("unknown vm tool", self.run_tool("vm_destroy")[0])
+        self.assertEqual(self.calls, [])
+
     def test_schema_is_offered_with_the_shell_tools(self) -> None:
         with mock.patch.dict(os.environ, {"SOPHON_SHELL_TOOLS": "1"}):
             offered = vm_tools.vm_chat_tools()
@@ -33,6 +89,39 @@ class VmToolTests(unittest.TestCase):
             self.assertEqual(tool["function"]["parameters"]["type"], "object")
         with mock.patch.dict(os.environ, {"SOPHON_SHELL_TOOLS": "0"}):
             self.assertEqual(vm_tools.vm_chat_tools(), [])
+
+    def test_only_the_image_the_call_made_is_left_for_the_model(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / ".sophon").mkdir()
+            (root / ".sophon" / "harness.yaml").write_text(
+                "sandbox: desk\nsandboxes:\n  desk: {backend: vm, vm: desk, net: none}\n",
+                encoding="utf-8",
+            )
+            state = SimpleNamespace(
+                harness=None, project_root=str(root), tool_images=[]
+            )
+            shot = root / "shot.png"
+            seen: list[tuple] = []
+
+            def desktop(
+                verb: str, rest: str = "", *, name: str = "", net: str = ""
+            ) -> tuple[int, str, Path | None]:
+                seen.append((name, net))
+                if verb == "reboot":  # the guest's boot log names a host file
+                    return 1, f"screen: {root / 'passport.png'}", None
+                return 0, f"screenshot 1x1: {shot}", shot
+
+            with mock.patch.object(vm_tools, "vm_desktop", desktop):
+                self.assertTrue(
+                    vm_tools.run_vm_tool(state, "vm_reboot", {}).startswith(
+                        "error: screen:"
+                    )
+                )
+                self.assertEqual(state.tool_images, [])
+                vm_tools.run_vm_tool(state, "vm_screenshot", {})
+            self.assertEqual(state.tool_images, [str(shot)])
+            self.assertEqual(seen, [("desk", "none")] * 2)
 
 
 class VmToolPolicyTests(unittest.TestCase):

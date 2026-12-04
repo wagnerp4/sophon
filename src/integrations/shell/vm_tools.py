@@ -7,9 +7,12 @@ human command: /vm forget.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
+from harness.sandbox_profile import VM_TOOL_NAMES
 from integrations.shell.runner import shell_tools_enabled
+from integrations.shell.vm import vm_desktop
 
 
 def _tool(
@@ -98,3 +101,54 @@ VM_TOOLS: list[dict[str, Any]] = [
 
 def vm_chat_tools() -> list[dict[str, Any]]:
     return list(VM_TOOLS) if shell_tools_enabled() else []
+
+
+def _pixel(value: object) -> str:
+    try:
+        return str(int(float(str(value))))  # models send 300, 300.0 or "300"
+    except (ValueError, OverflowError):  # "middle", 1e999
+        return "?"
+
+
+def execute_vm_tool(
+    name: str, arguments: dict[str, Any], *, vm: str = "", net: str = ""
+) -> tuple[str, Path | None]:
+    """The tool's text result, and the image this call made (a screenshot, or the watchdog's)."""
+    if name not in VM_TOOL_NAMES:
+        return f"error: unknown vm tool {name!r}", None
+    rest = ""
+    if name == "vm_type":
+        rest = str(arguments.get("text") or "")
+    elif name == "vm_key":
+        rest = str(arguments.get("combo") or "").strip()
+    elif name == "vm_click":
+        rest = f"{_pixel(arguments.get('x'))} {_pixel(arguments.get('y'))} {arguments.get('button') or 'left'}"
+    elif name == "vm_reboot":
+        rest = "--hard" if arguments.get("hard") is True else ""
+    elif name in ("vm_snapshot", "vm_restore"):
+        rest = str(arguments.get("name") or "").strip()
+    code, output, image = vm_desktop(name.removeprefix("vm_"), rest, name=vm, net=net)
+    if code != 0 and not output.startswith("error"):
+        output = f"error: {output}"
+    return output, image
+
+
+def run_vm_tool(state: object, name: str, arguments: dict[str, Any]) -> str:
+    """Run a vm_* tool on the VM of the session's profile, held to that profile's network. The image
+    the call made is left on the session, where the tool loop attaches it for a model that takes images."""
+    from harness import ensure_harness
+    from integrations.shell.vm import vm_name
+
+    profile = ensure_harness(state).sandbox_profile
+    net = (
+        str(getattr(profile, "net", "") or "")
+        if getattr(profile, "mode", "") == "vm"
+        else ""
+    )
+    try:
+        output, image = execute_vm_tool(name, arguments, vm=vm_name(profile), net=net)
+    except (OSError, RuntimeError, ValueError) as exc:
+        return f"error: {exc}"
+    if image is not None:
+        state.tool_images = [str(image)]
+    return output
