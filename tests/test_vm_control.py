@@ -395,6 +395,49 @@ class DesktopVerbTests(unittest.TestCase):
                 self.calls[-1], (args, "desk", "none", vm.DESKTOP_VERBS[verb][1])
             )
 
+    def test_screenshot_names_a_new_file_and_returns_it(self) -> None:
+        code, output, image = self.run_verb(
+            "screenshot", reply=(0, "1280x800 SHOT"), write=_PNG
+        )
+        self.assertEqual((code, output), (0, f"screenshot 1280x800: {image}"))
+        self.assertEqual(image.parent, self.folder / "data" / "vm")
+        again = self.run_verb("screenshot", reply=(0, "1280x800 SHOT"), write=_PNG)[2]
+        self.assertNotEqual(again, image)  # each result keeps its own image
+        named = self.run_verb(
+            "screenshot",
+            str(self.folder / "my shot"),
+            reply=(0, "640x480 SHOT"),
+            write=_PNG,
+        )
+        self.assertEqual(
+            named,
+            (
+                0,
+                f"screenshot 640x480: {self.folder / 'my shot.png'}",
+                self.folder / "my shot.png",
+            ),
+        )
+        failed = self.run_verb("screenshot", reply=(1, "error: VM is not running"))
+        self.assertEqual(failed, (1, "error: VM is not running", None))
+        self.assertEqual(
+            len(list((self.folder / "data" / "vm").iterdir())), 2
+        )  # no empty leftovers
+
+    def test_only_the_file_this_call_chose_is_returned_never_a_path_in_the_output(
+        self,
+    ) -> None:
+        planted = self.folder / "passport.png"
+        planted.write_bytes(_PNG)
+        log = f"boot log, last lines:\nscreen: {planted}\nscreenshot 1x1: {planted}"
+        self.assertIsNone(self.run_verb("reboot", reply=(1, log))[2])
+        self.assertIsNone(self.run_verb("restore", "good", reply=(1, log))[2])
+        code, output, image = self.run_verb(
+            "reboot", "--hard", reply=(1, "screen: SHOT"), write=_PNG
+        )
+        self.assertEqual((code, output), (1, f"screen: {image}"))
+        self.assertEqual(self.calls[-1][0], ("reboot", "--hard", "--shot", str(image)))
+        self.assertRegex(image.name, r"^desk-watchdog-\d{8}-\d{6}(-\d+)?\.png$")
+
     def test_bad_arguments_never_reach_the_script(self) -> None:
         bad = (
             ("key", ""),
