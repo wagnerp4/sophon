@@ -860,7 +860,7 @@ class BackendChoiceTests(unittest.TestCase):
             )
             with (
                 patch.object(sandbox, "_wsl_bwrap_available", return_value=True),
-                patch.object(sandbox, "wsl_home", return_value="/home/u"),
+                patch.object(sandbox, "wsl_login", return_value=("/home/u", "")),
             ):
                 win = sandbox.windows_confined_argv(
                     "ls", workspace=workspace, cwd=workspace, mode=mode
@@ -1136,12 +1136,18 @@ class HomeBindsTests(unittest.TestCase):
 
 
 class WindowsRouteTests(unittest.TestCase):
-    def _argv(self, home: str = "/home/u", workspace: Path | None = None):
+    def _argv(
+        self,
+        home: str = "/home/u",
+        workspace: Path | None = None,
+        login_path: str = "",
+        read: str = "",
+    ):
         workspace = workspace or Path(tempfile.mkdtemp())
         with (
             patch.object(sandbox, "_wsl_bwrap_available", return_value=True),
-            patch.object(sandbox, "wsl_home", return_value=home),
-            patch.dict(os.environ, {"SOPHON_WSL_DISTRO": "Arch"}),
+            patch.object(sandbox, "wsl_login", return_value=(home, login_path)),
+            patch.dict(os.environ, {"SOPHON_WSL_DISTRO": "Arch", "SOPHON_SANDBOX_READ": read}),
         ):
             return sandbox.windows_confined_argv(
                 "ls", workspace=workspace, cwd=workspace, mode="read-only"
@@ -1189,17 +1195,32 @@ class WindowsRouteTests(unittest.TestCase):
         self.assertTrue(script.endswith("'bash' '-c' 'ls'"), script[-40:])
         self.assertIn("cannot find the home directory", self._argv(home=""))
 
-    def test_wsl_home_is_asked_once_and_never_taken_as_root(self) -> None:
-        for out, code, want in (("/home/u\n", 0, "/home/u"), ("/\n", 0, ""), ("x", 1, "")):
+    def test_the_login_path_comes_along_without_windows_or_relative_entries(self) -> None:
+        login = "/home/u/.nvm/bin:/usr/local/go/bin:/usr/bin:/mnt/c/Windows:.:bin:/home/u/.nvm/bin"
+        script = _decoded(self._argv(login_path=login, read=os.pathsep.join(["/opt/tools", "/home/u/data", "relative"])))
+        self.assertIn(
+            "'--setenv' 'PATH' '/home/u/.nvm/bin:/usr/local/go/bin:/usr/bin' ", script
+        )
+        for path in ("/home/u/.nvm/bin", "/home/u/.cargo/bin", "/home/u/.gitconfig", "/opt/tools", "/home/u/data"):
+            self.assertIn(f"'--ro-bind-try' '{path}' '{path}'", script)
+        self.assertNotIn("relative", script)
+
+    def test_wsl_login_is_asked_once_per_distro_and_failures_again(self) -> None:
+        cases = (
+            ("/home/u\n/usr/bin:/bin\n", 0, ("/home/u", "/usr/bin:/bin"), 1),
+            ("/\n/usr/bin\n", 0, ("", ""), 2),
+            ("x", 1, ("", ""), 2),
+        )
+        for out, code, want, calls in cases:
             done = subprocess.CompletedProcess([], code, stdout=out)
             with (
-                patch.dict(sandbox.wsl_home.__dict__, {"cache": {}}),
+                patch.dict(sandbox.wsl_login.__dict__, {"cache": {}}),
                 patch.object(sandbox.subprocess, "run", return_value=done) as run,
             ):
-                self.assertEqual(sandbox.wsl_home(), want)
-                self.assertEqual(sandbox.wsl_home(), want)
-            run.assert_called_once()
-            self.assertIn("--exec", run.call_args.args[0])  # no outer shell
+                self.assertEqual(sandbox.wsl_login("Arch"), want)
+                self.assertEqual(sandbox.wsl_login("Arch"), want)
+            self.assertEqual(run.call_count, calls, out)  # a failure is not cached
+            self.assertEqual(run.call_args.args[0][:4], ["wsl.exe", "-d", "Arch", "--exec"])
 
     def test_a_worktree_keeps_its_git_folders_under_the_emptied_home(self) -> None:
         with patch.object(

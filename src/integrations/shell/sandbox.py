@@ -252,52 +252,75 @@ def windows_confined_argv(
             f"error: sandbox unavailable (no bubblewrap in WSL distro {distro!r}:"
             f" wsl -d {distro} -- sudo apt install bubblewrap, or set SOPHON_WSL_DISTRO)"
         )
-    home = wsl_home()
+    home, login_path = wsl_login(distro)
     if not home:
         return f"error: sandbox unavailable (cannot find the home directory in WSL distro {distro!r})"
+    path = _wsl_path(home, login_path)
     try:
         # Not a login shell: with the home directory emptied there is no profile to read.
         inner = bwrap_argv(
             ["bash", "-c", command], program=_WSL_BWRAP, workspace=workspace, cwd=cwd, mode=mode,
-            path_map=to_wsl_path, home=home, env=_wsl_env(home), keep=_wsl_keep(home, workspace),
+            path_map=to_wsl_path, home=home, env=_wsl_env(home, path),
+            keep=_wsl_keep(home, path, workspace),
         )  # fmt: skip
     except (SandboxRefused, OSError, RuntimeError) as exc:
         return f"error: sandbox unavailable ({exc})"
     return wsl_exec_argv(distro, inner)
 
 
-def wsl_home() -> str:
-    """The home directory inside the WSL distro, asked once. Empty when it cannot be found."""
-    cache: dict[str, str] = wsl_home.__dict__.setdefault("cache", {})
-    if "home" in cache:
-        return cache["home"]
+def wsl_login(distro: str) -> tuple[str, str]:
+    """HOME and PATH of a login shell in the WSL distro, asked once per distro. ("", "") when
+    the home directory cannot be found; that is asked again next time."""
+    cache: dict[str, tuple[str, str]] = wsl_login.__dict__.setdefault("cache", {})
+    if distro in cache:
+        return cache[distro]
     try:
         proc = subprocess.run(
-            ["wsl.exe", "-d", wsl_distro(), "--exec", "printenv", "HOME"],
-            capture_output=True, text=True, timeout=8, check=False,
+            ["wsl.exe", "-d", distro, "--exec", "bash", "-lc", 'printf "%s\\n%s\\n" "$HOME" "$PATH"'],
+            capture_output=True, text=True, timeout=15, check=False,
         )  # fmt: skip
-        found = (proc.stdout or "").strip() if proc.returncode == 0 else ""
+        lines = (proc.stdout or "").splitlines() if proc.returncode == 0 else []
     except (OSError, subprocess.TimeoutExpired):
-        found = ""
-    cache["home"] = found if found.startswith("/") and found != "/" else ""
-    return cache["home"]
+        lines = []
+    home, path = (lines + ["", ""])[:2]
+    if not home.startswith("/") or home.rstrip("/") == "":
+        return "", ""
+    cache[distro] = (home.rstrip("/"), path)
+    return cache[distro]
 
 
-def _wsl_keep(home: str, workspace: Path) -> tuple[str, ...]:
+_WSL_SYSTEM_PATH = ("/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin")
+
+
+def _wsl_path(home: str, login_path: str) -> list[str]:
+    """The login shell's PATH without relative entries and the Windows directories WSL appends
+    (they are hidden in there). The usual tool folders when the login shell did not answer."""
+    entries = [e for e in login_path.split(":") if e.startswith("/") and not _within(e, "/mnt")]
+    if not entries:
+        entries = [f"{home}/.local/bin", f"{home}/.cargo/bin", f"{home}/go/bin", *_WSL_SYSTEM_PATH]
+    return list(dict.fromkeys(entries))
+
+
+def _wsl_env(home: str, path: list[str]) -> dict[str, str]:
+    """What a confined command starts with under WSL. The login shell has read the real
+    ~/.profile, and of what that exports only PATH comes along."""
+    return {"HOME": home, "PATH": ":".join(path), "LANG": "C.UTF-8", "TERM": "dumb"}
+
+
+def _wsl_keep(home: str, path: list[str], workspace: Path) -> tuple[str, ...]:
     """What comes back into the emptied WSL home: the tool folders and git config Landlock
-    allows, and a git worktree's folders."""
+    allows, PATH entries in home, SOPHON_SANDBOX_READ, and a git worktree's folders.
+
+    Links cannot be checked from Windows. Nothing the sandbox can write is in the WSL home,
+    though: the workspace is on a Windows drive.
+    """
     from integrations.shell.landlock import HOME_CONFIG, TOOL_HOMES
 
     named = [f"{home}/{rel}" for rel in (*TOOL_HOMES, *HOME_CONFIG)]
-    return (*named, *_git_dirs(workspace, to_wsl_path))
-
-
-def _wsl_env(home: str) -> dict[str, str]:
-    """What a confined command starts with under WSL. The login shell wsl.exe runs has read the
-    real ~/.profile, and whatever that exports must not come along."""
-    bins = [f"{home}/.local/bin", f"{home}/.cargo/bin", f"{home}/go/bin"]
-    system = ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"]
-    return {"HOME": home, "PATH": ":".join(bins + system), "LANG": "C.UTF-8", "TERM": "dumb"}
+    named += [entry for entry in path if _within(entry, home) and entry != home]
+    named += [e.strip() for e in os.environ.get("SOPHON_SANDBOX_READ", "").split(os.pathsep) if e.strip().startswith("/")]
+    named += _git_dirs(workspace, to_wsl_path)
+    return tuple(dict.fromkeys(named))
 
 
 def _git_dirs(workspace: Path, path_map) -> tuple[str, ...]:
