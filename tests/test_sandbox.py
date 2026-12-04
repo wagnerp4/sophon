@@ -672,6 +672,14 @@ class BwrapTests(unittest.TestCase):
         self.assertNotIn("/mnt", plain)
         self.assertNotIn("--clearenv", plain)
 
+    def test_a_working_directory_the_sandbox_hides_is_refused_clearly(self) -> None:
+        home = self.workspace.parent
+        with self.assertRaisesRegex(sandbox.SandboxRefused, "hidden in the sandbox"):
+            bwrap_argv(
+                ["true"], program="bwrap", workspace=self.workspace, cwd=home / "elsewhere",
+                mode="read-only", path_map=str, home=str(home),
+            )  # fmt: skip
+
     @unittest.skipUnless(_bwrap_works(), "needs bubblewrap with user namespaces")
     def test_a_command_finds_its_tools_and_nothing_else_at_home(self) -> None:
         home = self.workspace.parent / "home"
@@ -1012,6 +1020,19 @@ class BackendChoiceTests(unittest.TestCase):
         # No login shell: the home directory is empty in there.
         self.assertEqual(alone[-3:], ["bash", "-c", "true"])
         self.assertNotIn(sandbox._LAUNCHER_SOURCE, alone)
+
+    def test_a_root_home_is_refused_not_emptied(self) -> None:
+        with patch.object(sandbox.os.path, "expanduser", return_value="/"):
+            result = self._choose(bwrap="/usr/bin/bwrap", layered=False)
+        self.assertIn("the home directory is /", result)
+
+    def test_sandbox_read_takes_absolute_paths_and_expands_home(self) -> None:
+        with patch.dict(os.environ, {"SOPHON_SANDBOX_READ": f"rel/dir{os.pathsep}~/tools{os.pathsep}/opt/x", "HOME": "/home/u"}):
+            argv = sandbox.landlock_argv("true", workspace=Path(tempfile.mkdtemp()), mode="read-only")
+        reads = [argv[i + 1] for i, part in enumerate(argv) if part == "--read"]
+        self.assertIn("/home/u/tools", reads)
+        self.assertIn("/opt/x", reads)
+        self.assertFalse([r for r in reads if "rel" in r])
 
     def test_only_bubblewrap_alone_empties_the_home_directory(self) -> None:
         home = os.path.realpath(os.path.expanduser("~"))
