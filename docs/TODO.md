@@ -78,7 +78,7 @@ Product constraints and intended architecture: [VISION.md](VISION.md), [directio
             - Voice
                 - SSI
             - DragAndDrop
-            - Vision
+            - DONE: Vision (`/image PATH`, images in tool results; `integrations/vision/README.md`). TODO: paste and drag-and-drop of images, images on the MLX engine
         - Reasoning
             - whip button for faster reasoning
             - better chat feedback for each reasoning / tool / planning step

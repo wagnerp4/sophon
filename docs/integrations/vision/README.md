@@ -1,0 +1,67 @@
+# Images in chat
+
+The model can be sent images: files you attach, and what a tool's result shows. Code: `src/processing/vision/images.py`.
+
+## Use
+
+| Command | Does |
+| --- | --- |
+| `/image PATH...` | Attaches images to your next message. png, jpg, webp, gif, up to 8 MB each |
+| `/image` | Lists what is waiting. `/image clear` empties it |
+| `/vision [on\|off\|auto]` | Whether this model is sent images, and why |
+
+A tool's executor can leave the files its result shows on the session (`tool_images`). The tool loop attaches them to that tool message, and the model sees them in the same round. No tool does that on `main` yet: the desktop VM's screenshot tools come with their own PR.
+
+`/image` refuses, with the reason, a path it cannot look at (an unbalanced quote, an unknown `~user`, a name too long, a folder without permission). The session goes on.
+
+## Who gets images
+
+| Backend | `auto` | Notes |
+| --- | --- | --- |
+| Local HF model | By model type: Gemma 4 yes, text-only models no | `/vision on` cannot force a text-only chat template |
+| Local HF model on the MLX engine | No | Text only for now. `SOPHON_HF_ENGINE=torch` to send images to that model |
+| Anthropic, OpenAI, Google | Yes | |
+| LM Studio, Ollama | No | The server does not say what its model takes. `/vision on` when it does |
+
+A model that takes no images gets a note in place of each one, `[image not shown: desk.png (this model does not take images)]`, so it knows the image exists and where it is.
+
+## Settings
+
+| Variable | Default | Does |
+| --- | --- | --- |
+| `SOPHON_VISION` | `auto` | `on`, `off` or `auto`. `/vision` overrides it for the session |
+| `SOPHON_IMAGE_KEEP` | `3` | Images sent with one call. Older ones become a note |
+| `SOPHON_IMAGE_TOKENS` | `560` | Tokens per image for Gemma 4: 70, 140, 280, 560 or 1120 |
+
+## How it is built
+
+A message carries its files under an `images` key next to its text. History, logs and memory keep seeing plain text. Each backend gets its own shape on the way out:
+
+| Backend | Shape |
+| --- | --- |
+| HF | Image parts in the message content. Gemma 4's chat template takes them inside a tool result |
+| OpenAI format (LM Studio, OpenAI, Google) | Data URLs. A tool message cannot hold one, so the images follow the tool results in one user message |
+| Anthropic | Base64 image blocks in the same user turn as the tool results |
+| Ollama | Base64 strings next to the text |
+
+## Checked
+
+Measured on the desktop-VM branch (#9) before the split, with the VM's screenshot tool. Gemma 4 12B, 4-bit, on the 3090 Ti through sophon's loader (PyTorch), 2026-11-30. Load 154 s from the Windows drive, 7.2 GiB.
+
+- The model called `vm_screenshot` and got the 1280x800 screenshot inside the tool result.
+- At 280, 560 and 1120 image tokens it said, each time, that two windows are open and the right one has focus. Both are correct.
+- It did not quote the small terminal text correctly at any budget. For text, read it through the shell tools. Screenshots are for layout, focus and whether something is drawn at all.
+- One run per budget, with sampling on, so this says what works, not how often.
+
+The whole path, twice: sophon's tool loop, the real tool executor, the desktop VM, the same model. Asked to start the desktop, open a terminal and say what the screenshot shows:
+
+| Run | What it did | What it said | True? |
+| --- | --- | --- | --- |
+| 1 | Pressed the keys right after starting the session, so they were lost | "The terminal has been successfully opened", plus the bar's workspace number and clock, correct to the second | No. The desktop was empty |
+| 2 | Pressed the keys, ran `sleep 5`, took the screenshot | "A foot terminal, showing a prompt for the user sophon on the host sophon-desk" | Yes |
+
+So the model reads what is on the screen and can still conclude wrongly from it. A check that matters should not rest on its reading alone.
+
+Two faults in the local HF path showed up on the way and are fixed: 4-bit loading quantized Gemma 4's vision embedder, which then failed on the first image, and tool-call arguments went back to the chat template as a JSON string, which Gemma 4's template refuses.
+
+Not run: the Anthropic, OpenAI, Google, LM Studio and Ollama paths against their servers. Their message shapes are covered by unit tests only.
