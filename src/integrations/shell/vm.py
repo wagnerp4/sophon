@@ -20,17 +20,21 @@ def _script_path() -> Path:
     return Path(sophon_project_root()) / "scripts" / "sandbox-vm.sh"
 
 
-def _argv(*args: str, name: str = "") -> list[str]:
+def _argv(*args: str, name: str = "", net: str = "") -> list[str]:
     script = _script_path()
     which = ["--name", name] if name else []  # a named VM has its own disk, port and sockets
+    if net:
+        which += ["--want-net", net]  # verbs that drive the VM refuse one booted with another network
     if sys.platform == "win32":
         # Through wsl_exec_argv: a plain `wsl.exe -- bash script ARGS` lets a shell expand the arguments first.
         return wsl_exec_argv(wsl_distro(), ["bash", to_wsl_path(script), *which, *args])
     return ["bash", str(script), *which, *args]
 
 
-def vm_control(action: str, *extra: str, name: str = "", timeout_s: float = 120.0) -> tuple[int, str]:
-    return popen_captured(_argv(action, *extra, name=name), cwd=_script_path().parent, timeout_s=timeout_s)
+def vm_control(
+    action: str, *extra: str, name: str = "", net: str = "", timeout_s: float = 120.0
+) -> tuple[int, str]:
+    return popen_captured(_argv(action, *extra, name=name, net=net), cwd=_script_path().parent, timeout_s=timeout_s)
 
 
 def vm_name(profile: object | None) -> str:
@@ -70,3 +74,4 @@ def vm_exec(
         cwd=_script_path().parent,
         timeout_s=inner + 30,
     )
+
