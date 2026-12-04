@@ -82,7 +82,7 @@ def vm_exec(
 # Verbs that see and drive a VM from outside the guest: usage after /vm, and how long each may take.
 DESKTOP_VERBS: dict[str, tuple[str, float]] = {
     "screenshot": ("screenshot [FILE]", 30.0),
-    "type": ("type TEXT", 150.0),
+    "type": ("type TEXT   (at most 500 characters at once)", 150.0),
     "key": ("key COMBO   (ctrl+alt+f2, super+ret, esc)", 30.0),
     "click": ("click X Y [left|right|middle]", 30.0),
     "reboot": ("reboot [--hard]", 150.0),
@@ -96,6 +96,8 @@ DESKTOP_VERBS: dict[str, tuple[str, float]] = {
 _SNAPSHOT_NAME = re.compile(r"^[a-z][a-z0-9-]{0,30}$")
 _KEY_COMBO = re.compile(r"^[A-Za-z0-9+_]{1,60}$")
 _PIXEL = re.compile(r"^\d{1,5}$")
+# The most a type verb sends at once. The permission prompt shows all of it (harness/gate.py).
+TYPE_PROMPT_LIMIT = 500
 
 
 def shot_path(name: str = "", label: str = "") -> Path:
@@ -134,7 +136,7 @@ def _desktop_args(verb: str, rest: str, name: str) -> tuple[list[str], Path | No
                 shot = shot.with_name(shot.name + ".png")
             shot.parent.mkdir(parents=True, exist_ok=True)
         return ["screenshot", _for_script(shot)], shot
-    if verb == "type" and rest:
+    if verb == "type" and rest and len(rest) <= TYPE_PROMPT_LIMIT:
         return ["type-b64", _b64(rest)], None
     if verb == "key" and len(words) == 1 and _KEY_COMBO.match(words[0]):
         return ["key", words[0]], None

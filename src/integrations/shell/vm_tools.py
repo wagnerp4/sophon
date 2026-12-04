@@ -53,8 +53,8 @@ VM_TOOLS: list[dict[str, Any]] = [
     ),
     _tool(
         "vm_type",
-        "Type text on the VM's keyboard (US layout). A newline presses Enter. "
-        "The text goes to whatever has keyboard focus on the VM's display.",
+        "Type text on the VM's keyboard (US layout), at most 500 characters per call. A newline presses "
+        "Enter. The text goes to whatever has keyboard focus on the VM's display.",
         {"text": {"type": "string"}},
         "text",
     ),
