@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import shutil
 import sys
 import tempfile
@@ -188,15 +189,15 @@ class ProfileTests(unittest.TestCase):
             "nope": "no recipe 'nope'",
             "desktop": "VM is not running",
         }
-        for recipe, message in expected.items():
-            code, output = vm_control(
-                "provision", recipe, name="unit-test-absent", timeout_s=30
-            )
-            self.assertEqual(code, 1, output)
-            self.assertIn(message, output)
-        self.assertFalse(
-            (Path.home() / ".local/share/sophon/vm-unit-test-absent").exists()
-        )
+        root = Path(tempfile.mkdtemp()) / "vm"
+        with unittest.mock.patch.dict(os.environ, {"SOPHON_VM_DIR": str(root)}):
+            for recipe, message in expected.items():
+                code, output = vm_control(
+                    "provision", recipe, name="unit-test-absent", timeout_s=30
+                )
+                self.assertEqual(code, 1, output)
+                self.assertIn(message, output)
+        self.assertFalse(Path(f"{root}-unit-test-absent").exists())
 
     def test_parse_profiles_keeps_errors_instead_of_dropping_them(self) -> None:
         profiles, errors = parse_profiles(

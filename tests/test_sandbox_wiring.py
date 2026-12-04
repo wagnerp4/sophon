@@ -169,6 +169,33 @@ class VmWiringTests(unittest.TestCase):
 
 
 class VmCommandTests(unittest.TestCase):
+    def _state(self, profile: str) -> SimpleNamespace:
+        root = Path(tempfile.mkdtemp())
+        (root / ".sophon").mkdir()
+        (root / ".sophon" / "harness.yaml").write_text(
+            f"sandbox: desk\nsandboxes:\n  desk: {profile}\n", encoding="utf-8"
+        )
+        return SimpleNamespace(harness=None, project_root=str(root), shell_session=None)
+
+    def test_a_broken_profile_reaches_no_vm(self) -> None:
+        # The default VM is not a stand-in for the machine a broken profile may have meant.
+        state = self._state("{backend: vm, vm: desk, typo: 1}")
+        out: list[str] = []
+        with mock.patch.object(vm, "vm_control") as control, mock.patch.object(vm, "vm_exec") as run:
+            for verb in ("reset", "up", "exec ls"):
+                run_vm(state, verb, out.append)
+        control.assert_not_called()
+        run.assert_not_called()
+        self.assertTrue(all("sandbox unavailable" in line for line in out), out)
+
+    def test_setup_and_reset_build_the_profiles_image(self) -> None:
+        state = self._state("{backend: vm, vm: desk, image: debian}")
+        for verb in ("setup", "reset"):
+            with mock.patch.object(vm, "vm_control", return_value=(0, "")) as control:
+                run_vm(state, verb, lambda _line: None)
+            self.assertEqual(control.call_args.args, (verb, "--image", "debian"))
+            self.assertEqual(control.call_args.kwargs["name"], "desk")
+
     def test_a_refused_up_does_not_claim_the_vm_is_booting(self) -> None:
         state = SimpleNamespace(
             harness=None, project_root=tempfile.mkdtemp(), shell_session=None

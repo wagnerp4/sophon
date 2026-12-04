@@ -251,7 +251,7 @@ def _word(key: str, data: dict, field: str, default: str) -> str:
 def _parse_machine(key: str, backend: str, data: dict) -> dict[str, object]:
     given = [name for name in ("vm", "image", "display") if name in data]
     if given and backend != "vm":
-        raise ProfileError(f"profile {key!r}: {', '.join(given)} need backend vm")
+        raise ProfileError(f"profile {key!r}: {', '.join(given)}: only with backend vm")
     vm = _word(key, data, "vm", "")
     if vm and (not _VM_NAME.match(vm) or vm == "images"):
         # images is where the base images live, next to the VMs' folders.
