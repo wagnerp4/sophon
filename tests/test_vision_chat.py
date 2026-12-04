@@ -218,6 +218,72 @@ class ImageRoutingTests(unittest.TestCase):
         self.assertEqual(seen[1][-1]["content"], "screenshot 1x1")
         self.assertEqual(state.tool_images, [])
 
+    def test_a_leftover_tool_image_does_not_join_the_next_result(self) -> None:
+        state = SimpleNamespace(
+            backend_id="anthropic",
+            vision="",
+            tool_images=[
+                self.shot
+            ],  # left by a tool that raised, or by code outside the loop
+            quiet=True,
+            tool_max_rounds=None,
+        )
+        rounds: list[int] = []
+
+        def complete(
+            _state: object, _messages: list, _tools: object
+        ) -> SimpleNamespace:
+            rounds.append(1)
+            calls = [SimpleNamespace(id="c1", name="shell_ls", arguments={})]
+            return SimpleNamespace(
+                text="", tool_calls=calls if len(rounds) == 1 else []
+            )
+
+        outcome = agent_runtime.run_tool_loop(
+            state,
+            self.turn[:1],
+            tools=[{}],
+            execute_tool=lambda _state, _call: "a.txt",
+            complete_turn=complete,
+        )
+        self.assertNotIn("images", outcome.working[-1])
+
+    def test_a_failed_turn_gives_its_images_back(self) -> None:
+        from cli.vision_commands import drop_failed_turn
+
+        state = SimpleNamespace(
+            messages=[{"role": "user", "content": "look", "images": [self.shot]}],
+            pending_images=[],
+        )
+        said: list[str] = []
+        drop_failed_turn(state, said.append)
+        self.assertEqual((state.messages, state.pending_images), ([], [self.shot]))
+        self.assertIn("desk.png", said[0])
+        drop_failed_turn(state, said.append)  # nothing left to drop
+        self.assertEqual(len(said), 1)
+
+    def test_reset_and_clear_drop_pending_images(self) -> None:
+        try:
+            from cli import chat
+        except ImportError as exc:  # the light CI has no torch or textual
+            self.skipTest(f"cli.chat needs {exc.name}")
+
+        for command in (chat._cmd_reset, chat._cmd_clear):
+            state = SimpleNamespace(
+                messages=[],
+                system_text="",
+                pending_images=[self.shot],
+                memory_layer=None,
+                memory_scope=None,
+                _last_persisted_user_obj_id=0,
+            )
+            with (
+                mock.patch.object(chat, "_wipe_transcript_ui"),
+                mock.patch.object(chat, "_emit"),
+            ):
+                command(state, "")
+            self.assertEqual(state.pending_images, [], command.__name__)
+
     @unittest.skipUnless(
         importlib.util.find_spec("torch"), "backend.hf.backend needs torch"
     )

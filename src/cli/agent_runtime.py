@@ -268,6 +268,8 @@ def run_tool_loop(
             if not isinstance(args, dict):
                 args = {}
             tool_t0 = time.perf_counter()
+            if hasattr(state, "tool_images"):
+                state.tool_images = []  # only what this call's executor leaves goes with its result
             result = execute_tool(state, call)
             latency = time.perf_counter() - tool_t0
             tool_rows.append(
