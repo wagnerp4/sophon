@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import socket
 import sys
@@ -103,6 +105,14 @@ class KeyTests(unittest.TestCase):
             with self.assertRaises(qmp.QmpError, msg=combo):
                 qmp.combo_keys(combo)
 
+    def test_pixels_scale_to_the_pointer_range(self) -> None:
+        self.assertEqual(qmp.abs_axis(0, 1280), 0)
+        self.assertEqual(qmp.abs_axis(1279, 1280), qmp.ABS_MAX)
+        self.assertEqual(qmp.abs_axis(640, 1280), round(640 * qmp.ABS_MAX / 1279))
+        for pixel in (-1, 1280):
+            with self.assertRaises(qmp.QmpError):
+                qmp.abs_axis(pixel, 1280)
+
 
 class ClientTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -116,6 +126,15 @@ class ClientTests(unittest.TestCase):
         self.addCleanup(client.close)
         return fake, client
 
+    def test_screenshot_reports_the_size_and_skips_events(self) -> None:
+        fake, client = self.pair()
+        target = str(Path(self.folder.name) / "shot.png")
+        self.assertEqual(client.screenshot(target), (1280, 800))
+        self.assertEqual(fake.seen[0]["execute"], "qmp_capabilities")
+        self.assertEqual(
+            fake.seen[1]["arguments"], {"filename": target, "format": "png"}
+        )
+
     def test_typing_holds_shift_and_refuses_before_typing_anything(self) -> None:
         fake, client = self.pair()
         self.assertEqual(client.type_text("aB"), 2)
@@ -128,12 +147,35 @@ class ClientTests(unittest.TestCase):
             client.type_text("ok ü")
         self.assertEqual(len(fake.seen), 3)
 
+    def test_click_moves_then_presses_and_releases(self) -> None:
+        fake, client = self.pair()
+        self.assertEqual(client.click(1279, 0, "right"), (1280, 800))
+        self.assertEqual(
+            fake.commands(),
+            ["screendump", "input-send-event", "input-send-event", "input-send-event"],
+        )
+        move, press, release = (
+            message["arguments"]["events"] for message in fake.seen[2:]
+        )
+        self.assertEqual([event["data"]["value"] for event in move], [qmp.ABS_MAX, 0])
+        self.assertEqual(
+            press, [{"type": "btn", "data": {"down": True, "button": "right"}}]
+        )
+        self.assertFalse(release[0]["data"]["down"])
+
     def test_errors_from_qemu_and_a_missing_socket(self) -> None:
         _fake, client = self.pair(fail="system_reset")
         with self.assertRaisesRegex(qmp.QmpError, "refused"):
             client.cmd("system_reset")
         with self.assertRaisesRegex(qmp.QmpError, "no control socket"):
             qmp.Qmp(str(Path(self.folder.name) / "absent.sock"))
+
+    def test_the_command_line_reports_a_missing_socket(self) -> None:
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertEqual(
+                qmp.main([str(Path(self.folder.name) / "absent.sock"), "reset"]), 1
+            )
+        self.assertIn("error: no control socket", said.getvalue())
 
     def test_odd_replies_and_endless_events_end_in_an_error(self) -> None:
         for reply, expected in (
