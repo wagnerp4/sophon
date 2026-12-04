@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from harness.sandbox_profile import VM_ACTING_TOOLS
+
 SPAWN_TOOL_NAMES = frozenset({"subagent", "subagent_fork"})
-RESEARCH_BLOCKED_TOOLS = frozenset(
-    {"shell_exec", "editor_propose_edit", "memory_propose"}
-)
+RESEARCH_BLOCKED_TOOLS = frozenset({"shell_exec", "editor_propose_edit", "memory_propose"}) | VM_ACTING_TOOLS
 
 
 def tool_schema_name(entry: dict[str, Any]) -> str:
