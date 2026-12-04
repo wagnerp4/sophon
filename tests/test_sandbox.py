@@ -858,7 +858,10 @@ class BackendChoiceTests(unittest.TestCase):
                 list,
                 mode,
             )
-            with patch.object(sandbox, "_wsl_bwrap_available", return_value=True):
+            with (
+                patch.object(sandbox, "_wsl_bwrap_available", return_value=True),
+                patch.object(sandbox, "wsl_home", return_value="/home/u"),
+            ):
                 win = sandbox.windows_confined_argv(
                     "ls", workspace=workspace, cwd=workspace, mode=mode
                 )
@@ -977,7 +980,7 @@ class BackendChoiceTests(unittest.TestCase):
             result = self._choose(
                 bwrap="/usr/bin/bwrap", layered=False, workspace=workspace
             )
-        self.assertEqual(result[-3:], ["bash", "-lc", "true"])  # no Landlock to lose
+        self.assertEqual(result[-3:], ["bash", "-c", "true"])  # no Landlock to lose
 
     def test_an_interpreter_under_tmp_is_bound_back(self) -> None:
         with (
@@ -1006,8 +1009,16 @@ class BackendChoiceTests(unittest.TestCase):
             ["-c", sandbox._LAUNCHER_SOURCE],
         )
         alone = self._choose(bwrap="/usr/bin/bwrap", layered=False)
-        self.assertEqual(alone[-3:], ["bash", "-lc", "true"])
+        # No login shell: the home directory is empty in there.
+        self.assertEqual(alone[-3:], ["bash", "-c", "true"])
         self.assertNotIn(sandbox._LAUNCHER_SOURCE, alone)
+
+    def test_only_bubblewrap_alone_empties_the_home_directory(self) -> None:
+        home = os.path.realpath(os.path.expanduser("~"))
+        alone = self._choose(bwrap="/usr/bin/bwrap", layered=False)
+        self.assertIn(["--tmpfs", home], [alone[i : i + 2] for i in range(len(alone))])
+        layered = self._choose(bwrap="/usr/bin/bwrap", layered=True)
+        self.assertNotIn(home, layered[: layered.index("--chdir")])
 
     def test_fails_closed_without_a_backend_or_with_wsl_interop_and_no_bubblewrap(
         self,
@@ -1073,15 +1084,19 @@ def _decoded(argv: list[str]) -> str:
 
 
 class WindowsRouteTests(unittest.TestCase):
-    def test_wsl_distro_comes_from_the_environment(self) -> None:
-        workspace = Path(tempfile.mkdtemp())
+    def _argv(self, home: str = "/home/u", workspace: Path | None = None):
+        workspace = workspace or Path(tempfile.mkdtemp())
         with (
             patch.object(sandbox, "_wsl_bwrap_available", return_value=True),
+            patch.object(sandbox, "wsl_home", return_value=home),
             patch.dict(os.environ, {"SOPHON_WSL_DISTRO": "Arch"}),
         ):
-            argv = sandbox.windows_confined_argv(
+            return sandbox.windows_confined_argv(
                 "ls", workspace=workspace, cwd=workspace, mode="read-only"
             )
+
+    def test_wsl_distro_comes_from_the_environment(self) -> None:
+        argv = self._argv()
         self.assertEqual(argv[:6], ["wsl.exe", "-d", "Arch", "--exec", "bash", "-lc"])
         self.assertIn("'--unshare-all'", _decoded(argv))
         self.assertIn("'--tmpfs' '/run'", _decoded(argv))
@@ -1108,6 +1123,65 @@ class WindowsRouteTests(unittest.TestCase):
         self.assertEqual(
             shlex.split(_decoded(argv)),
             ["bash", "/mnt/c/sandbox-vm.sh", "exec", "$(touch /tmp/owned)"],
+        )
+
+    def test_wsl_home_and_windows_drives_are_emptied_and_the_environment_is_fresh(
+        self,
+    ) -> None:
+        script = _decoded(self._argv())
+        self.assertIn("'--tmpfs' '/home/u' '--tmpfs' '/mnt'", script)
+        self.assertIn(
+            "'--clearenv' '--setenv' 'HOME' '/home/u' '--setenv' 'PATH' '/home/u/.local/bin:",
+            script,
+        )
+        self.assertTrue(script.endswith("'bash' '-c' 'ls'"), script[-40:])
+        self.assertIn("cannot find the home directory", self._argv(home=""))
+
+    def test_wsl_home_is_asked_once_and_never_taken_as_root(self) -> None:
+        for out, code, want in (("/home/u\n", 0, "/home/u"), ("/\n", 0, ""), ("x", 1, "")):
+            done = subprocess.CompletedProcess([], code, stdout=out)
+            with (
+                patch.dict(sandbox.wsl_home.__dict__, {"cache": {}}),
+                patch.object(sandbox.subprocess, "run", return_value=done) as run,
+            ):
+                self.assertEqual(sandbox.wsl_home(), want)
+                self.assertEqual(sandbox.wsl_home(), want)
+            run.assert_called_once()
+            self.assertIn("--exec", run.call_args.args[0])  # no outer shell
+
+    def test_a_worktree_keeps_its_git_folders_under_the_emptied_home(self) -> None:
+        with patch.object(
+            landlock, "worktree_git_dirs", return_value=["/home/u/code/repo/.git"]
+        ):
+            script = _decoded(self._argv())
+        git = sandbox.to_wsl_path(Path("/home/u/code/repo/.git"))
+        self.assertIn(f"'--ro-bind-try' '{git}' '{git}'", script)
+
+    def test_kept_paths_never_bring_back_home_the_workspace_folder_or_windows_paths(
+        self,
+    ) -> None:
+        env = {
+            "PATH": "/usr/bin:/home/u/.orca/bin:/home/u:/home/u/code:/mnt/c/Windows/System32:.:bin:",
+            "SOPHON_SANDBOX_READ": "/mnt/d/data:relative/dir",
+        }
+        with (
+            patch.dict(os.environ, env),
+            patch.object(sandbox.sys, "prefix", "/home/u/code/proj/.venv"),
+            patch.object(
+                sandbox.sys, "base_prefix", "/home/u/.local/share/uv/python/cp311"
+            ),
+            patch.object(sandbox.os.path, "realpath", lambda path, **_: path),
+        ):
+            kept = sandbox._kept_paths("/home/u", Path("/home/u/code/proj"))
+        # Not /home/u/code: it holds the workspace, and the projects next to it with it.
+        self.assertEqual(
+            kept,
+            (
+                "/home/u/code/proj/.venv",
+                "/home/u/.local/share/uv/python/cp311",
+                "/mnt/d/data",
+                "/home/u/.orca/bin",
+            ),
         )
 
     def test_missing_bubblewrap_names_the_distro_and_the_fix(self) -> None:
