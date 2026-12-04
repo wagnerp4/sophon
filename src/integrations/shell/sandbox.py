@@ -276,25 +276,28 @@ def windows_confined_argv(
 
 def wsl_login(distro: str) -> tuple[str, str]:
     """HOME and PATH of a login shell in the WSL distro, asked once per distro. ("", "") when
-    the home directory cannot be found; that is asked again next time."""
+    the home directory cannot be found; that is asked again next time. A profile that prints
+    something of its own does not shift the answer: it is read after a marker line."""
     cache: dict[str, tuple[str, str]] = wsl_login.__dict__.setdefault("cache", {})
     if distro in cache:
         return cache[distro]
     try:
         proc = subprocess.run(
-            ["wsl.exe", "-d", distro, "--exec", "bash", "-lc", 'printf "%s\\n%s\\n" "$HOME" "$PATH"'],
+            ["wsl.exe", "-d", distro, "--exec", "bash", "-lc", f'printf "\\n{_LOGIN_MARK}\\n%s\\n%s\\n" "$HOME" "$PATH"'],
             capture_output=True, text=True, timeout=15, check=False,
         )  # fmt: skip
         lines = (proc.stdout or "").splitlines() if proc.returncode == 0 else []
     except (OSError, subprocess.TimeoutExpired):
         lines = []
-    home, path = (lines + ["", ""])[:2]
+    after = lines[len(lines) - lines[::-1].index(_LOGIN_MARK) :] if _LOGIN_MARK in lines else []
+    home, path = (after + ["", ""])[:2]
     if not home.startswith("/") or home.rstrip("/") == "":
         return "", ""
     cache[distro] = (home.rstrip("/"), path)
     return cache[distro]
 
 
+_LOGIN_MARK = "--sophon-login--"
 _WSL_SYSTEM_PATH = ("/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin")
 
 
