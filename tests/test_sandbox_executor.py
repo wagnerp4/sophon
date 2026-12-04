@@ -93,6 +93,13 @@ class ConfinedToolTests(unittest.TestCase):
                 str((self.workspace / "src").resolve()),
             )
 
+    def test_cd_home_under_bubblewrap_alone_leaves_the_session_usable(self) -> None:
+        with patch.object(sandbox, "landlock_usable", lambda *_a, **_k: False):
+            self.assertTrue(self._tool("shell_cd").startswith("error:"))
+            self.assertEqual(
+                self._tool("shell_cd", path="src"), str((self.workspace / "src").resolve())
+            )
+
     def test_profile_timeout_caps_every_command(self) -> None:
         import time
 
@@ -150,6 +157,27 @@ class RoutingTests(unittest.TestCase):
         self.assertTrue(
             all(c.startswith(("cd -- ", "cd x")) for c in self.ran), self.ran
         )
+
+    def test_cd_never_leaves_the_session_where_nothing_runs(self) -> None:
+        # Bubblewrap alone empties home: cd ~ worked, then every command was refused, cd included.
+        hidden = self.workspace.parent / "home"
+        (self.workspace / "src").mkdir()
+
+        def sandboxed(session, command, *, timeout_s, mode):
+            if session.cwd == hidden:
+                return ShellResult(1, "error: sandbox unavailable (hidden)", session.cwd)
+            return ShellResult(0, "ok", session.cwd)
+
+        self.session.sandbox_mode = "read-only"
+        with patch.object(ShellSession, "_run_sandboxed", sandboxed):
+            ok = execute_shell_tool(self.session, "shell_cd", {"path": str(hidden)})
+            self.assertTrue(ok.startswith("error:"), ok)
+            self.assertEqual(self.session.cwd, self.workspace)
+            self.session.cwd = hidden  # however it got there, cd still gets out
+            self.assertEqual(
+                execute_shell_tool(self.session, "shell_cd", {"path": str(self.workspace / "src")}),
+                str(self.workspace / "src"),
+            )
 
     def test_an_unknown_mode_runs_nothing_on_the_host(self) -> None:
         self.session.sandbox_mode = "invalid"
