@@ -364,6 +364,55 @@ cmd_click() {
   qmp click "$@"
 }
 
+# The end of the boot log, without terminal control sequences: the guest writes it, a terminal shows it.
+boot_tail() {
+  tail -c 2000 "$SERIAL" | sed 's/\x1b\[[0-9;?!]*[A-Za-z]//g' | LC_ALL=C tr -d '\000-\011\013-\037\177' \
+    | grep -v '^[[:space:]]*$' | tail -n 8
+}
+
+# Wait until a boot other than $1 answers ssh. If none does within $2 s: a screenshot to $3,
+# the end of the boot log, and what to do next.
+await_guest() {
+  local old="$1" limit="$2" shot="$3" start=$SECONDS now
+  drop_ssh
+  while (( SECONDS - start < limit )); do
+    sleep 2
+    running || die "VM exited; see $SERIAL"
+    now="$(ssh_base 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null)" || continue
+    if [[ -n "$now" && "$now" != "$old" ]]; then echo "guest answers after $((SECONDS - start))s"; return 0; fi
+  done
+  echo "error: the guest did not answer ssh within ${limit}s" >&2
+  if qmp screenshot "$shot" >/dev/null 2>&1; then echo "screen: $shot" >&2; fi
+  echo "boot log, last lines:" >&2
+  boot_tail >&2 || true
+  echo "next: /vm reboot --hard resets, /vm reset gives a clean disk" >&2
+  exit 1
+}
+
+# reboot [--hard] [--wait S] [--shot FILE]: restart the guest and wait for it. --hard does not ask the guest.
+cmd_reboot() {
+  local hard=0 limit=90 shot="$VM_DIR/watchdog.png" old
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --hard) hard=1; shift ;;
+      --wait) has_value "$@"; [[ "$2" =~ ^[0-9]+$ ]] || die "--wait takes seconds"; limit="$2"; shift 2 ;;
+      --shot) has_value "$@"; shot="$2"; shift 2 ;;
+      *) die "reboot: unknown option $1" ;;
+    esac
+  done
+  running || die "VM is not running (/vm up)"
+  same_net
+  old="$(ssh_base 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null || true)"
+  if [[ "$hard" == 0 && -n "$old" ]]; then
+    ssh_base 'sudo systemctl reboot' >/dev/null 2>&1 || true
+    echo "reboot requested in the guest"
+  else
+    qmp reset >/dev/null
+    echo "reset from outside, the guest was not asked"
+  fi
+  await_guest "$old" "$limit" "$shot"
+}
+
 cmd_ssh_hint() {
   echo "ssh -i $KEY -p $(booted 1 || echo "$SSH_PORT") -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null $VM_USER@127.0.0.1"
 }
@@ -379,6 +428,7 @@ case "${1:-status}" in
   provision) shift; cmd_provision "$@" ;;
   screenshot|type-b64|key) [[ $# -eq 2 ]] || die "usage: $1 ARG"; qmp "$@" ;;
   click) shift; cmd_click "$@" ;;
+  reboot) shift; cmd_reboot "$@" ;;
   ssh) shift; if [[ $# -gt 0 ]]; then ssh_base "$@"; else cmd_ssh_hint; fi ;;
-  *) die "usage: sandbox-vm.sh [--name NAME] [--want-net none|full] setup|up [--net none|full] [--mem MB] [--cpus N] [--disk SIZE] [--image ubuntu|debian] [--display] [--wait [s]]|wait [s]|status|down|reset [--image ubuntu|debian]|ssh [cmd]|provision RECIPE|exec-b64 T CWD CMD [NET]|screenshot FILE|type-b64 TEXT|key COMBO|click X Y [BUTTON]" ;;
+  *) die "usage: sandbox-vm.sh [--name NAME] [--want-net none|full] setup|up [--net none|full] [--mem MB] [--cpus N] [--disk SIZE] [--image ubuntu|debian] [--display] [--wait [s]]|wait [s]|status|down|reset [--image ubuntu|debian]|ssh [cmd]|provision RECIPE|exec-b64 T CWD CMD [NET]|screenshot FILE|type-b64 TEXT|key COMBO|click X Y [BUTTON]|reboot [--hard] [--wait S] [--shot FILE]" ;;
 esac
