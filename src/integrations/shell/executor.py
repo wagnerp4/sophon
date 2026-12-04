@@ -103,8 +103,18 @@ def confined_cd(session: ShellSession, path: str | None) -> tuple[bool, str]:
         if not (path or "").strip()
         else session.resolve_path(path)
     )
-    # The && keeps the runner from taking this as a cd of its own. Not "builtin cd": dash lacks it.
-    code, out = _run(session, f"cd -- {_arg(session, str(target))} && echo ok")
+    here = session.cwd
+    try:
+        # Probe from the workspace: a cwd the sandbox hides refuses every command, this one too.
+        session.cwd = Path(getattr(session, "sandbox_workspace", here) or here)
+        # The && keeps the runner from taking this as a cd of its own. Not "builtin cd": dash lacks it.
+        code, out = _run(session, f"cd -- {_arg(session, str(target))} && echo ok")
+        if code == 0 and out.endswith("ok"):
+            # A folder bubblewrap alone empties (home, /mnt) can be entered but runs nothing.
+            session.cwd = target
+            code, out = _run(session, "echo ok")
+    finally:
+        session.cwd = here
     if code != 0 or not out.endswith("ok"):
         return False, f"not a directory the sandbox can enter: {target}"
     session.cwd = target
