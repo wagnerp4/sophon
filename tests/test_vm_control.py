@@ -79,6 +79,31 @@ class FakeQemu:
         ]  # without the handshake
 
 
+class KeyTests(unittest.TestCase):
+    def test_characters_map_to_us_keys(self) -> None:
+        self.assertEqual(qmp.char_keys("a"), ["a"])
+        self.assertEqual(qmp.char_keys("A"), ["shift", "a"])
+        self.assertEqual(qmp.char_keys("7"), ["7"])
+        self.assertEqual(qmp.char_keys("{"), ["shift", "bracket_left"])
+        self.assertEqual(qmp.char_keys("~"), ["shift", "grave_accent"])
+        self.assertEqual(
+            [qmp.char_keys(c) for c in " \n\t"], [["spc"], ["ret"], ["tab"]]
+        )
+        for char in ("ü", "€", "\x1b", ""):
+            with self.assertRaises(qmp.QmpError, msg=repr(char)):
+                qmp.char_keys(char)
+
+    def test_combinations(self) -> None:
+        self.assertEqual(qmp.combo_keys("ctrl+alt+f2"), ["ctrl", "alt", "f2"])
+        self.assertEqual(qmp.combo_keys("Super+Return"), ["meta_l", "ret"])
+        self.assertEqual(qmp.combo_keys("alt+shift+q"), ["alt", "shift", "q"])
+        self.assertEqual(qmp.combo_keys("ctrl++"), ["ctrl", "equal"])
+        self.assertEqual(qmp.combo_keys("esc"), ["esc"])
+        for combo in ("hyper+x", "f13", "ctrl+", "", "ctrl+ab"):
+            with self.assertRaises(qmp.QmpError, msg=combo):
+                qmp.combo_keys(combo)
+
+
 class ClientTests(unittest.TestCase):
     def setUp(self) -> None:
         self.folder = tempfile.TemporaryDirectory()
@@ -90,6 +115,18 @@ class ClientTests(unittest.TestCase):
         client = qmp.Qmp(fake.path)
         self.addCleanup(client.close)
         return fake, client
+
+    def test_typing_holds_shift_and_refuses_before_typing_anything(self) -> None:
+        fake, client = self.pair()
+        self.assertEqual(client.type_text("aB"), 2)
+        held = [
+            [key["data"] for key in message["arguments"]["keys"]]
+            for message in fake.seen[1:]
+        ]
+        self.assertEqual(held, [["a"], ["shift", "b"]])
+        with self.assertRaises(qmp.QmpError):
+            client.type_text("ok ü")
+        self.assertEqual(len(fake.seen), 3)
 
     def test_errors_from_qemu_and_a_missing_socket(self) -> None:
         _fake, client = self.pair(fail="system_reset")
