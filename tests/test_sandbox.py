@@ -668,9 +668,13 @@ class BwrapTests(unittest.TestCase):
         self.assertNotIn(".ssh", joined)
         # A workspace in there comes back, bound after the tmpfs.
         self.assertLess(joined.index("--tmpfs /home/u"), joined.index(f"--ro-bind {ws} {ws}"))
+        # Read-only means the emptied folders too, once every mount point in them exists.
+        self.assertTrue(joined.endswith(f"--remount-ro /home/u --remount-ro /mnt --chdir {ws} true"))
         plain = " ".join(bwrap_argv(["true"], mnt=False, **options))
         self.assertNotIn("/mnt", plain)
         self.assertNotIn("--clearenv", plain)
+        writable = " ".join(bwrap_argv(["true"], **{**options, "mode": "workspace-write"}))
+        self.assertNotIn("--remount-ro", writable)
 
     def test_a_working_directory_the_sandbox_hides_is_refused_clearly(self) -> None:
         home = self.workspace.parent

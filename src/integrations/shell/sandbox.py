@@ -116,7 +116,8 @@ def bwrap_argv(
 
     With home, the home directory and /mnt (the Windows drives under WSL) are empty too, apart
     from the paths in keep, bound back read-only: no ~/.ssh, no browser profile, no other
-    project. With env, the command starts from exactly that environment.
+    project. In read-only mode the emptied folders are read-only too. With env, the command
+    starts from exactly that environment.
     """
     from integrations.shell.landlock import (
         READONLY_NAMES,
@@ -168,6 +169,9 @@ def bwrap_argv(
         argv += ["--bind", path, path]
     for path in ro_binds:
         argv += ["--ro-bind", path, path]
+    if not writable:
+        for path in emptied:  # last: every mount point inside them exists by now
+            argv += ["--remount-ro", path]
     return [*argv, "--chdir", path_map(cwd), *inner]
 
 
