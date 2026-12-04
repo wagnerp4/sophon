@@ -37,6 +37,7 @@ After steps 1 to 8 (PRs #7 and #8). Measured on the WSL checkout: Debian 12, ker
 - `SOPHON_SANDBOX_READ` (path list, `:`-separated) adds read-only roots to the Landlock allow-list. A root that holds the workspace is narrowed to its other entries.
 - A policy file that is there but unusable (unreadable, not UTF-8, not YAML, not a mapping, not a regular file, a `.sophon` folder that cannot be read) closes the gate: plan mode, `read-only`, and every gated tool is refused until the file is fixed and `/permissions reload` runs.
 - A workspace on a Windows drive (9p) skips Landlock: its rules do not match below the mount root. bubblewrap alone handles it.
+- Where bubblewrap runs without Landlock (the Windows route, Linux before 6.7, a 9p workspace), it empties the home directory and `/mnt` instead. Bound back read-only: the tool folders Landlock allows (`~/.local/bin`, `~/.cargo/bin`, `~/go`, ...), the git config files, this interpreter and its venv, `SOPHON_SANDBOX_READ`, `PATH` entries inside home, and a git worktree's folders. Never a folder that holds the workspace, which would bring back the projects next to it. The shell is not a login shell, since there is no profile left to read. On the Windows route the command also starts from a fresh environment (`HOME`, `PATH`, `LANG`, `TERM`): what the real `~/.profile` exported stays out.
 - Children inherit the parent's profiles, bindings and override, and never run looser than the parent.
 - A broken profile, or a name that is not a profile, denies every tool with the reason. It never falls back to `full`.
 - `tools:` and `net: none` remove tools from the model's schema and deny them at execution. Commands the human types in shell mode run inside a confined profile without the 1/2/3 prompt. That also skips ask rules, the circuit breaker, plan mode and the profile's `tools:` list. Deny rules still apply, with the matcher's limits: `git  push`, `env git push` and `bash -c '...'` do not match `git push *`. In `full` the prompt stays.
@@ -47,8 +48,8 @@ After steps 1 to 8 (PRs #7 and #8). Measured on the WSL checkout: Debian 12, ker
 | Write `.sophon/*`, `.git/*`, create `harness.local.yaml` | denied | denied |
 | New entry at the workspace root | denied | allowed |
 | Read `.env` at the workspace root (file and inherited env vars) | denied | file denied |
-| Read rest of home, `~/.ssh` | denied | allowed |
-| Read Windows profile under `/mnt/c` | denied | allowed |
+| Read rest of home, `~/.ssh` | denied | denied |
+| Read Windows profile under `/mnt/c` | denied | denied |
 | Start Windows programs | denied | denied |
 | Signal outside processes | denied | denied |
 | TCP / UDP | denied | denied |
@@ -146,7 +147,7 @@ Windows TUI: confined backends run inside WSL through `SOPHON_WSL_DISTRO`, as th
 6. Done. Executor seam. `SandboxExecutor.run / read_text / list_dir / chdir` with host, landlock, bwrap and vm implementations. All `shell_*` tools go through it. Removes the vm split view and its system-hint caveat. Shipped as command execution through the runner (`integrations/shell/executor.py`) rather than one class per backend, so each backend's guarantees apply unchanged.
 7. Done. Tool filter and net policy. `tools:` globs filter the schema and deny at execute. `net: none` drops the network packs (`web_search`, arXiv, GitHub, Google). Reuses `filter_child_tools`.
 8. Done, except the share. VM hardening in `sandbox-vm.sh`. `restrict=on`, ssh control connection with the engine reverse forward, workspace share `ro|rw` (9p first, rsync over ssh if the guest kernel lacks it), per-session qcow2 overlay so reset is instant, KVM hint in `/vm status`. Shipped: restrict=on via `net: none`, the ssh control connection (no engine forward until the engine exists), limits, free-port choice, net mismatch refusal. The overlay reset and KVM hint already existed. Deferred: the workspace share. A 9p share would expose `.env` inside the VM, so it needs a copy-in that skips secrets.
-9. bwrap refresh. tmpfs over home and `/mnt/*` with tool dirs bound back (closes the Windows TUI read gap in the table), engine unix socket, optional `systemd-run --user --scope` memory cap.
+9. Partly done. bwrap refresh. Done: tmpfs over home and `/mnt` with tool dirs bound back (closes the Windows TUI read gap in the table). Open: engine unix socket, optional `systemd-run --user --scope` memory cap.
 10. Trace and self-test. `sandbox=profile/backend` on `ToolCallTrace`. `/sandbox check` runs the probe set (write outside, truncate outside, read `~/.ssh`, overwrite policy, connect out) and prints pass or fail per guarantee.
 
 Steps 1 to 8 are done, apart from the VM workspace share. Step 6 is the largest and may split in two commits.
