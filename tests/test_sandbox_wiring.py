@@ -5,6 +5,7 @@ Each test fails when its one line of wiring is removed.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import subprocess
@@ -221,6 +222,81 @@ class VmScriptTests(unittest.TestCase):
     def test_up_wait_waits_for_a_running_vm(self) -> None:
         done = self._up("--net", "none", "--wait", "0")
         self.assertIn("ssh not ready after 0s", done.stderr)
+
+
+    def test_up_refuses_another_display_and_the_images_name(self) -> None:
+        self.assertIn("display=, wanted 1", self._up("--net", "none", "--display").stderr)
+        self.assertEqual(self._up("--net", "none").returncode, 0)
+        named = subprocess.run(
+            ["bash", str(_SCRIPT), "--name", "images", "status"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertIn("taken by the base images", named.stderr)
+
+
+_CURL = """#!/bin/sh
+out=""; url=""
+while [ $# -gt 0 ]; do
+  case "$1" in -o) out="$2"; shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac
+done
+case "$url" in *SUMS) cat "$SUMS" ;; *) printf 'image bytes' >"$out" ;; esac
+"""
+
+
+@unittest.skipUnless(shutil.which("bash") and sys.platform != "win32", "needs bash")
+class VmImageTests(unittest.TestCase):
+    """setup downloads the base image only when it matches the published checksum."""
+
+    def _setup(self, sums: str, **env: str) -> tuple[subprocess.CompletedProcess, Path]:
+        home = Path(tempfile.mkdtemp())
+        stubs = home / "stubs"
+        stubs.mkdir()
+        for tool in ("qemu-system-x86_64", "qemu-img", "xorriso", "ssh", "ssh-keygen"):
+            (stubs / tool).write_text("#!/bin/sh\nexit 0\n")
+        (stubs / "curl").write_text(_CURL)
+        for stub in stubs.iterdir():
+            stub.chmod(0o755)
+        (home / "sums").write_text(sums)
+        (home / "key.pub").write_text("")
+        done = subprocess.run(
+            ["bash", str(_SCRIPT), "setup"],
+            env={
+                **os.environ,
+                "HOME": str(home),
+                "SOPHON_VM_DIR": str(home / "vm"),
+                "SUMS": str(home / "sums"),
+                "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
+                **env,
+            },
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        return done, home / "vm-images" / "ubuntu.img"
+
+    def test_a_matching_image_is_kept(self) -> None:
+        digest = hashlib.sha256(b"image bytes").hexdigest()
+        done, image = self._setup(f"{digest} *jammy-server-cloudimg-amd64.img\n")
+        self.assertTrue(image.is_file(), done.stderr)
+
+    def test_a_corrupted_image_is_dropped(self) -> None:
+        done, image = self._setup(f"{'0' * 64} *jammy-server-cloudimg-amd64.img\n")
+        self.assertIn("checksum", done.stderr)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertEqual(list(image.parent.iterdir()), [])
+
+    def test_a_custom_url_needs_a_checksum(self) -> None:
+        url = {"SOPHON_VM_IMAGE_URL": "https://example.invalid/my.img"}
+        done, image = self._setup("", **url)
+        self.assertIn("set SOPHON_VM_IMAGE_SHA256", done.stderr)
+        self.assertFalse(image.exists())
+        digest = hashlib.sha256(b"image bytes").hexdigest()
+        done, image = self._setup("", SOPHON_VM_IMAGE_SHA256=digest, **url)
+        self.assertTrue(image.is_file(), done.stderr)
 
 
 class DeployTests(unittest.TestCase):

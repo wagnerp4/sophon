@@ -8,6 +8,7 @@ die() { echo "error: $*" >&2; exit 1; }
 VM_NAME=""
 if [[ "${1:-}" == "--name" ]]; then VM_NAME="${2:-}"; shift 2; fi
 [[ -z "$VM_NAME" || "$VM_NAME" =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]] || die "VM name must be lowercase letters, digits, hyphens"
+[[ "$VM_NAME" != images ]] || die "VM name images is taken by the base images' folder"
 VM_ROOT="${SOPHON_VM_DIR:-$HOME/.local/share/sophon/vm}"
 VM_DIR="$VM_ROOT${VM_NAME:+-$VM_NAME}"
 IMAGES="$VM_ROOT-images"   # base images, shared by every VM
@@ -45,6 +46,25 @@ image_url() {
 # The default VM keeps its own base.img from before images were shared.
 base_image() { if [[ -f "$VM_DIR/base.img" ]]; then echo "$VM_DIR/base.img"; else echo "$IMAGES/$1.img"; fi; }
 vm_image() { cat "$VM_DIR/image" 2>/dev/null || echo ubuntu; }
+
+# expected_sum URL: "TOOL HASH" for the image, from the checksum list published next to it.
+# It comes over the same HTTPS as the image: it catches a truncated or corrupted download.
+expected_sum() {
+  local url="$1" name="${1##*/}" list tool hash
+  if [[ -n "${SOPHON_VM_IMAGE_SHA256:-}" ]]; then echo "sha256 $SOPHON_VM_IMAGE_SHA256"; return; fi
+  case "$url" in
+    https://cloud-images.ubuntu.com/*) list=SHA256SUMS; tool=sha256 ;;
+    https://cloud.debian.org/*) list=SHA512SUMS; tool=sha512 ;;
+    *) die "no checksum list for $url: set SOPHON_VM_IMAGE_SHA256" ;;
+  esac
+  hash="$(curl -fsSL "${url%/*}/$list" | awk -v n="$name" '$2 == n || $2 == "*" n {print $1; exit}')"
+  [[ -n "$hash" ]] || die "no checksum for $name in ${url%/*}/$list"
+  echo "$tool $hash"
+}
+
+file_sum() {
+  if command -v "${1}sum" >/dev/null 2>&1; then "${1}sum" "$2"; else shasum -a "${1#sha}" "$2"; fi | awk '{print $1}'
+}
 
 need() {
   command -v "$1" >/dev/null 2>&1 || die "$1 not found (sudo apt install -y $2)"
@@ -126,8 +146,15 @@ cmd_setup() {
       echo "base image: linking $found"
       ln "$found" "$base" 2>/dev/null || cp "$found" "$base"
     else
+      local sum tool want
+      sum="$(expected_sum "$url")" || exit 1
+      read -r tool want <<<"$sum"
       echo "base image: downloading $url"
       curl -fL --progress-bar -o "$base.part" "$url"
+      if [[ "$(file_sum "$tool" "$base.part")" != "$want" ]]; then
+        rm -f "$base.part"
+        die "base image: $tool checksum of $url does not match"
+      fi
       mv "$base.part" "$base"
     fi
   fi
@@ -156,12 +183,15 @@ cmd_up() {
   [[ "$net" == none || "$net" == full ]] || die "up: --net must be none or full"
   image_url "$IMAGE" >/dev/null
   [[ -f "$DISK" ]] || cmd_setup
-  [[ "$(vm_image)" == "$IMAGE" ]] || die "this VM was built from $(vm_image), not $IMAGE: use another --name, or reset it"
+  [[ "$(vm_image)" == "$IMAGE" ]] || die "this VM was built from $(vm_image), not $IMAGE: use another --name (reset keeps the image)"
   if running; then
     [[ "$(booted 2)" == "$net" ]] || die "VM runs with net=$(booted 2), wanted $net: /vm down first"
     # Limits apply at boot only: a running VM with others would ignore them.
     [[ -z "$mem" || "$(booted 3)" == "$mem" ]] || die "VM runs with mem=$(booted 3)M, wanted ${mem}M: /vm down first"
     [[ -z "$cpus" || "$(booted 4)" == "$cpus" ]] || die "VM runs with cpus=$(booted 4), wanted $cpus: /vm down first"
+    # A VM booted before displays existed has no fifth field: it has no display.
+    [[ "$(booted 5)" == "$DISPLAY_ON" || ( -z "$(booted 5)" && "$DISPLAY_ON" == 0 ) ]] \
+      || die "VM runs with display=$(booted 5), wanted $DISPLAY_ON: /vm down first"
     echo "already running (pid $(cat "$PIDFILE"), net=$net)"
     if [[ -n "$wait_s" ]]; then cmd_wait "$wait_s"; fi
     return 0
