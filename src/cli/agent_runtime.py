@@ -298,7 +298,7 @@ def run_tool_loop(
             for path in getattr(state, "tool_images", None) or []:
                 try:
                     problem = attach(path)
-                except (OSError, ValueError) as exc:
+                except (OSError, TypeError, ValueError) as exc:
                     problem = f"{path}: {exc}"
                 if problem:
                     tool_message["content"] = f"{tool_message['content']}\n(image not attached: {problem})"
