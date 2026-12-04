@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
@@ -18,6 +20,19 @@ from harness.sandbox_profile import (
     parse_profile,
 )
 from harness.subagent.filter import child_blocked_names
+from integrations.shell import vm_tools
+
+
+class VmToolTests(unittest.TestCase):
+    def test_schema_is_offered_with_the_shell_tools(self) -> None:
+        with mock.patch.dict(os.environ, {"SOPHON_SHELL_TOOLS": "1"}):
+            offered = vm_tools.vm_chat_tools()
+        self.assertEqual({tool["function"]["name"] for tool in offered}, VM_TOOL_NAMES)
+        for tool in offered:
+            self.assertTrue(tool["function"]["description"])
+            self.assertEqual(tool["function"]["parameters"]["type"], "object")
+        with mock.patch.dict(os.environ, {"SOPHON_SHELL_TOOLS": "0"}):
+            self.assertEqual(vm_tools.vm_chat_tools(), [])
 
 
 class VmToolPolicyTests(unittest.TestCase):
