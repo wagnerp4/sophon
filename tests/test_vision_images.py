@@ -22,7 +22,8 @@ class ImageMessageTests(unittest.TestCase):
         self.shots = []
         for index in range(4):
             path = self.folder / f"shot{index}.png"
-            path.write_bytes(b"\x89PNG" + bytes([index]))
+            path.write_bytes(b"\x89PNG\r\n\x1a\n" + bytes([index]))
+            self.assertEqual(images.attach(path), "")
             self.shots.append(str(path))
 
     def test_what_can_be_attached(self) -> None:
@@ -39,7 +40,7 @@ class ImageMessageTests(unittest.TestCase):
     def test_paths_after_the_image_command(self) -> None:
         spaced = self.folder / "my shots" / "a b.png"
         spaced.parent.mkdir()
-        spaced.write_bytes(b"\x89PNG")
+        spaced.write_bytes(b"\x89PNG\r\n\x1a\n")
         self.assertEqual(
             images.attachments("my shots/a b.png", self.folder),
             ([str(spaced.resolve())], []),
@@ -56,7 +57,7 @@ class ImageMessageTests(unittest.TestCase):
 
     def test_names_the_system_cannot_look_at_are_refused_not_raised(self) -> None:
         quote = self.folder / "what's up.png"
-        quote.write_bytes(b"\x89PNG")
+        quote.write_bytes(b"\x89PNG\r\n\x1a\n")
         self.assertEqual(
             images.attachments("what's up.png", self.folder),
             ([str(quote.resolve())], []),
@@ -128,10 +129,68 @@ class ImageMessageTests(unittest.TestCase):
         none = images.prepare(history, vision=True, keep=0)
         self.assertEqual([images.message_images(m) for m in none], [[], [], [], []])
 
+    def test_only_what_was_attached_is_sent(self) -> None:
+        secret = self.folder / "secret.txt"
+        secret.write_bytes(b"\x89PNG\r\n\x1a\nTOP-SECRET")
+        swapped, edited = Path(self.shots[0]), Path(self.shots[1])
+        swapped.unlink()
+        swapped.symlink_to(secret)  # what a confined command can do to an attached file
+        edited.write_bytes(b"\x89PNG\r\n\x1a\nother")
+        never = self.folder / "never.png"
+        never.write_bytes(b"\x89PNG\r\n\x1a\n")
+        for path in (swapped, edited, never):
+            self.assertIsNone(images.image_bytes(path), path)
+            self.assertEqual(images.data_url(path), "")
+        message = {"role": "user", "content": "x", "images": [str(swapped), str(never)]}
+        self.assertEqual(
+            images.openai_content("x", images.message_images(message)),
+            [{"type": "text", "text": "x"}],
+        )
+        out = images.prepare([message], vision=True, keep=3)
+        self.assertNotIn("images", out[0])
+        self.assertIn("no longer attached", out[0]["content"])
+
+    def test_attach_refuses_what_it_could_not_send(self) -> None:
+        fake = self.folder / "fake.png"
+        fake.write_text("not a picture")
+        self.assertIn("not a .png image", images.attach(fake))
+        locked = self.folder / "locked.png"
+        locked.write_bytes(b"\x89PNG\r\n\x1a\n")
+        locked.chmod(0)
+        try:
+            self.assertIn("cannot be read", images.attach(locked))
+        finally:
+            locked.chmod(0o644)
+        webp = self.folder / "a.webp"
+        webp.write_bytes(b"RIFF\0\0\0\0WEBPVP8 ")
+        self.assertEqual(images.attach(webp), "")
+        paths, _ = images.attachments(f"{self.shots[2]} {self.shots[2]}", self.folder)
+        self.assertEqual(len(paths), 1)
+
+    def test_fewer_images_than_keep_all_go_out(self) -> None:
+        for keep in range(2, 6):
+            out = images.prepare(
+                [{"role": "user", "content": "x", "images": self.shots[:2]}],
+                vision=True,
+                keep=keep,
+            )
+            self.assertEqual(images.message_images(out[0]), self.shots[:2], keep)
+        out = images.prepare(
+            [
+                {"role": "user", "content": "a", "images": self.shots[:1]},
+                {"role": "user", "content": "b", "images": self.shots[1:3]},
+            ],
+            vision=True,
+            keep=3,
+        )
+        self.assertEqual(
+            [images.message_images(m) for m in out], [self.shots[:1], self.shots[1:3]]
+        )
+
     def test_content_parts_per_backend(self) -> None:
         user = {"role": "user", "content": "what is this?", "images": self.shots[:1]}
         tool = {"role": "tool", "content": "screenshot 1x1", "images": self.shots[:1]}
-        image = {"type": "image", "path": self.shots[0]}
+        image = {"type": "image", "url": images.data_url(self.shots[0])}
         self.assertEqual(
             images.hf_content(user), [image, {"type": "text", "text": "what is this?"}]
         )
@@ -144,7 +203,7 @@ class ImageMessageTests(unittest.TestCase):
         parts = images.openai_content("what is this?", self.shots[:1])
         self.assertEqual([part["type"] for part in parts], ["image_url", "text"])
         media, data = images.split_data_url(parts[0]["image_url"]["url"])
-        self.assertEqual((media, data), ("image/png", "iVBORwA="))
+        self.assertEqual((media, data), ("image/png", "iVBORw0KGgoA"))
         self.assertEqual(images.split_data_url("https://example.org/a.png"), ("", ""))
 
     def test_keep_comes_from_the_environment(self) -> None:

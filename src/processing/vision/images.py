@@ -6,13 +6,19 @@ A message carries the files it shows under an "images" key, next to its text:
 
 History, logs and memory keep seeing plain text. The content parts a backend wants are built only
 on the way out, by the functions here. Stdlib only.
+
+A path is sent only with the bytes it had when it was attached: `attach` records their hash, and
+`image_bytes` reads the file again without following a final link and refuses anything else. A
+confined command that swaps an attached file for a link to a host file sends nothing.
 """
 
 from __future__ import annotations
 
 import base64
+import hashlib
 import os
 import shlex
+import stat
 from pathlib import Path
 
 IMAGE_TYPES = {
@@ -22,7 +28,15 @@ IMAGE_TYPES = {
     ".webp": "image/webp",
     ".gif": "image/gif",
 }
-MAX_IMAGE_BYTES = 8 * 1024 * 1024
+# Anthropic's API takes at most 5 MB per image.
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+_MAGIC = {
+    "image/png": (b"\x89PNG\r\n\x1a\n",),
+    "image/jpeg": (b"\xff\xd8\xff",),
+    "image/gif": (b"GIF87a", b"GIF89a"),
+}
+# path -> sha256 of the bytes it held when attached. One process is one session.
+_ATTACHED: dict[str, str] = {}
 API_BACKENDS_WITH_VISION = frozenset({"anthropic", "openai", "google"})
 
 
@@ -36,6 +50,53 @@ def image_error(path: str | Path) -> str:
     if file.stat().st_size > MAX_IMAGE_BYTES:
         return f"{file.name}: larger than {MAX_IMAGE_BYTES // (1024 * 1024)} MB"
     return ""
+
+
+def _read(path: str | Path) -> bytes | None:
+    """The file's bytes, read once: no final link, no FIFO or device, nothing over the cap."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(path, flags)
+    except (OSError, ValueError):
+        return None
+    try:
+        with os.fdopen(fd, "rb") as file:
+            if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+                return None
+            data = file.read(MAX_IMAGE_BYTES + 1)
+    except OSError:
+        return None
+    return data if len(data) <= MAX_IMAGE_BYTES else None
+
+
+def _looks_like(path: str | Path, data: bytes) -> bool:
+    kind = IMAGE_TYPES[Path(path).suffix.lower()]
+    if kind == "image/webp":
+        return data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    return data.startswith(_MAGIC[kind])
+
+
+def attach(path: str | Path) -> str:
+    """Record what this file holds now, so only that is ever sent. Returns why not, or ""."""
+    problem = image_error(path)
+    if problem:
+        return problem
+    data = _read(path)
+    if data is None:
+        return f"{Path(path).name}: cannot be read"
+    if not _looks_like(path, data):
+        return f"{Path(path).name}: not a {Path(path).suffix.lower()} image"
+    _ATTACHED[str(path)] = hashlib.sha256(data).hexdigest()
+    return ""
+
+
+def image_bytes(path: str | Path) -> bytes | None:
+    """The bytes attached under this path, or None if it was never attached or has changed since."""
+    digest = _ATTACHED.get(str(path))
+    data = _read(path) if digest else None
+    if data is None or hashlib.sha256(data).hexdigest() != digest:
+        return None
+    return data
 
 
 def attachments(text: str, root: str | Path) -> tuple[list[str], list[str]]:
@@ -52,12 +113,8 @@ def attachments(text: str, root: str | Path) -> tuple[list[str], list[str]]:
 
     def check(word: str) -> tuple[str, str]:
         try:
-            path = place(word)
-            return (
-                ("", problem)
-                if (problem := image_error(path))
-                else (str(path.resolve()), "")
-            )
+            path = place(word).resolve()
+            return ("", problem) if (problem := attach(path)) else (str(path), "")
         except (OSError, RuntimeError, ValueError) as exc:
             return "", f"{word}: cannot be read ({exc})"
 
@@ -73,7 +130,8 @@ def attachments(text: str, root: str | Path) -> tuple[list[str], list[str]]:
     for word in words:
         path, problem = check(word)
         if path:
-            paths.append(path)
+            if path not in paths:
+                paths.append(path)
         else:
             errors.append(problem)
     return paths, errors
@@ -100,7 +158,7 @@ def vision_enabled(
 def image_keep() -> int:
     """How many images go out with one call. Older ones are replaced by a note."""
     raw = os.environ.get("SOPHON_IMAGE_KEEP", "").strip()
-    return int(raw) if raw.isdigit() else 3
+    return int(raw) if raw.isascii() and raw.isdigit() else 3
 
 
 def _noted(message: dict, paths: list[str], reason: str) -> dict:
@@ -124,8 +182,8 @@ def prepare(messages: list[dict], *, vision: bool, keep: int = 3) -> list[dict]:
         elif not vision:
             out.append(_noted(message, paths, "this model does not take images"))
         else:
-            usable = [path for path in paths if not image_error(path)]
-            shown = usable[len(usable) - left :] if left else []
+            usable = [path for path in paths if image_bytes(path) is not None]
+            shown = usable[max(0, len(usable) - left) :] if left else []
             left -= len(shown)
             dropped = [path for path in paths if path not in shown]
             item = (
@@ -143,21 +201,24 @@ def prepare(messages: list[dict], *, vision: bool, keep: int = 3) -> list[dict]:
 
 
 def hf_content(message: dict) -> object:
-    """Content for a transformers chat template: parts when the message shows images, else unchanged."""
+    """Content for a transformers chat template: parts when the message shows images, else unchanged.
+    The image goes in as a data URL, so the processor never opens the path itself."""
     paths = message_images(message)
     if not paths:
         return message.get("content")
     text = [{"type": "text", "text": str(message.get("content") or "")}]
-    images = [{"type": "image", "path": path} for path in paths]
+    images = [{"type": "image", "url": url} for url in map(data_url, paths) if url]
     # A tool result reads as its text, then what it shows. A user turn puts the image first.
     return text + images if message.get("role") == "tool" else images + text
 
 
 def data_url(path: str | Path) -> str:
-    file = Path(path)
-    return f"data:{IMAGE_TYPES[file.suffix.lower()]};base64," + base64.b64encode(
-        file.read_bytes()
-    ).decode("ascii")
+    """The attached bytes as a data URL, or "" when the file is no longer what was attached."""
+    data = image_bytes(path)
+    if data is None:
+        return ""
+    kind = IMAGE_TYPES[Path(path).suffix.lower()]
+    return f"data:{kind};base64," + base64.b64encode(data).decode("ascii")
 
 
 def split_data_url(url: str) -> tuple[str, str]:
@@ -171,6 +232,8 @@ def split_data_url(url: str) -> tuple[str, str]:
 def openai_content(text: str, paths: list[str]) -> list[dict]:
     """Content parts in the OpenAI chat format, images as data URLs."""
     parts: list[dict] = [
-        {"type": "image_url", "image_url": {"url": data_url(path)}} for path in paths
+        {"type": "image_url", "image_url": {"url": url}}
+        for url in map(data_url, paths)
+        if url
     ]
     return parts + [{"type": "text", "text": text}]

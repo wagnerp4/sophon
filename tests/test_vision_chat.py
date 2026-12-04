@@ -28,7 +28,10 @@ class ImageRoutingTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.shot = str(Path(folder.name) / "desk.png")
-        Path(self.shot).write_bytes(b"\x89PNG")
+        Path(self.shot).write_bytes(b"\x89PNG\r\n\x1a\n")
+        from processing.vision.images import attach
+
+        self.assertEqual(attach(self.shot), "")
         self.turn = [
             {"role": "user", "content": "look at the desktop"},
             {"role": "assistant", "content": None, "tool_calls": [_CALL]},
@@ -48,7 +51,7 @@ class ImageRoutingTests(unittest.TestCase):
             out[2]["content"],
             [
                 {"type": "text", "text": "screenshot 1x1"},
-                {"type": "image", "path": self.shot},
+                {"type": "image", "url": "data:image/png;base64,iVBORw0KGgo="},
             ],
         )
         self.assertNotIn("images", out[2])
@@ -137,7 +140,7 @@ class ImageRoutingTests(unittest.TestCase):
         )
         self.assertEqual(
             out[2]["content"][1]["source"],
-            {"type": "base64", "media_type": "image/png", "data": "iVBORw=="},
+            {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="},
         )
         self.assertEqual(out[0]["content"], "look at the desktop")
 
@@ -150,7 +153,7 @@ class ImageRoutingTests(unittest.TestCase):
             {
                 "role": "user",
                 "content": "What the tool results above show.",
-                "images": ["iVBORw=="],
+                "images": ["iVBORw0KGgo="],
             },
         )
         self.assertIs(out[0], out[0])
