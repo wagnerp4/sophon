@@ -1238,6 +1238,13 @@ class WindowsRouteTests(unittest.TestCase):
         self.assertNotIn("'--ro-bind-try' '/mnt/c", script)
         self.assertNotIn("'--ro-bind-try' '/home/u' ", script)
         self.assertNotIn("'--ro-bind-try' '/home' ", script)
+        # Other spellings of the same folders: the checks compare text, so they are tidied first.
+        odd = ["~/", "/home//u", "/home/u/.", "//mnt/c/Users/u", "/mnt/../mnt/c", "/home/u/x/../.."]
+        tidy = _decoded(self._argv(read=os.pathsep.join(odd), login_path="/home/u/:/usr/bin"))
+        self.assertNotIn("'--ro-bind-try' '/home/u' ", tidy)
+        self.assertNotIn("'--ro-bind-try' '/home/u/' ", tidy)
+        self.assertNotIn("/mnt/c", tidy)
+        self.assertNotIn("'--ro-bind-try' '/home' ", tidy)
         self.assertIn("'--ro-bind-try' '/home/u/tools' '/home/u/tools'", script)
 
     def test_wsl_login_is_asked_once_per_distro_and_failures_again(self) -> None:
