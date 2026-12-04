@@ -28,8 +28,8 @@ IMAGE_TYPES = {
     ".webp": "image/webp",
     ".gif": "image/gif",
 }
-# Anthropic's API takes at most 5 MB per image.
-MAX_IMAGE_BYTES = 5 * 1024 * 1024
+# Anthropic's API takes at most 5 MB per image, counted on the base64 text: 3.75 MB of bytes.
+MAX_IMAGE_BYTES = 5 * 1024 * 1024 * 3 // 4
 _MAGIC = {
     "image/png": (b"\x89PNG\r\n\x1a\n",),
     "image/jpeg": (b"\xff\xd8\xff",),
@@ -54,7 +54,9 @@ def image_error(path: str | Path) -> str:
 
 def _read(path: str | Path) -> bytes | None:
     """The file's bytes, read once: no final link, no FIFO or device, nothing over the cap."""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    # O_BINARY: on Windows a text-mode read refuses every PNG and cuts other images at 0x1A.
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
         fd = os.open(path, flags)
     except (OSError, ValueError):
@@ -190,8 +192,13 @@ def prepare(messages: list[dict], *, vision: bool, keep: int = 3) -> list[dict]:
         elif not vision:
             out.append(_noted(message, paths, "this model does not take images"))
         else:
-            usable = [path for path in paths if image_bytes(path) is not None]
-            shown = usable[max(0, len(usable) - left) :] if left else []
+            # The latest first, and only as many as are still wanted: older ones are not read.
+            shown: list[str] = []
+            for path in reversed(paths):
+                if len(shown) >= left:
+                    break
+                if path not in shown and image_bytes(path) is not None:
+                    shown.insert(0, path)
             left -= len(shown)
             dropped = [path for path in paths if path not in shown]
             item = (
