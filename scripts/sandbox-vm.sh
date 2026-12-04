@@ -364,10 +364,12 @@ cmd_click() {
   qmp click "$@"
 }
 
-# The end of the boot log, without terminal control sequences: the guest writes it, a terminal shows it.
+# The end of the boot log, as plain ASCII: the guest writes it, a terminal shows it. Bytes, not
+# characters (LC_ALL=C): one invalid byte must not stop sed or turn grep's output into a note.
+# Every control byte but newline goes, and every byte above 0x7e, C1 controls in UTF-8 included.
 boot_tail() {
-  tail -c 2000 "$SERIAL" | sed 's/\x1b\[[0-9;?!]*[A-Za-z]//g' | LC_ALL=C tr -d '\000-\011\013-\037\177' \
-    | grep -v '^[[:space:]]*$' | tail -n 8
+  tail -c 2000 "$SERIAL" | LC_ALL=C sed 's/\x1b\[[0-9;?!]*[A-Za-z]//g' \
+    | LC_ALL=C tr -d '\000-\011\013-\037\177-\377' | LC_ALL=C grep -av '^[[:space:]]*$' | tail -n 8
 }
 
 # Wait until a boot other than $1 answers ssh. If none does within $2 s: a screenshot to $3,
@@ -443,6 +445,7 @@ cmd_snapshot() {
   snap_arg "$1" snapshot
   ! snap_exists "$1" || die "snapshot $1 exists: /vm forget $1 first, or pick another name"
   if running; then
+    same_net
     # Flush first: when the memory cannot be loaded later, the disk part has to stand on its own.
     ssh_base sync >/dev/null 2>&1 || true
     hmp_quiet savevm "$1"

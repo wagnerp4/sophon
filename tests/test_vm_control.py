@@ -227,6 +227,7 @@ class ControlScriptTests(unittest.TestCase):
         self.snapshots = (
             ""  # what `qemu-img snapshot -l` lists after its two header lines
         )
+        self.env: dict[str, str] = {}
         for tool in ("python3", "ssh"):
             self.stub(tool, _LOG_ARGS + ("exit 255\n" if tool == "ssh" else ""))
         self.stub(
@@ -249,6 +250,7 @@ class ControlScriptTests(unittest.TestCase):
             "PATH": f"{self.stubs}{os.pathsep}{os.environ['PATH']}",
             "CALLS": str(self.calls),
             "SNAPS": self.snapshots,
+            **self.env,
         }
         done = subprocess.run(
             ["bash", str(_SCRIPT), *args],
@@ -300,6 +302,96 @@ class ControlScriptTests(unittest.TestCase):
         self.assertIn("no pointer device", self.run_script("click", "1", "2")[1])
         self.assertIn(
             "--wait takes seconds", self.run_script("reboot", "--wait", "x")[1]
+        )
+
+    # The guest answers ssh with the boot ids listed in $BOOTS, one per call, then the last again.
+    _SSH_BOOTS = (
+        '#!/bin/sh\necho "ssh $*" >>"$CALLS"\n'
+        'case "$*" in *boot_id*) n=$(($(cat "$BOOTS.n" 2>/dev/null || echo 0) + 1)); echo $n >"$BOOTS.n"\n'
+        "  awk -v n=$n 'NR <= n {l = $0} END {print l}' \"$BOOTS\" ;; esac\n"
+    )
+
+    def boots(self, *ids: str) -> None:
+        boots = self.vm_dir.parent / "boots"
+        boots.write_text("\n".join(ids) + "\n")
+        boots.with_name("boots.n").unlink(missing_ok=True)
+        self.env["BOOTS"] = str(boots)
+        self.stub("ssh", self._SSH_BOOTS)
+
+    def test_reboot_waits_for_a_new_boot_and_reports_a_guest_that_stays_away(
+        self,
+    ) -> None:
+        self.boot("2222 full 2048 2 0 ubuntu")
+        (self.vm_dir / "serial.log").write_bytes(
+            b"real line\n\xffnoise\n\xc2\x9b31mx\xc2\x9d0;t\x07\nguest \x1b[1mlast\x1b[0m line\n\n"
+        )
+        self.boots("old")  # the same boot answers: the reboot has not happened
+        code, out, _calls = self.run_script("reboot", "--wait", "3")
+        self.assertEqual(code, 1, out)
+        self.assertIn("did not answer ssh within 3s", out)
+        self.assertIn("guest last line", out)
+        self.assertIn(
+            "real line", out
+        )  # one invalid byte does not hide the lines after it
+        self.assertFalse(
+            set(out) & {"\x1b", "\x07", "\x9b", "\x9d", "\ufffd"}, repr(out)
+        )
+        self.boots("old", "new")
+        code, out, _calls = self.run_script("reboot", "--wait", "10")
+        self.assertEqual(code, 0, out)
+        self.assertIn("guest answers after", out)
+
+    def test_a_failed_save_is_reported_and_another_network_never_reaches_ssh(
+        self,
+    ) -> None:
+        self.boot()
+        self.stub("python3", _LOG_ARGS + 'echo "Error: No space left on device"\n')
+        code, out, _calls = self.run_script("snapshot", "fresh")
+        self.assertEqual(code, 1)
+        self.assertIn("No space left", out)
+        self.assertNotIn("saved", out)
+        self.calls.write_text("")
+        code, out, calls = self.run_script("--want-net", "none", "snapshot", "fresh")
+        self.assertEqual(code, 1, out)
+        self.assertFalse(
+            [call for call in calls if call.startswith(("ssh", "python3"))]
+        )
+
+    def test_a_disk_only_restore_stops_qemu_before_rolling_back(self) -> None:
+        # A process that is not this one's child: when killed it is reaped, so `kill -0` sees it go.
+        pid = subprocess.run(
+            ["sh", "-c", "sleep 60 >/dev/null 2>&1 & echo $!"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        self.addCleanup(subprocess.run, ["kill", pid], capture_output=True, check=False)
+        (self.vm_dir / "qemu.pid").write_text(pid)
+        (self.vm_dir / "booted").write_text("2222 full 2048 2 0 ubuntu\n")
+        self.snapshots = "1 good 0 B 2026-12-01 10:00:00 00:00:00.000\n"
+        self.env["OLDPID"] = pid
+        self.stub(
+            "qemu-img",
+            _LOG_ARGS + 'case "$*" in *" -l "*) printf "h\\nh\\n%s" "$SNAPS" ;;\n'
+            '  *" -a "*) if kill -0 "$OLDPID" 2>/dev/null; then echo "rolled back under a running VM" >>"$CALLS"; fi ;;\nesac\n',
+        )
+        self.stub(  # boots: a new long-lived process in the pid file
+            "qemu-system-x86_64",
+            _LOG_ARGS
+            + 'while [ $# -gt 0 ]; do [ "$1" = -pidfile ] && pidfile="$2"; shift; done\n'
+            'sleep 30 >/dev/null 2>&1 &\necho $! >"$pidfile"\n',
+        )
+        self.boots("new")
+        code, out, calls = self.run_script("restore", "good")
+        new_pid = (self.vm_dir / "qemu.pid").read_text().strip()
+        self.addCleanup(
+            subprocess.run, ["kill", new_pid], capture_output=True, check=False
+        )
+        self.assertEqual(code, 0, out)
+        self.assertIn("booted again", out)
+        self.assertNotIn("rolled back under a running VM", calls)
+        self.assertTrue(
+            any(call.startswith("qemu-img snapshot -a good") for call in calls), calls
         )
 
     def test_a_snapshot_name_is_never_replaced_or_numeric(self) -> None:
