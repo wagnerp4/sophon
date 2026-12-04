@@ -1230,6 +1230,16 @@ class WindowsRouteTests(unittest.TestCase):
             self.assertIn(f"'--ro-bind-try' '{path}' '{path}'", script)
         self.assertNotIn("relative", script)
 
+    def test_nothing_on_a_windows_drive_is_bound_back(self) -> None:
+        # Another project opened in workspace-write can hold a link to a host file, which
+        # Windows cannot check; and an entry that holds the workspace would bring it all back.
+        read = os.pathsep.join(["/mnt/c/Users/u/dotfiles/bin", "/mnt/c/Users/u", "~/tools", "~", "/home"])
+        script = _decoded(self._argv(read=read))
+        self.assertNotIn("'--ro-bind-try' '/mnt/c", script)
+        self.assertNotIn("'--ro-bind-try' '/home/u' ", script)
+        self.assertNotIn("'--ro-bind-try' '/home' ", script)
+        self.assertIn("'--ro-bind-try' '/home/u/tools' '/home/u/tools'", script)
+
     def test_wsl_login_is_asked_once_per_distro_and_failures_again(self) -> None:
         mark = sandbox._LOGIN_MARK
         cases = (

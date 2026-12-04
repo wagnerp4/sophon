@@ -320,14 +320,19 @@ def _wsl_keep(home: str, path: list[str], workspace: Path) -> tuple[str, ...]:
     """What comes back into the emptied WSL home: the tool folders and git config Landlock
     allows, PATH entries in home, SOPHON_SANDBOX_READ, and a git worktree's folders.
 
-    Links cannot be checked from Windows. Nothing the sandbox can write is in the WSL home,
-    though: the workspace is on a Windows drive.
+    Links cannot be checked from Windows, so nothing on a Windows drive comes back: a project
+    opened in workspace-write could hold a link to a host file there. The WSL home is safe: the
+    sandbox never writes it.
     """
     from integrations.shell.landlock import HOME_CONFIG, TOOL_HOMES
 
     named = [f"{home}/{rel}" for rel in (*TOOL_HOMES, *HOME_CONFIG)]
     named += [entry for entry in path if _within(entry, home) and entry != home]
-    named += [e.strip() for e in os.environ.get("SOPHON_SANDBOX_READ", "").split(os.pathsep) if e.strip().startswith("/")]
+    for entry in (e.strip() for e in os.environ.get("SOPHON_SANDBOX_READ", "").split(os.pathsep)):
+        entry = home + entry[1:] if entry == "~" or entry.startswith("~/") else entry
+        # Not on a Windows drive, and not the home or above it: that would undo the emptying.
+        if entry.startswith("/") and not _within(entry, "/mnt") and not _within(home, entry):
+            named.append(entry)
     named += _git_dirs(workspace, to_wsl_path)
     return tuple(dict.fromkeys(named))
 
