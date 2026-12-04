@@ -312,11 +312,11 @@ class MlxCausalLM:
         seed: int | None,
         stop: threading.Event,
     ) -> list[int]:
+        if self.model is None:  # queued behind close(); checked before mlx is needed
+            raise RuntimeError("this MLX model was unloaded; load it again")
         import mlx.core as mx
         from mlx_lm.sample_utils import make_logits_processors
 
-        if self.model is None:  # queued behind close()
-            raise RuntimeError("this MLX model was unloaded; load it again")
         if seed is not None:
             mx.random.seed(int(seed))
         args = sampling(
