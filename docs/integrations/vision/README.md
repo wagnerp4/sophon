@@ -6,13 +6,15 @@ The model can be sent images: files you attach, and what a tool's result shows. 
 
 | Command | Does |
 | --- | --- |
-| `/image PATH...` | Attaches images to your next message. png, jpg, webp, gif, up to 8 MB each |
+| `/image PATH...` | Attaches images to your next message. png, jpg, webp, gif, up to 5 MB each (Anthropic's limit) |
 | `/image` | Lists what is waiting. `/image clear` empties it |
 | `/vision [on\|off\|auto]` | Whether this model is sent images, and why |
 
 A tool's executor can leave the files its result shows on the session (`tool_images`). The tool loop attaches them to that tool message, and the model sees them in the same round. No tool does that on `main` yet: the desktop VM's screenshot tools come with their own PR.
 
-`/image` refuses, with the reason, a path it cannot look at (an unbalanced quote, an unknown `~user`, a name too long, a folder without permission). The session goes on.
+`/image` refuses, with the reason, a path it cannot look at (an unbalanced quote, an unknown `~user`, a name too long, a folder without permission), a file it cannot read, and a file whose first bytes are not the image type its name says. The session goes on.
+
+`/image` reads each file once and records the hash of its bytes. A later call sends the file only if it still has those bytes, read without following a final link. A file that was edited, deleted or swapped for a link since, for example by a command in a confined shell, becomes a note instead. Images waiting for the next message are dropped by `/reset` and `/clear`. A turn that fails or is cancelled gives its images back.
 
 ## Who gets images
 
@@ -23,13 +25,13 @@ A tool's executor can leave the files its result shows on the session (`tool_ima
 | Anthropic, OpenAI, Google | Yes | |
 | LM Studio, Ollama | No | The server does not say what its model takes. `/vision on` when it does |
 
-A model that takes no images gets a note in place of each one, `[image not shown: desk.png (this model does not take images)]`, so it knows the image exists and where it is.
+A model that takes no images gets a note in place of each one, `[image not shown: desk.png (this model does not take images)]`, so it knows an image was there. The note carries the file name only, not the folder.
 
 ## Settings
 
 | Variable | Default | Does |
 | --- | --- | --- |
-| `SOPHON_VISION` | `auto` | `on`, `off` or `auto`. `/vision` overrides it for the session |
+| `SOPHON_VISION` | `auto` | `on`, `off` or `auto`. `/vision` overrides it for the session. `1`, `true` and `yes` mean `on`; anything else means `off` |
 | `SOPHON_IMAGE_KEEP` | `3` | Images sent with one call. Older ones become a note |
 | `SOPHON_IMAGE_TOKENS` | `560` | Tokens per image for Gemma 4: 70, 140, 280, 560 or 1120 |
 

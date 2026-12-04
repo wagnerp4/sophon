@@ -140,7 +140,7 @@ def _user_content(content: object) -> list[dict[str, Any]] | str:
             media, data = split_data_url(url.get("url", "") if isinstance(url, dict) else str(url or ""))
             if data:
                 blocks.append({"type": "image", "source": {"type": "base64", "media_type": media, "data": data}})
-    return blocks
+    return blocks or "(no text)"  # the API refuses a user turn without content
 
 
 def openai_messages_to_anthropic(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:

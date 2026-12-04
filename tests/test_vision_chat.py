@@ -248,6 +248,13 @@ class ImageRoutingTests(unittest.TestCase):
         )
         self.assertNotIn("images", outcome.working[-1])
 
+    def test_anthropic_never_gets_an_empty_user_turn(self) -> None:
+        from backend.anthropic.backend import _user_content
+
+        self.assertEqual(_user_content([{"type": "text", "text": " "}]), "(no text)")
+        with mock.patch.dict(os.environ, {"SOPHON_IMAGE_TOKENS": "\u00b2"}):
+            self.assertEqual(hf_messages.image_token_budget(), 560)
+
     def test_a_failed_turn_gives_its_images_back(self) -> None:
         from cli.vision_commands import drop_failed_turn
 
