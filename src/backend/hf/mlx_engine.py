@@ -40,8 +40,8 @@ def source_dir(model_path: str) -> str:
     source = path[: -len(MLX_SUFFIX)]
     if not (Path(source) / "config.json").is_file():
         raise FileNotFoundError(
-            f"{path} is an MLX conversion; load its HF folder instead ({source}), which it needs"
-            " for the processor"
+            f"{path} is an MLX conversion and needs its HF folder next to it ({source}) for the"
+            " processor and chat template; that folder is missing"
         )
     return source
 
