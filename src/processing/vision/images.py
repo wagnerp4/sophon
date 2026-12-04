@@ -142,14 +142,22 @@ def message_images(message: dict) -> list[str]:
     return [str(item) for item in raw] if isinstance(raw, (list, tuple)) else []
 
 
+def vision_setting(raw: str) -> str:
+    """on, off or auto. Anything else is off: a misspelt "false" must not send images."""
+    value = str(raw or "").strip().lower() or "auto"
+    if value in ("on", "off", "auto"):
+        return value
+    return "on" if value in ("1", "true", "yes") else "off"
+
+
 def vision_enabled(
     backend_id: str, *, hf_takes_images: bool = False, override: str = "auto"
 ) -> bool:
     """auto: an in-process model by its type, hosted APIs yes, local servers no (they do not say)."""
+    override = vision_setting(override)
     if backend_id == "hf":
-        return (
-            hf_takes_images and override != "off"
-        )  # a text-only chat template cannot take image parts
+        # A text-only chat template cannot take image parts.
+        return hf_takes_images and override != "off"
     if override in ("on", "off"):
         return override == "on"
     return backend_id in API_BACKENDS_WITH_VISION

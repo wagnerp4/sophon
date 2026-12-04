@@ -86,6 +86,12 @@ class ImageMessageTests(unittest.TestCase):
         self.assertFalse(images.vision_enabled("anthropic", override="off"))
         self.assertFalse(images.vision_enabled("lmstudio"))
         self.assertTrue(images.vision_enabled("ollama", override="on"))
+        for spelling in ("false", "0", "no", "disabled", "nope"):
+            self.assertFalse(images.vision_enabled("anthropic", override=spelling))
+            self.assertFalse(
+                images.vision_enabled("hf", hf_takes_images=True, override=spelling)
+            )
+        self.assertTrue(images.vision_enabled("ollama", override=" TRUE "))
 
     def test_a_model_without_vision_gets_a_note_instead(self) -> None:
         history = [

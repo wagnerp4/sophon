@@ -10,6 +10,7 @@ from typing import Any
 
 def handle_vision(state: Any, arg: str, emit: Callable[[str], None]) -> None:
     from cli.agent_runtime import vision_on
+    from processing.vision.images import vision_setting
 
     choice = arg.strip().lower()
     if choice in ("on", "off", "auto"):
@@ -17,9 +18,7 @@ def handle_vision(state: Any, arg: str, emit: Callable[[str], None]) -> None:
     elif choice:
         emit("usage: /vision [on|off|auto]")
         return
-    setting = (
-        state.vision or os.environ.get("SOPHON_VISION", "").strip().lower() or "auto"
-    )
+    setting = vision_setting(state.vision or os.environ.get("SOPHON_VISION", ""))
     sent = vision_on(state)
     emit(
         f"vision: {setting}. Images are {'sent to' if sent else 'not sent to'} {state.backend_id}."

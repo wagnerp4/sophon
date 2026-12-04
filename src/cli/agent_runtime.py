@@ -29,7 +29,7 @@ def content_to_text(content: object) -> str:
 
 def vision_on(state: object) -> bool:
     """Whether the model of this session is sent images. /vision or SOPHON_VISION override auto."""
-    from processing.vision.images import vision_enabled
+    from processing.vision.images import vision_enabled, vision_setting
 
     backend_id = str(getattr(state, "backend_id", "hf") or "hf")
     takes = False
@@ -37,7 +37,7 @@ def vision_on(state: object) -> bool:
         from backend.hf.backend import model_takes_images
 
         takes = model_takes_images(getattr(state, "model", None))
-    override = str(getattr(state, "vision", "") or os.environ.get("SOPHON_VISION", "") or "auto").strip().lower()
+    override = vision_setting(str(getattr(state, "vision", "") or os.environ.get("SOPHON_VISION", "")))
     return vision_enabled(backend_id, hf_takes_images=takes, override=override)
 
 
