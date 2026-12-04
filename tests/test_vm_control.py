@@ -283,7 +283,7 @@ class ControlScriptTests(unittest.TestCase):
             ("click", "1", "2"),
             ("screenshot", "/x.png"),
         ]
-        for verb in verbs:
+        for verb in [*verbs, ("reboot",)]:
             code, out, calls = self.run_script("--want-net", "none", *verb)
             self.assertEqual(code, 1, verb)
             self.assertIn(
@@ -297,6 +297,9 @@ class ControlScriptTests(unittest.TestCase):
         self.assertIn("not running", self.run_script("key", "esc")[1])
         self.boot("2222 full 2048 2 0")
         self.assertIn("no pointer device", self.run_script("click", "1", "2")[1])
+        self.assertIn(
+            "--wait takes seconds", self.run_script("reboot", "--wait", "x")[1]
+        )
 
 
 class ArgvTests(unittest.TestCase):
