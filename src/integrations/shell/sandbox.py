@@ -249,18 +249,50 @@ def windows_confined_argv(
             f"error: sandbox unavailable (no bubblewrap in WSL distro {distro!r}:"
             f" wsl -d {distro} -- sudo apt install bubblewrap, or set SOPHON_WSL_DISTRO)"
         )
+    home = wsl_home()
+    if not home:
+        return f"error: sandbox unavailable (cannot find the home directory in WSL distro {distro!r})"
     try:
+        # Not a login shell: with the home directory emptied there is no profile to read.
         inner = bwrap_argv(
-            ["bash", "-lc", command],
-            program=_WSL_BWRAP,
-            workspace=workspace,
-            cwd=cwd,
-            mode=mode,
-            path_map=to_wsl_path,
-        )
+            ["bash", "-c", command], program=_WSL_BWRAP, workspace=workspace, cwd=cwd, mode=mode,
+            path_map=to_wsl_path, home=home, env=_wsl_env(home), keep=_git_dirs(workspace, to_wsl_path),
+        )  # fmt: skip
     except (SandboxRefused, OSError, RuntimeError) as exc:
         return f"error: sandbox unavailable ({exc})"
     return wsl_exec_argv(distro, inner)
+
+
+def wsl_home() -> str:
+    """The home directory inside the WSL distro, asked once. Empty when it cannot be found."""
+    cache: dict[str, str] = wsl_home.__dict__.setdefault("cache", {})
+    if "home" in cache:
+        return cache["home"]
+    try:
+        proc = subprocess.run(
+            ["wsl.exe", "-d", wsl_distro(), "--exec", "printenv", "HOME"],
+            capture_output=True, text=True, timeout=8, check=False,
+        )  # fmt: skip
+        found = (proc.stdout or "").strip() if proc.returncode == 0 else ""
+    except (OSError, subprocess.TimeoutExpired):
+        found = ""
+    cache["home"] = found if found.startswith("/") and found != "/" else ""
+    return cache["home"]
+
+
+def _wsl_env(home: str) -> dict[str, str]:
+    """What a confined command starts with under WSL. The login shell wsl.exe runs has read the
+    real ~/.profile, and whatever that exports must not come along."""
+    bins = [f"{home}/.local/bin", f"{home}/.cargo/bin", f"{home}/go/bin"]
+    system = ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"]
+    return {"HOME": home, "PATH": ":".join(bins + system), "LANG": "C.UTF-8", "TERM": "dumb"}
+
+
+def _git_dirs(workspace: Path, path_map) -> tuple[str, ...]:
+    """A git worktree's folders outside the workspace, which an emptied home would hide."""
+    from integrations.shell.landlock import worktree_git_dirs
+
+    return tuple(path_map(Path(path)) for path in worktree_git_dirs(str(workspace)))
 
 
 def wsl_exec_argv(distro: str, argv: list[str]) -> list[str]:
@@ -351,9 +383,16 @@ def linux_confined_argv(
     if isinstance(layers, str):
         return layers
     layered = "landlock" in layers
-    inner = landlock_argv(command, workspace=workspace, mode=mode, tmp=tmp) if layered else ["bash", "-lc", command]
+    # bubblewrap alone has no read allow-list: it empties the home directory and /mnt instead,
+    # and a login shell would read a profile that is not there.
+    inner = landlock_argv(command, workspace=workspace, mode=mode, tmp=tmp) if layered else ["bash", "-c", command]
     if "bwrap" not in layers:
         return inner
+    home = "" if layered else os.path.realpath(os.path.expanduser("~"))
+
+    def resolve(path: Path) -> str:
+        return str(path.resolve())
+
     try:
         return bwrap_argv(
             inner,
@@ -361,10 +400,13 @@ def linux_confined_argv(
             workspace=workspace,
             cwd=cwd,
             mode=mode,
-            path_map=lambda path: str(path.resolve()),
+            path_map=resolve,
             binds=(tmp,) if tmp else (),
             ro_binds=_hidden_interpreter() if layered else (),
             landlock_inside=layered,
+            home=home,
+            mnt=os.path.isdir("/mnt"),
+            keep=(*_kept_paths(home, workspace), *_git_dirs(workspace, resolve)) if home else (),
         )
     except (SandboxRefused, OSError, RuntimeError) as exc:
         # OSError: .sophon cannot be created. RuntimeError: a link loop where a bind needs the target.
@@ -385,6 +427,25 @@ def launcher_problem(workspace: Path) -> str:
         if (path.rstrip("/") + "/").startswith(root):
             return f"python at {path} is inside the workspace, where a confined command could replace it"
     return ""
+
+
+def _kept_paths(home: str, workspace: Path) -> tuple[str, ...]:
+    """Paths under the emptied home directory or /mnt that a command still needs to run: this
+    interpreter and its venv, SOPHON_SANDBOX_READ, and PATH entries inside the home directory.
+
+    Never the home directory itself, no folder that holds the workspace (~/code for ~/code/proj
+    would bring back the projects next to it), no relative entry, and no Windows directory just
+    because it is on PATH."""
+    named = [sys.prefix, sys.base_prefix, *os.environ.get("SOPHON_SANDBOX_READ", "").split(os.pathsep)]
+    on_path = os.environ.get("PATH", "").split(os.pathsep)
+    ws = str(workspace.resolve()).rstrip("/") + "/"
+    kept: list[str] = []
+    for entry, roots in [(e, (home + "/", "/mnt/")) for e in named] + [(e, (home + "/",)) for e in on_path]:
+        real = os.path.realpath(entry.strip()) if os.path.isabs(entry.strip()) else ""
+        holds_workspace = ws.startswith(real.rstrip("/") + "/")
+        if real.startswith(roots) and not holds_workspace and real not in kept:
+            kept.append(real)
+    return tuple(kept)
 
 
 def _hidden_interpreter() -> tuple[str, ...]:

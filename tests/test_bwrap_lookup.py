@@ -150,7 +150,10 @@ class BwrapLookupTests(unittest.TestCase):
         syscall.assert_not_called()
 
     def test_wsl_route_names_the_full_path(self) -> None:
-        with mock.patch.object(sandbox, "_wsl_bwrap_available", return_value=True):
+        with (
+            mock.patch.object(sandbox, "_wsl_bwrap_available", return_value=True),
+            mock.patch.object(sandbox, "wsl_home", return_value="/home/u"),
+        ):
             argv = sandbox.windows_confined_argv(
                 "true", workspace=self.dir, cwd=self.dir, mode="read-only"
             )
