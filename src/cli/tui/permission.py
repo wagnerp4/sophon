@@ -164,6 +164,7 @@ class PermissionPrompt(ModalScreen[str]):
                     persist=keys.get("permission_persist") or "2",
                     deny=keys.get("permission_deny") or "3",
                 ),
+                markup=False,  # the request holds model text: "[/]" would end the app, a style could hide a part
                 id="permission-body",
             )
             with Horizontal(id="permission-buttons"):

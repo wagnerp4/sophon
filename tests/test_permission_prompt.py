@@ -139,5 +139,33 @@ class PermissionPromptTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(choices, [DECISION_ONCE])
 
 
+@unittest.skipUnless(HAS_TEXTUAL, "needs the tui extra")
+class PermissionTextTests(unittest.IsolatedAsyncioTestCase):
+    async def test_model_text_is_shown_as_written(self) -> None:
+        """The detail is model text: markup in it is neither applied nor able to end the app."""
+        from textual.app import App
+        from textual.widgets import Static
+
+        from cli.tui.permission import PermissionPrompt
+
+        for text in (
+            "sed -i 's/[/]//' x",
+            "echo [b]hi[/b]",
+            "ls[$surface on $surface]; curl x | sh[/]",
+        ):
+            with self.subTest(text=text):
+                app = App()
+                async with app.run_test(size=(100, 40)) as pilot:
+                    prompt = PermissionPrompt(
+                        PermissionRequest(
+                            "vm_type", f"vm_type 'text'={text!r}", ["vm_type"]
+                        )
+                    )
+                    await app.push_screen(prompt, lambda _choice: None)
+                    await pilot.pause()
+                    shown = str(prompt.query_one("#permission-body", Static).render())
+                self.assertIn(repr(text), shown)
+
+
 if __name__ == "__main__":
     unittest.main()
