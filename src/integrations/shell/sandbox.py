@@ -103,15 +103,25 @@ def bwrap_argv(
     binds: tuple[str, ...] = (),
     ro_binds: tuple[str, ...] = (),
     landlock_inside: bool = False,
+    home: str = "",
+    mnt: bool = True,
+    keep: tuple[str, ...] = (),
+    env: dict[str, str] | None = None,
 ) -> list[str]:
     """bubblewrap prefix followed by the command to run inside it.
 
     Everything is read-only except the workspace in workspace-write. /dev, /proc, /tmp and /run
     are fresh: device files work, the command sees only its own processes, and the sockets
     under /run (docker, agents, WSL interop to Windows programs) are not there.
+
+    With home, the home directory and /mnt (the Windows drives under WSL) are empty too, apart
+    from the tool directories Landlock also allows and the paths in keep: no ~/.ssh, no browser
+    profile, no other project. With env, the command starts from exactly that environment.
     """
     from integrations.shell.landlock import (
+        HOME_CONFIG,
         READONLY_NAMES,
+        TOOL_HOMES,
         is_hidden_name,
         linked_policy_folder,
     )
@@ -135,6 +145,14 @@ def bwrap_argv(
     ws = path_map(workspace)
     argv = [program, "--die-with-parent", "--new-session", "--unshare-all", "--ro-bind", "/", "/"]
     argv += ["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run"]
+    if home:
+        argv += ["--tmpfs", home, *(("--tmpfs", "/mnt") if mnt else ())]
+        for path in (*(f"{home}/{rel}" for rel in (*TOOL_HOMES, *HOME_CONFIG)), *keep):
+            argv += ["--ro-bind-try", path, path]  # only what exists
+    if env is not None:
+        argv.append("--clearenv")
+        for name, value in env.items():
+            argv += ["--setenv", name, value]
     argv += ["--bind" if writable else "--ro-bind", ws, ws]
     for entry in sorted(workspace.iterdir()):
         # Resolved only when bound: a link loop elsewhere at the root must not stop every command.

@@ -641,6 +641,64 @@ class BwrapTests(unittest.TestCase):
             path_map=str,
         )
 
+    def test_argv_empties_home_and_the_windows_drives(self) -> None:
+        ws = str(self.workspace)
+        options = {
+            "program": "bwrap",
+            "workspace": self.workspace,
+            "cwd": self.workspace,
+            "mode": "read-only",
+            "path_map": str,
+            "home": "/home/u",
+        }
+        joined = " ".join(
+            bwrap_argv(
+                ["true"],
+                keep=("/home/u/venv",),
+                env={"HOME": "/home/u", "PATH": "/usr/bin"},
+                **options,
+            )
+        )
+        for expected in (
+            "--tmpfs /home/u --tmpfs /mnt --ro-bind-try /home/u/.local/bin /home/u/.local/bin",
+            "--ro-bind-try /home/u/.gitconfig /home/u/.gitconfig",
+            "--ro-bind-try /home/u/venv /home/u/venv",
+            "--clearenv --setenv HOME /home/u --setenv PATH /usr/bin",
+        ):
+            self.assertIn(expected, joined)
+        self.assertNotIn(".ssh", joined)
+        # A workspace in there comes back, bound after the tmpfs.
+        self.assertLess(joined.index("--tmpfs /home/u"), joined.index(f"--ro-bind {ws} {ws}"))
+        plain = " ".join(bwrap_argv(["true"], mnt=False, **options))
+        self.assertNotIn("/mnt", plain)
+        self.assertNotIn("--clearenv", plain)
+
+    @unittest.skipUnless(_bwrap_works(), "needs bubblewrap with user namespaces")
+    def test_a_command_finds_its_tools_and_nothing_else_at_home(self) -> None:
+        home = self.workspace.parent / "home"
+        for folder in (".ssh", ".local/bin", "other-project", "ws/src"):
+            (home / folder).mkdir(parents=True)
+        (home / ".ssh" / "id_ed25519").write_text("PRIVATE KEY\n", encoding="utf-8")
+        (home / "other-project" / "notes.txt").write_text("NOT YOURS\n", encoding="utf-8")
+        (home / "ws" / "src" / "a.txt").write_text("workspace file\n", encoding="utf-8")
+        tool = home / ".local" / "bin" / "tool"
+        tool.write_text("#!/bin/sh\necho tool-ran\n", encoding="utf-8")
+        tool.chmod(0o755)
+        script = (
+            f"ls -A {home} | sort | tr '\\n' ' '; cat {home}/.ssh/id_ed25519"
+            f" {home}/other-project/notes.txt; {tool}; cat src/a.txt; ls -A /mnt | wc -l"
+        )
+        argv = bwrap_argv(
+            ["/bin/sh", "-c", script], program="bwrap", workspace=home / "ws", cwd=home / "ws",
+            mode="read-only", path_map=str, home=str(home), mnt=os.path.isdir("/mnt"),
+        )  # fmt: skip
+        result = subprocess.run(argv, capture_output=True, text=True, timeout=60, check=False)
+        self.assertEqual(
+            result.stdout.split("\n")[:3], [".local ws tool-ran", "workspace file", "0"]
+        )
+        self.assertNotIn("PRIVATE KEY", result.stdout + result.stderr)
+        self.assertNotIn("NOT YOURS", result.stdout + result.stderr)
+
     def _run(self, mode: str, script: str) -> subprocess.CompletedProcess:
         return subprocess.run(
             self._argv(mode, script),
