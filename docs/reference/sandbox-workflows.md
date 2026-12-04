@@ -166,4 +166,4 @@ It also needs `net: allowlist` and a way to hand over credentials without copyin
 1. Start from the entry with the nearest profile.
 2. Write the profile, then check it with `/sandbox list`: an invalid profile shows its reason there and denies every tool.
 3. Run each command once and write down what you saw under Expect, including what fails on purpose.
-4. Say which hosts you ran it on. The Windows TUI goes through bubblewrap in WSL without Landlock: confined commands there can still read the home folder and the Windows profile.
+4. Say which hosts you ran it on. The Windows TUI goes through bubblewrap in WSL without Landlock: home and the Windows drives are emptied there, but the read allow-list outside them is Landlock's alone, so `/etc`, `/opt` and `/srv` stay readable.
