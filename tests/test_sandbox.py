@@ -1231,9 +1231,13 @@ class WindowsRouteTests(unittest.TestCase):
         self.assertNotIn("relative", script)
 
     def test_wsl_login_is_asked_once_per_distro_and_failures_again(self) -> None:
+        mark = sandbox._LOGIN_MARK
         cases = (
-            ("/home/u\n/usr/bin:/bin\n", 0, ("/home/u", "/usr/bin:/bin"), 1),
-            ("/\n/usr/bin\n", 0, ("", ""), 2),
+            (f"\n{mark}\n/home/u\n/usr/bin:/bin\n", 0, ("/home/u", "/usr/bin:/bin"), 1),
+            # A profile that prints a path of its own first must not become HOME.
+            (f"/home/u/.cargo/env loaded\n/opt\n{mark}\n/home/u\n/bin\n", 0, ("/home/u", "/bin"), 1),
+            ("/home/u\n/usr/bin:/bin\n", 0, ("", ""), 2),
+            (f"{mark}\n/\n/usr/bin\n", 0, ("", ""), 2),
             ("x", 1, ("", ""), 2),
         )
         for out, code, want, calls in cases:
