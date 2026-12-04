@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import os
 import sys
 import tempfile
@@ -189,6 +190,44 @@ class ImageRoutingTests(unittest.TestCase):
         self.assertEqual(outcome.working[-1]["images"], [self.shot])
         self.assertEqual(seen[1][-1]["content"], "screenshot 1x1")
         self.assertEqual(state.tool_images, [])
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("torch"), "backend.hf.backend needs torch"
+    )
+    def test_mlx_takes_no_images_and_vision_says_why(self) -> None:
+        from backend.hf.backend import model_takes_images
+        from cli.vision_commands import handle_vision
+
+        gemma = SimpleNamespace(config=SimpleNamespace(model_type="gemma4"))
+        self.assertTrue(model_takes_images(gemma))
+        mlx = SimpleNamespace(config=gemma.config, engine="mlx")
+        self.assertFalse(model_takes_images(mlx))
+        state = SimpleNamespace(backend_id="hf", model=mlx, vision="")
+        said: list[str] = []
+        handle_vision(state, "on", said.append)
+        self.assertIn("not sent to hf", said[0])
+        self.assertIn("SOPHON_HF_ENGINE=torch", said[1])
+
+    def test_image_command_never_ends_the_session(self) -> None:
+        from cli.vision_commands import handle_image, user_message
+
+        state = SimpleNamespace(
+            pending_images=[], project_root=str(Path(self.shot).parent)
+        )
+        said: list[str] = []
+        for arg in (
+            "what's up.png",
+            "~nosuchuser_x/a.png",
+            "x" * 5000 + ".png",
+            self.shot,
+        ):
+            handle_image(state, arg, said.append)
+        self.assertEqual(state.pending_images, [str(Path(self.shot).resolve())])
+        self.assertEqual(sum(line.startswith("error: ") for line in said), 3)
+        message = user_message(state, "look")
+        self.assertEqual(message["images"], [str(Path(self.shot).resolve())])
+        self.assertEqual(state.pending_images, [])
+        self.assertNotIn("images", user_message(state, "again"))
 
 
 if __name__ == "__main__":

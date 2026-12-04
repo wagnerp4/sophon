@@ -560,6 +560,9 @@ class _SessionState:
     speech_store: SessionSpeechStore | None = None
     harness: object | None = None
     last_permission: str = ""
+    vision: str = ""  # "on" or "off" from /vision. Empty: SOPHON_VISION, then auto
+    pending_images: list[str] = field(default_factory=list)  # from /image, sent with the next message
+    tool_images: list[str] = field(default_factory=list)  # what the last tool call shows
     shell_mode: bool = False
     auto_attach: bool = True
     slash_recents: list[str] = field(default_factory=list)
@@ -3542,6 +3545,29 @@ def _leave_sandbox_shell(state: _SessionState) -> None:
     leave_sandbox(state, _emit)
 
 
+@_register("vision", "Whether the model is sent images: /vision [on|off|auto].")
+def _cmd_vision(state: _SessionState, arg: str) -> bool:
+    from cli.vision_commands import handle_vision
+
+    handle_vision(state, arg, _emit)
+    return False
+
+
+@_register("image", "Attach images to your next message: /image PATH... | clear.")
+def _cmd_image(state: _SessionState, arg: str) -> bool:
+    from cli.vision_commands import handle_image
+
+    handle_image(state, arg, _emit)
+    return False
+
+
+def user_message(state: _SessionState, line: str) -> dict[str, object]:
+    """The user's turn, with the images /image collected for it."""
+    from cli.vision_commands import user_message as with_images
+
+    return with_images(state, prepare_user_message_text(state, line))
+
+
 @_register("vm", "Sandbox VM of the active profile: /vm [status|up|wait|down|reset|setup|ssh|exec CMD|provision RECIPE].")
 def _cmd_vm(state: _SessionState, arg: str) -> bool:
     from cli.chat_sandbox import run_vm
@@ -5687,6 +5713,12 @@ def _run_tool_loop(
     )
 
 
+def _prepare_images(state: _SessionState, messages: list[dict[str, object]]) -> list[dict[str, object]]:
+    from cli.agent_runtime import prepare_images
+
+    return prepare_images(state, messages)
+
+
 def _run_generation(state: _SessionState) -> None:
     if not chat_session_ready(state):
         if is_server_backend(state.backend_id):
@@ -5725,6 +5757,7 @@ def _run_generation(state: _SessionState) -> None:
     retrieval = _run_retrieval(state)
     call_messages, built = _build_call_messages(state, retrieval)
     call_messages = _inject_token_budget(call_messages, state.params.max_new_tokens)
+    call_messages = _prepare_images(state, call_messages)
     if state.debug and built.injected_blocks:
         _emit(f"(context: injected {', '.join(built.injected_blocks)})")
     _emit_context_heartbeat(state, built)
@@ -6248,9 +6281,7 @@ def run_chat(params: ChatCliParams) -> None:
             if handled and not should_generate:
                 continue
             if not handled:
-                state.messages.append(
-                    {"role": "user", "content": prepare_user_message_text(state, raw_line)}
-                )
+                state.messages.append(user_message(state, raw_line))
             run_chat_generation(state)
     finally:
         if state is not None:
