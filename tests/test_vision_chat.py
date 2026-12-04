@@ -333,7 +333,7 @@ class ImageRoutingTests(unittest.TestCase):
             )
 
         def execute(run_state: SimpleNamespace, _call: object) -> str:
-            run_state.tool_images = [str(fresh), str(fresh.with_name("absent.png"))]
+            run_state.tool_images = [str(fresh), str(fresh.with_name("absent.png")), None]
             return "shown"
 
         outcome = agent_runtime.run_tool_loop(
@@ -345,6 +345,7 @@ class ImageRoutingTests(unittest.TestCase):
         )
         self.assertEqual(outcome.working[-1]["images"], [str(fresh)])
         self.assertRegex(outcome.working[-1]["content"], r"\(image not attached: .*absent\.png")
+        self.assertIn("(image not attached: None:", outcome.working[-1]["content"])  # no TypeError
         sent = agent_runtime.prepare_images(state, outcome.working)
         self.assertEqual(sent[-1]["images"], [str(fresh)])
 

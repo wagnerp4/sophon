@@ -3585,7 +3585,11 @@ def user_message(state: _SessionState, line: str) -> dict[str, object]:
     return with_images(state, prepare_user_message_text(state, line))
 
 
-@_register("vm", "Sandbox VM of the active profile: /vm [status|up|wait|down|reset|setup|ssh|exec CMD|provision RECIPE].")
+@_register(
+    "vm",
+    "Sandbox VM of the active profile: /vm [status|up|wait|down|reset|setup|ssh|exec CMD|provision RECIPE], "
+    "screen and input (screenshot|type|key|click|reboot), checkpoints (snapshot|restore|snapshots|forget).",
+)
 def _cmd_vm(state: _SessionState, arg: str) -> bool:
     from cli.chat_sandbox import run_vm
 

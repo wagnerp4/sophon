@@ -109,8 +109,8 @@ def harness_system_hint(harness: "Harness") -> str:
             "shell_ls, shell_read, shell_cd and shell_pwd act inside the VM too. The VM cannot see the host "
             "workspace: read the project with editor_read, and change it through editor_propose_edit. "
             "The vm_* tools work from outside the guest and each asks the user first: vm_screenshot, vm_type, "
-            "vm_key and vm_click see and drive its display, vm_snapshot saves a checkpoint, vm_restore rolls "
-            "back to one, and vm_reboot restarts the VM and waits for it."
+            "vm_key and vm_click see and drive its display, vm_snapshot saves a checkpoint, vm_snapshots lists "
+            "them, vm_restore rolls back to one, and vm_reboot restarts the VM and waits for it."
         )
     return (
         f"Harness policy is in effect. Workspace is {workspace}. "
