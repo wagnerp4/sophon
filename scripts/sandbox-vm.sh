@@ -53,9 +53,9 @@ base_image() {
 # The image this VM was built from, recorded with its disk. A disk without the record predates
 # images: Ubuntu. A VM with no disk yet takes the image asked for.
 vm_image() {
-  if [[ -f "$VM_DIR/image" ]]; then cat "$VM_DIR/image"
-  elif [[ -f "$DISK" ]]; then echo ubuntu
-  else echo "$IMAGE"; fi
+  if [[ ! -f "$DISK" ]]; then echo "$IMAGE"
+  elif [[ -f "$VM_DIR/image" ]]; then cat "$VM_DIR/image"
+  else echo ubuntu; fi
 }
 same_image() {
   [[ "$(vm_image)" == "$IMAGE" ]] \
@@ -148,6 +148,34 @@ new_disk() {
   write_seed
 }
 
+# fetch_base IMAGE: the shared base image, linked from a local copy or downloaded and checked.
+fetch_base() {
+  local base url found=""
+  base="$(base_image "$1")"
+  [[ ! -f "$base" ]] || return 0
+  url="$(image_url "$1")"
+  if [[ "$1" == ubuntu ]]; then
+    for cand in "${LOCAL_BASE_CANDIDATES[@]}"; do
+      [[ -f "$cand" ]] && found="$cand" && break
+    done
+  fi
+  if [[ -n "$found" ]]; then
+    echo "base image: linking $found"
+    ln "$found" "$base" 2>/dev/null || cp "$found" "$base"
+    return 0
+  fi
+  local sum tool want
+  sum="$(expected_sum "$url")" || exit 1
+  read -r tool want <<<"$sum"
+  echo "base image: downloading $url"
+  curl -fL --progress-bar -o "$base.part" "$url"
+  if [[ "$(file_sum "$tool" "$base.part")" != "$want" ]]; then
+    rm -f "$base.part"
+    die "base image: $tool checksum of $url does not match"
+  fi
+  mv "$base.part" "$base"
+}
+
 # setup [--image ubuntu|debian]
 cmd_setup() {
   while [[ $# -gt 0 ]]; do
@@ -162,31 +190,7 @@ cmd_setup() {
   need ssh openssh-client
   mkdir -p "$VM_DIR" "$IMAGES"
   [[ -f "$KEY" ]] || ssh-keygen -q -t ed25519 -N "" -C sophon-sandbox -f "$KEY"
-  local base url found=""
-  base="$(base_image "$(vm_image)")"
-  if [[ ! -f "$base" ]]; then
-    url="$(image_url "$(vm_image)")"
-    if [[ "$(vm_image)" == ubuntu ]]; then
-      for cand in "${LOCAL_BASE_CANDIDATES[@]}"; do
-        [[ -f "$cand" ]] && found="$cand" && break
-      done
-    fi
-    if [[ -n "$found" ]]; then
-      echo "base image: linking $found"
-      ln "$found" "$base" 2>/dev/null || cp "$found" "$base"
-    else
-      local sum tool want
-      sum="$(expected_sum "$url")" || exit 1
-      read -r tool want <<<"$sum"
-      echo "base image: downloading $url"
-      curl -fL --progress-bar -o "$base.part" "$url"
-      if [[ "$(file_sum "$tool" "$base.part")" != "$want" ]]; then
-        rm -f "$base.part"
-        die "base image: $tool checksum of $url does not match"
-      fi
-      mv "$base.part" "$base"
-    fi
-  fi
+  fetch_base "$(vm_image)"
   [[ -f "$DISK" ]] || new_disk
   echo "setup ok: $VM_DIR"
   kvm_usable || echo "note: /dev/kvm not usable by $(id -un); VM will use slow TCG emulation. Fix: sudo usermod -aG kvm $(id -un), then 'wsl --shutdown'."
@@ -248,6 +252,7 @@ cmd_up() {
 }
 
 cmd_wait() {
+  [[ $# -le 1 && "${1:-0}" =~ ^[0-9]+$ ]] || die "usage: wait [SECONDS]"
   local limit="${1:-900}" waited=0
   until ssh_ready; do
     running || die "VM exited during boot; see $SERIAL"
@@ -283,16 +288,21 @@ cmd_down() {
   echo "stopped"
 }
 
-# reset [--image ubuntu|debian]: a clean disk, from another image when one is named.
+# reset [--image ubuntu|debian]: a clean disk, from another image only when one is named.
 cmd_reset() {
+  local asked=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --image) has_value "$@"; IMAGE="$2"; image_url "$IMAGE" >/dev/null; shift 2 ;;
+      --image) has_value "$@"; asked="$2"; image_url "$asked" >/dev/null; shift 2 ;;
       *) die "reset: unknown option $1" ;;
     esac
   done
+  IMAGE="${asked:-$(vm_image)}"
   cmd_down
   if [[ ! -f "$DISK" || "$(vm_image)" != "$IMAGE" ]]; then
+    # The new base first: a failed download leaves the old disk as it was.
+    mkdir -p "$VM_DIR" "$IMAGES"
+    fetch_base "$IMAGE"
     rm -f "$DISK" "$VM_DIR/image"
     cmd_setup
     echo "disk rebuilt from $IMAGE"
@@ -305,6 +315,7 @@ cmd_reset() {
 # exec-b64 <timeout_s> <cwd_b64> <command_b64> [net]; base64 keeps quoting intact through wsl.exe and ssh.
 # With net, refuse a VM booted with a different network: a net=none profile never runs on an open VM.
 cmd_exec_b64() {
+  [[ $# -ge 3 && $# -le 4 ]] || die "usage: exec-b64 T CWD CMD [NET]"
   local timeout_s="$1" cwd_b64="$2" cmd_b64="$3" want_net="${4:-}"
   running || die "VM is not running (/vm up)"
   if [[ -n "$want_net" && "$(booted 2)" != "$want_net" ]]; then
@@ -316,6 +327,7 @@ cmd_exec_b64() {
 
 # provision RECIPE: run scripts/vm-provision/RECIPE.sh inside the guest.
 cmd_provision() {
+  [[ $# -le 1 ]] || die "usage: provision RECIPE"
   local recipe="${1:-}" file
   [[ "$recipe" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "usage: provision RECIPE"
   file="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/vm-provision/$recipe.sh"

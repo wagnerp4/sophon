@@ -13,7 +13,7 @@ Emit = Callable[[str], None]
 
 VM_USAGE = "usage: /vm [status|up|wait|down|reset|setup|ssh|exec CMD|provision RECIPE]"
 # The first up of a VM downloads its base image, so it gets the long limit too.
-_VM_TIMEOUTS = {"setup": 900.0, "up": 900.0, "wait": 960.0, "down": 60.0, "reset": 90.0, "provision": 3600.0}
+_VM_TIMEOUTS = {"setup": 900.0, "up": 900.0, "wait": 960.0, "down": 60.0, "reset": 900.0, "provision": 3600.0}
 
 
 def run_sandbox(state: object, arg: str, emit: Emit) -> None:
@@ -82,7 +82,7 @@ def run_vm(state: object, arg: str, emit: Emit) -> None:
     if action not in ("status", "up", "wait", "down", "reset", "setup", "ssh", "provision"):
         emit(VM_USAGE)
         return
-    if action in ("setup", "wait", "provision"):
+    if action in ("setup", "wait", "provision", "reset"):
         emit(f"(vm {action}: this can take several minutes)")
     extra: list[str] = []
     vm_profile = profile if profile.mode == "vm" else None
