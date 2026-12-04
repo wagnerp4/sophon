@@ -1428,11 +1428,9 @@ class EditorScreen(TranscriptHostMixin, SlashDispatchMixin, PushToTalkMixin, Mod
             if handled and not should_generate:
                 return
             if not handled:
-                from cli.chat import prepare_user_message_text
+                from cli.chat import user_message
 
-                state.messages.append(
-                    {"role": "user", "content": prepare_user_message_text(state, line)}
-                )
+                state.messages.append(user_message(state, line))
             run_chat_generation(state)
         finally:
             app.call_from_thread(self._set_chat_busy, False)

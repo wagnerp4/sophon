@@ -51,6 +51,21 @@ def handle_image(state: Any, arg: str, emit: Callable[[str], None]) -> None:
     emit(f"images for your next message: {names}")
 
 
+def drop_failed_turn(state: Any, emit: Callable[[str], None]) -> None:
+    """Drop the user turn that got no answer. Its images wait for the next message again."""
+    from processing.vision.images import message_images
+
+    messages = getattr(state, "messages", None)
+    if not messages or messages[-1].get("role") != "user":
+        return
+    images = message_images(messages.pop())
+    pending = getattr(state, "pending_images", None)
+    if images and pending is not None:
+        pending[:0] = [path for path in images if path not in pending]
+        names = ", ".join(Path(path).name for path in pending)
+        emit(f"(images kept for your next message: {names})")
+
+
 def user_message(state: Any, text: str) -> dict[str, object]:
     """The user's turn with its prepared text, and the images /image collected for it."""
     message: dict[str, object] = {"role": "user", "content": text}

@@ -2512,6 +2512,7 @@ def _cmd_quit(state: _SessionState, _arg: str) -> bool:
 def _cmd_reset(state: _SessionState, _arg: str) -> bool:
     state.messages = _baseline_messages(state.system_text)
     state._last_persisted_user_obj_id = 0
+    state.pending_images.clear()
     _wipe_transcript_ui()
     _emit("(conversation cleared)")
     return False
@@ -2565,6 +2566,7 @@ def _cmd_clear(state: _SessionState, _arg: str) -> bool:
         state.memory_scope = MemoryScope(session_id=new_id, user_id=state.memory_scope.user_id)
     state.messages = _baseline_messages(state.system_text)
     state._last_persisted_user_obj_id = 0
+    state.pending_images.clear()
     _wipe_transcript_ui()
     _emit(f"(chat cleared, session={new_id})")
     return False
@@ -5713,6 +5715,12 @@ def _run_tool_loop(
     )
 
 
+def _drop_failed_turn(state: _SessionState) -> None:
+    from cli.vision_commands import drop_failed_turn
+
+    drop_failed_turn(state, _emit)
+
+
 def _prepare_images(state: _SessionState, messages: list[dict[str, object]]) -> list[dict[str, object]]:
     from cli.agent_runtime import prepare_images
 
@@ -5732,8 +5740,7 @@ def _run_generation(state: _SessionState) -> None:
                 "or /model PATH for a local directory with config.json. "
                 "Or /backend lmstudio if LM Studio is running."
             )
-        if state.messages and state.messages[-1].get("role") == "user":
-            state.messages.pop()
+        _drop_failed_turn(state)
         return
 
     state.turn_touch_paths = []
@@ -5842,14 +5849,12 @@ def _run_generation(state: _SessionState) -> None:
             plan_text = getattr(result, "plan", None)
     except KeyboardInterrupt:
         state.stats.record_exception()
-        if state.messages and state.messages[-1].get("role") == "user":
-            state.messages.pop()
+        _drop_failed_turn(state)
         _emit("(generation cancelled)")
         return
     except Exception as exc:
         state.stats.record_exception()
-        if state.messages and state.messages[-1].get("role") == "user":
-            state.messages.pop()
+        _drop_failed_turn(state)
         _emit(f"Generation failed: {exc}")
         return
     finally:
