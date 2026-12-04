@@ -172,7 +172,7 @@ sandboxes:
 | `/vm provision desktop` | Installs sway, a terminal, wlroots 0.18 headers and a build toolchain |
 | `/vm exec sudo systemctl start sophon-desktop` | Starts the desktop session on the virtual display |
 | `/vm exec sudo reboot` | Reboots from inside. Commands work again by themselves |
-| `/vm reset` | Throws the disk away, the desktop stack included |
+| `/vm reset` | Throws the disk away, the desktop stack included. A VM built from another image is rebuilt from the profile's |
 
 Expect: boot to ssh in 45 s, provisioning in 75 s, 28 GB free in the guest, 1.4 GB taken on the host. After a reboot commands answer `VM is still booting` for about 25 s, then work. The desktop session runs whatever command is in `~/desktop/compositor` (sway at first) and never starts at boot, so a broken build cannot block a reboot: start it again by hand. Software rendering only.
 

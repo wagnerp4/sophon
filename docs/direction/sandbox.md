@@ -72,7 +72,7 @@ Limits that hold today:
 - Submodules and `--separate-git-dir` checkouts have a `.git` file without a back-pointer, so git fails under Landlock there even in `read-only`.
 - Git hooks in a tracked folder (`core.hooksPath`, husky's `.husky/`) are writable in `workspace-write` and run at the next host-side `git commit`. Only `.git/hooks` is protected.
 
-vm: KVM works (boot to ssh in 25 s), every shell tool sees the VM's disk, and one reused ssh connection makes a call about 22 ms. `net: none` boots the guest with no route or DNS. `net: full` gives the guest unrestricted egress, the host's loopback services included. The port moves up from 2222 when that is taken. `up` refuses a running VM booted with another network, memory or CPU count. No workspace share yet. `shell_exec` is auto-allowed.
+vm: KVM works (boot to ssh in 25 s), every shell tool sees the VM's disk, and one reused ssh connection makes a call about 22 ms. `net: none` boots the guest with no route or DNS. `net: full` gives the guest unrestricted egress, the host's loopback services included. The port moves up from 2222 when that is taken. `up` refuses a running VM booted with another network, memory, CPU count or display, and a VM built from another image (`/vm reset` rebuilds it from the profile's image). A broken active profile makes every `/vm` verb refuse instead of using the default VM. No workspace share yet. `shell_exec` is auto-allowed.
 
 ## Locks
 
@@ -99,7 +99,13 @@ sandboxes:
   scratch:
     backend: vm
     net: none                     # vm: the guest itself is offline
-    limits: {mem_mb: 4096, cpus: 4, timeout_s: 120}   # mem_mb and cpus need backend vm
+    limits: {mem_mb: 4096, cpus: 4, timeout_s: 120}   # mem_mb, cpus and disk_gb need backend vm
+  desk:
+    backend: vm
+    vm: desk                      # a machine of its own; leave out for the shared default VM
+    image: debian                 # ubuntu | debian, for a VM not built yet
+    display: true                 # virtual GPU and tablet pointer
+    limits: {disk_gb: 30}         # sizes a new disk, grows an existing one, never shrinks it
 assign:
   - model: "hf:*"                 # backend:model glob, case-insensitive
     sandbox: reader
@@ -110,7 +116,7 @@ assign:
 
 Built-in profiles: `full`, `workspace-write`, `read-only`, `vm`. They cannot be redefined. The route is `backend:model`: the server model name, or the preset (else the folder name) for `hf`. `net: engine` is rejected until the engine exists. Under bubblewrap the shell is offline whatever `net` says. Landlock alone (no bubblewrap on the host, or `backend: landlock`) stops TCP but not UDP or local sockets, so `net: none` runs the shell in bubblewrap and refuses where it is missing; `backend: landlock` with `net: none` is rejected. `net: none` also drops the built-in tool packs that reach the network. It does not cover MCP tools: leave them out with `tools:`.
 
-Resolution order: locked binding, `/sandbox NAME` session override, first matching binding (session bindings first, then `harness.local.yaml`, then `harness.yaml`), `sandbox:`. A child takes its parent's active profile as a floor: the stricter mode on the host backend with more layers (Landlock alone < `auto` < `bwrap`), both tool lists, `net: none` if either has it, and the smaller limits. A VM held to a host shell profile, either way round, is offline.
+Resolution order: locked binding, `/sandbox NAME` session override, first matching binding (session bindings first, then `harness.local.yaml`, then `harness.yaml`), `sandbox:`. A child takes its parent's active profile as a floor: the stricter mode on the host backend with more layers (Landlock alone < `auto` < `bwrap`), both tool lists, `net: none` if either has it, and the smaller limits. A VM held to a host shell profile, either way round, is offline. A child held to a VM parent runs in the parent's VM, with the parent's image and display; the smaller memory and CPU limits apply at that VM's next boot.
 
 A lock binds what can be changed from chat, not the files: `harness.local.yaml` is human-written and can redefine a locked profile (even as `{backend: full}`) or add a locked binding that matches first. An empty route (no model loaded) matches no binding, not even a locked `*`.
 

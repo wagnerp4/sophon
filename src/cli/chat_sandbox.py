@@ -56,7 +56,12 @@ def run_vm(state: object, arg: str, emit: Emit) -> None:
     from integrations.shell.vm import VM_HOME, vm_control, vm_exec, vm_name, vm_up_args
 
     # Every verb acts on the VM of the active profile: a named one, or the default VM.
-    profile = ensure_harness(state).sandbox_profile
+    resolution = ensure_harness(state).resolve_sandbox()
+    if resolution.profile is None:
+        # A broken profile may have meant a VM of its own: the default one is not a stand-in.
+        emit(resolution.error or "error: sandbox unavailable")
+        return
+    profile = resolution.profile
     name = vm_name(profile)
     action, _, rest = arg.strip().partition(" ")
     action = action.lower() or "status"
@@ -80,10 +85,11 @@ def run_vm(state: object, arg: str, emit: Emit) -> None:
     if action in ("setup", "wait", "provision"):
         emit(f"(vm {action}: this can take several minutes)")
     extra: list[str] = []
+    vm_profile = profile if profile.mode == "vm" else None
     if action == "up":
-        extra = vm_up_args(
-            profile if profile is not None and profile.mode == "vm" else None
-        )
+        extra = vm_up_args(vm_profile)
+    if action in ("setup", "reset") and vm_profile is not None:
+        extra = ["--image", vm_profile.image]  # a first setup builds the VM from it
     if action == "provision":
         extra = [rest.strip()]  # scripts/vm-provision/RECIPE.sh, run inside the guest
     code, output = vm_control(
