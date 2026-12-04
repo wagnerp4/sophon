@@ -42,6 +42,11 @@ NETWORK_TOOLS = (
     "github_*",
     "overleaf_*",
 )
+# The model's handle on a VM from outside the guest (integrations/shell/vm_tools.py): only a vm
+# profile has them. The acting ones change the VM: plan and chat mode and research children lose them.
+VM_LOOKING_TOOLS = frozenset({"vm_screenshot", "vm_snapshots"})
+VM_ACTING_TOOLS = frozenset({"vm_type", "vm_key", "vm_click", "vm_reboot", "vm_snapshot", "vm_restore"})
+VM_TOOL_NAMES = VM_LOOKING_TOOLS | VM_ACTING_TOOLS
 # How far a profile keeps the host out of reach. A child never runs below its parent.
 _RANK = {"full": 0, "workspace-write": 1, "read-only": 2, "vm": 3}
 # Host shell backends by the layers they stack: Landlock alone < auto (bubblewrap with Landlock
@@ -93,6 +98,8 @@ class SandboxProfile:
     def allows_tool(self, name: str) -> bool:
         if self.net == "none" and is_network_tool(name):
             return False
+        if name in VM_TOOL_NAMES and self.mode != "vm":
+            return False  # a VM's screen, keyboard and checkpoints exist only in a vm profile
         return all(
             not patterns or any(fnmatch.fnmatchcase(name, p) for p in patterns)
             for patterns in (self.tools, *self.also_tools)

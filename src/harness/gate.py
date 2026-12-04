@@ -29,10 +29,17 @@ from harness.policy import (
     load_policy,
     policy_file_paths,
 )
+from harness.sandbox_profile import VM_ACTING_TOOLS, VM_TOOL_NAMES
 
-GATED_TOOLS = frozenset(
-    {"shell_exec", "editor_propose_edit", "memory_propose", "subagent", "subagent_fork", "github_create"}
+GATED_TOOLS = (
+    frozenset({"shell_exec", "editor_propose_edit", "memory_propose", "subagent", "subagent_fork", "github_create"})
+    | VM_ACTING_TOOLS
 )
+# What the prompt says a vm tool will do. Each one asks unless an allow rule covers it.
+_VM_REASONS = {
+    "vm_restore": "rolls the VM back to the checkpoint: everything done in it since is lost",
+    "vm_screenshot": "the screenshot goes to the model",
+}
 PLAN_LIKE_MODES = frozenset({"plan", "chat"})
 # TODO: net allow-list is separate from the filesystem sandbox.
 
@@ -212,6 +219,7 @@ class Harness:
             cwd=cwd_path,
             target=target,
             workspace=workspace,
+            arguments=args,
         )
         if result.verdict != "ask" or result.request is None:
             return result
@@ -240,11 +248,12 @@ class Harness:
         cwd: Path,
         target: Path | None,
         workspace: Path,
+        arguments: dict[str, Any] | None = None,
     ) -> AuthResult:
         persist = infer_persist_rules(tool, command=command, target=target)
         request = PermissionRequest(
             tool=tool,
-            summary=_summary(tool, command=command, target=target),
+            summary=_summary(tool, command=command, target=target, arguments=arguments),
             persist_rules=persist,
             cwd=str(cwd),
             workspace=str(workspace),
@@ -277,6 +286,9 @@ class Harness:
         if tool == "github_create":
             request.reason = "github_create"
             return AuthResult.ask(request, reason="github_create")
+        if tool in VM_TOOL_NAMES:
+            request.reason = _VM_REASONS.get(tool, "acts on the VM")
+            return AuthResult.ask(request, reason=tool)
         if tool in ("editor_propose_edit", "memory_propose", "shell_cd"):
             if not path_in_workspace(target, workspace):
                 request.reason = "outside workspace"
@@ -357,11 +369,15 @@ def _circuit_breaker(command: str) -> bool:
     return False
 
 
-def _summary(tool: str, *, command: str, target: Path | None) -> str:
+def _summary(tool: str, *, command: str, target: Path | None, arguments: dict[str, Any] | None = None) -> str:
     if command:
         return command
     if target is not None:
         return str(target)
+    if arguments:
+        # What the call asks for, e.g. the text vm_type would type. repr shows control characters escaped.
+        shown = ", ".join(f"{key}={value!r}" for key, value in sorted(arguments.items(), key=lambda item: str(item[0])))
+        return f"{tool} {shown if len(shown) <= 400 else shown[:400] + '...'}"
     return tool
 
 
