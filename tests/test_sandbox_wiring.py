@@ -201,6 +201,18 @@ class VmCommandTests(unittest.TestCase):
             self.assertGreaterEqual(control.call_args.kwargs["timeout_s"], 900)
             self.assertEqual(control.call_args.kwargs["name"], "desk")
 
+    def test_desktop_verbs_carry_the_profiles_network_and_never_raise(self) -> None:
+        state = self._state("{backend: vm, vm: desk, net: none}")
+        out: list[str] = []
+        with mock.patch.object(vm, "vm_control", return_value=(0, "pressed esc")) as control:
+            run_vm(state, "key esc", out.append)
+            run_vm(state, "screenshot ~nouser-sophon-test/x", out.append)
+        self.assertEqual(control.call_args.args, ("key", "esc"))
+        self.assertEqual((control.call_args.kwargs["name"], control.call_args.kwargs["net"]), ("desk", "none"))
+        self.assertEqual(out[0], "pressed esc")
+        self.assertTrue(out[1].startswith("error: "), out)
+        self.assertEqual(control.call_count, 1)
+
     def test_a_refused_up_does_not_claim_the_vm_is_booting(self) -> None:
         state = SimpleNamespace(
             harness=None, project_root=tempfile.mkdtemp(), shell_session=None
