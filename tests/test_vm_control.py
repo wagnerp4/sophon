@@ -283,7 +283,8 @@ class ControlScriptTests(unittest.TestCase):
             ("click", "1", "2"),
             ("screenshot", "/x.png"),
         ]
-        for verb in [*verbs, ("reboot",)]:
+        for verb in [*verbs, ("reboot",), ("restore", "good")]:
+            self.snapshots = "1 good 0 B 2026-12-01 10:00:00 00:00:00.000\n"
             code, out, calls = self.run_script("--want-net", "none", *verb)
             self.assertEqual(code, 1, verb)
             self.assertIn(
@@ -300,6 +301,24 @@ class ControlScriptTests(unittest.TestCase):
         self.assertIn(
             "--wait takes seconds", self.run_script("reboot", "--wait", "x")[1]
         )
+
+    def test_a_snapshot_name_is_never_replaced_or_numeric(self) -> None:
+        self.snapshots = "1 good 0 B 2026-12-01 10:00:00 00:00:00.000\n"
+        code, out, calls = self.run_script("snapshot", "good")
+        self.assertEqual(code, 1)
+        self.assertIn("snapshot good exists: /vm forget good first", out)
+        self.assertFalse([call for call in calls if " -d " in call or " -c " in call])
+        for name in ("1", "1e1", "-x", "Good"):
+            self.assertIn(
+                "a lowercase letter", self.run_script("snapshot", name)[1], name
+            )
+        code, out, calls = self.run_script("snapshot", "better")
+        self.assertEqual(
+            (code, calls[-1]),
+            (0, f"qemu-img snapshot -c better {self.vm_dir / 'disk.qcow2'}"),
+        )
+        self.assertIn("disk only, the VM is stopped", out)
+        self.assertIn("good", self.run_script("snapshots")[1])
 
 
 class ArgvTests(unittest.TestCase):
