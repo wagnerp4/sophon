@@ -1156,6 +1156,7 @@ def switch_to_server_model(state: _SessionState, backend: ChatBackendId, name: s
     state.preset_key = None
     state.meta = None
     state.messages = _baseline_messages(state.system_text)
+    state.pending_images.clear()
     state._last_persisted_user_obj_id = 0
     state.stats = SessionStats(max_position_embeddings=None)
     _emit(f"(switched to {backend}:{match}; conversation cleared)")
@@ -1187,6 +1188,7 @@ def switch_session_backend(state: _SessionState, token: str) -> None:
     state.model_path = ""
     state.meta = None
     state.messages = _baseline_messages(state.system_text)
+    state.pending_images.clear()
     state._last_persisted_user_obj_id = 0
     state.stats = SessionStats(max_position_embeddings=None)
     if is_server_backend(backend):
@@ -1750,6 +1752,7 @@ def switch_session_model(
     state.model_path = model_path
     state.preset_key = preset_key
     state.messages = _baseline_messages(state.system_text)
+    state.pending_images.clear()
     state._last_persisted_user_obj_id = 0
     state.stats = SessionStats(max_position_embeddings=meta.max_position_embeddings)
     if state.params.temperature is None:
@@ -2665,6 +2668,7 @@ def _cmd_system(state: _SessionState, arg: str) -> bool:
     else:
         state.system_text = a
     state.messages = _baseline_messages(state.system_text)
+    state.pending_images.clear()
     state._last_persisted_user_obj_id = 0
     _emit("(system updated, conversation reset)")
     return False

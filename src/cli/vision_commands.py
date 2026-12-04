@@ -14,7 +14,7 @@ def handle_vision(state: Any, arg: str, emit: Callable[[str], None]) -> None:
 
     choice = arg.strip().lower()
     if choice in ("on", "off", "auto"):
-        state.vision = "" if choice == "auto" else choice
+        state.vision = choice  # auto too: it overrides SOPHON_VISION for the session
     elif choice:
         emit("usage: /vision [on|off|auto]")
         return
@@ -46,7 +46,7 @@ def handle_image(state: Any, arg: str, emit: Callable[[str], None]) -> None:
         paths, errors = attachments(text, state.project_root)
         for problem in errors:
             emit(f"error: {problem}")
-        state.pending_images.extend(paths)
+        state.pending_images.extend(p for p in paths if p not in state.pending_images)
     names = ", ".join(Path(path).name for path in state.pending_images) or "none"
     emit(f"images for your next message: {names}")
 

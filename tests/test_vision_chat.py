@@ -297,7 +297,7 @@ class ImageRoutingTests(unittest.TestCase):
         except ImportError as exc:  # the light CI has no torch or textual
             self.skipTest(f"cli.chat needs {exc.name}")
 
-        for command in (chat._cmd_reset, chat._cmd_clear):
+        for command in (chat._cmd_reset, chat._cmd_clear, chat._cmd_system):
             state = SimpleNamespace(
                 messages=[],
                 system_text="",
@@ -310,7 +310,7 @@ class ImageRoutingTests(unittest.TestCase):
                 mock.patch.object(chat, "_wipe_transcript_ui"),
                 mock.patch.object(chat, "_emit"),
             ):
-                command(state, "")
+                command(state, "clear" if command is chat._cmd_system else "")
             self.assertEqual(state.pending_images, [], command.__name__)
 
     def test_a_tool_image_is_pinned_when_the_tool_leaves_it(self) -> None:
@@ -346,6 +346,23 @@ class ImageRoutingTests(unittest.TestCase):
         self.assertEqual(outcome.working[-1]["images"], [str(fresh)])
         sent = agent_runtime.prepare_images(state, outcome.working)
         self.assertEqual(sent[-1]["images"], [str(fresh)])
+
+    def test_vision_auto_and_repeated_images(self) -> None:
+        from cli.vision_commands import handle_image, handle_vision
+
+        state = SimpleNamespace(
+            backend_id="anthropic",
+            vision="",
+            pending_images=[],
+            project_root=str(Path(self.shot).parent),
+        )
+        said: list[str] = []
+        with mock.patch.dict(os.environ, {"SOPHON_VISION": "off"}):
+            handle_vision(state, "auto", said.append)
+            self.assertTrue(agent_runtime.vision_on(state), said)
+        handle_image(state, self.shot, said.append)
+        handle_image(state, self.shot, said.append)
+        self.assertEqual(state.pending_images, [str(Path(self.shot).resolve())])
 
     @unittest.skipUnless(
         importlib.util.find_spec("torch"), "backend.hf.backend needs torch"

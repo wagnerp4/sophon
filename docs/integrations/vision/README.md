@@ -6,15 +6,15 @@ The model can be sent images: files you attach, and what a tool's result shows. 
 
 | Command | Does |
 | --- | --- |
-| `/image PATH...` | Attaches images to your next message. png, jpg, webp, gif, up to 5 MB each (Anthropic's limit) |
+| `/image PATH...` | Attaches images to your next message. png, jpg, webp, gif, up to 3.75 MB each (Anthropic's 5 MB limit counts the base64 text) |
 | `/image` | Lists what is waiting. `/image clear` empties it |
 | `/vision [on\|off\|auto]` | Whether this model is sent images, and why |
 
-A tool's executor can leave the files its result shows on the session (`tool_images`). The tool loop attaches them to that tool message, and the model sees them in the same round. No tool does that on `main` yet: the desktop VM's screenshot tools come with their own PR.
+A tool's executor can leave the files its result shows on the session (`tool_images`). The tool loop pins them as `/image` does, when the tool returns, and attaches them to that tool message, and the model sees them in the same round. No tool does that on `main` yet: the desktop VM's screenshot tools come with their own PR.
 
 `/image` refuses, with the reason, a path it cannot look at (an unbalanced quote, an unknown `~user`, a name too long, a folder without permission), a file it cannot read, and a file whose first bytes are not the image type its name says. The session goes on.
 
-`/image` reads each file once and records the hash of its bytes. A later call sends the file only if it still has those bytes, read without following a final link. A file that was edited, deleted or swapped for a link since, for example by a command in a confined shell, becomes a note instead. Images waiting for the next message are dropped by `/reset` and `/clear`. A turn that fails or is cancelled gives its images back.
+`/image` reads each file once and records the hash of its bytes. A later call sends the file only if it still has those bytes, read without following a final link. A file that was edited, deleted or swapped for a link since, for example by a command in a confined shell, becomes a note instead. Images waiting for the next message are dropped whenever the conversation starts over: `/reset`, `/clear`, `/system`, and a backend or model switch. A turn that fails or is cancelled gives its images back.
 
 ## Who gets images
 
@@ -31,7 +31,7 @@ A model that takes no images gets a note in place of each one, `[image not shown
 
 | Variable | Default | Does |
 | --- | --- | --- |
-| `SOPHON_VISION` | `auto` | `on`, `off` or `auto`. `/vision` overrides it for the session. `1`, `true` and `yes` mean `on`; anything else means `off` |
+| `SOPHON_VISION` | `auto` | `on`, `off` or `auto`. `/vision` overrides it for the session, `/vision auto` included. `1`, `true` and `yes` mean `on`; anything else means `off` |
 | `SOPHON_IMAGE_KEEP` | `3` | Images sent with one call. Older ones become a note |
 | `SOPHON_IMAGE_TOKENS` | `560` | Tokens per image for Gemma 4: 70, 140, 280, 560 or 1120 |
 
@@ -41,7 +41,7 @@ A message carries its files under an `images` key next to its text. History, log
 
 | Backend | Shape |
 | --- | --- |
-| HF | Image parts in the message content. Gemma 4's chat template takes them inside a tool result |
+| HF | Image parts in the message content, as decoded pictures from the pinned bytes. Gemma 4's chat template takes them inside a tool result |
 | OpenAI format (LM Studio, OpenAI, Google) | Data URLs. A tool message cannot hold one, so the images follow the tool results in one user message |
 | Anthropic | Base64 image blocks in the same user turn as the tool results |
 | Ollama | Base64 strings next to the text |
