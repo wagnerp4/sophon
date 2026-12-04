@@ -344,8 +344,31 @@ class ImageRoutingTests(unittest.TestCase):
             complete_turn=complete,
         )
         self.assertEqual(outcome.working[-1]["images"], [str(fresh)])
+        self.assertRegex(outcome.working[-1]["content"], r"\(image not attached: .*absent\.png")
         sent = agent_runtime.prepare_images(state, outcome.working)
         self.assertEqual(sent[-1]["images"], [str(fresh)])
+
+    def test_an_image_that_cannot_be_checked_does_not_end_the_turn(self) -> None:
+        state = SimpleNamespace(backend_id="anthropic", vision="", tool_images=[], quiet=True, tool_max_rounds=None)
+        rounds: list[int] = []
+
+        def complete(_state: object, _messages: list, _tools: object) -> SimpleNamespace:
+            rounds.append(1)
+            calls = [SimpleNamespace(id="c1", name="shot", arguments={})]
+            return SimpleNamespace(text="done", tool_calls=calls if len(rounds) == 1 else [])
+
+        def execute(run_state: SimpleNamespace, _call: object) -> str:
+            run_state.tool_images = [self.shot]
+            return "shown"
+
+        refused = PermissionError(13, "Permission denied")
+        with mock.patch("processing.vision.images.attach", side_effect=refused):
+            outcome = agent_runtime.run_tool_loop(
+                state, self.turn[:1], tools=[{}], execute_tool=execute, complete_turn=complete
+            )
+        self.assertNotIn("images", outcome.working[-1])
+        self.assertIn("Permission denied", outcome.working[-1]["content"])
+        self.assertEqual((len(rounds), state.tool_images), (2, []))
 
     def test_vision_auto_and_repeated_images(self) -> None:
         from cli.vision_commands import handle_image, handle_vision

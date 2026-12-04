@@ -293,9 +293,20 @@ def run_tool_loop(
             from processing.vision.images import attach
 
             # Left there by the tool's executor, pinned now: only these bytes go with the result.
-            images = [path for path in getattr(state, "tool_images", None) or [] if not attach(path)]
+            # One that cannot go is named in the result, so the model does not think it saw it.
+            images: list[str] = []
+            for path in getattr(state, "tool_images", None) or []:
+                try:
+                    problem = attach(path)
+                except (OSError, ValueError) as exc:
+                    problem = f"{path}: {exc}"
+                if problem:
+                    tool_message["content"] = f"{tool_message['content']}\n(image not attached: {problem})"
+                else:
+                    images.append(path)
             if images:
                 tool_message["images"] = images
+            if getattr(state, "tool_images", None):
                 state.tool_images = []
             working.append(tool_message)
         round_i += 1
