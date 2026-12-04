@@ -654,14 +654,13 @@ class BwrapTests(unittest.TestCase):
         joined = " ".join(
             bwrap_argv(
                 ["true"],
-                keep=("/home/u/venv",),
+                keep=("/home/u/.local/bin", "/home/u/venv"),
                 env={"HOME": "/home/u", "PATH": "/usr/bin"},
                 **options,
             )
         )
         for expected in (
             "--tmpfs /home/u --tmpfs /mnt --ro-bind-try /home/u/.local/bin /home/u/.local/bin",
-            "--ro-bind-try /home/u/.gitconfig /home/u/.gitconfig",
             "--ro-bind-try /home/u/venv /home/u/venv",
             "--clearenv --setenv HOME /home/u --setenv PATH /usr/bin",
         ):
@@ -691,6 +690,7 @@ class BwrapTests(unittest.TestCase):
         argv = bwrap_argv(
             ["/bin/sh", "-c", script], program="bwrap", workspace=home / "ws", cwd=home / "ws",
             mode="read-only", path_map=str, home=str(home), mnt=os.path.isdir("/mnt"),
+            keep=(str(home / ".local" / "bin"),),
         )  # fmt: skip
         result = subprocess.run(argv, capture_output=True, text=True, timeout=60, check=False)
         self.assertEqual(
@@ -1083,6 +1083,58 @@ def _decoded(argv: list[str]) -> str:
     return base64.b64decode(argv[6].split()[2]).decode("utf-8")
 
 
+class HomeBindsTests(unittest.TestCase):
+    """What bubblewrap alone brings back into the emptied home (review of #23, M1)."""
+
+    def setUp(self) -> None:
+        self.home = Path(tempfile.mkdtemp()).resolve()
+        for folder in (".ssh", ".cargo/bin", "dotfiles/bin", "other", "proj/.venv/bin", "go/bin", "go/pkg", "go/src/other", "go/src/proj"):
+            (self.home / folder).mkdir(parents=True)
+        (self.home / ".local").mkdir()
+        (self.home / ".local" / "bin").symlink_to(self.home / "dotfiles" / "bin")  # stow-style
+
+    def _binds(self, workspace: Path, path: str = "", read: str = "") -> tuple[str, ...]:
+        with (
+            patch.dict(os.environ, {"PATH": path, "SOPHON_SANDBOX_READ": read}),
+            patch.object(sandbox.sys, "prefix", "/usr"),
+            patch.object(sandbox.sys, "base_prefix", "/usr"),
+        ):
+            return sandbox._home_binds(str(self.home), workspace)
+
+    def test_nothing_a_confined_command_could_steer_comes_back(self) -> None:
+        h, ws = self.home, self.home / "proj"
+        path = os.pathsep.join([str(ws / ".venv" / "bin"), str(h / ".cargo" / "bin"), str(h)])
+        binds = self._binds(ws, path=path, read=str(ws / "data"))
+        self.assertIn(str(h / ".cargo" / "bin"), binds)
+        for absent in (ws / ".venv" / "bin", h / ".local" / "bin", h / "dotfiles" / "bin", h):
+            self.assertNotIn(str(absent), binds)
+        # The swap the review made: the venv's bin, then a SOPHON_SANDBOX_READ folder in the
+        # workspace, replaced by links to secrets. Neither is followed.
+        (ws / ".venv" / "bin").rmdir()
+        (ws / ".venv" / "bin").symlink_to(h / ".ssh")
+        (ws / "data").symlink_to(h / "other")
+        binds = self._binds(ws, path=path, read=str(ws / "data"))
+        self.assertNotIn(str(h / ".ssh"), binds)
+        self.assertNotIn(str(h / "other"), binds)
+
+    def test_a_link_planted_in_an_old_workspace_is_not_followed(self) -> None:
+        # ~/.local/bin -> ~/dotfiles/bin; while ~/dotfiles was the workspace, bin became a link.
+        h = self.home
+        (h / "dotfiles" / "bin").rmdir()
+        (h / "dotfiles" / "bin").symlink_to(h / ".ssh")
+        binds = self._binds(h / "proj", read=str(h / "dotfiles" / "bin"))
+        self.assertNotIn(str(h / ".ssh"), binds)
+
+    def test_a_tool_folder_holding_the_workspace_comes_back_without_its_projects(self) -> None:
+        h = self.home
+        binds = self._binds(h / "go" / "src" / "proj", path=str(h / "go"))
+        self.assertIn(str(h / "go" / "bin"), binds)
+        self.assertIn(str(h / "go" / "pkg"), binds)
+        self.assertFalse([b for b in binds if b.startswith(str(h / "go" / "src"))], binds)
+        # A PATH entry that holds the workspace is not a tool folder: it stays out whole.
+        self.assertNotIn(str(h), self._binds(h / "proj", path=str(h)))
+
+
 class WindowsRouteTests(unittest.TestCase):
     def _argv(self, home: str = "/home/u", workspace: Path | None = None):
         workspace = workspace or Path(tempfile.mkdtemp())
@@ -1156,33 +1208,6 @@ class WindowsRouteTests(unittest.TestCase):
             script = _decoded(self._argv())
         git = sandbox.to_wsl_path(Path("/home/u/code/repo/.git"))
         self.assertIn(f"'--ro-bind-try' '{git}' '{git}'", script)
-
-    def test_kept_paths_never_bring_back_home_the_workspace_folder_or_windows_paths(
-        self,
-    ) -> None:
-        env = {
-            "PATH": "/usr/bin:/home/u/.orca/bin:/home/u:/home/u/code:/mnt/c/Windows/System32:.:bin:",
-            "SOPHON_SANDBOX_READ": "/mnt/d/data:relative/dir",
-        }
-        with (
-            patch.dict(os.environ, env),
-            patch.object(sandbox.sys, "prefix", "/home/u/code/proj/.venv"),
-            patch.object(
-                sandbox.sys, "base_prefix", "/home/u/.local/share/uv/python/cp311"
-            ),
-            patch.object(sandbox.os.path, "realpath", lambda path, **_: path),
-        ):
-            kept = sandbox._kept_paths("/home/u", Path("/home/u/code/proj"))
-        # Not /home/u/code: it holds the workspace, and the projects next to it with it.
-        self.assertEqual(
-            kept,
-            (
-                "/home/u/code/proj/.venv",
-                "/home/u/.local/share/uv/python/cp311",
-                "/mnt/d/data",
-                "/home/u/.orca/bin",
-            ),
-        )
 
     def test_missing_bubblewrap_names_the_distro_and_the_fix(self) -> None:
         workspace = Path(tempfile.mkdtemp())
