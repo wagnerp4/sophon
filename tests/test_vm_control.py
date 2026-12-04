@@ -347,5 +347,87 @@ class ArgvTests(unittest.TestCase):
         )
 
 
+class DesktopVerbTests(unittest.TestCase):
+    """vm_desktop turns a /vm verb into script arguments. The script itself is not run here."""
+
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name).resolve()
+        self.calls: list[tuple] = []
+        root = mock.patch(
+            "utils.device.env_bootstrap.sophon_project_root", lambda: str(self.folder)
+        )
+        root.start()
+        self.addCleanup(root.stop)
+
+    def run_verb(
+        self,
+        verb: str,
+        rest: str = "",
+        reply: tuple[int, str] = (0, "ok"),
+        write: bytes = b"",
+    ) -> tuple[int, str, Path | None]:
+        def control(
+            *args: str, name: str = "", net: str = "", timeout_s: float = 0.0
+        ) -> tuple[int, str]:
+            self.calls.append((args, name, net, timeout_s))
+            if write and "--shot" in args or write and args[0] == "screenshot":
+                Path(args[-1]).write_bytes(write)
+            return reply[0], reply[1].replace("SHOT", args[-1])
+
+        with mock.patch.object(vm, "vm_control", control):
+            return vm.vm_desktop(verb, rest, name="desk", net="none")
+
+    def test_verbs_become_script_arguments(self) -> None:
+        table = {
+            ("type", "echo  hi > x"): ("type-b64", "ZWNobyAgaGkgPiB4"),
+            ("key", "ctrl+alt+f2"): ("key", "ctrl+alt+f2"),
+            ("click", "10 20"): ("click", "10", "20"),
+            ("click", "10 20 right"): ("click", "10", "20", "right"),
+            ("snapshot", "good"): ("snapshot", "good"),
+            ("forget", "good"): ("forget", "good"),
+            ("snapshots", ""): ("snapshots",),
+        }
+        for (verb, rest), args in table.items():
+            self.assertEqual(self.run_verb(verb, rest), (0, "ok", None))
+            self.assertEqual(
+                self.calls[-1], (args, "desk", "none", vm.DESKTOP_VERBS[verb][1])
+            )
+
+    def test_bad_arguments_never_reach_the_script(self) -> None:
+        bad = (
+            ("key", ""),
+            ("key", "a b"),
+            ("click", "a b"),
+            ("click", "1"),
+            ("click", "1" * 400 + " 2"),
+            ("type", ""),
+            ("restore", ""),
+        )
+        # The model writes these arguments. Anything a shell could act on is refused here already.
+        bad += (
+            ("key", "$(reboot)"),
+            ("key", "a;b"),
+            ("snapshot", "$(id)"),
+            ("restore", "../x"),
+            ("forget", "A"),
+            ("snapshot", "10"),
+        )
+        bad += (("click", "1 2 $(id)"), ("click", "1 2 up"))
+        for verb, rest in bad + (
+            ("reboot", "now"),
+            ("snapshots", "x"),
+            ("snapshot", "a b"),
+            ("explode", ""),
+        ):
+            code, output, image = self.run_verb(verb, rest)
+            self.assertEqual((code, image), (2, None), (verb, rest))
+            self.assertTrue(
+                output.startswith(("usage: /vm " + verb, "unknown verb")), output
+            )
+        self.assertEqual(self.calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()

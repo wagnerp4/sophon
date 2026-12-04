@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import re
 import sys
 from pathlib import Path
 
@@ -75,3 +76,55 @@ def vm_exec(
         timeout_s=inner + 30,
     )
 
+
+# Verbs that see and drive a VM from outside the guest: usage after /vm, and how long each may take.
+DESKTOP_VERBS: dict[str, tuple[str, float]] = {
+    "type": ("type TEXT", 150.0),
+    "key": ("key COMBO   (ctrl+alt+f2, super+ret, esc)", 30.0),
+    "click": ("click X Y [left|right|middle]", 30.0),
+    "snapshot": ("snapshot NAME", 300.0),
+    "snapshots": ("snapshots", 30.0),
+    "forget": ("forget NAME", 60.0),
+}
+
+# What a verb's arguments may look like. They come from the model too, so nothing is passed on trust.
+_SNAPSHOT_NAME = re.compile(r"^[a-z][a-z0-9-]{0,30}$")
+_KEY_COMBO = re.compile(r"^[A-Za-z0-9+_]{1,60}$")
+_PIXEL = re.compile(r"^\d{1,5}$")
+
+
+def _desktop_args(verb: str, rest: str, name: str) -> tuple[list[str], Path | None] | None:
+    """Script arguments for a verb, and the file QEMU may write. None when the arguments are not acceptable."""
+    words = rest.split()
+    if verb == "type" and rest:
+        return ["type-b64", _b64(rest)], None
+    if verb == "key" and len(words) == 1 and _KEY_COMBO.match(words[0]):
+        return ["key", words[0]], None
+    if (
+        verb == "click"
+        and len(words) in (2, 3)
+        and all(_PIXEL.match(word) for word in words[:2])
+        and words[2:] in ([], ["left"], ["right"], ["middle"])
+    ):
+        return ["click", *words], None
+    if verb in ("snapshot", "forget") and len(words) == 1 and _SNAPSHOT_NAME.match(words[0]):
+        return [verb, words[0]], None
+    if verb == "snapshots" and not words:
+        return ["snapshots"], None
+    return None
+
+
+def vm_desktop(verb: str, rest: str = "", *, name: str = "", net: str = "") -> tuple[int, str, Path | None]:
+    """Screen, input, reboot and snapshots of a VM, from outside the guest. Behind /vm and the vm_* tools.
+
+    Returns the exit code, the output, and the image this call made. With net, a VM booted with
+    another network is refused.
+    """
+    if verb not in DESKTOP_VERBS:
+        return 2, f"unknown verb {verb!r}", None
+    planned = _desktop_args(verb, rest, name)
+    if planned is None:
+        return 2, f"usage: /vm {DESKTOP_VERBS[verb][0]}", None
+    args, shot = planned
+    code, output = vm_control(*args, name=name, net=net, timeout_s=DESKTOP_VERBS[verb][1])
+    return code, output.strip(), None
