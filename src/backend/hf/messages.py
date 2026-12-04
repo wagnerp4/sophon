@@ -43,10 +43,26 @@ def template_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 _call_with_mapping(call) for call in item["tool_calls"]
             ]
         if "images" in item:
-            item["content"] = hf_content(item)
+            item["content"] = [_decoded(part) for part in hf_content(item)]
             del item["images"]
         out.append(item)
     return out
+
+
+def _decoded(part: dict[str, Any]) -> dict[str, Any]:
+    """An image part as a decoded picture. Given the data URL, transformers first checks whether a
+    file by that name exists, and a file planted under it would be read instead."""
+    url = part.get("url") if part.get("type") == "image" else None
+    if not isinstance(url, str):
+        return part
+    import base64
+    import io
+
+    from PIL import Image
+
+    picture = Image.open(io.BytesIO(base64.b64decode(url.partition(",")[2])))
+    picture.load()
+    return {"type": "image", "image": picture}
 
 
 def image_token_budget(default: int = 560) -> int:

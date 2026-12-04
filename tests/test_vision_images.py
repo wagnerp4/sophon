@@ -173,6 +173,27 @@ class ImageMessageTests(unittest.TestCase):
         paths, _ = images.attachments(f"{self.shots[2]} {self.shots[2]}", self.folder)
         self.assertEqual(len(paths), 1)
 
+    def test_images_are_read_in_binary_and_only_as_many_as_kept(self) -> None:
+        flags: list[int] = []
+        real_open = os.open
+        binary = 1 << 30  # Windows has O_BINARY; a text-mode read cuts images at 0x1A
+
+        def spy(path, mode, *rest):
+            flags.append(mode)
+            return real_open(path, mode & ~binary, *rest)
+
+        with (
+            mock.patch.object(images.os, "O_BINARY", binary, create=True),
+            mock.patch.object(images.os, "open", spy),
+        ):
+            self.assertIsNotNone(images.image_bytes(self.shots[0]))
+        self.assertTrue(flags and all(flag & binary for flag in flags))
+        history = [{"role": "user", "content": "x", "images": self.shots}]
+        with mock.patch.object(images, "image_bytes", wraps=images.image_bytes) as read:
+            out = images.prepare(history, vision=True, keep=1)
+        self.assertEqual(images.message_images(out[0]), self.shots[-1:])
+        self.assertEqual(read.call_count, 1)  # older images are not read at all
+
     def test_fewer_images_than_keep_all_go_out(self) -> None:
         for keep in range(2, 6):
             out = images.prepare(

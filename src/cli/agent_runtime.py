@@ -290,7 +290,10 @@ def run_tool_loop(
                 "name": str(name),
                 "content": result,
             }
-            images = list(getattr(state, "tool_images", None) or [])  # left there by the tool's executor
+            from processing.vision.images import attach
+
+            # Left there by the tool's executor, pinned now: only these bytes go with the result.
+            images = [path for path in getattr(state, "tool_images", None) or [] if not attach(path)]
             if images:
                 tool_message["images"] = images
                 state.tool_images = []

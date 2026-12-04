@@ -23,6 +23,24 @@ _CALL = {
 }
 
 
+def _png_1x1() -> bytes:
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    header = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+    pixels = zlib.compress(b"\x00\xff\x00\x00")
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", pixels)
+        + chunk(b"IEND", b"")
+    )
+
+
 class ImageRoutingTests(unittest.TestCase):
     def setUp(self) -> None:
         folder = tempfile.TemporaryDirectory()
@@ -44,15 +62,19 @@ class ImageRoutingTests(unittest.TestCase):
             },
         ]
 
+    @unittest.skipUnless(importlib.util.find_spec("PIL"), "needs Pillow")
     def test_a_template_gets_mappings_and_image_parts(self) -> None:
+        from processing.vision.images import attach
+
+        Path(self.shot).write_bytes(_png_1x1())
+        self.assertEqual(attach(self.shot), "")
         out = hf_messages.template_messages(self.turn)
         self.assertEqual(out[1]["tool_calls"][0]["function"]["arguments"], {})
+        text, image = out[2]["content"]
+        self.assertEqual(text, {"type": "text", "text": "screenshot 1x1"})
+        # A decoded picture, not a string transformers would first try as a file name.
         self.assertEqual(
-            out[2]["content"],
-            [
-                {"type": "text", "text": "screenshot 1x1"},
-                {"type": "image", "url": "data:image/png;base64,iVBORw0KGgo="},
-            ],
+            (sorted(image), image["image"].size), (["image", "type"], (1, 1))
         )
         self.assertNotIn("images", out[2])
         self.assertEqual(
@@ -290,6 +312,40 @@ class ImageRoutingTests(unittest.TestCase):
             ):
                 command(state, "")
             self.assertEqual(state.pending_images, [], command.__name__)
+
+    def test_a_tool_image_is_pinned_when_the_tool_leaves_it(self) -> None:
+        fresh = Path(self.shot).with_name("fresh.png")
+        fresh.write_bytes(b"\x89PNG\r\n\x1a\nfresh")  # never attached by /image
+        state = SimpleNamespace(
+            backend_id="anthropic",
+            vision="",
+            tool_images=[],
+            quiet=True,
+            tool_max_rounds=None,
+        )
+        rounds: list[list[dict]] = []
+
+        def complete(_state: object, messages: list, _tools: object) -> SimpleNamespace:
+            rounds.append(messages)
+            calls = [SimpleNamespace(id="c1", name="shot", arguments={})]
+            return SimpleNamespace(
+                text="", tool_calls=calls if len(rounds) == 1 else []
+            )
+
+        def execute(run_state: SimpleNamespace, _call: object) -> str:
+            run_state.tool_images = [str(fresh), str(fresh.with_name("absent.png"))]
+            return "shown"
+
+        outcome = agent_runtime.run_tool_loop(
+            state,
+            self.turn[:1],
+            tools=[{}],
+            execute_tool=execute,
+            complete_turn=complete,
+        )
+        self.assertEqual(outcome.working[-1]["images"], [str(fresh)])
+        sent = agent_runtime.prepare_images(state, outcome.working)
+        self.assertEqual(sent[-1]["images"], [str(fresh)])
 
     @unittest.skipUnless(
         importlib.util.find_spec("torch"), "backend.hf.backend needs torch"
