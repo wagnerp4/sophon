@@ -49,11 +49,12 @@ class FakeQemu:
             conn, _ = self.server.accept()
         except OSError:  # closed before anyone connected
             return
-        with conn, conn.makefile("rw", encoding="utf-8") as stream:
-            try:
+        # The client may give up and close, also while the stream flushes on close.
+        try:
+            with conn, conn.makefile("rw", encoding="utf-8") as stream:
                 self._answer(stream)
-            except OSError:  # the client gave up and closed
-                pass
+        except OSError:
+            pass
 
     def _answer(self, stream) -> None:
         stream.write(json.dumps({"QMP": {"version": {}}}) + "\n")
@@ -509,6 +510,16 @@ class DesktopVerbTests(unittest.TestCase):
                 self.folder / "my shot.png",
             ),
         )
+        kept = self.run_verb(
+            "screenshot", str(self.folder / "my shot"), reply=(1, "error: no socket")
+        )
+        self.assertEqual(
+            kept, (1, "error: no socket", None)
+        )  # the old file stays, but is not this call's
+        self.assertEqual(
+            self.run_verb("screenshot", f"{self.folder}/")[0], 2
+        )  # a folder
+        self.assertEqual(self.run_verb("screenshot", str(self.folder))[0], 2)
         failed = self.run_verb("screenshot", reply=(1, "error: VM is not running"))
         self.assertEqual(failed, (1, "error: VM is not running", None))
         self.assertEqual(

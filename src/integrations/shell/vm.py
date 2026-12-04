@@ -81,7 +81,7 @@ def vm_exec(
 
 # Verbs that see and drive a VM from outside the guest: usage after /vm, and how long each may take.
 DESKTOP_VERBS: dict[str, tuple[str, float]] = {
-    "screenshot": ("screenshot [FILE]", 30.0),
+    "screenshot": ("screenshot [FILE.png]", 30.0),
     "type": ("type TEXT   (at most 500 characters at once)", 150.0),
     "key": ("key COMBO   (ctrl+alt+f2, super+ret, esc)", 30.0),
     "click": ("click X Y [left|right|middle]", 30.0),
@@ -131,6 +131,8 @@ def _desktop_args(verb: str, rest: str, name: str) -> tuple[list[str], Path | No
         if not rest.strip():
             shot = shot_path(name)
         else:  # a file the human names on /vm
+            if rest.strip().endswith(("/", "\\")) or Path(rest.strip()).expanduser().is_dir():
+                return None  # a folder: the screenshot would land next to it, not in it
             shot = Path(rest.strip()).expanduser().resolve()
             if shot.suffix.lower() != ".png":
                 shot = shot.with_name(shot.name + ".png")
