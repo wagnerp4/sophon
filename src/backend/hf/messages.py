@@ -52,7 +52,11 @@ def template_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def image_token_budget(default: int = 560) -> int:
     """Tokens one image may take, from SOPHON_IMAGE_TOKENS. More tokens read smaller text."""
     raw = os.environ.get("SOPHON_IMAGE_TOKENS", "").strip()
-    return int(raw) if raw.isdigit() and int(raw) in IMAGE_TOKEN_BUDGETS else default
+    return (
+        int(raw)
+        if raw.isascii() and raw.isdigit() and int(raw) in IMAGE_TOKEN_BUDGETS
+        else default
+    )
 
 
 def apply_image_budget(processor: object) -> None:
