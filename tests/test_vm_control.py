@@ -457,7 +457,7 @@ class DesktopVerbTests(unittest.TestCase):
             ("forget", "A"),
             ("snapshot", "10"),
         )
-        bad += (("click", "1 2 $(id)"), ("click", "1 2 up"))
+        bad += (("click", "1 2 $(id)"), ("click", "1 2 up"), ("type", "x" * 501))
         for verb, rest in bad + (
             ("reboot", "now"),
             ("snapshots", "x"),

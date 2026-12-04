@@ -160,15 +160,38 @@ class VmToolPolicyTests(unittest.TestCase):
             )
             self.assertTrue(granted.allowed)
             self.assertEqual(
-                asked[0].summary, "vm_type text='sudo rm -rf /\\x1b]52;c;x\\x07\\n'"
+                asked[0].summary, "vm_type 'text'='sudo rm -rf /\\x1b]52;c;x\\x07\\n'"
             )
             harness.authorize(
                 "vm_restore",
                 {"name": "old"},
                 ask=lambda request: asked.append(request) or "deny",
             )
-            self.assertEqual(asked[1].summary, "vm_restore name='old'")
+            self.assertEqual(asked[1].summary, "vm_restore 'name'='old'")
             self.assertIn("everything done in it since is lost", asked[1].reason)
+            # A key is model text too: it cannot draw a line of its own over the real arguments.
+            spoof = {"name": "base", "~\x1b[2K\rdetail: vm_restore name='today'": 1}
+            harness.authorize(
+                "vm_restore", spoof, ask=lambda request: asked.append(request) or "deny"
+            )
+            self.assertNotIn("\x1b", asked[2].summary)
+            self.assertTrue(
+                asked[2].summary.startswith("vm_restore 'name'='base', "),
+                asked[2].summary,
+            )
+            # The longest text vm_type takes is shown whole, escapes included.
+            text = "\x1b" * 499 + "Z"
+            harness.authorize(
+                "vm_type",
+                {"text": text},
+                ask=lambda request: asked.append(request) or "deny",
+            )
+            self.assertTrue(asked[3].summary.endswith("Z'"), asked[3].summary[-40:])
+            long = {"prompt": "p" * 3000}
+            harness.authorize(
+                "vm_type", long, ask=lambda request: asked.append(request) or "deny"
+            )
+            self.assertIn("more characters not shown", asked[4].summary)
             harness.policy.allow.append("vm_restore")
             self.assertTrue(harness.authorize("vm_restore", {"name": "good"}).allowed)
             harness.policy.sandbox = "workspace-write"
