@@ -107,7 +107,7 @@ The conversion reads the local weights; it downloads nothing. For Gemma 4 12B it
 
 **Spawned window.** Without `--no-spawn-window`, sophon opens the TUI in a new Terminal.app window through `osascript`. macOS may ask once for permission to control Terminal. iTerm2 and Ghostty are not wired up yet.
 
-**Shell sandbox.** `/sandbox read-only` and `/sandbox workspace-write` run shell commands under Seatbelt (`/usr/bin/sandbox-exec`, built in): no reads outside the workspace and the tool folders, no `.env`, no network, writes only in the workspace and not in `.git`. Nothing to install. Keep tokens in `.env` rather than exporting them in your shell: a confined command can read the start-up environment of your processes. The default mode is still `full`: with `SOPHON_SHELL_TOOLS=1`, commands run unconfined until you pick a mode. Details: [sandbox.md](../direction/sandbox.md).
+**Shell sandbox.** `/sandbox read-only` and `/sandbox workspace-write` run shell commands under Seatbelt (`/usr/bin/sandbox-exec`, built in): no file contents or folder listings outside the workspace and the tool folders (names, sizes and link targets stay visible), no `.env`, no network, writes only in the workspace and not in `.git`. Nothing to install. Keep tokens in `.env` rather than exporting them in your shell: a confined command can read the start-up environment of your processes. The default mode is still `full`: with `SOPHON_SHELL_TOOLS=1`, commands run unconfined until you pick a mode. Details: [sandbox.md](../direction/sandbox.md).
 
 **Not available on macOS:**
 
