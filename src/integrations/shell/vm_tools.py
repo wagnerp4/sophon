@@ -99,6 +99,14 @@ VM_TOOLS: list[dict[str, Any]] = [
 ]
 
 
+# What each tool declares. Anything else in a call is refused: the permission prompt shows every
+# argument, and padding could push the one that acts out of the user's view.
+_DECLARED = {
+    tool["function"]["name"]: frozenset(tool["function"]["parameters"]["properties"])
+    for tool in VM_TOOLS
+}
+
+
 def vm_chat_tools() -> list[dict[str, Any]]:
     return list(VM_TOOLS) if shell_tools_enabled() else []
 
@@ -116,6 +124,13 @@ def execute_vm_tool(
     """The tool's text result, and the image this call made (a screenshot, or the watchdog's)."""
     if name not in VM_TOOL_NAMES:
         return f"error: unknown vm tool {name!r}", None
+    extra = sorted(str(key) for key in arguments if key not in _DECLARED[name])
+    if extra:
+        allowed = ", ".join(sorted(_DECLARED[name])) or "none"
+        return (
+            f"error: {name} takes no {', '.join(map(repr, extra))[:200]} (arguments: {allowed})",
+            None,
+        )
     rest = ""
     if name == "vm_type":
         rest = str(arguments.get("text") or "")
