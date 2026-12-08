@@ -26,10 +26,12 @@ _INTERPRETER_HOME = os.path.realpath(sys.base_prefix)
 def _on_disk(path: str | Path) -> str:
     """The real path as the disk spells it. macOS folders ignore case, so ~/Code/proj and
     ~/code/proj are one folder, and a string comparison would miss that; elsewhere realpath."""
+    real = os.path.realpath(path)
+    if sys.platform != "darwin":
+        return real  # before the import: Windows has no fcntl
     import fcntl
 
-    real = os.path.realpath(path)
-    if sys.platform != "darwin" or not hasattr(fcntl, "F_GETPATH"):
+    if not hasattr(fcntl, "F_GETPATH"):
         return real
 
     head, rest = real, ""
@@ -37,7 +39,7 @@ def _on_disk(path: str | Path) -> str:
         head, name = os.path.split(head)
         rest = os.path.join(name, rest) if rest else name
     try:
-        fd = os.open(head, os.O_RDONLY)
+        fd = os.open(head, os.O_RDONLY | os.O_NONBLOCK)  # not stuck on a FIFO
         try:
             head = fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024)).split(b"\0", 1)[0].decode()
         finally:

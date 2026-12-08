@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -120,6 +121,21 @@ class BuildTests(unittest.TestCase):
                 "ls",
             ],
         )
+
+
+class WithoutFcntlTests(unittest.TestCase):
+    def test_the_sandbox_module_loads_where_there_is_no_fcntl(self) -> None:
+        code = (
+            "import ssl, subprocess, sys\n"  # loaded first: they read the real platform
+            "sys.modules['fcntl'] = None; sys.platform = 'win32'\n"
+            f"sys.path.insert(0, {str(_SRC)!r})\n"
+            "from integrations.shell import sandbox\n"
+            "assert sandbox._on_disk('/') == '/'\n"
+        )
+        done = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, check=False
+        )
+        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
 
 
 class RunnerTests(unittest.TestCase):
