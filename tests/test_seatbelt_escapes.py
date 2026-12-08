@@ -115,6 +115,19 @@ class SeatbeltEscapeTests(unittest.TestCase):
             self.assertEqual(self.run_in("touch p/new && echo ok")[1], "ok")
         self.assertEqual((src / "mod.py").read_text(), "ok")
 
+    def test_a_linked_venv_cannot_be_pointed_elsewhere(self) -> None:
+        (self.ws / "venv-real").mkdir()
+        (self.ws / ".venv").symlink_to(self.ws / "venv-real")
+        with mock.patch.object(sandbox, "_OWN_LINKS", (str(self.ws / ".venv"),)):
+            self.denied("rm .venv")
+            self.denied("ln -sfn a.txt .venv")
+            self.denied("mv .venv v2")
+        self.assertEqual(os.readlink(self.ws / ".venv"), str(self.ws / "venv-real"))
+
+    def test_sophon_bytecode_cannot_appear_at_the_root(self) -> None:
+        self.denied("echo x > sophon.pyc")
+        self.denied("echo x > SOPHON.PYC")
+
     def test_env_files_stay_hidden_in_extra_read_folders(self) -> None:
         (self.out / ".env").write_text("TOKEN=2")
         (self.out / ".env.example").write_text("TOKEN=")
