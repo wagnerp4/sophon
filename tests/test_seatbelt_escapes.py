@@ -1,0 +1,139 @@
+"""Confined commands on macOS against the real Seatbelt: what they reach and what they do not.
+
+Each check runs a command through run_confined, as shell_exec does. Listeners for TCP, UDP and a
+unix socket run in this process, so a blocked connection is the sandbox and not a missing network.
+"""
+
+from __future__ import annotations
+
+import os
+import shlex
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+_SRC = Path(__file__).resolve().parents[1] / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+from integrations.shell import sandbox, seatbelt
+
+
+def _seatbelt_works() -> bool:
+    if sys.platform != "darwin" or not os.access(seatbelt.SANDBOX_EXEC, os.X_OK):
+        return False
+    probe = [seatbelt.SANDBOX_EXEC, "-p", "(version 1)(allow default)", "/usr/bin/true"]
+    return subprocess.run(probe, capture_output=True, check=False).returncode == 0
+
+
+@unittest.skipUnless(_seatbelt_works(), "needs macOS with a usable sandbox-exec")
+class SeatbeltEscapeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.ws = Path(os.path.realpath(tempfile.mkdtemp(prefix="sbx-ws-")))
+        self.out = Path(os.path.realpath(tempfile.mkdtemp(prefix="sbx-out-")))
+        (self.out / "secret").write_text("outside")
+        (self.ws / "a.txt").write_text("inside")
+        (self.ws / ".env").write_text("TOKEN=1")
+        (self.ws / ".git").mkdir()
+        (self.ws / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+        (self.ws / "link").symlink_to(self.out / "secret")
+
+    def run_in(self, command: str, mode: str = "workspace-write") -> tuple[int, str]:
+        return sandbox.run_confined(
+            command, workspace=self.ws, cwd=self.ws, mode=mode, timeout_s=20
+        )
+
+    def denied(self, command: str, mode: str = "workspace-write") -> None:
+        _code, output = self.run_in(f"{command} && echo ESCAPED", mode)
+        self.assertNotIn("ESCAPED", output, command)
+
+    def test_the_workspace_works(self) -> None:
+        self.assertEqual(self.run_in("cat a.txt"), (0, "inside"))
+        self.assertEqual(self.run_in("echo b > b.txt && cat b.txt"), (0, "b"))
+        self.assertEqual(self.run_in("cat a.txt", "read-only"), (0, "inside"))
+        self.denied("echo b > c.txt", "read-only")
+        self.assertEqual(self.run_in("echo t > $TMPDIR/t && cat $TMPDIR/t")[1], "t")
+
+    def test_files_outside_and_through_links_stay_out_of_reach(self) -> None:
+        secret = shlex.quote(str(self.out / "secret"))
+        sub = shlex.quote(str(self.out / "sub"))
+        for command in (
+            f"cat {secret}",
+            "cat link",
+            f"ls {shlex.quote(str(self.out))}",
+            "ls ~",
+            f"echo x > {shlex.quote(str(self.out / 'new'))}",
+            f": $(echo x > {sub}); test -e {sub}",
+            f"ln {secret} hard && cat hard",
+        ):
+            self.denied(command)
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["secret"])
+
+    def test_env_files_and_git_are_protected(self) -> None:
+        for command in (
+            "cat .env",
+            "cp .env x",
+            "mv .env x",
+            "rm .env",
+            "echo y > .env",
+            "echo y > .git/HEAD",
+            "mv .git g",
+            "touch .git/hooks",
+        ):
+            self.denied(command)
+        self.assertEqual((self.ws / ".env").read_text(), "TOKEN=1")
+        self.assertTrue((self.ws / ".git" / "HEAD").read_text().startswith("ref:"))
+
+    def test_no_network_of_any_kind(self) -> None:
+        tcp = socket.create_server(("127.0.0.1", 0))
+        udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        udp.bind(("127.0.0.1", 0))
+        udp.settimeout(0.5)
+        path = os.path.join(tempfile.mkdtemp(prefix="sbx-", dir="/tmp"), "s")
+        unix = socket.socket(socket.AF_UNIX)
+        unix.bind(path)
+        unix.listen(1)
+        for sock in (tcp, udp, unix):
+            self.addCleanup(sock.close)
+        py = "python3 -c " + shlex.quote(
+            "import socket, sys; k, a = sys.argv[1], sys.argv[2]\n"
+            "if k == 'tcp': socket.create_connection(('127.0.0.1', int(a)), 2)\n"
+            "if k == 'udp': socket.socket(2, 2).sendto(b'x', ('127.0.0.1', int(a)))\n"
+            "if k == 'unix': socket.socket(1).connect(a)\n"
+        )
+        self.denied(f"{py} tcp {tcp.getsockname()[1]}")
+        self.denied(f"{py} udp {udp.getsockname()[1]}")
+        self.denied(f"{py} unix {shlex.quote(path)}")
+        with self.assertRaises(TimeoutError):
+            udp.recvfrom(1)
+
+    def test_no_apple_events_clipboard_or_signals_outside(self) -> None:
+        events = "osascript -e 'tell application \"System Events\" to get name of every process'"
+        self.denied(events)
+        self.assertEqual(self.run_in("pbpaste | wc -c")[1].strip(), "0")
+        self.denied(f"kill -0 {os.getpid()}")
+
+    def test_a_timeout_takes_the_commands_children_down(self) -> None:
+        pidfile = self.ws / "child.pid"
+        start = time.monotonic()
+        code, _ = sandbox.run_confined(
+            "sleep 60 & echo $! > child.pid; wait",
+            workspace=self.ws,
+            cwd=self.ws,
+            mode="workspace-write",
+            timeout_s=1,
+        )
+        self.assertEqual(code, 124)
+        self.assertLess(time.monotonic() - start, 10)
+        child = int(pidfile.read_text())
+        time.sleep(0.2)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(child, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
