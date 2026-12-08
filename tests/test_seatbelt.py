@@ -42,6 +42,18 @@ class BuildTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 seatbelt.build("read-only", workspace=bad)
 
+    def test_folders_on_the_way_to_a_protected_path_stay_in_place(self) -> None:
+        text, defines = seatbelt.build(
+            "workspace-write",
+            workspace="/w",
+            protect=("/w/.git", "/w/p/s/src", "/w/p/s/.venv", "/elsewhere/x/y"),
+        )
+        self.assertEqual(defines[-2:], ["A0=/w/p", "A1=/w/p/s"])
+        self.assertIn('(deny file-write-unlink (literal (param "A1")))', text)
+        self.assertGreater(text.index('"A0"'), text.index('"P3"'))
+        read_only = seatbelt.build("read-only", workspace="/w", protect=("/w/p/s",))
+        self.assertEqual(read_only[1], ["WS=/w"])
+
     def test_read_only_grants_no_write_but_the_scratch_folder(self) -> None:
         text, defines = seatbelt.build(
             "read-only", workspace="/w", protect=("/w/.git",)

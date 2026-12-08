@@ -100,7 +100,27 @@ def build(
     if writable:
         for index, path in enumerate(protect):  # last: nothing above may give them back
             rule("(deny file-write* (subpath {param}))", f"P{index}", path)
+        # A folder on the way down to a protected path cannot be moved or removed: renamed away,
+        # the path under its old name would be a new, writable one, and renamed back, the host
+        # would load what was written there.
+        for index, path in enumerate(_on_the_way(workspace, protect)):
+            rule("(deny file-write-unlink (literal {param}))", f"A{index}", path)
     return "\n".join(lines), defines
+
+
+def _on_the_way(workspace: str, protect: tuple[str, ...]) -> list[str]:
+    """The folders strictly between the workspace and each protected path inside it."""
+    root = workspace.rstrip("/")
+    folders: list[str] = []
+    for path in protect:
+        if not path.startswith(root + "/"):
+            continue
+        parts = path[len(root) + 1 :].strip("/").split("/")
+        for end in range(1, len(parts)):
+            folder = "/".join([root, *parts[:end]])
+            if folder not in folders:
+                folders.append(folder)
+    return folders
 
 
 def argv(profile: str, defines: list[str], command: list[str]) -> list[str]:
