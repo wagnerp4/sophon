@@ -83,6 +83,11 @@ class PermissionPromptTests(unittest.IsolatedAsyncioTestCase):
                 (0.4, "enter"),
             ],
             "pasted": [(0.8, "paste"), (0.85, "1")],
+            "scrolled while typing": [
+                (0.8, "a"),
+                *[(1.0 + i * 0.2, "down") for i in range(5)],
+                (1.85, "1"),
+            ],
         }
         for name, keys in cases.items():
             with self.subTest(name):
@@ -196,11 +201,35 @@ class PermissionTextTests(unittest.IsolatedAsyncioTestCase):
                     title = str(prompt.query_one("#permission-title", Static).render())
                     self.assertLessEqual(deny.region.bottom, height)
                     self.assertEqual(details.max_scroll_y > 0, cut)
-                    self.assertEqual("up and down scroll" in title, cut)
+                    self.assertEqual(title.endswith("(more: up/down)"), cut)
                     await pilot.press("end")
                     await pilot.pause()
                     self.assertEqual(details.scroll_y, details.max_scroll_y)
                     self.assertEqual(chosen, [])  # scrolling never answers
+
+    async def test_a_resize_refits_the_details_and_the_title(self) -> None:
+        from textual.app import App
+        from textual.widgets import Button, Static
+
+        from cli.tui.permission import PermissionPrompt
+
+        app = App()
+        async with app.run_test(size=(120, 40)) as pilot:
+            prompt = PermissionPrompt(
+                PermissionRequest("vm_type", "vm_type 'text'='ls'", ["vm_type"])
+            )
+            await app.push_screen(prompt, lambda _choice: None)
+            await pilot.pause()
+            for (width, height), more in (((80, 20), True), ((120, 40), False)):
+                await pilot.resize_terminal(width, height)
+                await pilot.pause()
+                await pilot.pause()
+                title = str(prompt.query_one("#permission-title", Static).render())
+                self.assertEqual(
+                    title.endswith("(more: up/down)"), more, (width, height)
+                )
+                bottom = prompt.query_one("#permission-deny", Button).region.bottom
+                self.assertLessEqual(bottom, height)
 
 
 if __name__ == "__main__":

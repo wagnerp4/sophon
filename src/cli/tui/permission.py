@@ -29,6 +29,7 @@ _SCROLL = {
 }
 # Rows of the dialog besides the details: border, padding, title, buttons, hints and margins.
 _FIXED_ROWS = 11
+_TITLE = "Harness permission"
 
 # The prompt takes the keyboard while the user may be typing in the chat input. Keys that could
 # approve count only after the keyboard has been quiet for this long.
@@ -140,10 +141,9 @@ class PermissionPrompt(ModalScreen[str]):
         self.call_after_refresh(self._say_if_cut)
 
     def _say_if_cut(self) -> None:
-        if self.query_one("#permission-details", VerticalScroll).max_scroll_y > 0:
-            self.query_one("#permission-title", Static).update(
-                "Harness permission: the details go on, up and down scroll them"
-            )
+        cut = self.query_one("#permission-details", VerticalScroll).max_scroll_y > 0
+        # Short enough for one line on a narrow screen, where a wrapped title pushes the hints out.
+        self.query_one("#permission-title", Static).update(_TITLE + (" (more: up/down)" if cut else ""))
 
     def on_key(self, event: Key) -> None:
         if self._last_key is None:
@@ -151,6 +151,9 @@ class PermissionPrompt(ModalScreen[str]):
         if event.key in _SCROLL:
             event.stop()
             event.prevent_default()
+            # Scrolling is typing too: an answer key right after it stays type-ahead.
+            self._last_key = max(self._last_key, event.time)
+            self._last_was_arrow = False
             getattr(self.query_one("#permission-details", VerticalScroll), _SCROLL[event.key])(animate=False)
             return
         # Arrival time, not now: the event may have waited in the queue.
@@ -193,7 +196,7 @@ class PermissionPrompt(ModalScreen[str]):
     def compose(self) -> ComposeResult:
         keys = self._keys()
         with Vertical(id="permission-dialog"):
-            yield Static("Harness permission", id="permission-title")
+            yield Static(_TITLE, id="permission-title")
             with VerticalScroll(id="permission-details", can_focus=False):
                 yield Static(
                     format_permission_prompt(
