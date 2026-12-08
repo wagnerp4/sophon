@@ -15,6 +15,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
@@ -87,6 +88,22 @@ class SeatbeltEscapeTests(unittest.TestCase):
             self.denied(command)
         self.assertEqual((self.ws / ".env").read_text(), "TOKEN=1")
         self.assertTrue((self.ws / ".git" / "HEAD").read_text().startswith("ref:"))
+
+    def test_code_below_the_workspace_root_cannot_be_moved_aside(self) -> None:
+        src = self.ws / "p" / "s" / "src"
+        src.mkdir(parents=True)
+        (src / "mod.py").write_text("ok")
+        own = (*sandbox._OWN_CODE, str(src))
+        with mock.patch.object(sandbox, "_OWN_CODE", own):
+            for command in (
+                "echo bad > p/s/src/mod.py",
+                "mv p q",
+                "mv p/s p/t",
+                "rm -rf p",
+            ):
+                self.denied(command)
+            self.assertEqual(self.run_in("touch p/new && echo ok")[1], "ok")
+        self.assertEqual((src / "mod.py").read_text(), "ok")
 
     def test_no_network_of_any_kind(self) -> None:
         tcp = socket.create_server(("127.0.0.1", 0))
