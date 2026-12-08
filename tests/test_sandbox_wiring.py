@@ -175,6 +175,21 @@ class VmToolChatTests(unittest.TestCase):
         self.assertIn("takes no 'a'", self.call("vm_type", padded))
         self.assertEqual((self.asked, self.runs), ([], []))
 
+    def test_the_hint_names_the_guest_and_every_vm_tool(self) -> None:
+        from harness import harness_system_hint
+
+        hint = harness_system_hint(self.state.harness)
+        self.assertIn("Ubuntu 22.04", hint)
+        for tool in ("vm_screenshot", "vm_snapshots", "vm_restore", "vm_reboot"):
+            self.assertIn(tool, hint)
+        self.state.harness.policy.sandboxes["desk"]["image"] = "debian"
+        self.assertIn("Debian 13", harness_system_hint(self.state.harness))
+
+    def test_help_lists_the_vm_verbs(self) -> None:
+        help_text = chat._COMMANDS["vm"].help_text
+        for verb in ("screenshot", "type", "click", "snapshot", "restore", "forget"):
+            self.assertIn(verb, help_text)
+
     def test_a_screenshot_is_left_for_the_tool_loop_to_attach(self) -> None:
         self.assertIn("done", self.call("vm_screenshot", {}))
         self.assertEqual(self.asked, ["vm_screenshot"])
