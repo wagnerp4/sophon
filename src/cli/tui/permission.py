@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from textual.app import ComposeResult
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.events import Key, Paste
 from textual.message import Message
 from textual.screen import ModalScreen
@@ -18,6 +18,17 @@ _BUTTONS = (
 _DECISIONS = {button_id: decision for button_id, _a, _l, _v, decision in _BUTTONS}
 _ORDER = tuple(_DECISIONS)
 _KEYS = {"1": DECISION_ONCE, "2": DECISION_PERSIST, "3": DECISION_DENY, "escape": DECISION_DENY}
+# Keys that move through details too long for the screen. They decide nothing.
+_SCROLL = {
+    "up": "scroll_up",
+    "down": "scroll_down",
+    "pageup": "scroll_page_up",
+    "pagedown": "scroll_page_down",
+    "home": "scroll_home",
+    "end": "scroll_end",
+}
+# Rows of the dialog besides the details: border, padding, title, buttons, hints and margins.
+_FIXED_ROWS = 11
 
 # The prompt takes the keyboard while the user may be typing in the chat input. Keys that could
 # approve count only after the keyboard has been quiet for this long.
@@ -50,10 +61,12 @@ class PermissionPrompt(ModalScreen[str]):
         margin-bottom: 1;
     }
 
+    #permission-details {
+        height: auto;
+    }
+
     #permission-body {
         height: auto;
-        max-height: 24;
-        overflow-y: auto;
     }
 
     #permission-buttons {
@@ -113,8 +126,32 @@ class PermissionPrompt(ModalScreen[str]):
             self._last_key = max(self._last_key, event.time)
             self._last_was_arrow = False
 
+    def on_mount(self) -> None:
+        self._fit()
+
+    def on_resize(self) -> None:
+        self._fit()
+
+    def _fit(self) -> None:
+        """The details get what the screen leaves, so the buttons and the end of the details stay
+        reachable: a long text would push the buttons off a small screen and hide its own end."""
+        room = int(self.size.height * 0.9) - _FIXED_ROWS
+        self.query_one("#permission-details", VerticalScroll).styles.max_height = max(3, room)
+        self.call_after_refresh(self._say_if_cut)
+
+    def _say_if_cut(self) -> None:
+        if self.query_one("#permission-details", VerticalScroll).max_scroll_y > 0:
+            self.query_one("#permission-title", Static).update(
+                "Harness permission: the details go on, up and down scroll them"
+            )
+
     def on_key(self, event: Key) -> None:
         if self._last_key is None:
+            return
+        if event.key in _SCROLL:
+            event.stop()
+            event.prevent_default()
+            getattr(self.query_one("#permission-details", VerticalScroll), _SCROLL[event.key])(animate=False)
             return
         # Arrival time, not now: the event may have waited in the queue.
         typed_ahead = event.time - self._last_key < QUIET_SECONDS
@@ -157,16 +194,17 @@ class PermissionPrompt(ModalScreen[str]):
         keys = self._keys()
         with Vertical(id="permission-dialog"):
             yield Static("Harness permission", id="permission-title")
-            yield Static(
-                format_permission_prompt(
-                    self._request,
-                    once=keys.get("permission_once") or "1",
-                    persist=keys.get("permission_persist") or "2",
-                    deny=keys.get("permission_deny") or "3",
-                ),
-                markup=False,  # the request holds model text: "[/]" would end the app, a style could hide a part
-                id="permission-body",
-            )
+            with VerticalScroll(id="permission-details", can_focus=False):
+                yield Static(
+                    format_permission_prompt(
+                        self._request,
+                        once=keys.get("permission_once") or "1",
+                        persist=keys.get("permission_persist") or "2",
+                        deny=keys.get("permission_deny") or "3",
+                    ),
+                    markup=False,  # the request holds model text: "[/]" would end the app, a style could hide a part
+                    id="permission-body",
+                )
             with Horizontal(id="permission-buttons"):
                 for button_id, _action, label, variant, _decision in _BUTTONS:
                     button = Button(label, id=button_id, variant=variant)
