@@ -118,19 +118,25 @@ def _pixel(value: object) -> str:
         return "?"
 
 
+def undeclared(name: str, arguments: dict[str, Any]) -> str:
+    """An error for arguments the tool's schema does not declare, else "". Checked before the user
+    is asked: a padded extra argument could push the text that matters out of the prompt."""
+    extra = sorted(str(key) for key in arguments if key not in _DECLARED.get(name, ()))
+    if not extra:
+        return ""
+    allowed = ", ".join(sorted(_DECLARED.get(name, ()))) or "none"
+    return f"error: {name} takes no {', '.join(map(repr, extra))[:200]} (arguments: {allowed})"
+
+
 def execute_vm_tool(
     name: str, arguments: dict[str, Any], *, vm: str = "", net: str = ""
 ) -> tuple[str, Path | None]:
     """The tool's text result, and the image this call made (a screenshot, or the watchdog's)."""
     if name not in VM_TOOL_NAMES:
         return f"error: unknown vm tool {name!r}", None
-    extra = sorted(str(key) for key in arguments if key not in _DECLARED[name])
-    if extra:
-        allowed = ", ".join(sorted(_DECLARED[name])) or "none"
-        return (
-            f"error: {name} takes no {', '.join(map(repr, extra))[:200]} (arguments: {allowed})",
-            None,
-        )
+    refusal = undeclared(name, arguments)
+    if refusal:
+        return refusal, None
     rest = ""
     if name == "vm_type":
         rest = str(arguments.get("text") or "")

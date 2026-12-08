@@ -5481,7 +5481,7 @@ def _execute_one_tool(state: _SessionState, call) -> str:
     from integrations.zotero.tools import ZOTERO_TOOL_NAMES, execute_zotero_tool
     from integrations.shell.runner import ShellSession
     from integrations.shell.tools import SHELL_TOOL_NAMES, execute_shell_tool
-    from integrations.shell.vm_tools import VM_TOOL_NAMES, run_vm_tool
+    from integrations.shell.vm_tools import VM_TOOL_NAMES, run_vm_tool, undeclared
     from processing.audio.speech.tools import SPEAK_TOOL_NAME, TRANSCRIBE_TOOL_NAME
     from processing.text.memory.tools import (
         MEMORY_PROPOSE,
@@ -5513,6 +5513,8 @@ def _execute_one_tool(state: _SessionState, call) -> str:
 
     if name in SHELL_TOOL_NAMES and state.shell_session is None:
         state.shell_session = ShellSession(cwd=Path(state.project_root).resolve())
+    if name in VM_TOOL_NAMES and undeclared(name, args):
+        return undeclared(name, args)  # before the prompt, which the extra text could crowd
     denied = _authorize_tool(state, str(name), args, human=bool(getattr(call, "human", False)))
     if denied:
         return denied
