@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -184,6 +185,31 @@ class RunnerTests(unittest.TestCase):
         self.assertIn(str(tools / "link"), reads)
         self.assertIn(str(tools / "real"), reads)
         self.assertNotIn(holder, reads)
+
+    def test_reads_never_pass_through_the_workspace(self) -> None:
+        (self.ws / "data").mkdir()
+        (self.ws / "ext").symlink_to(self.ws / "data")
+        outside = Path(os.path.realpath(tempfile.mkdtemp()))
+        self.addCleanup(shutil.rmtree, outside)
+        (outside / "in").symlink_to(self.ws / "data")
+        entries = os.pathsep.join(
+            str(p) for p in (self.ws / "ext", outside / "in", outside)
+        )
+        with mock.patch.dict(os.environ, {"SOPHON_SANDBOX_READ": entries}):
+            reads = sandbox._seatbelt_reads(str(self.ws))
+        self.assertIn(str(outside), reads)
+        self.assertFalse([r for r in reads if r.startswith(str(self.ws))])
+        self.assertNotIn(str(outside / "in"), reads)
+
+    def test_absent_build_files_of_sophon_s_checkout_cannot_be_created(self) -> None:
+        own = (str(self.ws / "src"), str(self.ws / "uv.toml"), "/usr")
+        with mock.patch.object(sandbox, "_OWN_CODE", own):
+            self.run_it("workspace-write")
+            self.assertEqual(sandbox._protected_in(self.ws), [])
+        argv = self.seen[0][0]
+        defines = [argv[i + 1] for i, arg in enumerate(argv) if arg == "-D"]
+        protected = [d.split("=", 1)[1] for d in defines if d.startswith("P")]
+        self.assertEqual(protected[-2:], list(own[:2]))
 
     def test_linux_names_the_macos_backend(self) -> None:
         got = sandbox.choose_layers(

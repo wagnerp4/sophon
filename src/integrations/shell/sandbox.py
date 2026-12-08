@@ -25,7 +25,8 @@ _INTERPRETER_HOME = os.path.realpath(sys.base_prefix)
 
 def _own_code() -> tuple[str, ...]:
     """What sophon runs from, resolved: its package, its venv and, in a checkout, the files that
-    decide what `uv run` installs and the scripts it starts on the host.
+    decide what `uv run` installs (uv.toml and setup.* too, even absent) and the scripts it starts
+    on the host.
 
     When sophon's checkout is the workspace, a confined command could otherwise rewrite a module
     sophon imports later, and the host would run it. These stay read-only in every layer.
@@ -33,7 +34,8 @@ def _own_code() -> tuple[str, ...]:
     package = Path(__file__).resolve().parents[2]  # src/ in a checkout, the package when installed
     paths = [package, Path(sys.prefix), Path(sys.base_prefix)]
     if (package.parent / "pyproject.toml").is_file():
-        paths += [package.parent / name for name in ("scripts", "pyproject.toml", "uv.lock", ".python-version")]
+        names = ("scripts", "pyproject.toml", "uv.lock", ".python-version", "uv.toml", "setup.py", "setup.cfg")
+        paths += [package.parent / name for name in names]
     return tuple(dict.fromkeys(os.path.realpath(path) for path in paths))
 
 
@@ -84,9 +86,12 @@ def to_wsl_path(path: Path) -> str:
     return text.replace("\\", "/")
 
 
-def _protected_in(workspace: Path) -> list[str]:
+def _protected_in(workspace: Path, *, absent: bool = False) -> list[str]:
+    """sophon's own code inside the workspace. absent: also the paths that do not exist yet, for
+    Seatbelt, which can deny creating them; a bind or a Landlock rule needs a path that exists."""
     root = os.path.realpath(workspace)
-    return [path for path in _OWN_CODE if path.startswith(root + os.sep) and os.path.lexists(path)]
+    inside = [path for path in _OWN_CODE if path.startswith(root + os.sep)]
+    return inside if absent else [path for path in inside if os.path.lexists(path)]
 
 
 class SandboxRefused(ValueError):
@@ -491,7 +496,7 @@ def seatbelt_confined_argv(
     ws = os.path.realpath(workspace)
     if mode == "workspace-write" and linked_policy_folder(ws):
         return f"error: sandbox unavailable ({linked_policy_folder(ws)})"
-    protect = (*(os.path.join(ws, name) for name in READONLY_NAMES), *_protected_in(workspace))
+    protect = (*(os.path.join(ws, name) for name in READONLY_NAMES), *_protected_in(workspace, absent=True))
     shell = os.environ.get("SHELL") or shutil.which("bash") or "/bin/sh"
     try:
         profile, defines = seatbelt.build(
@@ -506,15 +511,23 @@ def _seatbelt_reads(workspace: str) -> tuple[str, ...]:
     """What a confined command may read besides the workspace, as Landlock has it: system folders,
     tool folders and PATH entries (none that hold home or the workspace), this interpreter and its
     venv, the git config files, SOPHON_SANDBOX_READ and a git worktree's folders. Each by its own
-    spelling, for links such as /usr/bin/git's xcode_select_link, and by its real path."""
+    spelling, for links such as /usr/bin/git's xcode_select_link, and by its real path.
+
+    None that reaches into the workspace on its way: a command could make a link there point
+    anywhere, and the next one would read it. The workspace rule covers what is really there."""
     from integrations.shell import seatbelt
-    from integrations.shell.landlock import HOME_CONFIG, _tool_dirs, worktree_git_dirs
+    from integrations.shell.landlock import (
+        HOME_CONFIG,
+        _reaches_into,
+        _tool_dirs,
+        worktree_git_dirs,
+    )
 
     home = os.path.realpath(os.path.expanduser("~"))
     named = [*seatbelt.READ_ROOTS, *_tool_dirs(workspace), sys.prefix, *_sandbox_read()]
     named += [os.path.join(home, rel) for rel in HOME_CONFIG] + worktree_git_dirs(workspace)
     paths: list[str] = []
-    for path in named:
+    for path in (entry for entry in named if not _reaches_into(entry, workspace)):
         for spelling in (os.path.abspath(path), os.path.realpath(path)):
             if os.path.lexists(spelling) and spelling not in paths:
                 paths.append(spelling)
