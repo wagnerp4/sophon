@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -31,11 +32,18 @@ def _seatbelt_works() -> bool:
     return subprocess.run(probe, capture_output=True, check=False).returncode == 0
 
 
+def _temp_dir(case: unittest.TestCase, **options: str) -> Path:
+    """A fresh folder, by its real path, removed when the test ends."""
+    path = Path(os.path.realpath(tempfile.mkdtemp(**options)))
+    case.addCleanup(shutil.rmtree, path, ignore_errors=True)
+    return path
+
+
 @unittest.skipUnless(_seatbelt_works(), "needs macOS with a usable sandbox-exec")
 class SeatbeltEscapeTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.ws = Path(os.path.realpath(tempfile.mkdtemp(prefix="sbx-ws-")))
-        self.out = Path(os.path.realpath(tempfile.mkdtemp(prefix="sbx-out-")))
+        self.ws = _temp_dir(self, prefix="sbx-ws-")
+        self.out = _temp_dir(self, prefix="sbx-out-")
         (self.out / "secret").write_text("outside")
         (self.ws / "a.txt").write_text("inside")
         (self.ws / ".env").write_text("TOKEN=1")
@@ -124,7 +132,7 @@ class SeatbeltEscapeTests(unittest.TestCase):
         udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         udp.bind(("127.0.0.1", 0))
         udp.settimeout(0.5)
-        path = os.path.join(tempfile.mkdtemp(prefix="sbx-", dir="/tmp"), "s")
+        path = os.path.join(_temp_dir(self, prefix="sbx-", dir="/tmp"), "s")
         unix = socket.socket(socket.AF_UNIX)
         unix.bind(path)
         unix.listen(1)
