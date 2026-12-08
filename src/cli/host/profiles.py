@@ -210,7 +210,7 @@ def install_linux_terminal_profile() -> Path:
                 launcher = f"\"{script_path}\" --no-spawn-window"
                 break
         if launcher is None:
-            launcher = f"\"{sys.executable}\" -m sophon.cli.backends.textual --no-spawn-window"
+            launcher = f"\"{sys.executable}\" -P -m sophon.cli.backends.textual --no-spawn-window"
     icon = profile_icon_path()
     icon_line = f"Icon={icon}\n" if icon is not None else ""
     content = "\n".join(
