@@ -33,7 +33,7 @@ After steps 1 to 8 (PRs #7 and #8). Measured on the WSL checkout: Debian 12, ker
 - A policy file that is a link is refused like a broken one: its target may lie where a confined command can write.
 - In a git worktree, `.git` is a file that points outside the workspace. Landlock grants read on the worktree's git folder and the main repo's `.git` when both point back at this worktree, so read-only `git status` and `git log` work.
 - Windows TUI: bubblewrap through `wsl.exe -d $SOPHON_WSL_DISTRO --exec`, the argv base64-encoded, so no shell outside the sandbox expands `$(...)` or file names. No Landlock layer.
-- macOS: no confined backend yet. `read-only` and `workspace-write` fail closed.
+- macOS: Seatbelt (`/usr/bin/sandbox-exec`, `src/integrations/shell/seatbelt.py`) for `read-only` and `workspace-write`, whatever host backend the profile names (`auto`, `bwrap`, `landlock` or `seatbelt`): it has the read allow-list, the write rules and the closed network of all the Linux layers, so a profile shared with a Linux box keeps its meaning. `backend: seatbelt` on Linux or Windows is refused. Paths go to `sandbox-exec` as `-D` parameters, never into the profile text. Reads: the system folders, the Xcode tools, Homebrew and MacPorts, the tool folders and `PATH` entries Landlock allows, this interpreter and its venv, the git config files, `SOPHON_SANDBOX_READ` and a git worktree's folders. `.env` and `.env.*` (not a folder of that name, not example or template files) are hidden anywhere in the workspace. No network of any kind, no Mach services (AppleEvents, the clipboard, the keychain), signals only inside the sandbox. `uv`'s cache and zsh's here-documents go to the command's scratch folder: a cache written by a confined command would be used by `uv` outside it. `git status` and `git log` work; a commit does not, since `.git` is read-only. Homebrew does not work inside (no network, no writable cache). No memory limit, and a program that sandboxes itself fails (nested `sandbox-exec`). `/sandbox` still names the profile's backend, so `net: none` shows `bwrap` there.
 - `SOPHON_SANDBOX_READ` (path list, separated by `:`, `;` on Windows) adds read-only roots: to the Landlock allow-list, and to what bubblewrap alone binds back. Paths must be absolute; `~` is expanded, relative entries are ignored. A root that holds the workspace is narrowed to its other entries under Landlock, and left out under bubblewrap alone.
 - A policy file that is there but unusable (unreadable, not UTF-8, not YAML, not a mapping, not a regular file, a `.sophon` folder that cannot be read) closes the gate: plan mode, `read-only`, and every gated tool is refused until the file is fixed and `/permissions reload` runs.
 - A workspace on a Windows drive (9p) skips Landlock: its rules do not match below the mount root. bubblewrap alone handles it.
@@ -45,19 +45,19 @@ After steps 1 to 8 (PRs #7 and #8). Measured on the WSL checkout: Debian 12, ker
 - A broken profile, or a name that is not a profile, denies every tool with the reason. It never falls back to `full`.
 - `tools:` and `net: none` remove tools from the model's schema and deny them at execution. Commands the human types in shell mode run inside a confined profile without the 1/2/3 prompt. That also skips ask rules, the circuit breaker, plan mode and the profile's `tools:` list. Deny rules still apply, with the matcher's limits: `git  push`, `env git push` and `bash -c '...'` do not match `git push *`. In `full` the prompt stays.
 
-| Probe | Linux (bwrap + Landlock) | Windows TUI (bwrap) |
-| --- | --- | --- |
-| Write outside workspace, truncate outside | denied | denied |
-| Write `.sophon/*`, `.git/*`, create `harness.local.yaml` | denied | denied |
-| New entry at the workspace root | denied | allowed |
-| Read `.env` at the workspace root (file and inherited env vars) | denied | file denied |
-| Read rest of home, `~/.ssh` | denied | denied |
-| Read Windows profile under `/mnt/c` | denied | denied |
-| Start Windows programs | denied | denied |
-| Signal outside processes | denied | denied |
-| TCP / UDP | denied | denied |
-| `/dev/null`, private `/tmp` | work | work |
-| Overhead per command | about 20 ms | about 130 ms |
+| Probe | Linux (bwrap + Landlock) | Windows TUI (bwrap) | macOS (Seatbelt) |
+| --- | --- | --- | --- |
+| Write outside workspace, truncate outside | denied | denied | denied |
+| Write `.sophon/*`, `.git/*`, create `harness.local.yaml` | denied | denied | denied |
+| New entry at the workspace root | denied | allowed | allowed |
+| Read `.env` at the workspace root (file and inherited env vars) | denied | file denied | denied, also deeper in the workspace |
+| Read rest of home, `~/.ssh` | denied | denied | denied, also through a link or a hard link |
+| Read Windows profile under `/mnt/c` | denied | denied | n/a |
+| Start Windows programs; AppleEvents, clipboard | denied | denied | denied |
+| Signal outside processes | denied | denied | denied |
+| TCP / UDP; unix sockets | denied | denied | denied |
+| `/dev/null`, private `/tmp` | work | work | work (a scratch `TMPDIR`; `/tmp` itself is not writable) |
+| Overhead per command | about 20 ms | about 130 ms | about 8 ms |
 
 Limits that hold today:
 

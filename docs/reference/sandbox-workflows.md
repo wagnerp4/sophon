@@ -10,7 +10,7 @@ Checked on 2026-11-29 (WSL Debian, bubblewrap and Landlock, KVM). Entries 1 to 6
 | --- | --- |
 | Shell tools on | `SOPHON_SHELL_TOOLS=1` in `.env`, restart chat |
 | The model may act | `/mode agent` |
-| Confinement backend | Linux and WSL: `sudo apt install bubblewrap`. Windows TUI: the same, inside the WSL distro named by `SOPHON_WSL_DISTRO` |
+| Confinement backend | Linux and WSL: `sudo apt install bubblewrap`. Windows TUI: the same, inside the WSL distro named by `SOPHON_WSL_DISTRO`. macOS: built in (Seatbelt), for entries 1, 2, 5, 6 and 7; the VM entries (3, 4 and 8) need Linux |
 | VM profiles | QEMU in WSL. For speed: `sudo modprobe kvm_intel && sudo chmod 666 /dev/kvm` |
 
 Profiles and bindings go in `.sophon/harness.yaml` (shared) or `.sophon/harness.local.yaml` (yours, kept by `deploy-windows`). Commands used everywhere:

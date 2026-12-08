@@ -107,9 +107,10 @@ The conversion reads the local weights; it downloads nothing. For Gemma 4 12B it
 
 **Spawned window.** Without `--no-spawn-window`, sophon opens the TUI in a new Terminal.app window through `osascript`. macOS may ask once for permission to control Terminal. iTerm2 and Ghostty are not wired up yet.
 
+**Shell sandbox.** `/sandbox read-only` and `/sandbox workspace-write` run shell commands under Seatbelt (`/usr/bin/sandbox-exec`, built in): no reads outside the workspace and the tool folders, no `.env`, no network, writes only in the workspace and not in `.git`. Nothing to install. The default mode is still `full`: with `SOPHON_SHELL_TOOLS=1`, commands run unconfined until you pick a mode. Details: [sandbox.md](../direction/sandbox.md).
+
 **Not available on macOS:**
 
-- Shell sandbox: `/sandbox workspace-write|read-only` needs Landlock or bubblewrap, which are Linux-only. A program named `bwrap` on your PATH is ignored. In those modes shell calls fail with `error: sandbox unavailable` and the command does not run. The default mode is `full`: with `SOPHON_SHELL_TOOLS=1`, commands run unconfined.
 - VM sandbox (`/sandbox vm`): `scripts/sandbox-vm.sh` expects Linux with x86 QEMU and KVM.
 - `deploy-windows`, Windows Terminal profiles, and the autostart scripts.
 
