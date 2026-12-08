@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from integrations.shell import seatbelt
+from integrations.shell import sandbox, seatbelt
 
 _HOSTILE = '/Users/a/p")) (allow default) ;("'
 
@@ -92,6 +95,89 @@ class BuildTests(unittest.TestCase):
                 "ls",
             ],
         )
+
+
+class RunnerTests(unittest.TestCase):
+    """run_confined on macOS, with sandbox-exec and the command itself stubbed."""
+
+    def setUp(self) -> None:
+        self.ws = Path(os.path.realpath(tempfile.mkdtemp()))
+        (self.ws / ".git").mkdir()
+        self.seen: list[tuple[list[str], dict[str, str]]] = []
+        patches = (
+            mock.patch.object(sys, "platform", "darwin"),
+            mock.patch.object(seatbelt, "SANDBOX_EXEC", sys.executable),
+            mock.patch.object(sandbox, "popen_captured", self.popen),
+            mock.patch.dict(os.environ, {"GITHUB_TOKEN": "ghp_" + "x" * 36}),
+        )
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def popen(self, argv, *, cwd, timeout_s, env=None, isolate=False):
+        self.seen.append((argv, env or {}))
+        return 0, "ran"
+
+    def run_it(self, mode: str, backend: str = "auto") -> tuple[int, str]:
+        return sandbox.run_confined(
+            "ls",
+            workspace=self.ws,
+            cwd=self.ws,
+            mode=mode,
+            timeout_s=5,
+            backend=backend,
+        )
+
+    def test_every_host_backend_runs_under_sandbox_exec(self) -> None:
+        for backend in ("auto", "bwrap", "landlock", "seatbelt"):
+            self.assertEqual(self.run_it("workspace-write", backend), (0, "ran"))
+        argv, env = self.seen[-1]
+        self.assertEqual(argv[:2], [sys.executable, "-p"])
+        self.assertEqual(argv[-3:][1:], ["-c", "ls"])
+        defines = [argv[i + 1] for i, word in enumerate(argv) if word == "-D"]
+        self.assertIn(f"WS={self.ws}", defines)
+        protected = {d.split("=", 1)[1] for d in defines if d.startswith("P")}
+        self.assertLessEqual(
+            {str(self.ws / name) for name in (".git", ".sophon")}, protected
+        )
+        scratch = env["TMPDIR"]
+        self.assertIn(f"TMP={os.path.realpath(scratch)}", defines)
+        self.assertEqual(env["UV_CACHE_DIR"], os.path.join(scratch, "uv-cache"))
+        self.assertEqual(env["TMPPREFIX"], os.path.join(scratch, "zsh"))
+        self.assertNotIn("GITHUB_TOKEN", env)
+
+    def test_refusals_never_run_anything(self) -> None:
+        self.assertIn("not a confined shell backend", self.run_it("read-only", "vm")[1])
+        with mock.patch.object(seatbelt, "SANDBOX_EXEC", str(self.ws / "missing")):
+            self.assertIn("no ", self.run_it("read-only")[1])
+        (self.ws / ".git").rmdir()
+        (self.ws / ".git").symlink_to(self.ws / "elsewhere")
+        self.assertIn(
+            ".git in the workspace is a link", self.run_it("workspace-write")[1]
+        )
+        self.assertEqual(
+            self.run_it("read-only"), (0, "ran")
+        )  # nothing is written there
+        self.assertEqual(len(self.seen), 1)
+
+    def test_reads_keep_both_spellings_and_never_the_workspace_folder(self) -> None:
+        tools = Path(os.path.realpath(tempfile.mkdtemp()))
+        (tools / "real").mkdir()
+        (tools / "link").symlink_to(tools / "real")
+        holder = str(self.ws.parent)  # a PATH entry that holds the workspace
+        path = os.pathsep.join([holder, os.environ.get("PATH", "")])
+        env = {"SOPHON_SANDBOX_READ": str(tools / "link"), "PATH": path}
+        with mock.patch.dict(os.environ, env):
+            reads = sandbox._seatbelt_reads(str(self.ws))
+        self.assertIn(str(tools / "link"), reads)
+        self.assertIn(str(tools / "real"), reads)
+        self.assertNotIn(holder, reads)
+
+    def test_linux_names_the_macos_backend(self) -> None:
+        got = sandbox.choose_layers(
+            "seatbelt", bwrap=True, landlock=True, interop=False
+        )
+        self.assertIn("seatbelt is the macOS sandbox", got)
 
 
 if __name__ == "__main__":

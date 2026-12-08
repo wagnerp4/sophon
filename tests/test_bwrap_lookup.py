@@ -45,6 +45,7 @@ class BwrapLookupTests(unittest.TestCase):
             mock.patch.dict(os.environ, {"PATH": path}),
             mock.patch.object(sandbox, "_BWRAP_PATHS", ()),
             mock.patch.object(sandbox.landlock_supported, "cached", False, create=True),
+            mock.patch.object(sys, "platform", "linux"),  # the Linux lookup; macOS uses Seatbelt
         ):
             for mode in ("read-only", "workspace-write"):
                 session.sandbox_mode = mode
