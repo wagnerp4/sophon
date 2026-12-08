@@ -179,7 +179,7 @@ Work, as commands for you and as tools for the model:
 
 | Command | Tool | Does |
 | --- | --- | --- |
-| `/vm screenshot [FILE.png]` | `vm_screenshot` | Whole display to a new PNG under `data/vm/`, or to the file you name |
+| `/vm screenshot [FILE.png]` | `vm_screenshot` | Whole display to a new PNG under `data/vm/`, or to the file you name in a folder that exists |
 | `/vm type TEXT` | `vm_type` | Types on the VM's keyboard, US layout, at most 500 characters at once. In the tool a newline presses Enter |
 | `/vm key COMBO` | `vm_key` | One combination: `super+ret`, `ctrl+alt+f2`, `esc` |
 | `/vm click X Y [BUTTON]` | `vm_click` | Click at a pixel, top left is 0,0 |

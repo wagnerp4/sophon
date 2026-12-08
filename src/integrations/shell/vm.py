@@ -123,20 +123,23 @@ def _for_script(path: Path) -> str:
     return to_wsl_path(path) if sys.platform == "win32" else str(path)
 
 
-def _desktop_args(verb: str, rest: str, name: str) -> tuple[list[str], Path | None] | None:
+def _desktop_args(verb: str, rest: str, name: str) -> tuple[list[str], Path | None] | str | None:
     """Script arguments for a verb, and the file QEMU may write: the screenshot, or the watchdog's
-    when the guest stays away. None when the arguments are not acceptable."""
+    when the guest stays away. None when the arguments are not acceptable, a message when a file
+    the human named cannot be written."""
     words = rest.split()
     if verb == "screenshot":
         if not rest.strip():
             shot = shot_path(name)
         else:  # a file the human names on /vm
-            if rest.strip().endswith(("/", "\\")) or Path(rest.strip()).expanduser().is_dir():
-                return None  # a folder: the screenshot would land next to it, not in it
-            shot = Path(rest.strip()).expanduser().resolve()
+            named = rest.strip()
+            if named.endswith(("/", "\\")) or Path(named).expanduser().is_dir():
+                return f"error: {named} is a folder: name a file in it, such as {Path(named) / 'shot.png'}"
+            shot = Path(named).expanduser().resolve()
             if shot.suffix.lower() != ".png":
                 shot = shot.with_name(shot.name + ".png")
-            shot.parent.mkdir(parents=True, exist_ok=True)
+            if not shot.parent.is_dir():  # never made here: a typo would leave folders behind
+                return f"error: no folder {shot.parent}"
         return ["screenshot", _for_script(shot)], shot
     if verb == "type" and rest and len(rest) <= TYPE_PROMPT_LIMIT:
         return ["type-b64", _b64(rest)], None
@@ -174,6 +177,8 @@ def vm_desktop(verb: str, rest: str = "", *, name: str = "", net: str = "") -> t
     planned = _desktop_args(verb, rest, name)
     if planned is None:
         return 2, f"usage: /vm {DESKTOP_VERBS[verb][0]}", None
+    if isinstance(planned, str):
+        return 2, planned, None
     args, shot = planned
     code, output = vm_control(*args, name=name, net=net, timeout_s=DESKTOP_VERBS[verb][1])
     if shot is None:
