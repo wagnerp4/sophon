@@ -133,6 +133,68 @@ class ChatWiringTests(unittest.TestCase):
         self.assertIs(calls[0].human, True)
 
 
+class VmToolChatTests(unittest.TestCase):
+    """The vm_* tools as the model calls them: chat's executor, the gate, the profile."""
+
+    def setUp(self) -> None:
+        self.state = chat._SessionState(processor=None, model=None, meta=None)
+        self.state.project_root = str(Path(tempfile.mkdtemp()).resolve())
+        desk = {**OFFLINE_VM, "tools": ["shell_*", "vm_*"], "vm": "desk"}
+        policy = Policy(sandbox="desk", sandboxes={"desk": desk, "host": {}})
+        self.state.harness = Harness(
+            project_root=Path(self.state.project_root), policy=policy
+        )
+        self.asked: list[str] = []
+        self.runs: list[tuple] = []
+
+    def call(self, name: str, arguments: dict, answer: str = "once") -> str:
+        def ask(request) -> str:
+            self.asked.append(request.tool)
+            return answer
+
+        def desktop(verb, rest="", *, name="", net=""):
+            self.runs.append((verb, rest, name, net))
+            shot = Path(self.state.project_root) / "shot.png"
+            return 0, "done", shot if verb == "screenshot" else None
+
+        call = SimpleNamespace(name=name, arguments=arguments)
+        with (
+            mock.patch.object(chat, "_ask_permission", ask),
+            mock.patch("integrations.shell.vm_tools.vm_desktop", desktop),
+        ):
+            return chat._execute_one_tool(self.state, call)
+
+    def test_typing_asks_first_and_a_refusal_never_reaches_the_vm(self) -> None:
+        self.assertIn("denied", self.call("vm_type", {"text": "ls"}, "deny").lower())
+        self.assertEqual((self.asked, self.runs), (["vm_type"], []))
+        self.assertEqual(self.call("vm_type", {"text": "ls"}), "done")
+        self.assertEqual(self.runs, [("type", "ls", "desk", "none")])
+
+    def test_a_screenshot_is_left_for_the_tool_loop_to_attach(self) -> None:
+        self.assertIn("done", self.call("vm_screenshot", {}))
+        self.assertEqual(self.asked, ["vm_screenshot"])
+        self.assertEqual(
+            self.state.tool_images,
+            [str(Path(self.state.project_root) / "shot.png")],
+        )
+
+    def bundle(self) -> tuple[list[str], str]:
+        with mock.patch.dict(os.environ, {"SOPHON_SHELL_TOOLS": "1"}):
+            tools, hint = chat._session_tool_bundle(self.state)
+        return [tool["function"]["name"] for tool in tools], hint or ""
+
+    def test_outside_a_vm_profile_the_tools_are_neither_offered_nor_run(self) -> None:
+        names, hint = self.bundle()
+        self.assertIn("vm_type", names)
+        self.assertIn("vm_screenshot", hint)
+        self.state.harness.policy.sandbox = "host"
+        names, hint = self.bundle()
+        self.assertNotIn("vm_type", names)
+        self.assertNotIn("vm_screenshot", hint)
+        self.assertTrue(self.call("vm_type", {"text": "ls"}).startswith("error"))
+        self.assertEqual((self.asked, self.runs), ([], []))
+
+
 class HeaderTests(unittest.TestCase):
     def test_a_broken_policy_shows_as_invalid_without_raising(self) -> None:
         from cli.chat_display import _sandbox_name
