@@ -30,7 +30,16 @@ READ_ROOTS = (
     "/private/var/select",  # /bin/sh picks its shell here
     "/private/var/db/xcode_select_link",  # /usr/bin/git and the other Xcode shims follow it
 )
-DEVICES = ("/dev/null", "/dev/zero", "/dev/random", "/dev/urandom")
+# /dev/fd and /dev/std* are the command's own open files (bash's <(...) goes through them).
+DEVICES = (
+    "/dev/null",
+    "/dev/zero",
+    "/dev/random",
+    "/dev/urandom",
+    "/dev/stdin",
+    "/dev/stdout",
+    "/dev/stderr",
+)
 
 _BASE = """(version 1)
 (deny default)
@@ -40,7 +49,7 @@ _BASE = """(version 1)
 (allow sysctl-read)
 (allow file-read-metadata)
 (allow file-read* (literal "/"))
-(allow file-read* file-write-data {devices})"""
+(allow file-read* file-write-data {devices} (subpath "/dev/fd"))"""
 
 # .env and .env.* anywhere in the workspace, as is_hidden_name has it; a folder of that name
 # (a virtualenv called .env) stays. Example and template files come back after.

@@ -398,6 +398,8 @@ def choose_layers(
     A wanted backend that is missing is an error, never a quiet downgrade. why_not says why
     Landlock cannot run, when that is known.
     """
+    if want == "seatbelt":
+        return "error: sandbox unavailable (backend seatbelt is the macOS sandbox; use auto, bwrap or landlock here)"
     if want == "bwrap" or (want == "auto" and bwrap):
         if not bwrap:
             return "error: sandbox unavailable (profile wants bubblewrap: sudo apt install bubblewrap)"
@@ -472,6 +474,51 @@ def linux_confined_argv(
 
 
 _NO_BACKEND = "needs bubblewrap, or Landlock ABI 4 with the workspace on a local filesystem"
+
+
+def seatbelt_confined_argv(
+    command: str, *, workspace: Path, cwd: Path, mode: str, tmp: str = "", backend: str = "auto"
+) -> list[str] | str:
+    """sandbox-exec under the Seatbelt profile. On macOS every host shell backend runs on it: it has
+    the read allow-list, the write rules and the closed network of all the Linux layers."""
+    from integrations.shell import seatbelt
+    from integrations.shell.landlock import READONLY_NAMES, linked_policy_folder
+
+    if backend not in ("auto", "bwrap", "landlock", "seatbelt"):
+        return f"error: sandbox unavailable (backend {backend!r} is not a confined shell backend)"
+    if not os.access(seatbelt.SANDBOX_EXEC, os.X_OK):
+        return f"error: sandbox unavailable (no {seatbelt.SANDBOX_EXEC})"
+    ws = os.path.realpath(workspace)
+    if mode == "workspace-write" and linked_policy_folder(ws):
+        return f"error: sandbox unavailable ({linked_policy_folder(ws)})"
+    protect = (*(os.path.join(ws, name) for name in READONLY_NAMES), *_protected_in(workspace))
+    shell = os.environ.get("SHELL") or shutil.which("bash") or "/bin/sh"
+    try:
+        profile, defines = seatbelt.build(
+            mode, workspace=ws, tmp=os.path.realpath(tmp) if tmp else "", reads=_seatbelt_reads(ws), protect=protect
+        )
+    except ValueError as exc:
+        return f"error: sandbox unavailable ({exc})"
+    return seatbelt.argv(profile, defines, [shell, "-c", command])
+
+
+def _seatbelt_reads(workspace: str) -> tuple[str, ...]:
+    """What a confined command may read besides the workspace, as Landlock has it: system folders,
+    tool folders and PATH entries (none that hold home or the workspace), this interpreter and its
+    venv, the git config files, SOPHON_SANDBOX_READ and a git worktree's folders. Each by its own
+    spelling, for links such as /usr/bin/git's xcode_select_link, and by its real path."""
+    from integrations.shell import seatbelt
+    from integrations.shell.landlock import HOME_CONFIG, _tool_dirs, worktree_git_dirs
+
+    home = os.path.realpath(os.path.expanduser("~"))
+    named = [*seatbelt.READ_ROOTS, *_tool_dirs(workspace), sys.prefix, *_sandbox_read()]
+    named += [os.path.join(home, rel) for rel in HOME_CONFIG] + worktree_git_dirs(workspace)
+    paths: list[str] = []
+    for path in named:
+        for spelling in (os.path.abspath(path), os.path.realpath(path)):
+            if os.path.lexists(spelling) and spelling not in paths:
+                paths.append(spelling)
+    return tuple(paths)
 
 
 def launcher_problem(workspace: Path) -> str:
@@ -666,12 +713,18 @@ def _looks_secret(key: str, value: str) -> bool:
 def run_confined(
     command: str, *, workspace: Path, cwd: Path, mode: str, timeout_s: float, backend: str = "auto"
 ) -> tuple[int, str]:
-    """Run a shell command confined on Linux. Its scratch directory lives as long as the command."""
+    """Run a shell command confined on Linux or macOS. Its scratch directory lives as long as the command."""
+    darwin = sys.platform == "darwin"
     with tempfile.TemporaryDirectory(prefix="sophon-sbx-") as scratch:
-        argv = linux_confined_argv(command, workspace=workspace, cwd=cwd, mode=mode, tmp=scratch, backend=backend)
+        build = seatbelt_confined_argv if darwin else linux_confined_argv
+        argv = build(command, workspace=workspace, cwd=cwd, mode=mode, tmp=scratch, backend=backend)
         if isinstance(argv, str):
             return 1, argv
         env = confined_env(workspace, tmp=scratch)
+        if darwin:
+            # Not the host's cache: uv runs outside the sandbox would use what a command left there.
+            env["UV_CACHE_DIR"] = os.path.join(scratch, "uv-cache")
+            env["TMPPREFIX"] = os.path.join(scratch, "zsh")  # zsh's here-documents, else under /tmp
         return popen_captured(argv, cwd=cwd, timeout_s=timeout_s, env=env, isolate=True)
 
 
