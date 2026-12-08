@@ -105,6 +105,20 @@ class SeatbeltEscapeTests(unittest.TestCase):
             self.assertEqual(self.run_in("touch p/new && echo ok")[1], "ok")
         self.assertEqual((src / "mod.py").read_text(), "ok")
 
+    def test_env_files_stay_hidden_in_extra_read_folders(self) -> None:
+        (self.out / ".env").write_text("TOKEN=2")
+        (self.out / ".env.example").write_text("TOKEN=")
+        with mock.patch.dict(os.environ, {"SOPHON_SANDBOX_READ": str(self.out)}):
+            self.assertEqual(
+                self.run_in(f"cat {shlex.quote(str(self.out / 'secret'))}")[1],
+                "outside",
+            )
+            self.denied(f"cat {shlex.quote(str(self.out / '.env'))}")
+            self.denied(f"cat {shlex.quote(str(self.out / '.env.example'))}")
+        for data in seatbelt.DATA_UNDER_ROOTS:
+            if os.path.isdir(data):
+                self.denied(f"ls {data}")
+
     def test_no_network_of_any_kind(self) -> None:
         tcp = socket.create_server(("127.0.0.1", 0))
         udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

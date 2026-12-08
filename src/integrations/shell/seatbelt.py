@@ -30,6 +30,8 @@ READ_ROOTS = (
     "/private/var/select",  # /bin/sh picks its shell here
     "/private/var/db/xcode_select_link",  # /usr/bin/git and the other Xcode shims follow it
 )
+# Under the read roots, but the user's data: Homebrew's and MacPorts' databases and dumps.
+DATA_UNDER_ROOTS = ("/opt/homebrew/var", "/usr/local/var", "/opt/local/var")
 # /dev/fd and /dev/std* are the command's own open files (bash's <(...) goes through them).
 DEVICES = (
     "/dev/null",
@@ -51,11 +53,10 @@ _BASE = """(version 1)
 (allow file-read* (literal "/"))
 (allow file-read* file-write-data {devices} (subpath "/dev/fd"))"""
 
-# .env and .env.* anywhere in the workspace, as is_hidden_name has it; a folder of that name
-# (a virtualenv called .env) stays. Example and template files come back after.
+# .env and .env.* anywhere readable, as is_hidden_name has it; a folder of that name (a
+# virtualenv called .env) stays. Example and template files come back after, in the workspace.
 _SECRETS = """(deny file-read* file-write*
-  (require-all (subpath (param "WS")) (regex #"/\\.env(\\.[^/]+)?$")
-    (require-not (vnode-type DIRECTORY))))
+  (require-all (regex #"/\\.env(\\.[^/]+)?$") (require-not (vnode-type DIRECTORY))))
 (allow {rights}
   (require-all (subpath (param "WS")) (regex #"/\\.env\\.([^/]+\\.)?(example|sample|template)$")))"""
 
@@ -89,6 +90,7 @@ def build(
 
     for index, path in enumerate(reads):
         rule("(allow file-read* (subpath {param}))", f"R{index}", path)
+    lines += [f'(deny file-read* (subpath "{folder}"))' for folder in DATA_UNDER_ROOTS]
     rule("(allow file-read* (subpath {param}))", "WS", workspace)
     writable = mode == "workspace-write"
     if writable:
