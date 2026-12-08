@@ -10,7 +10,7 @@ import fnmatch
 import re
 from dataclasses import dataclass, replace
 
-BACKENDS = ("auto", "bwrap", "landlock", "vm", "full")
+BACKENDS = ("auto", "bwrap", "landlock", "seatbelt", "vm", "full")
 _KEYS = frozenset(
     {
         "backend",
@@ -50,8 +50,9 @@ VM_TOOL_NAMES = VM_LOOKING_TOOLS | VM_ACTING_TOOLS
 # How far a profile keeps the host out of reach. A child never runs below its parent.
 _RANK = {"full": 0, "workspace-write": 1, "read-only": 2, "vm": 3}
 # Host shell backends by the layers they stack: Landlock alone < auto (bubblewrap with Landlock
-# inside where both exist) < bubblewrap required.
-_SHELL_LAYERS = {"landlock": 0, "auto": 1, "bwrap": 2}
+# inside where both exist) < bubblewrap required < Seatbelt, the macOS one, required. On macOS
+# every host shell backend runs on Seatbelt, which has all the Linux layers' rules.
+_SHELL_LAYERS = {"landlock": 0, "auto": 1, "bwrap": 2, "seatbelt": 3}
 
 
 class ProfileError(ValueError):
@@ -86,7 +87,7 @@ class SandboxProfile:
     @property
     def shell_backend(self) -> str:
         """The backend the shell runs on. net: none needs bubblewrap's empty network namespace:
-        Landlock alone stops TCP but leaves UDP and local sockets open."""
+        Landlock alone stops TCP but leaves UDP and local sockets open. Seatbelt has no network."""
         if self.net == "none" and self.backend in ("auto", "landlock"):
             return "bwrap"
         return self.backend
