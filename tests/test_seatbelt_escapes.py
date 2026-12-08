@@ -92,6 +92,8 @@ class SeatbeltEscapeTests(unittest.TestCase):
             "echo y > .git/HEAD",
             "mv .git g",
             "touch .git/hooks",
+            "mkdir sophon",
+            "echo x > sophon.py",
         ):
             self.denied(command)
         self.assertEqual((self.ws / ".env").read_text(), "TOKEN=1")

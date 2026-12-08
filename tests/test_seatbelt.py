@@ -220,7 +220,20 @@ class RunnerTests(unittest.TestCase):
         argv = self.seen[0][0]
         defines = [argv[i + 1] for i, arg in enumerate(argv) if arg == "-D"]
         protected = [d.split("=", 1)[1] for d in defines if d.startswith("P")]
-        self.assertEqual(protected[-2:], list(own[:2]))
+        self.assertLessEqual(set(own[:2]), set(protected))
+
+    def test_sophon_s_own_code_around_or_shadowed_in_the_workspace(self) -> None:
+        with mock.patch.object(sandbox, "_OWN_CODE", (str(self.ws.parent),)):
+            refused = self.run_it("workspace-write")[1]
+            self.assertEqual(self.run_it("read-only"), (0, "ran"))
+        self.assertIn("inside sophon's own code", refused)
+        self.assertEqual(len(self.seen), 1)
+        (self.ws / "sophon").mkdir()  # the user's own: left alone
+        self.run_it("workspace-write")
+        argv = self.seen[-1][0]
+        protected = [arg.split("=", 1)[1] for arg in argv if arg.startswith("P")]
+        self.assertIn(str(self.ws / "sophon.py"), protected)
+        self.assertNotIn(str(self.ws / "sophon"), protected)
 
     def test_linux_names_the_macos_backend(self) -> None:
         got = sandbox.choose_layers(
