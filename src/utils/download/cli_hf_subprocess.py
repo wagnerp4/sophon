@@ -18,6 +18,7 @@ def build_hf_download_argv(
 ) -> list[str]:
     cmd = [
         sys.executable,
+        "-P",  # not from the project root, where a sandboxed command may have left a package
         "-m",
         "huggingface_hub.cli.hf",
         "download",

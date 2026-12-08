@@ -63,7 +63,7 @@ def _ensure_pip_module(module: str, pip_name: str) -> bool:
     _emit(f"installing {pip_name} into the current interpreter ({sys.executable}) ...")
     try:
         proc = subprocess.run(
-            [sys.executable, "-m", "pip", "install", pip_name],
+            [sys.executable, "-P", "-m", "pip", "install", pip_name],
             capture_output=True,
             text=True,
             check=False,

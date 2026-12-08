@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ast
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -315,6 +317,21 @@ class ModuleFallbackTests(_Base):
         )
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertNotIn("planted", done.stderr)
+
+    def test_every_python_m_launch_in_sophon_passes_p(self) -> None:
+        missing = []
+        for path in sorted(_SRC.rglob("*.py")):
+            text = path.read_text(encoding="utf-8")
+            for node in ast.walk(ast.parse(text)):
+                if not isinstance(node, ast.List) or not node.elts:
+                    continue
+                words = [getattr(item, "value", None) for item in node.elts]
+                first = ast.unparse(node.elts[0])
+                if first == "sys.executable" and "-m" in words and "-P" not in words:
+                    missing.append(f"{path.name}:{node.lineno}")
+            pattern = r"executable\}\\?\"? -m "
+            missing += [f"{path.name}: {m.group()}" for m in re.finditer(pattern, text)]
+        self.assertEqual(missing, [])
 
 
 class WslTests(_Base):
