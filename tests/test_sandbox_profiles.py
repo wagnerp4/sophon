@@ -94,6 +94,20 @@ class ProfileTests(unittest.TestCase):
         ll = parse_profile("ll", {"backend": "landlock"})
         self.assertEqual(combine(ll, offline).shell_backend, "bwrap")
 
+    def test_seatbelt_is_a_confined_host_backend(self) -> None:
+        box = parse_profile("box", {"backend": "seatbelt", "workspace": "rw"})
+        self.assertEqual((box.mode, box.shell_backend), ("workspace-write", "seatbelt"))
+        offline = parse_profile("off", {"backend": "seatbelt", "net": "none"})
+        self.assertEqual(
+            (offline.mode, offline.shell_backend), ("read-only", "seatbelt")
+        )
+        for other in ("auto", "bwrap", "landlock"):
+            child = parse_profile("c", {"backend": other})
+            self.assertEqual(combine(child, box).backend, "seatbelt", other)
+            self.assertEqual(combine(box, child).backend, "seatbelt", other)
+        vm = parse_profile("desk", {"backend": "vm"})
+        self.assertEqual(combine(box, vm).backend, "vm")
+
     def test_limits(self) -> None:
         box = parse_profile(
             "box",
