@@ -171,10 +171,11 @@ def _reaches_into(entry: str, workspace: str) -> bool:
     Catches a linked spelling (~/ws -> data/ws) and an outside link that points in
     (~/tools/current -> <ws>/build), which the full path no longer shows once swapped.
     """
+    fold = str.casefold if sys.platform == "darwin" else str  # macOS folders ignore case
     parts = os.path.abspath(entry).split(os.sep)
     for end in range(2, len(parts) + 1):
-        real = os.path.realpath(os.sep.join(parts[:end]))
-        if real == workspace or real.startswith(workspace + "/"):
+        real = fold(os.path.realpath(os.sep.join(parts[:end])))
+        if real == fold(workspace) or real.startswith(fold(workspace) + "/"):
             return True
     return False
 

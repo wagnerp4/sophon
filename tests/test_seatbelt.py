@@ -14,7 +14,7 @@ _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from integrations.shell import sandbox, seatbelt
+from integrations.shell import landlock, sandbox, seatbelt
 
 
 def _temp_dir(case: unittest.TestCase, **options: str) -> Path:
@@ -234,6 +234,38 @@ class RunnerTests(unittest.TestCase):
         protected = [arg.split("=", 1)[1] for arg in argv if arg.startswith("P")]
         self.assertIn(str(self.ws / "sophon.py"), protected)
         self.assertNotIn(str(self.ws / "sophon"), protected)
+
+    @unittest.skipUnless(
+        os.path.exists("/usr/bin/sandbox-exec"), "macOS folders ignore case"
+    )
+    def test_a_workspace_spelled_in_another_case_keeps_its_protection(self) -> None:
+        other = self.ws.parent / self.ws.name.swapcase()
+        self.assertTrue(other.exists() and str(other) != str(self.ws))
+        own = (str(self.ws / "src"),)
+        with mock.patch.object(sandbox, "_OWN_CODE", own):
+            self.assertEqual(sandbox._protected_in(other, absent=True), list(own))
+            sandbox.run_confined(
+                "ls", workspace=other, cwd=other, mode="workspace-write", timeout_s=5
+            )
+        self.assertIn(f"WS={self.ws}", self.seen[-1][0])
+        self.assertTrue(landlock._reaches_into(str(other / "ext"), str(self.ws)))
+        with mock.patch.object(sandbox, "_OWN_CODE", (str(self.ws.parent),)):
+            refused = sandbox.run_confined(
+                "ls", workspace=other, cwd=other, mode="workspace-write", timeout_s=5
+            )
+        self.assertIn("inside sophon's own code", refused[1])
+
+    def test_a_linked_venv_is_protected_as_a_link(self) -> None:
+        (self.ws / "venv-real").mkdir()
+        (self.ws / ".venv").symlink_to(self.ws / "venv-real")
+        with mock.patch.object(sys, "prefix", str(self.ws / ".venv")):
+            links = sandbox._own_links()
+        self.assertIn(str(self.ws / ".venv"), links)
+        with mock.patch.object(sandbox, "_OWN_LINKS", links):
+            self.assertIn(
+                str(self.ws / ".venv"), sandbox._protected_in(self.ws, absent=True)
+            )
+            self.assertNotIn(str(self.ws / ".venv"), sandbox._protected_in(self.ws))
 
     def test_linux_names_the_macos_backend(self) -> None:
         got = sandbox.choose_layers(

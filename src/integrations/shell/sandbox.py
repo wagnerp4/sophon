@@ -23,6 +23,30 @@ _INTERPRETER = os.path.realpath(sys.executable)
 _INTERPRETER_HOME = os.path.realpath(sys.base_prefix)
 
 
+def _on_disk(path: str | Path) -> str:
+    """The real path as the disk spells it. macOS folders ignore case, so ~/Code/proj and
+    ~/code/proj are one folder, and a string comparison would miss that; elsewhere realpath."""
+    import fcntl
+
+    real = os.path.realpath(path)
+    if sys.platform != "darwin" or not hasattr(fcntl, "F_GETPATH"):
+        return real
+
+    head, rest = real, ""
+    while head != "/" and not os.path.lexists(head):  # an absent name keeps its own spelling
+        head, name = os.path.split(head)
+        rest = os.path.join(name, rest) if rest else name
+    try:
+        fd = os.open(head, os.O_RDONLY)
+        try:
+            head = fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024)).split(b"\0", 1)[0].decode()
+        finally:
+            os.close(fd)
+    except (OSError, UnicodeDecodeError):
+        return real
+    return os.path.join(head, rest) if rest else head
+
+
 def _own_code() -> tuple[str, ...]:
     """What sophon runs from, resolved: its package, its venv and, in a checkout, the files that
     decide what `uv run` installs (uv.toml, setup.* and .venv too, even absent) and the scripts
@@ -36,12 +60,23 @@ def _own_code() -> tuple[str, ...]:
     if (package.parent / "pyproject.toml").is_file():
         names = ("scripts", "pyproject.toml", "uv.lock", ".python-version", "uv.toml", "setup.py", "setup.cfg", ".venv")
         paths += [package.parent / name for name in names]
-    return tuple(dict.fromkeys(os.path.realpath(path) for path in paths))
+    return tuple(dict.fromkeys(_on_disk(path) for path in paths))
+
+
+def _own_links() -> tuple[str, ...]:
+    """The venv and checkout entries that are links, by their own path: Seatbelt protects the
+    link itself, or a command could point it at a venv of its own for the next `uv run`."""
+    package = Path(__file__).resolve().parents[2]
+    names = (".venv", "pyproject.toml", "uv.lock", "scripts")
+    paths = [Path(sys.prefix), *(package.parent / name for name in names)]
+    links = [os.path.join(_on_disk(path.parent), path.name) for path in paths if path.is_symlink()]
+    return tuple(dict.fromkeys(links))
 
 
 _OWN_CODE = _own_code()
+_OWN_LINKS = _own_links()
 # What `python -m sophon...` started in the workspace would import before the installed package.
-_SHADOWING = ("sophon", "sophon.py")
+_SHADOWING = ("sophon", "sophon.py", "sophon.pyc")
 _SECRET_WORDS = frozenset(
     {"KEY", "KEYS", "TOKEN", "TOKENS", "AUTH", "COOKIE", "PAT", "PATS", "PASS", "DSN", "PRIVATE", "JWT"}
 )  # fmt: skip
@@ -91,9 +126,10 @@ def to_wsl_path(path: Path) -> str:
 def _protected_in(workspace: Path, *, absent: bool = False) -> list[str]:
     """sophon's own code inside the workspace. absent: also the paths that do not exist yet, for
     Seatbelt, which can deny creating them; a bind or a Landlock rule needs a path that exists."""
-    root = os.path.realpath(workspace)
-    inside = [path for path in _OWN_CODE if path.startswith(root + os.sep)]
-    return inside if absent else [path for path in inside if os.path.lexists(path)]
+    root = _on_disk(workspace)
+    if not absent:
+        return [path for path in _OWN_CODE if path.startswith(root + os.sep) and os.path.lexists(path)]
+    return [path for path in (*_OWN_CODE, *_OWN_LINKS) if path.startswith(root + os.sep)]
 
 
 class SandboxRefused(ValueError):
@@ -495,7 +531,7 @@ def seatbelt_confined_argv(
         return f"error: sandbox unavailable (backend {backend!r} is not a confined shell backend)"
     if not os.access(seatbelt.SANDBOX_EXEC, os.X_OK):
         return f"error: sandbox unavailable (no {seatbelt.SANDBOX_EXEC})"
-    ws = os.path.realpath(workspace)
+    ws = _on_disk(workspace)
     if mode == "workspace-write" and linked_policy_folder(ws):
         return f"error: sandbox unavailable ({linked_policy_folder(ws)})"
     holder = next((path for path in _OWN_CODE if ws == path or ws.startswith(path + os.sep)), "")
