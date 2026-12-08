@@ -77,7 +77,7 @@ sandboxes:
 | `/vm status` | State, port, net, memory, CPUs, KVM or not |
 | Ask, or `/sandbox enter` | Commands run as user `sophon` with passwordless sudo |
 | `/vm reset` | Throws the disk away. A clean machine on the next `/vm up` |
-| `/vm down` | Stops it |
+| `/vm down` | Stops it: the guest gets 20 s to power off, then QEMU is ended (`kill -9` only after 10 s more, and only when the pid is QEMU's) |
 
 Expect: `curl` and DNS fail in the guest. The guest cannot see the project: get files in by pasting or creating them there. A VM that was booted with another network setting refuses commands until `/vm down`, `/vm up`.
 

@@ -21,6 +21,8 @@ VM_DIR="$VM_ROOT${VM_NAME:+-$VM_NAME}"
 IMAGES="$VM_ROOT-images"   # base images, shared by every VM
 SSH_PORT="${SOPHON_VM_SSH_PORT:-2222}"
 MEM_MB="${SOPHON_VM_MEM_MB:-2048}"
+STOP_GRACE_S="${SOPHON_VM_STOP_GRACE:-10}"   # seconds QEMU gets after TERM before KILL
+DOWN_WAIT_S="${SOPHON_VM_DOWN_WAIT:-20}"     # seconds the guest gets to power off by itself
 CPUS="${SOPHON_VM_CPUS:-2}"
 DISK_SIZE="${SOPHON_VM_DISK:-20G}"
 # unsafe: guest flushes are not forwarded to the host disk. A host crash can then cost this VM's
@@ -297,14 +299,39 @@ cmd_status() {
   kvm_usable && echo "accel: kvm" || echo "accel: tcg (slow; add yourself to the kvm group)"
 }
 
+# Whether a pid is QEMU: 0 yes, 1 another process (a stale pid file, e.g. after a WSL restart),
+# 2 cannot tell (no ps). Only QEMU is ever killed with -9.
+pid_is_qemu() {
+  command -v ps >/dev/null 2>&1 || return 2
+  local comm; comm="$(ps -p "$1" -o comm= 2>/dev/null)" || return 1
+  [[ "${comm##*/}" == qemu-system* ]]   # macOS gives the path, Linux the first 15 characters
+}
+
+# End QEMU after waiting up to $1 s for it to go by itself: TERM, then KILL after STOP_GRACE_S.
+# It holds the lock on the disk file until it is gone. A pid that is not QEMU is left alone.
+stop_now() {
+  local pid is=0; pid="$(cat "$PIDFILE")"
+  drop_ssh
+  if kill -0 "$pid" 2>/dev/null; then pid_is_qemu "$pid" || is=$?; fi
+  if [[ "$is" == 1 ]] && kill -0 "$pid" 2>/dev/null; then   # not one that just ended
+    echo "note: pid $pid is not QEMU (a stale pid file): left alone" >&2
+  else
+    for _ in $(seq 1 "${1:-0}"); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+    kill "$pid" 2>/dev/null || true
+    for _ in $(seq 1 $((STOP_GRACE_S * 10))); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+    if [[ "$is" == 0 ]] && kill -0 "$pid" 2>/dev/null; then
+      kill -9 "$pid" 2>/dev/null || true
+      for _ in $(seq 1 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+    fi
+    ! kill -0 "$pid" 2>/dev/null || die "QEMU (pid $pid) did not stop"
+  fi
+  rm -f "$PIDFILE" "$BOOTED" "$CTL" "$QMP"
+}
+
 cmd_down() {
   running || { echo "not running"; rm -f "$PIDFILE"; return 0; }
-  local pid; pid="$(cat "$PIDFILE")"
   ssh_base 'sudo poweroff' >/dev/null 2>&1 || true
-  drop_ssh
-  for _ in $(seq 1 20); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-  kill -0 "$pid" 2>/dev/null && kill "$pid" 2>/dev/null || true
-  rm -f "$PIDFILE" "$BOOTED" "$CTL" "$QMP"
+  stop_now "$DOWN_WAIT_S"
   echo "stopped"
 }
 
@@ -427,16 +454,6 @@ snap_exists() { snap_rows | awk -v n="$1" '$2 == n {found=1} END {exit !found}';
 snap_has_memory() { snap_rows | awk -v n="$1" '$2 == n && $3 != "0" {found=1} END {exit !found}'; }
 # Monitor commands that print only when they fail.
 hmp_quiet() { local out; out="$(qmp hmp "$@")" || exit 1; [[ -z "$out" ]] || die "$out"; }
-
-# End the QEMU process without asking the guest, after which its disk can be rolled back.
-stop_now() {
-  local pid; pid="$(cat "$PIDFILE")"
-  drop_ssh
-  kill "$pid" 2>/dev/null || true
-  for _ in $(seq 1 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
-  ! kill -0 "$pid" 2>/dev/null || die "QEMU (pid $pid) did not stop: /vm down"
-  rm -f "$PIDFILE" "$BOOTED" "$CTL" "$QMP"
-}
 
 # A name is never reused: replacing a checkpoint would delete it before the new one exists,
 # and the model would be able to destroy the one the human keeps. /vm forget frees a name.
