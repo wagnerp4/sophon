@@ -98,7 +98,7 @@ The interactive and one-shot helpers use [Click](https://click.palletsprojects.c
 ```powershell
 sophon-cli infer "Hello" --model .\models\my-model
 sophon-cli chat --preset llama2_7b_chat
-python -m sophon.cli infer --help
+python -P -m sophon.cli infer --help
 ```
 
 
@@ -252,7 +252,7 @@ Triple-quoted input (`"""multi-line"""`) is gathered until the closing fence.
 
 ## `sophon-infer`
 
-Equivalent form: **`sophon-cli infer PROMPT`** (also **`python -m sophon.cli infer PROMPT`**).
+Equivalent form: **`sophon-cli infer PROMPT`** (also **`python -P -m sophon.cli infer PROMPT`**; `-P` keeps Python from importing a `sophon` folder in the current directory first).
 
 One-shot prompt -> reply. Same model/quantization/sampling flags as the chat CLI, except **`sophon-chat-cli`** alone accepts **`--preset`**.
 

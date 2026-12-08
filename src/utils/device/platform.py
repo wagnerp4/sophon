@@ -465,7 +465,8 @@ def resolve_installed_script(stem: str) -> Path | None:
 
 
 def module_fallback_argv(module: str, args: list[str]) -> list[str]:
-    return [sys.executable, "-m", module, *args]
+    """-P: not from the working directory, where a sophon/ a sandboxed command left would win."""
+    return [sys.executable, "-P", "-m", module, *args]
 
 
 def chat_tui_argv(args: list[str]) -> list[str]:

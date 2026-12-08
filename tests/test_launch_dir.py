@@ -302,6 +302,21 @@ class SpawnTests(_Base):
                 self.assertNotIn(fragment, joined)
 
 
+class ModuleFallbackTests(_Base):
+    def test_a_package_in_the_working_directory_is_never_imported(self) -> None:
+        # A sandboxed command could leave a sophon/ there the same way.
+        planted = self.tmp / "json"
+        planted.mkdir()
+        (planted / "__init__.py").write_text("raise SystemExit('planted')\n")
+        argv = plat.module_fallback_argv("json.tool", ["--help"])
+        self.assertEqual(argv[1:3], ["-P", "-m"])
+        done = subprocess.run(
+            argv, cwd=self.tmp, capture_output=True, text=True, check=False
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("planted", done.stderr)
+
+
 class WslTests(_Base):
     def test_ac5_env_token_via_wslenv(self) -> None:
         unc = "\\\\wsl.localhost\\D\\tmp\\x"
