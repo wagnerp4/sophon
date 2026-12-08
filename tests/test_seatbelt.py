@@ -75,12 +75,16 @@ class BuildTests(unittest.TestCase):
         )
         order = [
             text.index('(param "R0")'),
+            text.index('(deny file-read* (subpath "/opt/homebrew/var"))'),
             text.index('(allow file-write* (subpath (param "WS")))'),
             text.index("(deny file-read* file-write*"),
             text.index("(example|sample|template)"),
             text.index('(deny file-write* (subpath (param "P0")))'),
         ]
         self.assertEqual(order, sorted(order))
+        # .env is hidden wherever it is readable; examples come back in the workspace only.
+        secrets = text[text.index("(deny file-read* file-write*") :]
+        self.assertEqual(secrets.count('(param "WS")'), 1)
         self.assertTrue(text.startswith("(version 1)\n(deny default)\n"))
 
     def test_no_network_mach_or_outside_signals_are_granted(self) -> None:
