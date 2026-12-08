@@ -300,30 +300,44 @@ cmd_status() {
 }
 
 # Whether a pid is QEMU: 0 yes, 1 another process (a stale pid file, e.g. after a WSL restart),
-# 2 cannot tell (no ps). Only QEMU is ever killed with -9.
+# 2 cannot tell. Only QEMU is ever killed with -9.
 pid_is_qemu() {
-  command -v ps >/dev/null 2>&1 || return 2
-  local comm; comm="$(ps -p "$1" -o comm= 2>/dev/null)" || return 1
-  [[ "${comm##*/}" == qemu-system* ]]   # macOS gives the path, Linux the first 15 characters
+  local comm
+  if [[ -r "/proc/$1/comm" ]]; then
+    comm="$(cat "/proc/$1/comm" 2>/dev/null)" || return 1   # Linux and WSL, also without ps
+  elif command -v ps >/dev/null 2>&1; then
+    comm="$(ps -p "$1" -o comm= 2>/dev/null)" || return 1  # macOS gives the path
+  else
+    return 2
+  fi
+  [[ "${comm##*/}" == qemu-system* ]]   # Linux keeps the first 15 characters
+}
+
+alive() { kill -0 "$1" 2>/dev/null; }
+
+# Wait up to $2 tenths of a second for pid $1 to be gone. (seq 1 0 counts down on macOS.)
+gone_within() {
+  local i; for ((i = 0; i < $2; i++)); do alive "$1" || return 0; sleep 0.1; done
+  ! alive "$1"
 }
 
 # End QEMU after waiting up to $1 s for it to go by itself: TERM, then KILL after STOP_GRACE_S.
 # It holds the lock on the disk file until it is gone. A pid that is not QEMU is left alone.
 stop_now() {
-  local pid is=0; pid="$(cat "$PIDFILE")"
+  local pid is; pid="$(cat "$PIDFILE")"
   drop_ssh
-  if kill -0 "$pid" 2>/dev/null; then pid_is_qemu "$pid" || is=$?; fi
-  if [[ "$is" == 1 ]] && kill -0 "$pid" 2>/dev/null; then   # not one that just ended
-    echo "note: pid $pid is not QEMU (a stale pid file): left alone" >&2
-  else
-    for _ in $(seq 1 "${1:-0}"); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-    kill "$pid" 2>/dev/null || true
-    for _ in $(seq 1 $((STOP_GRACE_S * 10))); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
-    if [[ "$is" == 0 ]] && kill -0 "$pid" 2>/dev/null; then
-      kill -9 "$pid" 2>/dev/null || true
-      for _ in $(seq 1 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+  if [[ "$pid" =~ ^[1-9][0-9]*$ ]] && alive "$pid"; then
+    is=0; pid_is_qemu "$pid" || is=$?
+    if [[ "$is" == 1 ]]; then
+      ! alive "$pid" || echo "note: pid $pid is not QEMU (a stale pid file): left alone" >&2
+    elif ! gone_within "$pid" $(( ${1:-0} * 10 )); then
+      kill "$pid" 2>/dev/null || true
+      if ! gone_within "$pid" $((STOP_GRACE_S * 10)) && pid_is_qemu "$pid"; then
+        kill -9 "$pid" 2>/dev/null || true   # checked again: the pid may have been reused meanwhile
+        gone_within "$pid" 20 || true
+      fi
+      ! alive "$pid" || die "QEMU (pid $pid) did not stop"
     fi
-    ! kill -0 "$pid" 2>/dev/null || die "QEMU (pid $pid) did not stop"
   fi
   rm -f "$PIDFILE" "$BOOTED" "$CTL" "$QMP"
 }

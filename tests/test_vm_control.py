@@ -241,7 +241,9 @@ class ControlScriptTests(unittest.TestCase):
         (self.stubs / name).write_text(body)
         (self.stubs / name).chmod(0o755)
 
-    def stand_in(self, name: str, ignore_term: bool = False) -> subprocess.Popen:
+    def stand_in(
+        self, name: str, ignore_term: bool = False, seconds: int = 60
+    ) -> subprocess.Popen:
         """A process called `name` (sleep under a symlink: macOS kills copied system binaries).
         It is this one's child and reaped at once, so `kill -0` sees it go, also under PID 1."""
         folder = self.stubs.parent / "stand-in"
@@ -249,7 +251,7 @@ class ControlScriptTests(unittest.TestCase):
         (folder / name).symlink_to(shutil.which("sleep"))
         trap = "trap '' TERM; " if ignore_term else ""
         proc = subprocess.Popen(
-            ["sh", "-c", f"{trap}exec {shlex.quote(str(folder / name))} 60"],
+            ["sh", "-c", f"{trap}exec {shlex.quote(str(folder / name))} {seconds}"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -411,6 +413,13 @@ class ControlScriptTests(unittest.TestCase):
         self.assertEqual((code, out.strip()), (0, "stopped"))
         self.assertEqual(proc.wait(timeout=5), -signal.SIGKILL)
         self.assertFalse((self.vm_dir / "qemu.pid").exists())
+
+    def test_down_gives_a_guest_that_powers_off_its_time(self) -> None:
+        proc = self.stand_in("qemu-system-x86_64", ignore_term=True, seconds=1)
+        (self.vm_dir / "qemu.pid").write_text(str(proc.pid))
+        self.env.update(SOPHON_VM_DOWN_WAIT="5", SOPHON_VM_STOP_GRACE="0")
+        self.assertEqual(self.run_script("down")[:2], (0, "stopped\n"))
+        self.assertEqual(proc.wait(timeout=5), 0)  # ended by itself, not killed
 
     def test_a_stale_pid_of_another_program_is_never_signalled(self) -> None:
         proc = self.stand_in("editor", ignore_term=False)
