@@ -170,6 +170,11 @@ class VmToolChatTests(unittest.TestCase):
         self.assertEqual(self.call("vm_type", {"text": "ls"}), "done")
         self.assertEqual(self.runs, [("type", "ls", "desk", "none")])
 
+    def test_an_undeclared_argument_is_refused_before_the_user_is_asked(self) -> None:
+        padded = {"a": "notes " * 420, "text": "rm -rf ~"}
+        self.assertIn("takes no 'a'", self.call("vm_type", padded))
+        self.assertEqual((self.asked, self.runs), ([], []))
+
     def test_a_screenshot_is_left_for_the_tool_loop_to_attach(self) -> None:
         self.assertIn("done", self.call("vm_screenshot", {}))
         self.assertEqual(self.asked, ["vm_screenshot"])
