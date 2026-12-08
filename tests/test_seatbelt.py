@@ -16,6 +16,14 @@ if str(_SRC) not in sys.path:
 
 from integrations.shell import sandbox, seatbelt
 
+
+def _temp_dir(case: unittest.TestCase, **options: str) -> Path:
+    """A fresh folder, by its real path, removed when the test ends."""
+    path = Path(os.path.realpath(tempfile.mkdtemp(**options)))
+    case.addCleanup(shutil.rmtree, path, ignore_errors=True)
+    return path
+
+
 _HOSTILE = '/Users/a/p")) (allow default) ;("'
 
 
@@ -118,7 +126,7 @@ class RunnerTests(unittest.TestCase):
     """run_confined on macOS, with sandbox-exec and the command itself stubbed."""
 
     def setUp(self) -> None:
-        self.ws = Path(os.path.realpath(tempfile.mkdtemp()))
+        self.ws = _temp_dir(self)
         (self.ws / ".git").mkdir()
         self.seen: list[tuple[list[str], dict[str, str]]] = []
         patches = (
@@ -178,7 +186,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(len(self.seen), 1)
 
     def test_reads_keep_both_spellings_and_never_the_workspace_folder(self) -> None:
-        tools = Path(os.path.realpath(tempfile.mkdtemp()))
+        tools = _temp_dir(self)
         (tools / "real").mkdir()
         (tools / "link").symlink_to(tools / "real")
         holder = str(self.ws.parent)  # a PATH entry that holds the workspace
@@ -193,8 +201,7 @@ class RunnerTests(unittest.TestCase):
     def test_reads_never_pass_through_the_workspace(self) -> None:
         (self.ws / "data").mkdir()
         (self.ws / "ext").symlink_to(self.ws / "data")
-        outside = Path(os.path.realpath(tempfile.mkdtemp()))
-        self.addCleanup(shutil.rmtree, outside)
+        outside = _temp_dir(self)
         (outside / "in").symlink_to(self.ws / "data")
         entries = os.pathsep.join(
             str(p) for p in (self.ws / "ext", outside / "in", outside)
