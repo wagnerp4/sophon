@@ -155,12 +155,36 @@ def chat_complete(
     ).text
 
 
+def _native_tool_calls(calls: object) -> object:
+    """Ollama takes a tool call's arguments as an object. The OpenAI format the tool loop keeps
+    has a JSON string there, which Ollama refuses with HTTP 400 ("Value looks like object...")."""
+    if not isinstance(calls, list):
+        return calls
+    out: list[object] = []
+    for call in calls:
+        function = call.get("function") if isinstance(call, dict) else None
+        arguments = function.get("arguments") if isinstance(function, dict) else None
+        if isinstance(arguments, str):
+            try:
+                parsed = json.loads(arguments) if arguments.strip() else {}
+            except ValueError:
+                parsed = None
+            # Not an object: sent as {"value": ...}, so the request is still one Ollama accepts.
+            arguments = parsed if isinstance(parsed, dict) else {"value": arguments}
+            call = {**call, "function": {**function, "arguments": arguments}}
+        out.append(call)
+    return out
+
+
 def _native_messages(messages: list[dict[str, object]]) -> list[dict[str, object]]:
-    """Ollama takes a message's images as base64 strings next to its text, not as content parts."""
+    """Ollama takes a message's images as base64 strings next to its text, not as content parts,
+    and tool call arguments as objects."""
     from processing.vision.images import split_data_url
 
     out: list[dict[str, object]] = []
     for msg in messages:
+        if "tool_calls" in msg:
+            msg = {**msg, "tool_calls": _native_tool_calls(msg["tool_calls"])}
         content = msg.get("content")
         if not isinstance(content, list):
             out.append(msg)
