@@ -548,10 +548,17 @@ class DesktopVerbTests(unittest.TestCase):
         self.assertEqual(
             kept, (1, "error: no socket", None)
         )  # the old file stays, but is not this call's
+        for folder in (f"{self.folder}/", str(self.folder)):
+            example = Path(folder) / "shot.png"
+            refusal = (
+                f"error: {folder} is a folder: name a file in it, such as {example}"
+            )
+            self.assertEqual(self.run_verb("screenshot", folder)[:2], (2, refusal))
         self.assertEqual(
-            self.run_verb("screenshot", f"{self.folder}/")[0], 2
-        )  # a folder
-        self.assertEqual(self.run_verb("screenshot", str(self.folder))[0], 2)
+            self.run_verb("screenshot", str(self.folder / "typo" / "shot"))[:2],
+            (2, f"error: no folder {self.folder / 'typo'}"),
+        )
+        self.assertFalse((self.folder / "typo").exists())
         failed = self.run_verb("screenshot", reply=(1, "error: VM is not running"))
         self.assertEqual(failed, (1, "error: VM is not running", None))
         self.assertEqual(
