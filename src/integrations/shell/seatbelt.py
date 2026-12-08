@@ -5,9 +5,12 @@ the profile only names the parameters, so no folder name can add, end or change 
 
 The profile mirrors the Linux layers: reads from an allow-list, writes only in the workspace in
 workspace-write (never in .git, .sophon and the other policy folders), .env files hidden, no
-network of any kind, no Mach services (AppleEvents, the clipboard, the keychain), and signals
-only to processes in the same sandbox. Later rules win over earlier ones in a profile, so the
-denials come after the grants they cut into.
+network of any kind, no Mach services but launchd's bootstrap (so no AppleEvents, clipboard or
+keychain), and signals only to processes in the same sandbox. Later rules win over earlier ones
+in a profile, so the denials come after the grants they cut into.
+
+Not closed here: sysctl's KERN_PROCARGS2 shows the start-up argv and environment of every
+process of the user, and Seatbelt does not gate it.
 """
 
 from __future__ import annotations
