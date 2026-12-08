@@ -7,6 +7,7 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -240,6 +241,23 @@ class ControlScriptTests(unittest.TestCase):
         (self.stubs / name).write_text(body)
         (self.stubs / name).chmod(0o755)
 
+    def stand_in(self, name: str, ignore_term: bool = False) -> subprocess.Popen:
+        """A process called `name` (sleep under a symlink: macOS kills copied system binaries).
+        It is this one's child and reaped at once, so `kill -0` sees it go, also under PID 1."""
+        folder = self.stubs.parent / "stand-in"
+        folder.mkdir(exist_ok=True)
+        (folder / name).symlink_to(shutil.which("sleep"))
+        trap = "trap '' TERM; " if ignore_term else ""
+        proc = subprocess.Popen(
+            ["sh", "-c", f"{trap}exec {shlex.quote(str(folder / name))} 60"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        threading.Thread(target=proc.wait, daemon=True).start()
+        self.addCleanup(proc.kill)
+        return proc
+
     def boot(self, booted: str = "2222 full 2048 2 1") -> None:
         (self.vm_dir / "qemu.pid").write_text(str(os.getpid()))
         (self.vm_dir / "booted").write_text(booted + "\n")
@@ -359,14 +377,7 @@ class ControlScriptTests(unittest.TestCase):
         )
 
     def test_a_disk_only_restore_stops_qemu_before_rolling_back(self) -> None:
-        # A process that is not this one's child: when killed it is reaped, so `kill -0` sees it go.
-        pid = subprocess.run(
-            ["sh", "-c", "sleep 60 >/dev/null 2>&1 & echo $!"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-        self.addCleanup(subprocess.run, ["kill", pid], capture_output=True, check=False)
+        pid = str(self.stand_in("qemu-system-x86_64").pid)
         (self.vm_dir / "qemu.pid").write_text(pid)
         (self.vm_dir / "booted").write_text("2222 full 2048 2 0 ubuntu\n")
         self.snapshots = "1 good 0 B 2026-12-01 10:00:00 00:00:00.000\n"
@@ -384,16 +395,32 @@ class ControlScriptTests(unittest.TestCase):
         )
         self.boots("new")
         code, out, calls = self.run_script("restore", "good")
-        new_pid = (self.vm_dir / "qemu.pid").read_text().strip()
-        self.addCleanup(
-            subprocess.run, ["kill", new_pid], capture_output=True, check=False
-        )
+        self.addCleanup(_end, int((self.vm_dir / "qemu.pid").read_text()))
         self.assertEqual(code, 0, out)
         self.assertIn("booted again", out)
         self.assertNotIn("rolled back under a running VM", calls)
         self.assertTrue(
             any(call.startswith("qemu-img snapshot -a good") for call in calls), calls
         )
+
+    def test_down_kills_a_qemu_that_ignores_term(self) -> None:
+        proc = self.stand_in("qemu-system-x86_64", ignore_term=True)
+        (self.vm_dir / "qemu.pid").write_text(str(proc.pid))
+        self.env.update(SOPHON_VM_DOWN_WAIT="0", SOPHON_VM_STOP_GRACE="1")
+        code, out, _ = self.run_script("down")
+        self.assertEqual((code, out.strip()), (0, "stopped"))
+        self.assertEqual(proc.wait(timeout=5), -signal.SIGKILL)
+        self.assertFalse((self.vm_dir / "qemu.pid").exists())
+
+    def test_a_stale_pid_of_another_program_is_never_signalled(self) -> None:
+        proc = self.stand_in("editor", ignore_term=False)
+        (self.vm_dir / "qemu.pid").write_text(str(proc.pid))
+        self.env.update(SOPHON_VM_DOWN_WAIT="0", SOPHON_VM_STOP_GRACE="1")
+        code, out, _ = self.run_script("down")
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"pid {proc.pid} is not QEMU (a stale pid file): left alone", out)
+        self.assertIsNone(proc.poll())
+        self.assertFalse((self.vm_dir / "qemu.pid").exists())
 
     def test_a_snapshot_name_is_never_replaced_or_numeric(self) -> None:
         self.snapshots = "1 good 0 B 2026-12-01 10:00:00 00:00:00.000\n"
@@ -412,6 +439,11 @@ class ControlScriptTests(unittest.TestCase):
         )
         self.assertIn("disk only, the VM is stopped", out)
         self.assertIn("good", self.run_script("snapshots")[1])
+
+
+def _end(pid: int) -> None:
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(pid, signal.SIGTERM)
 
 
 class ArgvTests(unittest.TestCase):
