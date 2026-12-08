@@ -25,8 +25,8 @@ _INTERPRETER_HOME = os.path.realpath(sys.base_prefix)
 
 def _own_code() -> tuple[str, ...]:
     """What sophon runs from, resolved: its package, its venv and, in a checkout, the files that
-    decide what `uv run` installs (uv.toml and setup.* too, even absent) and the scripts it starts
-    on the host.
+    decide what `uv run` installs (uv.toml, setup.* and .venv too, even absent) and the scripts
+    it starts on the host.
 
     When sophon's checkout is the workspace, a confined command could otherwise rewrite a module
     sophon imports later, and the host would run it. These stay read-only in every layer.
@@ -34,12 +34,14 @@ def _own_code() -> tuple[str, ...]:
     package = Path(__file__).resolve().parents[2]  # src/ in a checkout, the package when installed
     paths = [package, Path(sys.prefix), Path(sys.base_prefix)]
     if (package.parent / "pyproject.toml").is_file():
-        names = ("scripts", "pyproject.toml", "uv.lock", ".python-version", "uv.toml", "setup.py", "setup.cfg")
+        names = ("scripts", "pyproject.toml", "uv.lock", ".python-version", "uv.toml", "setup.py", "setup.cfg", ".venv")
         paths += [package.parent / name for name in names]
     return tuple(dict.fromkeys(os.path.realpath(path) for path in paths))
 
 
 _OWN_CODE = _own_code()
+# What `python -m sophon...` started in the workspace would import before the installed package.
+_SHADOWING = ("sophon", "sophon.py")
 _SECRET_WORDS = frozenset(
     {"KEY", "KEYS", "TOKEN", "TOKENS", "AUTH", "COOKIE", "PAT", "PATS", "PASS", "DSN", "PRIVATE", "JWT"}
 )  # fmt: skip
@@ -496,7 +498,16 @@ def seatbelt_confined_argv(
     ws = os.path.realpath(workspace)
     if mode == "workspace-write" and linked_policy_folder(ws):
         return f"error: sandbox unavailable ({linked_policy_folder(ws)})"
-    protect = (*(os.path.join(ws, name) for name in READONLY_NAMES), *_protected_in(workspace, absent=True))
+    holder = next((path for path in _OWN_CODE if ws == path or ws.startswith(path + os.sep)), "")
+    if mode == "workspace-write" and holder:
+        return f"error: sandbox unavailable (the workspace is inside sophon's own code at {holder})"
+    # Absent: a new one could not be told from the user's own, so creating it is denied.
+    shadows = [os.path.join(ws, name) for name in _SHADOWING if not os.path.lexists(os.path.join(ws, name))]
+    protect = (
+        *(os.path.join(ws, name) for name in READONLY_NAMES),
+        *_protected_in(workspace, absent=True),
+        *shadows,
+    )
     shell = os.environ.get("SHELL") or shutil.which("bash") or "/bin/sh"
     try:
         profile, defines = seatbelt.build(
