@@ -154,7 +154,8 @@ def _tool_dirs(workspace: str = "") -> list[str]:
         # Not Windows drives under WSL, and nothing that would expose the home directory or the
         # workspace as a whole: a read rule on the workspace root would uncover its .env.
         covers = any(
-            (root + "/").startswith(real.rstrip("/") + "/") for root in keep_out
+            _fold(root + "/").startswith(_fold(real.rstrip("/") + "/"))
+            for root in keep_out
         )
         # Nor an entry that reaches into the workspace (.venv/bin under uv run), however it is
         # spelled: a command can make it a link to ~/.ssh for the next one. The workspace's own
@@ -171,13 +172,21 @@ def _reaches_into(entry: str, workspace: str) -> bool:
     Catches a linked spelling (~/ws -> data/ws) and an outside link that points in
     (~/tools/current -> <ws>/build), which the full path no longer shows once swapped.
     """
-    fold = str.casefold if sys.platform == "darwin" else str  # macOS folders ignore case
     parts = os.path.abspath(entry).split(os.sep)
     for end in range(2, len(parts) + 1):
-        real = fold(os.path.realpath(os.sep.join(parts[:end])))
-        if real == fold(workspace) or real.startswith(fold(workspace) + "/"):
+        real = _fold(os.path.realpath(os.sep.join(parts[:end])))
+        if real == _fold(workspace) or real.startswith(_fold(workspace) + "/"):
             return True
     return False
+
+
+def _fold(path: str) -> str:
+    """path as macOS compares names, ignoring case and Unicode normalization; elsewhere as is."""
+    if sys.platform != "darwin":
+        return path
+    import unicodedata
+
+    return unicodedata.normalize("NFD", path).casefold()
 
 
 def _around(root: str, workspace: str) -> list[str]:

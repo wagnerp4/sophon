@@ -265,6 +265,17 @@ class RunnerTests(unittest.TestCase):
             )
         self.assertIn(f"WS={self.ws}", self.seen[-1][0])
         self.assertTrue(landlock._reaches_into(str(other / "ext"), str(self.ws)))
+        (self.ws / "caf\u00e9").mkdir()  # stored one way, typed the other way
+        self.assertTrue(
+            landlock._reaches_into(
+                str(other / "cafe\u0301" / "x"), str(self.ws / "caf\u00e9")
+            )
+        )
+        holder = str(self.ws.parent).swapcase()
+        with mock.patch.dict(os.environ, {"PATH": holder}):
+            self.assertNotIn(
+                os.path.realpath(holder), landlock._tool_dirs(str(self.ws))
+            )
         with mock.patch.object(sandbox, "_OWN_CODE", (str(self.ws.parent),)):
             refused = sandbox.run_confined(
                 "ls", workspace=other, cwd=other, mode="workspace-write", timeout_s=5
