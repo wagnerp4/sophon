@@ -52,6 +52,12 @@ SYSTEM_PROMPT = (
 )
 
 
+def system_prompt(system_extra: str | None = None) -> str:
+    """The attempt's system prompt, with optional extra text appended after a blank line."""
+    extra = (system_extra or "").strip()
+    return SYSTEM_PROMPT if not extra else f"{SYSTEM_PROMPT}\n\n{extra}"
+
+
 @dataclass(frozen=True)
 class AttemptSpec:
     """The harness under test for a set of attempts. Recorded in every report."""
@@ -87,6 +93,7 @@ def run_attempt(
     keep_workdir: bool = False,
     clock: Clock = time.monotonic,
     energy_root: Path | None = None,
+    system_extra: str | None = None,
 ) -> AttemptResult:
     """Run one attempt in a fresh workdir and grade the state it ends in.
 
@@ -94,6 +101,7 @@ def run_attempt(
     the backend does wrong is recorded in the RunRecord and never raised, so a suite keeps going.
     energy_root is the folder whose energy ledger records advisor spend. It must outlive the
     attempt's workdir, so the suite passes the sophon checkout. Needed when spec.advisor is set.
+    system_extra is appended to the system prompt, for example a draft skill under test.
     """
     if spec.advisor is not None and energy_root is None:
         raise ValueError(
@@ -132,7 +140,7 @@ def run_attempt(
     if spec.hooks is not None:
         attach_suite_hooks(state, harness, workdir, spec.hooks, hook_runs)
     messages: list[dict[str, object]] = [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": system_prompt(system_extra)},
         {"role": "user", "content": task.instruction},
     ]
     stop = STOP_COMPLETED
