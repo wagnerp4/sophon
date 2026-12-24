@@ -59,6 +59,8 @@ sophon-cli finetune --recipe config/finetune/qa-chain.yaml
 
 **Tool calls written as text.** Some local models put a tool call in the reply text instead of the server's `tool_calls` field. On LM Studio and other OpenAI-compatible local routes Sophon reads the common shapes (`<tool_call>` JSON, `<function=…><parameter=…>` XML, and a fenced JSON reply) when the server returned no structured call, and only for a tool that was offered in the request. Arguments that do not fit the tool's schema are not run; the error goes back to the model. A reply that still shows a call marker (`<tool_call>`, `<function=`, a stray closing tag) with no call read from it is not taken as the answer either: the model is asked to send the call again, up to two times per turn. The switch is `SOPHON_TEXT_TOOL_CALLS` (`on` or `off`), or `SOPHON_LMSTUDIO_TEXT_TOOL_CALLS` for one route. It defaults to on for local routes and off for cloud routes. `model.response` in the [event log](docs/reference/event-log.md) records which path made the calls.
 
+**Reasoning mode.** `SOPHON_LMSTUDIO_REASONING=on` or `off` sets the chat template's `enable_thinking` for the LM Studio route. Unset (the default) sends the request unchanged. What each server honours, and how to check it, is in [reasoning control](docs/reference/reasoning-control.md).
+
 **Generation.** `/params`, `/temp`, `/top-p`, `/max`, `/seed`, `/rep`. Tool-loop rounds default to unlimited (`/tool-rounds N`).
 
 ## Features

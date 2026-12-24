@@ -8,6 +8,7 @@ from backend.openai_compat import (
     openai_compat_base_url,
     ping_openai_compat,
 )
+from backend.reasoning_switch import reasoning_template_kwargs
 from backend.text_tool_calls import text_tool_calls_enabled
 
 _DEFAULT_BASE = "http://127.0.0.1:1234/v1"
@@ -75,5 +76,6 @@ def chat_complete(
         tools=tools,
         tool_choice=tool_choice,
         text_tool_calls=text_tool_calls_enabled("lmstudio"),
+        chat_template_kwargs=reasoning_template_kwargs("lmstudio"),
     )
     return result

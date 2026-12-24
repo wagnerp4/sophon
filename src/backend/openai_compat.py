@@ -202,6 +202,7 @@ def chat_completions(
     max_token_field: str = "max_tokens",
     extra_headers: dict[str, str] | None = None,
     text_tool_calls: bool = False,
+    chat_template_kwargs: dict[str, Any] | None = None,
 ) -> ChatCompletionResult:
     url = f"{base_url.rstrip('/')}/chat/completions"
     # TODO: stream SSE tokens into the TUI heartbeat
@@ -220,6 +221,9 @@ def chat_completions(
         body["tools"] = tools
         if tool_choice is not None:
             body["tool_choice"] = tool_choice
+    if chat_template_kwargs:
+        # Set only when a route asks for it (SOPHON_<ROUTE>_REASONING); otherwise the body is unchanged.
+        body["chat_template_kwargs"] = chat_template_kwargs
     headers: dict[str, str] = {}
     if extra_headers:
         headers.update(extra_headers)
