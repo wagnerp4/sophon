@@ -184,7 +184,9 @@ def complete_chat_turn(state: object, messages: list[dict[str, object]], tools: 
     backend_id = getattr(state, "backend_id", "hf")
     params = getattr(state, "params", None)
     max_new_tokens = int(getattr(params, "max_new_tokens", 512) or 512)
-    temperature = float(getattr(params, "temperature", 0.7) or 0.7)
+    # 0 is a valid temperature (greedy decoding); only a missing value takes the default.
+    raw_temperature = getattr(params, "temperature", None)
+    temperature = 0.7 if raw_temperature is None else float(raw_temperature)
     top_p = float(getattr(params, "top_p", 1.0) or 1.0)
     purpose = str(getattr(state, "_energy_purpose", "chat") or "chat")
     blocked = guard_completion(state, max_new_tokens, purpose=purpose)
