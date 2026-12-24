@@ -1,0 +1,36 @@
+{
+  "type": "result",
+  "schema": 1,
+  "status": "truncated",
+  "exit_code": 1,
+  "final_message": "",
+  "error": null,
+  "rounds": 2,
+  "tool_calls": 2,
+  "invalid_tool_calls": 0,
+  "permission_denials": 0,
+  "model_calls": 5,
+  "tokens": {
+    "input": 9003,
+    "output": 4156,
+    "estimated": false
+  },
+  "cost_usd": null,
+  "wall_s": 117.445,
+  "event_log": "/logs/agent/sophon-events.jsonl",
+  "run": {
+    "backend": "lmstudio",
+    "model": "nemotron-4b",
+    "sandbox": "full",
+    "workdir": "/app",
+    "max_rounds": 30,
+    "allow": [
+      "shell_exec",
+      "shell_pwd",
+      "shell_cd",
+      "shell_ls",
+      "shell_read"
+    ],
+    "hooks": []
+  }
+}

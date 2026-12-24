@@ -1,0 +1,36 @@
+{
+  "type": "result",
+  "schema": 1,
+  "status": "completed",
+  "exit_code": 0,
+  "final_message": "The DAG was recovered with edges: U→Y, Y→R, R→D, D→M, U→D, U→M. The intervened DAG (Y fixed at 0) has edges: U→Y, U→D, U→M, R→D, D→M. A 10k-point sample with Y=0 was saved to /app/final_bn_sample.csv.",
+  "error": null,
+  "rounds": 4,
+  "tool_calls": 4,
+  "invalid_tool_calls": 0,
+  "permission_denials": 0,
+  "model_calls": 6,
+  "tokens": {
+    "input": 69815,
+    "output": 2270,
+    "estimated": false
+  },
+  "cost_usd": null,
+  "wall_s": 96.228,
+  "event_log": "/logs/agent/sophon-events.jsonl",
+  "run": {
+    "backend": "lmstudio",
+    "model": "nemotron-4b",
+    "sandbox": "full",
+    "workdir": "/app",
+    "max_rounds": 30,
+    "allow": [
+      "shell_exec",
+      "shell_pwd",
+      "shell_cd",
+      "shell_ls",
+      "shell_read"
+    ],
+    "hooks": []
+  }
+}

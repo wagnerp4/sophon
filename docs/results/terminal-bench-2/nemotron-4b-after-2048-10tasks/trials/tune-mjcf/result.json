@@ -1,0 +1,152 @@
+{
+    "schema_version": 1,
+    "id": "11786da7-bd74-4ab9-89ad-93c568312ab7",
+    "task_name": "tune-mjcf",
+    "trial_name": "tune-mjcf__VYmdKjR",
+    "trial_uri": "file://~/sophon-tb/jobs/rerun-tb-2048/tune-mjcf__VYmdKjR",
+    "task_id": {
+        "git_url": "https://github.com/laude-institute/terminal-bench-2.git",
+        "git_commit_id": "69671fbaac6d67a7ef0dfec016cc38a64ef7a77c",
+        "path": "tune-mjcf"
+    },
+    "source": "terminal-bench",
+    "task_checksum": "0014600ed83c316bbc3b495879f147f234d06578281af02817c9955794d4ebef",
+    "config": {
+        "schema_version": 1,
+        "task": {
+            "path": "tune-mjcf",
+            "git_url": "https://github.com/laude-institute/terminal-bench-2.git",
+            "git_commit_id": "69671fbaac6d67a7ef0dfec016cc38a64ef7a77c",
+            "name": null,
+            "ref": null,
+            "overwrite": false,
+            "download_dir": null,
+            "source": "terminal-bench"
+        },
+        "trial_name": "tune-mjcf__VYmdKjR",
+        "trials_dir": "~/sophon-tb/jobs/rerun-tb-2048",
+        "install_only": false,
+        "atif_versions": null,
+        "atif_allow_major_conversion": false,
+        "timeout_multiplier": 1.0,
+        "agent_timeout_multiplier": 2.0,
+        "verifier_timeout_multiplier": null,
+        "agent_setup_timeout_multiplier": null,
+        "environment_build_timeout_multiplier": null,
+        "agent": {
+            "name": "sophon_tb.agent:SophonAgent",
+            "import_path": null,
+            "model_name": "lmstudio/nemotron-4b",
+            "base_url": null,
+            "model_api_key_name": null,
+            "model_api_format": null,
+            "skip_model_parsing": false,
+            "n_concurrent": null,
+            "concurrency_group": null,
+            "skills": [],
+            "override_timeout_sec": null,
+            "override_setup_timeout_sec": null,
+            "max_timeout_sec": null,
+            "resume_trajectory": false,
+            "load_trajectory": null,
+            "extra_allowed_hosts": [],
+            "kwargs": {
+                "max_rounds": 30,
+                "timeout_s": 1500,
+                "max_new_tokens": 2048
+            },
+            "env": {
+                "SOPHON_LM_STUDIO_HOST": "http://sophon-llama:8080/v1"
+            },
+            "mcp_servers": []
+        },
+        "user_agent": null,
+        "environment": {
+            "type": "docker",
+            "import_path": null,
+            "force_build": false,
+            "delete": true,
+            "stream": false,
+            "record": false,
+            "cpu_enforcement_policy": "auto",
+            "memory_enforcement_policy": "auto",
+            "override_cpus": 2,
+            "override_memory_mb": 4096,
+            "override_storage_mb": null,
+            "override_gpus": null,
+            "override_tpu": null,
+            "mounts": null,
+            "extra_docker_compose": [
+                "~/sophon-tb/overlay-model.yaml"
+            ],
+            "kwargs": {},
+            "extra_allowed_hosts": []
+        },
+        "verifier": {
+            "override_timeout_sec": null,
+            "max_timeout_sec": null,
+            "disable": false
+        },
+        "override_error_policy": {},
+        "artifacts": [],
+        "extra_instruction_paths": [],
+        "extra_instructions": [],
+        "job_id": "db83716a-69b3-42dd-bd1c-ad9cf5dbba7a",
+        "source_trial": null
+    },
+    "agent_info": {
+        "name": "sophon",
+        "version": "sophon 122f894b450a",
+        "model_info": {
+            "name": "lmstudio/nemotron-4b",
+            "provider": null
+        }
+    },
+    "agent_result": {
+        "n_input_tokens": 30647,
+        "n_cache_tokens": null,
+        "n_output_tokens": 7939,
+        "cost_usd": null,
+        "model_usage": null,
+        "rollout_details": null,
+        "metadata": {
+            "status": "truncated",
+            "exit_code": 1,
+            "rounds": 5,
+            "tool_calls": 5,
+            "invalid_tool_calls": 0,
+            "permission_denials": 0,
+            "model_calls": 8,
+            "tokens_estimated": false,
+            "wall_s": 236.366,
+            "error": null
+        }
+    },
+    "verifier_result": {
+        "rewards": {
+            "reward": 0.0
+        }
+    },
+    "verifier_environment_mode": "shared",
+    "exception_info": null,
+    "started_at": "2026-12-24T17:27:47.059629Z",
+    "finished_at": "2026-12-24T17:32:22.149474Z",
+    "environment_setup": {
+        "started_at": "2026-12-24T17:27:47.062499Z",
+        "finished_at": "2026-12-24T17:27:48.487909Z"
+    },
+    "agent_setup": {
+        "started_at": "2026-12-24T17:27:48.487943Z",
+        "finished_at": "2026-12-24T17:27:52.216860Z"
+    },
+    "agent_execution": {
+        "started_at": "2026-12-24T17:27:52.216964Z",
+        "finished_at": "2026-12-24T17:31:48.888696Z"
+    },
+    "verifier": {
+        "started_at": "2026-12-24T17:31:49.146092Z",
+        "finished_at": "2026-12-24T17:32:18.236787Z"
+    },
+    "step_results": null,
+    "reward_valid": true
+}
