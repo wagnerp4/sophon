@@ -1,0 +1,120 @@
+# Headless run (`sophon-cli run`)
+
+`sophon-cli run` runs one agent task to completion in a project folder, with no TUI and no
+approval prompts. It is the entry point for scripts, CI, and the planned Terminal-Bench 2 adapter. Hooks are not part
+of this command; their design is a separate direction note.
+
+It uses the same tool loop, shell tools and session event log as the chat. It does not use the
+eval's task fixtures or checkers: the run ends when the model stops calling tools.
+
+## Run it
+
+```bash
+uv run sophon-cli run --model qwen2.5-coder-7b \
+  --workdir ~/src/myproject --sandbox-profile workspace-write \
+  --allow shell_exec \
+  --prompt "Fix the failing test in tests/test_pagination.py" \
+  --output-format json
+```
+
+`--prompt -` reads the task text from stdin.
+
+## Permissions
+
+There is no one to answer a prompt, so every call that the harness would ask about is denied.
+The run takes its permissions only from the `--allow RULE` flags, and it does **not** read
+`.sophon/harness.yaml`, so a run never depends on a developer's local approvals.
+
+- Read-only shell tools (`shell_pwd`, `shell_cd`, `shell_ls`, `shell_read`) run without a rule.
+- `shell_exec` is denied unless `--allow shell_exec` is given. Even with the rule, the circuit
+  breaker still denies destructive commands, and the sandbox profile still confines the command.
+- A denied call returns an error to the model and is counted in `permission_denials`. It does not
+  stop the run.
+
+## Flags
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--prompt TEXT` \| `-` | required | Task text, or `-` for stdin. |
+| `--model NAME` | required | Model name as the server lists it. |
+| `--backend` | `lmstudio` | `lmstudio` or `ollama`. Cloud APIs are not offered here. |
+| `--output-format` | `text` | `text`: the final message on stdout. `json`: one result object on stdout. |
+| `--max-rounds N` | `10` | Tool rounds before the model is asked for a final answer with no tools. |
+| `--timeout-s S` | `900` | Wall-clock budget for the whole run. |
+| `--command-timeout-s S` | `120` | Per shell command. |
+| `--max-new-tokens N` | `1024` | Per model call. |
+| `--temperature`, `--top-p` | `0.0`, `1.0` | Sampling. |
+| `--sandbox-profile NAME` | `workspace-write` | Sandbox profile for the shell tools. An unknown name is an error (exit 3). |
+| `--workdir PATH` | `.` | Folder the shell tools start in and stay in. |
+| `--allow RULE` | none | Allow a tool without asking, for example `shell_exec`. Repeatable. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | `completed`: the model stopped calling tools. |
+| `1` | Stopped by a budget: `max-rounds` or `timeout`. The result still holds whatever the model produced. |
+| `2` | Usage error: bad flags, empty prompt, missing `--workdir`. Nothing ran. |
+| `3` | `error`: the backend failed, or the sandbox profile did not resolve. See `error` in the result. |
+
+A denied call does not change the exit code.
+
+## Result object (`--output-format json`)
+
+One JSON object on stdout. `schema` is the result schema version, currently `1`.
+
+```json
+{
+  "schema": 1,
+  "status": "completed",
+  "exit_code": 0,
+  "final_message": "Fixed the off-by-one in paginate().",
+  "error": null,
+  "rounds": 2,
+  "tool_calls": 3,
+  "invalid_tool_calls": 0,
+  "permission_denials": 0,
+  "model_calls": 3,
+  "tokens": {"input": 4120, "output": 388, "estimated": false},
+  "cost_usd": null,
+  "wall_s": 41.7,
+  "event_log": "/home/me/.sophon/logs/events-9f1c….jsonl",
+  "run": {
+    "backend": "lmstudio",
+    "model": "qwen2.5-coder-7b",
+    "sandbox": "workspace-write",
+    "workdir": "/home/me/src/myproject",
+    "max_rounds": 10,
+    "allow": ["shell_exec"]
+  }
+}
+```
+
+- `status` is one of `completed`, `max-rounds`, `timeout`, `error`.
+- `tokens.estimated` is `true` when the backend reported no token counts and they were estimated
+  from the text.
+- `cost_usd` is always `null` for the local backends. It is kept so a paid backend can fill it in
+  later without a schema change.
+- `event_log` is the path of the session's JSONL event log (see [event-log.md](event-log.md)),
+  or `null` when `SOPHON_EVENT_LOG` is off. The log is written the same way as for the chat, so a
+  run can be inspected with `read_events()`.
+- `final_message` and `error` are redacted with the same rules as the event log.
+
+## Event log
+
+The run writes the same JSONL events as a chat session: `session.start`, `turn.start`, `tool.call`,
+`tool.guard`, `turn.end`, `session.end`, plus the model spans. `SOPHON_EVENT_LOG` controls it.
+
+## Measuring a change
+
+`/eval agent` runs fixed tasks through the same loop and grades them with checkers. To check that a
+change to this command or to the loop does not hurt agent results, run the smoke set before and
+after the change, with the same model, and compare pass rates.
+
+## Limits
+
+- One run, one prompt. There is no resume and no multi-turn session.
+- Subagent runs write no events of their own, as in the chat.
+- No approval prompts, so a task that needs a non-allowed tool fails with a denial rather than
+  waiting for a human.
+- Local backends only. Cloud APIs need their own decision under the `/energy api` regime.
