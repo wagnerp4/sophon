@@ -49,6 +49,11 @@ class SophonOptions(InstalledAgentOptions):
         ge=0,
         description="Checklist turns before a final answer is accepted; 0 turns them off.",
     )
+    context_length: int = Field(
+        default=32768,
+        ge=1,
+        description="The model's context window; an over-full turn trims, then stops.",
+    )
     timeout_s: float = Field(
         default=900.0, gt=0, description="Wall-clock budget per trial."
     )
@@ -133,6 +138,7 @@ class SophonAgent(BaseInstalledAgent):
             model=model,
             max_rounds=options.max_rounds,
             completion_checks=options.completion_checks,
+            context_length=options.context_length,
             timeout_s=options.timeout_s,
             command_timeout_s=options.command_timeout_s,
             max_new_tokens=options.max_new_tokens,

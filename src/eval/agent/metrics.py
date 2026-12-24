@@ -27,6 +27,8 @@ STOP_ERROR = "error"
 STOP_TRUNCATED = "truncated"
 # The model declared done without evidence, and the completion checks ran out (see cli.completion_check).
 STOP_UNVERIFIED = "unverified"
+# The turn would not fit the context window even after trimming, so the loop stopped before a call.
+STOP_OVERFLOW = "overflow"
 
 
 def loop_stop_reason(
@@ -36,6 +38,8 @@ def loop_stop_reason(
     round count; the round cap comes next, then a final answer the completion checks never verified."""
     if finish_reason in TRUNCATED_STOP_REASONS:
         return STOP_TRUNCATED
+    if finish_reason == "overflow":
+        return STOP_OVERFLOW
     if rounds >= max_rounds:
         return STOP_MAX_ROUNDS
     if completion_status == STATUS_UNVERIFIED:

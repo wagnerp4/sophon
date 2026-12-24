@@ -110,6 +110,7 @@ LM Studio. Names starting with a cloud provider (`openai/`, `anthropic/`, ...) a
 | `max_rounds` | `10` | Tool rounds before a final answer is forced. |
 | `timeout_s` | `900` | Wall-clock budget for the run inside the container. Keep it below Harbor's agent timeout. |
 | `command_timeout_s` | `120` | Per shell command. |
+| `context_length` | `32768` | The model's context window. An over-full turn cuts older tool results, then stops with status `overflow`. |
 | `completion_checks` | `2` | Checklist turns before a final answer is accepted; `0` turns them off. See [completion checks](../../reference/headless-run.md#completion-checks). |
 | `max_new_tokens` | `2048` | Per model call. |
 | `temperature`, `top_p` | `0.0`, `1.0` | Sampling. |

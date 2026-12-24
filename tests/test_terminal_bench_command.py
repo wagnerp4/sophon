@@ -117,6 +117,7 @@ class BuildRunCommandTests(unittest.TestCase):
         self.assertIn("--model qwen2.5-coder-7b", self.command)
         self.assertIn("--max-rounds 25", self.command)
         self.assertIn("--completion-checks 2", self.command)
+        self.assertIn("--context-length 32768", self.command)
 
     def test_completion_checks_can_be_turned_off(self) -> None:
         command = build_run_command(_settings(completion_checks=0))

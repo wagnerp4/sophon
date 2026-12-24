@@ -45,6 +45,7 @@ The run takes its permissions only from the `--allow RULE` flags, and it does **
 | `--max-rounds N` | `10` | Tool rounds before the model is asked for a final answer with no tools. |
 | `--completion-checks N` | `2` | Checklist turns before a final answer is accepted, and one zero-action nudge if the model answers before any tool call. `0` turns both off. See [completion checks](#completion-checks). |
 | `--timeout-s S` | `900` | Wall-clock budget for the whole run. |
+| `--context-length N` | `32768` | The model's context window. An over-full turn first cuts older tool results; if it still does not fit, the run stops with `overflow` before the next model call. |
 | `--command-timeout-s S` | `120` | Per shell command. |
 | `--max-new-tokens N` | `2048` | Per model call. See [Output token limit](#output-token-limit). |
 | `--temperature`, `--top-p` | `0.0`, `1.0` | Sampling. |
@@ -57,7 +58,7 @@ The run takes its permissions only from the `--allow RULE` flags, and it does **
 | Code | Meaning |
 | --- | --- |
 | `0` | `completed`: the model stopped calling tools. |
-| `1` | Stopped short: a budget (`max-rounds` or `timeout`), `truncated`: the last reply was still cut off by the token limit after its continuations, or `unverified`: the model declared done without evidence after the completion checks. The result still holds whatever the model produced. |
+| `1` | Stopped short: a budget (`max-rounds` or `timeout`), `truncated`: the last reply was still cut off by the token limit after its continuations, `unverified`: the model declared done without evidence after the completion checks, or `overflow`: the turn did not fit the context window after trimming. The result still holds whatever the model produced. |
 | `2` | Usage error: bad flags, empty prompt, missing `--workdir`. Nothing ran. |
 | `3` | `error`: the backend failed, or the sandbox profile did not resolve. See `error` in the result. |
 
@@ -106,7 +107,7 @@ One JSON object on stdout. `schema` is the result schema version, currently `1`.
 }
 ```
 
-- `status` is one of `completed`, `max-rounds`, `timeout`, `truncated`, `unverified`, `error`.
+- `status` is one of `completed`, `max-rounds`, `timeout`, `truncated`, `unverified`, `overflow`, `error`.
 - `completion_checks` is the number of checklist turns sent. `run.completion_checks_max` is the cap.
 - `tokens.estimated` is `true` when the backend reported no token counts and they were estimated
   from the text.

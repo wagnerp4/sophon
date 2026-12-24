@@ -11,6 +11,18 @@ from collections.abc import Callable
 
 from cli.turn_budget import TurnBudget, fold, split_for_turn
 
+# The window a task run assumes when none is given: the llama.cpp setting the Nemotron runs used.
+TASK_CONTEXT_LENGTH = 32768
+
+
+def task_turn_budget(state: object, *, context_length: int) -> TurnBudget:
+    """The in-turn budget of a task run (run, eval attempt, Terminal-Bench trial). The run has no
+    chat session to compact, so an over-full turn trims its older tool results and otherwise
+    stops with the overflow message; it never calls a model to summarize."""
+    return turn_budget_for(
+        state, context_length=context_length, auto=False, say=lambda _line: None
+    )
+
 
 def turn_budget_for(
     state: object,
