@@ -36,7 +36,9 @@ run  (session.start … session.end; span = session)
 └── turn  (turn.start … turn.end)
     ├── model call  (model.request … model.response)
     ├── tool call   (tool.call; single event)
-    └── compaction  (compaction; single event, parent = turn, or run for /compact now)
+    ├── compaction  (compaction; single event, parent = turn, or run for /compact now)
+    ├── context.trim      (single event, parent = turn; older tool results elided in the turn)
+    └── context.overflow  (single event, parent = turn; the turn stopped before a model call)
 ```
 
 A compaction's summary request is itself a model call under the same turn.
@@ -101,6 +103,27 @@ Span: single event; parent is the turn, or the run for `/compact now`.
 | `failed` | Reason when compaction did not apply, otherwise `null`. |
 
 Message contents are not logged for dropped or kept messages; they are already in earlier `tool.call` and `model.response` events.
+
+### `context.trim`
+
+Span: single event; parent is the turn. Emitted when the in-turn check elided older tool results to fit the window (see [compact.md](../direction/compact.md)).
+
+| `data` field | Meaning |
+| --- | --- |
+| `tokens_before`, `tokens_after` | Estimated request tokens before and after the elision. |
+| `limit` | Window minus the reply reserve, in tokens. |
+| `elided_results` | Count of tool results shortened. |
+
+### `context.overflow`
+
+Span: single event; parent is the turn. Emitted when the in-turn check stopped the turn: trimming and compaction did not fit the request, or one item alone fills the window. No model call follows it.
+
+| `data` field | Meaning |
+| --- | --- |
+| `tokens_before`, `tokens_after` | Estimated request tokens before any stage, and after all of them. |
+| `limit`, `context_length`, `reserve` | Window minus reserve, the model's window, and the reply reserve, in tokens. |
+| `largest_item_tokens` | Estimated size of the largest single message. |
+| `reason` | Why the turn stopped. |
 
 ### `tool.guard`
 
