@@ -20,6 +20,7 @@ from typing import Any, TextIO
 
 from cli.agent_runtime import complete_chat_turn, run_tool_loop
 from cli.chat_events import attach_chat_events, end_chat_events, turn_span
+from cli.hook_wiring import attach_hooks
 from cli.host.event_log import redact_text
 from eval.agent.metrics import (
     STOP_COMPLETED,
@@ -76,6 +77,8 @@ class RunSpec:
     allow: tuple[str, ...]
     timeout_s: float
     command_timeout_s: float
+    # Hook files given on the command line. User hooks always load; the repo's only when trusted.
+    hook_files: tuple[Path, ...] = ()
 
 
 @dataclass
@@ -126,6 +129,7 @@ class RunReport:
                 "workdir": str(self.spec.workdir),
                 "max_rounds": self.spec.max_rounds,
                 "allow": list(self.spec.allow),
+                "hooks": [str(path) for path in self.spec.hook_files],
             },
         }
 
@@ -177,6 +181,7 @@ def run_headless(
     )
     events = attach_chat_events(state, spec.workdir, mirror=event_mirror)
     state.events = events
+    attach_hooks(state, spec.workdir, events=events, cli_paths=spec.hook_files)
     meter = UsageMeter(
         complete_turn or complete_chat_turn,
         deadline=started + spec.timeout_s,
@@ -323,6 +328,14 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="RULE",
         help="allow a tool without asking, e.g. shell_exec; repeat for more (default: none)",
     )
+    parser.add_argument(
+        "--hooks",
+        action="append",
+        default=[],
+        metavar="FILE",
+        help="a hooks.yaml to run with this task; repeat for more. User hooks always load; "
+        "the repo's .sophon/hooks.yaml only when the repo is trusted (/rules trust)",
+    )
     return parser
 
 
@@ -354,6 +367,10 @@ def main(
         parser.error("--max-rounds must be at least 1")
     if args.timeout_s <= 0 or args.command_timeout_s <= 0:
         parser.error("--timeout-s and --command-timeout-s must be positive")
+    hook_files = tuple(Path(raw).expanduser().resolve() for raw in args.hooks)
+    for path in hook_files:
+        if not path.is_file():
+            parser.error(f"--hooks is not a file: {path}")
     spec = RunSpec(
         prompt=prompt,
         backend_id=args.backend,
@@ -367,6 +384,7 @@ def main(
         allow=tuple(args.allow),
         timeout_s=args.timeout_s,
         command_timeout_s=args.command_timeout_s,
+        hook_files=hook_files,
     )
     mirror = out if args.output_format == "stream-json" else None
     report = run_headless(spec, complete_turn=complete_turn, event_mirror=mirror)

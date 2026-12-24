@@ -1,8 +1,9 @@
 # Hooks: design
 
-Status: design only. Nothing in this document is implemented. The principle is HOOK-1 in the
-vault's Harness Engineering catalog: adopt the hook vocabulary that Claude Code and Codex share, so
-that an existing hook script ports to Sophon without edits. This note maps each shared event to a
+Status: phase 1 is in progress. `PreToolUse` is implemented; the other events are not yet. The user
+guide is [hooks.md](../hooks.md). The principle is HOOK-1 in the vault's Harness Engineering catalog:
+adopt the hook vocabulary that Claude Code and Codex share, so that an existing hook script ports to
+Sophon without edits. This note maps each shared event to a
 point in Sophon's loop and fixes the rules that stop hooks from weakening the permission gate.
 
 Sources: [Claude Code hooks](https://code.claude.com/docs/en/hooks) and
@@ -119,6 +120,28 @@ Hooks change agent behaviour, so they go through `/eval agent`, as any harness c
    hooks given on the command line, mirrors the question about `.sophon/harness.yaml` in
    the `sophon-cli run` permissions section (PR #54). The first version should take only
    the command line, so a run does not inherit a developer's local hooks.
+
+### Decisions for phase 1
+
+These were decided for the first implementation. Each is a default that is easy to change.
+
+1. **Config file.** Hooks live in `~/.sophon/hooks.yaml` (always read) and `<repo>/.sophon/hooks.yaml`
+   (read only for a trusted repo). `.sophon/harness.yaml` is not used: it is a sensitive path, and a
+   hook change should not be a permission change. The model cannot edit either file through the
+   editor or memory tools.
+2. **Handler types.** `command` only, as above.
+3. **Trust.** The repo's hooks follow the `AGENTS.md` trust (`/rules trust`), per repo. The per-hook
+   hash approval of HOOK-5 (rule 4 above) is not built. A changed hook file in a trusted repo runs
+   as changed. This is the main thing to revisit before hooks ship in a repo you do not own.
+4. **Headless runs.** `sophon-cli run` reads the user's hooks and the `--hooks FILE` arguments
+   always, and the repo's hooks only when the repo is trusted. This differs from the first
+   suggestion in question 4: a run does take a developer's user-level hooks, because the user asked
+   for them.
+5. **Sandbox.** A hook runs in the session's sandbox profile: as the user for `full`, and wrapped by
+   the shell's Landlock, bubblewrap or Seatbelt builders otherwise. A `vm` session runs its hooks
+   read-only on the host. Windows refuses to run a confined hook.
+6. **Ask.** A `PreToolUse` `ask` changes nothing. A `PreToolUse` `allow` skips the prompt but not a
+   deny rule, plan mode or the circuit breaker, as rule 1 above says.
 
 ## Related
 
