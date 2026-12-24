@@ -336,6 +336,7 @@ class ChatScreen(TranscriptHostMixin, SlashDispatchMixin, PushToTalkMixin, ModeN
         self._focus_target = "prompt"
         self._started = False
         self._busy = False
+        self._generating = False  # a reply is being generated; Esc asks it to stop
         self._pending_download: ModelPickerEntry | None = None
         self._session_started_at = _dt.datetime.now()
         self._picker_open = False
@@ -650,7 +651,17 @@ class ChatScreen(TranscriptHostMixin, SlashDispatchMixin, PushToTalkMixin, ModeN
         if self.sst_recording():
             self._cancel_sst_mic()
             return
+        if self._generating:
+            self._request_turn_stop()
+            return
         self._focus_prompt()
+
+    def _request_turn_stop(self) -> None:
+        """Esc during a reply: the tool loop stops before its next tool call and keeps what it has."""
+        state = self.app.session_state
+        if state is not None:
+            state.turn_cancel.set()
+        self.notify("Stopping before the next tool call.", timeout=3)
 
     def action_open_models(self) -> None:
         if self._busy or self.app.session_state is None or self._picker_open:
@@ -1124,6 +1135,7 @@ class ChatScreen(TranscriptHostMixin, SlashDispatchMixin, PushToTalkMixin, ModeN
 
                 state.messages.append(user_message(state, line))
             app.call_from_thread(self._set_busy, True, "Generating…")
+            self._generating = True
             run_chat_generation(state)
         except Exception as exc:
             import traceback
@@ -1133,6 +1145,7 @@ class ChatScreen(TranscriptHostMixin, SlashDispatchMixin, PushToTalkMixin, ModeN
                 app.session_log.write("err", tb)
             app.call_from_thread(self._append_system, f"(turn failed: {exc})")
         finally:
+            self._generating = False
             app.call_from_thread(self._set_busy, False)
             app.call_from_thread(self.post_message, TurnComplete())
 
