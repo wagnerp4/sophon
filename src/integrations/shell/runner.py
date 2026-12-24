@@ -1,13 +1,13 @@
 from __future__ import annotations
 
+import base64
 import os
 import shutil
 import subprocess
 import sys
-import base64
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
-
 
 _DEFAULT_TIMEOUT_S = 60.0
 _MAX_OUTPUT_CHARS = 12_000
@@ -28,10 +28,33 @@ def shell_timeout_s() -> float:
         return _DEFAULT_TIMEOUT_S
 
 
-def truncate_output(text: str, limit: int = _MAX_OUTPUT_CHARS) -> str:
+_ELISION_RESERVE_CHARS = 300  # the elision marker and the saved path count toward the limit
+
+
+def truncate_output(text: str, limit: int = _MAX_OUTPUT_CHARS, saved_to: str | None = None) -> str:
+    """Head and tail of a long output with an elision marker. Failures print last, so the tail stays."""
     if len(text) <= limit:
         return text
-    return text[: limit - 1] + "…"
+    keep = limit - _ELISION_RESERVE_CHARS
+    head = keep // 3
+    tail = keep - head
+    elided = len(text) - head - tail
+    marker = f"\n… [{elided} chars elided; full output: {saved_to or 'not saved'}] …\n"
+    return text[:head] + marker + text[len(text) - tail :]
+
+
+def save_full_output(text: str, root: Path) -> Path:
+    """Write a command's full output under <root>/.sophon/tool-output/ and return the path.
+    The command's own scratch folder is removed when the command ends, so it cannot keep this."""
+    from cli.key_prompt import (
+        redact_secrets,  # lazy: the shell path does not load the CLI
+    )
+
+    directory = root / ".sophon" / "tool-output"
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"shell-{time.time_ns()}.txt"
+    path.write_text(redact_secrets(text), encoding="utf-8")
+    return path
 
 
 @dataclass
@@ -45,6 +68,17 @@ class ShellResult:
 @dataclass
 class ShellSession:
     cwd: Path = field(default_factory=Path.cwd)
+
+    def _fit(self, text: str) -> str:
+        """Output as the model gets it: a long one keeps its head and tail, and its full text is saved."""
+        if len(text) <= _MAX_OUTPUT_CHARS:
+            return text
+        root = Path(getattr(self, "sandbox_workspace", None) or self.cwd)
+        try:
+            saved = save_full_output(text, root)
+        except OSError as exc:
+            return truncate_output(text, saved_to=f"not saved ({exc.strerror or type(exc).__name__})")
+        return truncate_output(text, saved_to=str(saved))
 
     def resolve_path(self, path: str | None) -> Path:
         raw = (path or "").strip().strip('"').strip("'")
@@ -113,16 +147,20 @@ class ShellSession:
             if code == 0 and output.strip():
                 self.vm_cwd = output.strip().splitlines()[-1]
                 return ShellResult(exit_code=0, output=f"vm cwd -> {self.vm_cwd}", cwd=self.cwd, handled_as_cd=True)
-            return ShellResult(exit_code=code or 1, output=truncate_output(output), cwd=self.cwd, handled_as_cd=True)
+            return ShellResult(exit_code=code or 1, output=self._fit(output), cwd=self.cwd, handled_as_cd=True)
         code, output = vm_exec(command, cwd=vm_cwd, timeout_s=timeout_s, **self._vm_target())
-        return ShellResult(exit_code=code, output=truncate_output(output), cwd=self.cwd)
+        return ShellResult(exit_code=code, output=self._fit(output), cwd=self.cwd)
 
     def _vm_target(self) -> dict[str, str]:
         """Which VM the profile runs in, and the network it must have been booted with."""
         return {"net": str(getattr(self, "sandbox_net", "") or ""), "name": str(getattr(self, "sandbox_vm", "") or "")}
 
     def _run_sandboxed(self, command: str, *, timeout_s: float, mode: str) -> ShellResult:
-        from integrations.shell.sandbox import popen_captured, run_confined, windows_confined_argv
+        from integrations.shell.sandbox import (
+            popen_captured,
+            run_confined,
+            windows_confined_argv,
+        )
 
         workspace = Path(getattr(self, "sandbox_workspace", self.cwd) or self.cwd)
         backend = str(getattr(self, "sandbox_backend", "auto") or "auto")
@@ -135,7 +173,7 @@ class ShellSession:
             code, output = run_confined(
                 command, workspace=workspace, cwd=self.cwd, mode=mode, timeout_s=timeout_s, backend=backend
             )
-        return ShellResult(exit_code=code, output=truncate_output(output), cwd=self.cwd)
+        return ShellResult(exit_code=code, output=self._fit(output), cwd=self.cwd)
 
     def _run_windows(self, command: str, *, timeout_s: float) -> ShellResult:
         shell = shutil.which("pwsh.exe") or shutil.which("powershell.exe")
@@ -158,18 +196,18 @@ class ShellSession:
         except subprocess.TimeoutExpired:
             return ShellResult(
                 exit_code=124,
-                output=truncate_output(f"error: command timed out after {timeout_s:.0f}s"),
+                output=self._fit(f"error: command timed out after {timeout_s:.0f}s"),
                 cwd=self.cwd,
             )
         except Exception as exc:
-            return ShellResult(exit_code=1, output=truncate_output(f"error: {exc}"), cwd=self.cwd)
+            return ShellResult(exit_code=1, output=self._fit(f"error: {exc}"), cwd=self.cwd)
         output = (proc.stdout or "") + (proc.stderr or "")
         text = output.rstrip() if output.strip() else f"(exit {proc.returncode})"
         if not text.startswith("exit "):
             text = f"exit {proc.returncode}\n{text}"
         return ShellResult(
             exit_code=int(proc.returncode),
-            output=truncate_output(text),
+            output=self._fit(text),
             cwd=self.cwd,
         )
 
@@ -178,11 +216,11 @@ class ShellSession:
         try:
             code, output = self._run_pty([shell, "-lc", command], timeout_s=timeout_s)
         except Exception as exc:
-            return ShellResult(exit_code=1, output=truncate_output(f"error: {exc}"), cwd=self.cwd)
+            return ShellResult(exit_code=1, output=self._fit(f"error: {exc}"), cwd=self.cwd)
         text = output.rstrip() if output.strip() else f"(exit {code})"
         if not text.startswith("exit "):
             text = f"exit {code}\n{text}"
-        return ShellResult(exit_code=int(code), output=truncate_output(text), cwd=self.cwd)
+        return ShellResult(exit_code=int(code), output=self._fit(text), cwd=self.cwd)
 
     def _run_pty(self, argv: list[str], *, timeout_s: float) -> tuple[int, str]:
         import pty
