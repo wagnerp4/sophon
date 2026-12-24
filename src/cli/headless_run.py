@@ -1,19 +1,22 @@
-"""One agent task run to completion with no TUI and no approval prompts (`sophon-cli run`).
+"""`sophon-cli run`: one agent task run to completion, with no TUI and no approval prompts.
 
-Permissions come only from the spec's allow rules. A call that would ask for approval is denied,
-because nobody answers. The shell tools, the executor and the usage meter are the eval agent's
-(eval.agent.tools, eval.agent.metrics); the session event log is the chat's.
+Permissions come only from the --allow rules given on the command line. A call that would ask
+for approval is denied, because nobody answers. The shell tools, the executor and the usage meter
+are the eval agent's (eval.agent.tools, eval.agent.metrics); the session event log is the chat's.
 
-Exit codes: 0 completed, 1 stopped by a budget (max rounds or timeout), 3 error (the backend or
-the sandbox failed). A denied call is not an error: it is counted.
+Exit codes: 0 completed, 1 stopped by a budget (max rounds or timeout), 2 usage error,
+3 error (the backend or the sandbox failed). A denied call is not an error: it is counted.
 """
 
 from __future__ import annotations
 
+import argparse
+import json
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from cli.agent_runtime import complete_chat_turn, run_tool_loop
 from cli.chat_events import attach_chat_events, end_chat_events, turn_span
@@ -37,7 +40,12 @@ from eval.agent.tools import (
 )
 from harness.gate import Harness
 from harness.policy import Policy
+from utils.device.env_bootstrap import load_sophon_dotenv
 
+# Local servers only, as in eval-agent: a cloud API would spend money without a decision.
+LOCAL_BACKENDS = ("lmstudio", "ollama")
+OUTPUT_FORMATS = ("text", "json")
+DEFAULT_MAX_ROUNDS = 10
 RESULT_SCHEMA = 1
 
 EXIT_COMPLETED = 0
@@ -241,3 +249,127 @@ def _failed(spec: RunSpec, started: float, clock: Clock, message: str) -> RunRep
         wall_s=round(clock() - started, 3),
         event_log=None,
     )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="sophon-cli run",
+        description=(
+            "Run one agent task to completion with no prompts. Permissions come only from --allow; "
+            "a call that would ask is denied. Exit: 0 completed, 1 stopped by a budget, "
+            "2 usage error, 3 error."
+        ),
+    )
+    parser.add_argument(
+        "--prompt", required=True, help="task text, or - to read it from stdin"
+    )
+    parser.add_argument(
+        "--output-format",
+        choices=OUTPUT_FORMATS,
+        default="text",
+        help="text: the final message; json: one result object on stdout",
+    )
+    parser.add_argument("--backend", choices=LOCAL_BACKENDS, default="lmstudio")
+    parser.add_argument(
+        "--model", required=True, help="model name as the server lists it"
+    )
+    parser.add_argument(
+        "--max-rounds",
+        type=int,
+        default=DEFAULT_MAX_ROUNDS,
+        metavar="N",
+        help=f"tool rounds before a final answer is forced (default: {DEFAULT_MAX_ROUNDS})",
+    )
+    parser.add_argument(
+        "--timeout-s",
+        type=float,
+        default=900.0,
+        help="wall-clock budget for the run (default: 900)",
+    )
+    parser.add_argument(
+        "--command-timeout-s",
+        type=float,
+        default=120.0,
+        help="per shell command (default: 120)",
+    )
+    parser.add_argument(
+        "--max-new-tokens", type=int, default=1024, help="per model call"
+    )
+    parser.add_argument("--temperature", type=float, default=0.0)
+    parser.add_argument("--top-p", type=float, default=1.0)
+    parser.add_argument(
+        "--sandbox-profile",
+        default="workspace-write",
+        metavar="NAME",
+        help="sandbox profile for the shell tools (default: workspace-write)",
+    )
+    parser.add_argument(
+        "--workdir",
+        default=".",
+        help="folder the shell tools start in and stay in (default: current folder)",
+    )
+    parser.add_argument(
+        "--allow",
+        action="append",
+        default=[],
+        metavar="RULE",
+        help="allow a tool without asking, e.g. shell_exec; repeat for more (default: none)",
+    )
+    return parser
+
+
+def _read_prompt(raw: str) -> str:
+    return sys.stdin.read() if raw == "-" else raw
+
+
+def main(
+    argv: list[str] | None = None,
+    *,
+    stdout: TextIO | None = None,
+    complete_turn: CompleteFn | None = None,
+) -> int:
+    """Parse argv, run the task, print the result. Returns the exit code.
+
+    complete_turn replaces the chat backend; tests pass a scripted one.
+    """
+    load_sophon_dotenv()
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    out = stdout if stdout is not None else sys.stdout
+    prompt = _read_prompt(args.prompt).strip()
+    if not prompt:
+        parser.error("--prompt is empty")
+    workdir = Path(args.workdir).expanduser().resolve()
+    if not workdir.is_dir():
+        parser.error(f"--workdir is not a folder: {workdir}")
+    if args.max_rounds < 1:
+        parser.error("--max-rounds must be at least 1")
+    if args.timeout_s <= 0 or args.command_timeout_s <= 0:
+        parser.error("--timeout-s and --command-timeout-s must be positive")
+    spec = RunSpec(
+        prompt=prompt,
+        backend_id=args.backend,
+        model=args.model,
+        workdir=workdir,
+        max_rounds=args.max_rounds,
+        max_new_tokens=args.max_new_tokens,
+        temperature=args.temperature,
+        top_p=args.top_p,
+        sandbox=args.sandbox_profile,
+        allow=tuple(args.allow),
+        timeout_s=args.timeout_s,
+        command_timeout_s=args.command_timeout_s,
+    )
+    report = run_headless(spec, complete_turn=complete_turn)
+    _print_report(report, args.output_format, out)
+    return report.exit_code
+
+
+def _print_report(report: RunReport, output_format: str, out: TextIO) -> None:
+    if output_format == "text":
+        if report.final_message:
+            print(redact_text(report.final_message), file=out)
+        if report.error:
+            print(f"sophon-cli run: {redact_text(report.error)}", file=sys.stderr)
+        return
+    print(json.dumps(report.to_json(), ensure_ascii=False, indent=2), file=out)

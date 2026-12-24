@@ -660,6 +660,19 @@ def eval_agent_command(args: tuple[str, ...]) -> None:
     raise SystemExit(eval_agent_main(list(args)))
 
 
+@cli.command(
+    "run",
+    context_settings={"help_option_names": [], "ignore_unknown_options": True},
+    add_help_option=False,
+)
+@click.argument("args", nargs=-1, type=click.UNPROCESSED)
+def run_command(args: tuple[str, ...]) -> None:
+    """Run one agent task to completion with no prompts. Flags: sophon-cli run --help."""
+    from cli.headless_run import main as run_main
+
+    raise SystemExit(run_main(list(args)))
+
+
 @cli.command("rag-index", context_settings={"help_option_names": ["-h", "--help"]})
 @click.option(
     "--vault",

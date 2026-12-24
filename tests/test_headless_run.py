@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 import os
 import shutil
@@ -20,6 +21,7 @@ from cli.headless_run import (
     EXIT_ERROR,
     RunReport,
     RunSpec,
+    main,
     run_headless,
 )
 from cli.host.event_log import read_events
@@ -198,6 +200,66 @@ class HeadlessRunTests(unittest.TestCase):
         report = run_headless(self._spec(), complete_turn=backend)
         self.assertNotIn(secret, json.dumps(report.to_json()))
 
+    def test_main_prints_one_json_object_and_returns_exit_code(self) -> None:
+        out = io.StringIO()
+        backend = ScriptedBackend([_say("all done")])
+        code = main(
+            [
+                "--prompt",
+                "task",
+                "--model",
+                "fake-model",
+                "--workdir",
+                str(self.workdir),
+                "--sandbox-profile",
+                "full",
+                "--output-format",
+                "json",
+            ],
+            stdout=out,
+            complete_turn=backend,
+        )
+        self.assertEqual(code, EXIT_COMPLETED)
+        payload = json.loads(out.getvalue())
+        self.assertEqual(payload["status"], "completed")
+        self.assertEqual(payload["final_message"], "all done")
+
+    def test_main_reads_prompt_from_stdin(self) -> None:
+        out = io.StringIO()
+        backend = ScriptedBackend([_say("read it")])
+        with mock.patch.object(sys, "stdin", io.StringIO("do the thing\n")):
+            code = main(
+                [
+                    "--prompt",
+                    "-",
+                    "--model",
+                    "m",
+                    "--workdir",
+                    str(self.workdir),
+                    "--sandbox-profile",
+                    "full",
+                ],
+                stdout=out,
+                complete_turn=backend,
+            )
+        self.assertEqual(code, EXIT_COMPLETED)
+        self.assertEqual(out.getvalue().strip(), "read it")
+
+    def test_main_usage_errors_exit_2(self) -> None:
+        base = ["--model", "m", "--workdir", str(self.workdir)]
+        cases = [
+            ["--prompt", "   ", *base],
+            ["--prompt", "x", "--model", "m", "--workdir", str(self.tmp / "missing")],
+            ["--prompt", "x", *base, "--max-rounds", "0"],
+            ["--prompt", "x", "--workdir", str(self.workdir)],
+            ["--prompt", "x", *base, "--backend", "openai"],
+        ]
+        for argv in cases:
+            with self.subTest(argv=argv), mock.patch("sys.stderr", io.StringIO()):
+                with self.assertRaises(SystemExit) as caught:
+                    main(argv, stdout=io.StringIO())
+                self.assertEqual(caught.exception.code, 2)
+
     def test_event_log_is_written_and_named_in_the_result(self) -> None:
         log_path = self.tmp / "events.jsonl"
         backend = ScriptedBackend([_shell("echo hi"), _say("done")])
@@ -214,9 +276,6 @@ class HeadlessRunTests(unittest.TestCase):
         for expected in ("turn.start", "tool.call", "turn.end"):
             self.assertIn(expected, types)
 
-
-if __name__ == "__main__":
-    unittest.main()
 
 if __name__ == "__main__":
     unittest.main()
