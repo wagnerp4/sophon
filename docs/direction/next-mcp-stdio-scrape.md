@@ -17,7 +17,7 @@ Ship a real **stdio** MCP client for servers sophon does not wrap in-process, th
 3. Same harness table: deny / ask / allow. Plan mode denies write-shaped MCP tools. Scrape is read by default. `ask` if the tool can hit arbitrary URLs without a host allowlist.
 4. No `/mcp call` in v1. Human debug: `/mcp status`, `/mcp list`, `/tools mcp`.
 5. `SOPHON_MCP=0` disables the origin. Yaml has no secrets.
-6. First test bed: `/energy api` or LM Studio tool loop. HF generate-then-display waits on backend work (unchanged from mcp README).
+6. First test bed: `/energy api` or LM Studio tool loop. HF tool calls are parsed from text and are not the first test bed.
 
 ## Substeps
 

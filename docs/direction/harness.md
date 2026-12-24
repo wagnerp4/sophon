@@ -16,7 +16,7 @@ A model without a harness can only emit text. A harness without a model is a scr
 
 ## Current behavior
 
-- Tools attach in LM Studio (and other server backends that speak tool calls). HF chat is still primarily generate-then-display.
+- Tools attach in LM Studio (and other server backends that speak tool calls). HF chat parses tool calls from generated text (`backend/hf/tool_parse.py`), with no constrained decode.
 - Enablement is env-driven capability: `SOPHON_SHELL_TOOLS`, `SOPHON_OBSIDIAN_TOOLS`, `SOPHON_GOOGLE_TOOLS`, `SOPHON_OVERLEAF_TOOLS`, `SOPHON_EDITOR_TOOLS` (default on), TTS/SST flags. Env flags put a tool in the schema. They do not authorize a call.
 - Authorization is the harness policy under `.sophon/harness.yaml` (shareable) plus `.sophon/harness.local.yaml` (option 2, gitignored). Merge order: defaults, project yaml, local yaml, in-session grants.
 - Rules are Claude-style `Tool` / `Tool(specifier)` with `*`. Evaluation order: deny, then ask, then allow. Compound shell commands (`&&`, `||`, `;`, `|`) must match per subcommand. A grant of `shell_exec(git *)` does not cover `git status && Remove-Item -Recurse -Force C:\`.
@@ -25,7 +25,7 @@ A model without a harness can only emit text. A harness without a model is a scr
 - `shell_cd` prompts when the resolved path leaves the workspace (empty/`~` is home).
 - Reads (`shell_ls`, `shell_read`, `editor_read`, vault/zotero/overleaf/google) are not prompted inside the workspace.
 - Human-typed commands in the editor Terminal tab are not gated.
-- `/tools` lists bound packs (today: NexusTools only. MCP count is 0). `/permissions` lists merged rules. `/permissions reload` re-reads yaml. `/mode plan|chat|agent` is session-only permission. `/energy local|api` is the scarce-resource swap ([energy.md](energy.md)). `/compact` is conversation compact, not `/memory compact` ([compact.md](compact.md)). Plan and chat deny `shell_exec`, proposes, and out-of-workspace `shell_cd`. Agent uses the 1/2/3 policy. In the TUI the prompt starts on decline, and keys that could approve count only after 0.7 s without typing. Esc and 3 decline at once. A pause that long in the middle of typing is taken as the end of it.
+- `/tools` lists bound packs (NexusTools, the in-process MCP retrace of Obsidian and Zotero, and injected tools. No stdio MCP client yet). `/permissions` lists merged rules. `/permissions reload` re-reads yaml. `/mode plan|chat|agent` is session-only permission. `/energy local|api` is the scarce-resource swap ([energy.md](energy.md)). `/compact` is conversation compact, not `/memory compact` ([compact.md](compact.md)). Plan and chat deny `shell_exec`, proposes, and out-of-workspace `shell_cd`. Agent uses the 1/2/3 policy. In the TUI the prompt starts on decline, and keys that could approve count only after 0.7 s without typing. Esc and 3 decline at once. A pause that long in the middle of typing is taken as the end of it.
 - Editor tools: `editor_read`, `editor_propose_edit`, `editor_status`. Disk writes wait for Review (Accept all / Decline all). `/assist status|accept|decline|undo|redo`.
 - Shell: one command at a time in the editor Terminal tab and in `shell_exec`. Timeout `SOPHON_SHELL_TIMEOUT_S`.
 - Traces: turn traces in chat include permission (allow / ask:once / ask:persist / ask:deny / deny). Session log under `data/chat_logs/` (or `~/.cache/sophon/chat_logs` when the checkout is on `/mnt/c` from WSL).
