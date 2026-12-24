@@ -82,7 +82,7 @@ Not wrapping Claude Code / Codex / DSH as the child runtime. No plugin marketpla
 
 ## Unfinished relative to the shared contract
 
-Worktrees, background children + settlement, stdio MCP, hooks, named catalog, an append-only event log, an agent task suite. Energy, compact and the OS sandbox have shipped. Gap list against published harness principles: `Harness gap backlog` in [../TODO.md](../TODO.md).
+Worktrees, background children + settlement, stdio MCP, hooks, named catalog, an append-only event log, an agent task suite. Energy and compact have shipped; the OS sandbox has shipped steps 1-8 ([sandbox.md](sandbox.md)). Gap list against published harness principles: `Harness gap backlog` in [../TODO.md](../TODO.md).
 
 ## References
 

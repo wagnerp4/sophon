@@ -24,23 +24,23 @@ Product constraints and intended architecture: [VISION.md](VISION.md), [directio
 - Harness gap backlog (2026-12-24)
     - Source: the published harness principles (vault `Engineering/Software Engineering/Harness Engineering`, `Principle Catalog`) set against these docs and `main`. Full analysis: vault note `Sophon/Harness/Principle Gap Analysis`. Order: G2, G1, then the rest top down.
     - Measurement
-        - TODO(G1): agent task suite. A fixed local model runs 20-50 tasks taken from real failures, several runs each. Report pass rate, rounds, tokens, wall time. Regression set held near 100%. Every harness change below is judged on it. `engine.md` step 1 (perf bench) is a part of it
+        - TODO(G1): agent task suite. A fixed local model runs 20-50 tasks taken from real failures, several runs each. Report pass rate, rounds, tokens, wall time. Regression set held near 100%. Every harness change below is judged on it. The perf bench in the engine plan (PR #19, step 1) is a part of it
         - TODO(G2): append-only JSONL event log per session: every model message, tool call with its result, compact event, permission decision, sandbox profile. Feeds G1, resume and `/sandbox check`. Replaces the text tee in `cli/host/session_log.py` as the source of truth
     - Loop guards (`cli/agent_runtime.py`)
         - TODO(G3): default round cap instead of unlimited when `SOPHON_TOOL_MAX_ROUNDS` is unset. Block a repeated identical tool call in code. Check a stop flag between tool calls and bind Esc to it in the chat screen. Return argument parse errors to the model instead of dispatching `{}` or `{"text": raw}`. Run tool calls only from a response that ended normally
         - TODO(G4): `truncate_output` keeps head and tail, writes the full output to the command's scratch folder, and returns the path. Test and build failures sit at the end
         - TODO(G5): context check after each tool result inside a turn: trim old tool results by rule first, compact second, stop with an error when one item refills the window
     - Request layout and cost
-        - TODO(G6): stable prefix for all backends (`engine.md` step 2): memory pack and retrieval move after the conversation, tool order fixed, no per-turn values before the history
-        - TODO(G7): per-section token count (system, tools, rules, memory, skills, retrieval, history) in `/context` or `/tools`. The default tool prefix alone was 2,963 tokens
+        - TODO(G6): stable prefix for all backends (engine plan, PR #19, step 2): memory pack and retrieval move after the conversation, tool order fixed, no per-turn values before the history
+        - TODO(G7): per-section token count (system, tools, rules, memory, skills, retrieval, history) in `/context` or `/tools`. The default tool prefix alone measured 2,963 tokens (engine plan, PR #19)
         - TODO(G8): narrow default tool set for small local routes via `tools:` on a built-in profile. Defer MCP schemas behind a search tool once they pass a share of the window
         - TODO(G9): Anthropic `cache_control` breakpoints after the stable layers; ledger rows split cache reads and writes
     - Security
         - TODO(G10): option 2 never persists a wildcard for an interpreter, shell or package runner (`python *`, `bash *`, `npm run *`, `uv run *`). `harness/match.py` `infer_persist_rules`
-        - TODO(G11): skills catalog reads `.cursor/skills` and `.claude/skills` of a project only when the root is trusted, as `context/rules.py` does for AGENTS.md
+        - TODO(G11): skills catalog reads `.cursor/skills` and `.claude/skills` of a project only when the root is trusted, as `processing/text/context/rules.py` does for AGENTS.md
         - TODO(G12): stdio MCP servers run inside a sandbox profile, with a pinned package version (amended in `direction/next-mcp-stdio-scrape.md`)
         - TODO(G13): after untrusted content (scrape, web, mail) enters a session, outbound and write-shaped tools switch to ask
-        - Open: G14 sandbox residuals stay in `direction/sandbox.md` steps 9-10 and D4-D5
+        - Open: G14 sandbox residuals stay in `direction/sandbox.md` steps 9-10 and the D4-D5 items above
     - Loop plan: G15 amendments are in `direction/next-solve-until-done.md`
 - Skills
     - Name: Lembas
