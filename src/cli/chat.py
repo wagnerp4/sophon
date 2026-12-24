@@ -5771,11 +5771,10 @@ def _run_tool_loop(
     tools: list[dict],
 ) -> _ServerLoopOutcome:
     from cli.agent_runtime import run_tool_loop
-    from cli.turn_budget import TurnBudget
+    from cli.turn_compact import turn_budget_for
 
-    budget = TurnBudget(
-        context_length=_context_length_for(state),
-        reserve=int(state.params.max_new_tokens or 0),
+    budget = turn_budget_for(
+        state, context_length=_context_length_for(state), auto=_compact_auto_on(state), say=_emit
     )
     outcome = run_tool_loop(
         state,
