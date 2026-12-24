@@ -25,6 +25,7 @@ from cli.chat_events import attach_chat_events, end_chat_events, turn_span
 from cli.completion_check import DEFAULT_MAX_CHECKS, completion_gate
 from cli.hook_wiring import apply_prompt_hook, attach_hooks
 from cli.host.event_log import redact_text
+from cli.turn_compact import TASK_CONTEXT_LENGTH, task_turn_budget
 from eval.agent.metrics import (
     STOP_COMPLETED,
     STOP_ERROR,
@@ -84,6 +85,8 @@ class RunSpec:
     hook_files: tuple[Path, ...] = ()
     # Completion checks before the run may end; 0 turns them off (cli.completion_check).
     completion_checks: int = DEFAULT_MAX_CHECKS
+    # The model's context window, for the in-turn check that trims or stops an over-full turn.
+    context_length: int = TASK_CONTEXT_LENGTH
 
 
 @dataclass
@@ -136,6 +139,7 @@ class RunReport:
                 "workdir": str(self.spec.workdir),
                 "max_rounds": self.spec.max_rounds,
                 "completion_checks_max": self.spec.completion_checks,
+                "context_length": self.spec.context_length,
                 "allow": list(self.spec.allow),
                 "hooks": [str(path) for path in self.spec.hook_files],
             },
@@ -219,6 +223,7 @@ def run_headless(
                 execute_tool=executor,
                 complete_turn=meter,
                 gate=gate,
+                budget=task_turn_budget(state, context_length=spec.context_length),
             )
         final = outcome.text
         rounds = outcome.rounds
@@ -357,6 +362,14 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--context-length",
+        type=int,
+        default=TASK_CONTEXT_LENGTH,
+        metavar="TOKENS",
+        help=f"the model's context window (default: {TASK_CONTEXT_LENGTH}); an over-full turn "
+        "trims older tool results, then stops",
+    )
+    parser.add_argument(
         "--hooks",
         action="append",
         default=[],
@@ -397,6 +410,8 @@ def main(
         parser.error("--timeout-s and --command-timeout-s must be positive")
     if args.completion_checks < 0:
         parser.error("--completion-checks cannot be negative")
+    if args.context_length < 1:
+        parser.error("--context-length must be positive")
     hook_files = tuple(Path(raw).expanduser().resolve() for raw in args.hooks)
     for path in hook_files:
         if not path.is_file():
@@ -416,6 +431,7 @@ def main(
         command_timeout_s=args.command_timeout_s,
         hook_files=hook_files,
         completion_checks=args.completion_checks,
+        context_length=args.context_length,
     )
     mirror = out if args.output_format == "stream-json" else None
     report = run_headless(spec, complete_turn=complete_turn, event_mirror=mirror)

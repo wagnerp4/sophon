@@ -16,6 +16,7 @@ from cli.advisor import Advisor, AdvisorBudget, AdvisorConfig
 from cli.advisor_call import advisor_complete
 from cli.agent_runtime import complete_chat_turn, run_tool_loop
 from cli.completion_check import DEFAULT_MAX_CHECKS, completion_gate
+from cli.turn_compact import TASK_CONTEXT_LENGTH, task_turn_budget
 from eval.agent.hooks import SuiteHooks, attach_suite_hooks
 from eval.agent.metrics import (
     STOP_COMPLETED,
@@ -78,6 +79,8 @@ class AttemptSpec:
     hooks: SuiteHooks | None = None
     # Completion checks per attempt (cli.completion_check): 0 turns them off, as before they existed.
     completion_checks: int = DEFAULT_MAX_CHECKS
+    # The model's context window, for the in-turn trim-or-stop check (cli.turn_compact).
+    context_length: int = TASK_CONTEXT_LENGTH
 
 
 @dataclass
@@ -160,6 +163,7 @@ def run_attempt(
             complete_turn=meter,
             advisor=advisor,
             gate=gate,
+            budget=task_turn_budget(state, context_length=spec.context_length),
         )
         rounds = outcome.rounds
         tool_calls = len(outcome.tools)
