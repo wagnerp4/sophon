@@ -55,6 +55,7 @@ flowchart LR
 - `/skill detach [name]` - drop one attached body, or all if no name
 - `/skill create <name> [--user] [description]` - scaffold a spec-valid folder, queue Review
 - `/skill import <path> [--user]` - copy a `SKILL.md` directory into `.sophon/skills` (or user), validate frontmatter, Review
+- `/skill draft <ids|smoke|all|kind:KIND> [N]` - a writer model drafts a skill from failing tasks, the local executor re-tests it with and without it, a fresh verifier checks it; offered to Review only when the gate allows. See [skill writer](../reference/skill-writer.md)
 
 `create-skill` is also a bundled skill at `.sophon/skills/create-skill/SKILL.md`. The slash command writes the file. The skill teaches the model how to draft one.
 

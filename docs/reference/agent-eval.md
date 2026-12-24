@@ -268,6 +268,7 @@ validity). A candidate without a result shows `-`.
 | `src/eval/agent/runner.py` | Suite runner, transcripts, harness spec |
 | `src/eval/agent/cli.py` | `sophon-cli eval-agent` |
 | `src/eval/agent/slash.py` | `/eval agent`, and the `advisor=` token |
+| `src/eval/skills/` | Skill drafts: writer, paired re-test, verifier ([skill writer](skill-writer.md)) |
 | `src/eval/agent/results_cache.py` | Measured results per model and quant, `.sophon/agent-eval-cache.json` |
 | `src/eval/agent/probe.py` | Tool-call probe: five scripted requests, parse-valid and correct-tool rates |
 | `src/cli/setup_measure.py` | `/setup measure`: probe and smoke on the top local candidates without a result |
