@@ -181,6 +181,8 @@ def complete_chat_turn(state: object, messages: list[dict[str, object]], tools: 
         tools=len(tools or []),
         max_new_tokens=max_new_tokens,
         temperature=temperature,
+        request_messages=messages,
+        request_tools=tools,
     ) as call:
         if backend_id == "hf":
             from backend.hf.backend import hf_chat_complete

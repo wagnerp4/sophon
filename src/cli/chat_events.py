@@ -17,7 +17,9 @@ from cli.host.event_log import (
     event_log_path_from_env,
     new_span_id,
     redact_value,
+    request_capture_enabled,
 )
+from cli.host.request_log import RequestCapture
 
 # Span tree: run (session) > turn > model call | tool call | compaction.
 
@@ -119,9 +121,18 @@ def session_config(state: object) -> dict[str, Any]:
 class ChatEvents:
     """Emits the session's events, keeping the span ids that parent each new event."""
 
-    def __init__(self, log: EventLog, root: Path, *, run_span: str | None = None) -> None:
+    def __init__(
+        self,
+        log: EventLog,
+        root: Path,
+        *,
+        run_span: str | None = None,
+        capture: RequestCapture | None = None,
+    ) -> None:
         self.log = log
         self.root = root
+        # Set only when SOPHON_EVENT_REQUESTS is on; subagent views share it with their parent.
+        self.capture = capture
         # A subagent view passes its own span id as run_span, so its turns hang under the subagent.
         self.run_span = run_span or new_span_id()
         self.turn_span: str | None = None
@@ -217,7 +228,9 @@ class ChatEvents:
                 "seed_len": seed_len,
             },
         )
-        record = SubagentSpan(events=ChatEvents(self.log, self.root, run_span=span))
+        record = SubagentSpan(
+            events=ChatEvents(self.log, self.root, run_span=span, capture=self.capture)
+        )
         t0 = time.perf_counter()
         try:
             with record.events.turn():
@@ -250,23 +263,25 @@ class ChatEvents:
         tools: int,
         max_new_tokens: int | None,
         temperature: float | None,
+        request_messages: list[Any] | None = None,
+        request_tools: list[Any] | None = None,
     ) -> Iterator[ModelCall]:
         span = new_span_id()
         parent = self.parent_span
-        self.log.emit(
-            "model.request",
-            span_id=span,
-            parent_span_id=parent,
-            data={
-                "provider": provider,
-                "model": model,
-                "purpose": purpose,
-                "messages": messages,
-                "tools": tools,
-                "max_new_tokens": max_new_tokens,
-                "temperature": temperature,
-            },
-        )
+        data: dict[str, Any] = {
+            "provider": provider,
+            "model": model,
+            "purpose": purpose,
+            "messages": messages,
+            "tools": tools,
+            "max_new_tokens": max_new_tokens,
+            "temperature": temperature,
+        }
+        if self.capture is not None and request_messages is not None:
+            # Items are written before the request that names them, so a reader meets them first.
+            data["messages_ref"] = self.capture.refs(request_messages, parent_span_id=span)
+            data["tools_ref"] = self.capture.refs(request_tools or [], parent_span_id=span)
+        self.log.emit("model.request", span_id=span, parent_span_id=parent, data=data)
         call = ModelCall()
         t0 = time.perf_counter()
         try:
@@ -420,7 +435,8 @@ def attach_chat_events(state: object, root: Path) -> ChatEvents | None:
     except OSError as exc:
         print(f"(event log disabled: {exc})", file=sys.stderr)
         return None
-    events = ChatEvents(log, root)
+    capture = RequestCapture(log) if request_capture_enabled() else None
+    events = ChatEvents(log, root, capture=capture)
     events.session_start(session_config(state))
     return events
 
@@ -453,6 +469,8 @@ def model_span(
     tools: int,
     max_new_tokens: int | None,
     temperature: float | None,
+    request_messages: list[Any] | None = None,
+    request_tools: list[Any] | None = None,
 ) -> Iterator[ModelCall]:
     """One model request. Without an event log, yields a throwaway ModelCall."""
     events = events_of(state)
@@ -470,6 +488,8 @@ def model_span(
         tools=tools,
         max_new_tokens=max_new_tokens,
         temperature=temperature,
+        request_messages=request_messages,
+        request_tools=request_tools,
     ) as call:
         yield call
 

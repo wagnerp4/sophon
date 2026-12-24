@@ -102,6 +102,12 @@ def event_log_path_from_env(session_id: str) -> Path | None:
     return Path(raw).expanduser()
 
 
+def request_capture_enabled() -> bool:
+    """SOPHON_EVENT_REQUESTS: on to record the full request of every model call. Off by default."""
+    raw = os.environ.get("SOPHON_EVENT_REQUESTS", "0").strip().lower()
+    return raw in {"1", "true", "yes", "on"}
+
+
 class EventLog:
     """Appends one JSON object per line and flushes each line before returning."""
 

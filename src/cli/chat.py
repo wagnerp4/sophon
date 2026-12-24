@@ -5894,6 +5894,7 @@ def _run_generation(state: _SessionState) -> None:
                 tools=0,
                 max_new_tokens=state.params.max_new_tokens,
                 temperature=state.params.temperature,
+                request_messages=call_messages,
             ) as call:
                 t0 = time.perf_counter()
                 completion = server_chat_complete(
@@ -5927,6 +5928,7 @@ def _run_generation(state: _SessionState) -> None:
                 tools=0,
                 max_new_tokens=state.params.max_new_tokens,
                 temperature=state.params.temperature,
+                request_messages=call_messages,
             ) as call:
                 result: GenerationResult = generate_response(
                     state.processor,
