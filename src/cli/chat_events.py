@@ -9,7 +9,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from cli.host.event_log import (
     EventLog,
@@ -424,14 +424,19 @@ def _role_counts(messages: list[dict[str, Any]]) -> dict[str, int]:
     return counts
 
 
-def attach_chat_events(state: object, root: Path) -> ChatEvents | None:
-    """Open the session log when SOPHON_EVENT_LOG allows it and record session.start."""
+def attach_chat_events(
+    state: object, root: Path, *, mirror: TextIO | None = None
+) -> ChatEvents | None:
+    """Open the session log when SOPHON_EVENT_LOG allows it and record session.start.
+
+    mirror, when given, also receives every event line (a headless run printing its events).
+    """
     session_id = new_span_id()
     try:
         path = event_log_path_from_env(session_id)
-        if path is None:
+        if path is None and mirror is None:
             return None
-        log = EventLog(path, session_id)
+        log = EventLog(path, session_id, mirror=mirror)
     except OSError as exc:
         print(f"(event log disabled: {exc})", file=sys.stderr)
         return None

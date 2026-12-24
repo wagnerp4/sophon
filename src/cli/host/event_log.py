@@ -109,20 +109,28 @@ def request_capture_enabled() -> bool:
 
 
 class EventLog:
-    """Appends one JSON object per line and flushes each line before returning."""
+    """Appends one JSON object per line to a file and/or a stream, flushing each line.
 
-    def __init__(self, path: Path, session_id: str) -> None:
-        self.path = path.expanduser().resolve()
+    path None with a mirror writes to the stream only (a headless run that prints its events).
+    """
+
+    def __init__(
+        self, path: Path | None, session_id: str, *, mirror: TextIO | None = None
+    ) -> None:
+        self.path = path.expanduser().resolve() if path is not None else None
         self.session_id = session_id
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        # Held open for the session; closed by close(), not by a with-block.
-        self._file: TextIO | None = open(self.path, "a", encoding="utf-8")  # noqa: SIM115
+        self._file: TextIO | None = None
+        if self.path is not None:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            # Held open for the session; closed by close(), not by a with-block.
+            self._file = open(self.path, "a", encoding="utf-8")  # noqa: SIM115
+        self._mirror: TextIO | None = mirror
         self._lock = threading.Lock()
         self._seq = 0
 
     @property
     def closed(self) -> bool:
-        return self._file is None
+        return self._file is None and self._mirror is None
 
     def emit(
         self,
@@ -134,7 +142,7 @@ class EventLog:
     ) -> None:
         """Write one event. A write error turns the log off and says so on stderr; the chat goes on."""
         with self._lock:
-            if self._file is None:
+            if self.closed:
                 return
             self._seq += 1
             record = {
@@ -150,19 +158,29 @@ class EventLog:
             line = json.dumps(
                 record, ensure_ascii=False, separators=(",", ":"), allow_nan=False
             )
-            try:
-                self._file.write(line + "\n")
-                self._file.flush()
-            except OSError as exc:
-                print(f"(event log disabled: {exc})", file=sys.stderr)
-                self._file.close()
-                self._file = None
+            if self._file is not None:
+                try:
+                    self._file.write(line + "\n")
+                    self._file.flush()
+                except OSError as exc:
+                    print(f"(event log disabled: {exc})", file=sys.stderr)
+                    self._file.close()
+                    self._file = None
+            if self._mirror is not None:
+                try:
+                    self._mirror.write(line + "\n")
+                    self._mirror.flush()
+                except OSError as exc:
+                    print(f"(event stream disabled: {exc})", file=sys.stderr)
+                    self._mirror = None
 
     def close(self) -> None:
         with self._lock:
             if self._file is not None:
                 self._file.close()
                 self._file = None
+            # The mirror is the caller's stream: it is flushed, never closed here.
+            self._mirror = None
 
 
 def read_events(path: Path) -> list[dict[str, Any]]:

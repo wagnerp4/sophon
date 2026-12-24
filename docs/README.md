@@ -4,7 +4,7 @@ CLI and library wrappers around local Hugging Face weights, with optional retrie
 (LEANN index, LightRAG structure, Adaptive-RAG gate) and persistent SQLite chat memory.
 
 Long-term product map (harness, editor, dashboard, subagents, swarms, self-evolution, constraints):
-[VISION.md](VISION.md) and [direction/](direction/README.md). Harness vs production CLIs: [direction/harness-comparison.md](direction/harness-comparison.md). Subagent spawn and 3090/API placement: [direction/subagents.md](direction/subagents.md). Item backlog: [TODO.md](TODO.md). Per-session JSONL event log (schema, switch, crash behaviour): [reference/event-log.md](reference/event-log.md).
+[VISION.md](VISION.md) and [direction/](direction/README.md). Harness vs production CLIs: [direction/harness-comparison.md](direction/harness-comparison.md). Subagent spawn and 3090/API placement: [direction/subagents.md](direction/subagents.md). Item backlog: [TODO.md](TODO.md). Per-session JSONL event log (schema, switch, crash behaviour): [reference/event-log.md](reference/event-log.md). Headless one-task runs (`sophon-cli run`, JSON result, exit codes): [reference/headless-run.md](reference/headless-run.md).
 
 ## Install
 
