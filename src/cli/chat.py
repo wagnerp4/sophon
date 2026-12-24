@@ -2116,6 +2116,16 @@ def _cmd_rules(state: _SessionState, arg: str) -> bool:
 
 
 @_register(
+    "hooks",
+    "Project hooks: /hooks [status | approve]. Shows which of the repo's hooks are approved and what changed; approve accepts the current file.",
+)
+def _cmd_hooks(state: _SessionState, arg: str) -> bool:
+    from cli.hooks_commands import handle_hooks
+
+    return handle_hooks(state, arg)
+
+
+@_register(
     "setup",
     "Device recommender: /setup reads and prints top 10, then install rank 1 or skip. /setup apply | skip | why | measure (tool probe and smoke set on local candidates).",
 )

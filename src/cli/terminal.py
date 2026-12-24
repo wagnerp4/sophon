@@ -871,3 +871,8 @@ def rules_list_command(repo: Path, vault: Path | None, project: str | None) -> N
     notes = [n for n in load_notes(root) if proj.wants(n)]
     for note in sorted(notes, key=lambda n: (n.layer != "project", n.order, n.rel)):
         click.echo(f"  {note.layer:<7} {note.order:>3}  {note.rel}  ({note.title})")
+
+
+from cli.hooks_cli import hooks_group  # noqa: E402 - registered after cli is defined
+
+cli.add_command(hooks_group)
