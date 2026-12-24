@@ -12,8 +12,10 @@ import os
 import sys
 from pathlib import Path
 
+from cli.setup_recommend import server_quant_label
 from eval.agent.attempt import AttemptSpec
 from eval.agent.report import format_table
+from eval.agent.results_cache import ModelKey, record_report
 from eval.agent.runner import run_suite
 from eval.agent.task import AgentTask, load_agent_tasks, select_tasks
 from utils.device.env_bootstrap import load_sophon_dotenv, sophon_project_root
@@ -170,6 +172,8 @@ def main(argv: list[str] | None = None) -> int:
     print()
     print(format_table(report))
     print(f"results: {run_dir / 'results.json'}")
+    key = ModelKey(args.backend, args.model, server_quant_label(args.model))
+    print(record_report(sophon_project_root(), key, report, run_dir))
     if report.infra_error_rate > 0:
         print(
             f"sophon-cli eval-agent: {report.infra_error_rate:.0%} of attempts failed for "

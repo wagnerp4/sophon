@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from cli.setup_recommend import server_quant_label
 from eval.agent.attempt import AttemptSpec
 from eval.agent.cli import LOCAL_BACKENDS, default_out_dir, default_tasks_dir
 from eval.agent.report import format_table
+from eval.agent.results_cache import ModelKey, record_report
 from eval.agent.runner import run_suite
 from eval.agent.task import load_agent_tasks, select_tasks
 from utils.device.env_bootstrap import sophon_project_root
@@ -63,3 +65,5 @@ def run_agent_slash(state: object, args: list[str], emit: Emit) -> None:
     emit(
         f"(eval agent done pass={report.pass_rate:.3f} n={report.attempts} out={run_dir / 'results.json'})"
     )
+    key = ModelKey(backend, model, server_quant_label(model))
+    emit(record_report(sophon_project_root(), key, report, run_dir))
