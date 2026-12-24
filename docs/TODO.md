@@ -33,7 +33,7 @@ Product constraints and intended architecture: [VISION.md](VISION.md), [directio
     - Request layout and cost
         - TODO(G6): stable prefix for all backends (engine plan, PR #19, step 2): memory pack and retrieval move after the conversation, tool order fixed, no per-turn values before the history
         - TODO(G7): per-section token count (system, tools, rules, memory, skills, retrieval, history) in `/context` or `/tools`. The default tool prefix alone measured 2,963 tokens (engine plan, PR #19)
-        - TODO(G8): narrow default tool set for small local routes via `tools:` on a built-in profile. Defer MCP schemas behind a search tool once they pass a share of the window
+        - TODO(G8): tool search that loads tools outside the core set on demand (CTX-2, PROT-4), and deferring MCP schemas behind it once they pass a share of the window. The core set per route and the MCP allowlist are in `tool_sets:` (sandbox.md, Tool sets per route)
         - TODO(G9): Anthropic `cache_control` breakpoints after the stable layers; ledger rows split cache reads and writes. Breakpoints and the split are in; open: a measured cache hit rate on a real session and the 1-hour TTL choice
     - Security
         - TODO(G12): stdio MCP servers run inside a sandbox profile, with a pinned package version (amended in `direction/next-mcp-stdio-scrape.md`)

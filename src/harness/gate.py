@@ -30,6 +30,14 @@ from harness.policy import (
     policy_file_paths,
 )
 from harness.sandbox_profile import VM_ACTING_TOOLS, VM_TOOL_NAMES
+from harness.toolset import (
+    PROFILE,
+    ToolSetChoice,
+    ToolSetConfig,
+    choose_toolset,
+    parse_toolset_config,
+    select_tools,
+)
 
 GATED_TOOLS = (
     frozenset({"shell_exec", "editor_propose_edit", "memory_propose", "subagent", "subagent_fork", "github_create"})
@@ -121,14 +129,34 @@ class Harness:
     def sandbox_profile(self):
         return self.resolve_sandbox().profile
 
-    def filter_schema(self, rows: list) -> list:
-        """Inventory rows the active profile lets the model see. Injected tools go under net: none."""
+    def toolset_config(self) -> ToolSetConfig:
+        return parse_toolset_config(self.policy.tool_sets)
+
+    def toolset_choice(self, context_window: int | None) -> ToolSetChoice | None:
+        """The tool set this route is offered. A profile with a tools: list replaces the default."""
         profile = self.sandbox_profile
+        if profile is not None and profile.tools:
+            return ToolSetChoice(PROFILE, f"profile {profile.name} sets tools:")
+        if context_window is None:
+            return None
+        return choose_toolset(self.toolset_config(), route=self.route, context_window=context_window)
+
+    def filter_schema(self, rows: list, *, context_window: int | None = None) -> list:
+        """Inventory rows the model is offered. Injected tools go under net: none.
+
+        context_window (tokens) picks the route's tool set (harness.toolset) before the profile's
+        allow-list applies. Without it, every row is kept, as before.
+        """
+        profile = self.sandbox_profile
+        choice = self.toolset_choice(context_window)
+        offered = rows
+        if choice is not None and choice.name != PROFILE:
+            offered = select_tools(rows, choice, self.toolset_config(), route=self.route)
         if profile is None:
-            return rows
+            return offered
         return [
             row
-            for row in rows
+            for row in offered
             if profile.allows_tool(row.name) and not (profile.net == "none" and row.origin == "injected")
         ]
 
