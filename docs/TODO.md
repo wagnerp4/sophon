@@ -34,7 +34,7 @@ Product constraints and intended architecture: [VISION.md](VISION.md), [directio
         - TODO(G6): stable prefix for all backends (engine plan, PR #19, step 2): memory pack and retrieval move after the conversation, tool order fixed, no per-turn values before the history
         - TODO(G7): per-section token count (system, tools, rules, memory, skills, retrieval, history) in `/context` or `/tools`. The default tool prefix alone measured 2,963 tokens (engine plan, PR #19)
         - TODO(G8): narrow default tool set for small local routes via `tools:` on a built-in profile. Defer MCP schemas behind a search tool once they pass a share of the window
-        - TODO(G9): Anthropic `cache_control` breakpoints after the stable layers; ledger rows split cache reads and writes
+        - TODO(G9): Anthropic `cache_control` breakpoints after the stable layers; ledger rows split cache reads and writes. Breakpoints and the split are in; open: a measured cache hit rate on a real session and the 1-hour TTL choice
     - Security
         - TODO(G10): option 2 never persists a wildcard for an interpreter, shell or package runner (`python *`, `bash *`, `npm run *`, `uv run *`). `harness/match.py` `infer_persist_rules`
         - TODO(G11): skills catalog reads `.cursor/skills` and `.claude/skills` of a project only when the root is trusted, as `processing/text/context/rules.py` does for AGENTS.md
