@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from eval.agent.attempt import AttemptSpec
@@ -20,7 +21,7 @@ from eval.skills.pipeline import (
 from eval.skills.selection import select_family
 from processing.text.skills import draft_proposal
 
-DEFAULT_DRAFT_ATTEMPTS = 3
+DEFAULT_DRAFT_ATTEMPTS = 5
 Emit = Callable[[str], None]
 Queue = Callable[[object, Any], str]
 Runner = Callable[..., DraftOutcome]
@@ -103,3 +104,30 @@ def run_skill_draft(
         from cli.chat import _queue_skill_proposal as queue
     proposal = draft_proposal(project_root, outcome.draft.text)
     emit(f"(skill {queue(state, proposal)})")
+
+
+def run_skill_draft_headless(
+    selector: str,
+    attempts: int,
+    backend: str,
+    model: str,
+    project_root: Path,
+    *,
+    emit: Emit = print,
+    runner: Runner = run_draft,
+) -> None:
+    """`sophon-cli skill-draft`: the same pipeline with no chat. Nothing is queued; the draft is
+    kept in scratch and the chat command to accept it is printed."""
+
+    def queue_for_chat(state: object, proposal: Any) -> str:
+        return (
+            "not queued (headless): accept it in the chat with "
+            f"/skill import <draft folder above>/SKILL.md (proposed name {proposal.name})"
+        )
+
+    state = SimpleNamespace(
+        backend_id=backend, server_model=model, project_root=project_root
+    )
+    run_skill_draft(
+        state, f"{selector} {attempts}", emit, runner=runner, queue=queue_for_chat
+    )

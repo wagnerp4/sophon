@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import os
 import sys
 import tempfile
@@ -145,3 +146,72 @@ class SkillDraftCommandTests(unittest.TestCase):
         self.assertIn(
             "(skill draft failed: RuntimeError: backend down)", self.lines[-1]
         )
+
+
+CLICK_AVAILABLE = importlib.util.find_spec("click") is not None
+
+
+class HeadlessSkillDraftTests(unittest.TestCase):
+    def test_headless_run_uses_the_pipeline_and_never_queues(self) -> None:
+        from cli.skill_draft_commands import run_skill_draft_headless
+
+        seen: dict = {}
+
+        def runner(request, *, complete, events, emit, **kwargs):
+            seen.update(
+                tasks=[t.id for t in request.tasks],
+                attempts=request.attempts,
+                events=events,
+            )
+            return DraftOutcome(offered=False, reason="not offered: no gain (test)")
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.dict(
+                os.environ,
+                {"SOPHON_AGENT_TASKS_DIR": "", "SOPHON_SKILL_WRITER": "anthropic:w"},
+            ),
+        ):
+            tasks_dir = Path(tmp) / "tasks"
+            tasks_dir.mkdir()
+            _write_task(tasks_dir, "write-two", smoke=True)
+            with mock.patch.dict(
+                os.environ, {"SOPHON_AGENT_TASKS_DIR": str(tasks_dir)}
+            ):
+                lines: list[str] = []
+                run_skill_draft_headless(
+                    "smoke",
+                    2,
+                    "lmstudio",
+                    "exec",
+                    Path(tmp),
+                    emit=lines.append,
+                    runner=runner,
+                )
+        self.assertEqual(seen, {"tasks": ["write-two"], "attempts": 2, "events": None})
+        self.assertTrue(any("no gain" in line for line in lines))
+
+    @unittest.skipUnless(CLICK_AVAILABLE, "needs click (the cli extra)")
+    def test_terminal_command_refuses_zero_attempts_and_needs_backend(self) -> None:
+        from click.testing import CliRunner
+
+        from cli.terminal import cli
+
+        runner = CliRunner()
+        result = runner.invoke(
+            cli,
+            [
+                "skill-draft",
+                "smoke",
+                "--backend",
+                "lmstudio",
+                "--model",
+                "m",
+                "--attempts",
+                "0",
+            ],
+        )
+        self.assertNotEqual(result.exit_code, 0)
+        self.assertIn("at least 1", result.output)
+        missing = runner.invoke(cli, ["skill-draft", "smoke"])
+        self.assertNotEqual(missing.exit_code, 0)

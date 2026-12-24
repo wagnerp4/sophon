@@ -21,7 +21,7 @@ In the chat, with `/backend lmstudio` or `/backend ollama` and `/model NAME` set
 /skill draft kind:bug-fix         # every task of one kind
 ```
 
-The default is three attempts per task. Output shows each arm's pass rate, tokens and time, the
+The default is five attempts per task. Output shows each arm's pass rate, tokens and time, the
 writer and verifier tokens, and the decision. An offered draft is queued with `/skill` Review
 (accept or decline there).
 
@@ -36,8 +36,9 @@ writer and verifier tokens, and the decision. An offered draft is queued with `/
 4. **Verify.** A verifier call sees the draft, the task list, the two arms' numbers and the
    failures with the skill. It sees none of the writer's messages. It must reply with
    `{"verdict": "approve" | "reject", ...}`. Anything else is a rejection.
-5. **Gate.** The draft is offered only when the with-skill arm passes at least as often as the
-   baseline and the verifier approves. Otherwise it is kept in scratch with the reason.
+5. **Gate.** The draft is offered only when the verifier approves and either the with-skill arm
+   passes **strictly more** attempts than the baseline, or it passes **equally often with fewer
+   tokens**. Otherwise it is kept in scratch with the reason.
 
 ## Where things go
 
@@ -54,8 +55,19 @@ the event log and in `draft.json`.
 ## Reading the result
 
 `draft.json` holds the paired numbers: `delta` is the with-skill pass rate minus the baseline.
-With the default three attempts and a few tasks, one attempt is a large step. A delta of zero
-offers the draft if the verifier approves, so read the per-task counts before accepting.
+With the default five attempts and a few tasks, one attempt is still a small step, so a gain of one
+pass can be noise. The gate needs a strict gain in passes, or a tie with fewer tokens; read the
+per-task counts before accepting.
+
+## From the shell
+
+`sophon-cli skill-draft` runs the same pipeline with no chat. It needs `SOPHON_SKILL_WRITER` and
+a local executor named by flags. Nothing is queued; the draft stays in scratch, and the chat
+command to accept it (`/skill import <folder>/SKILL.md`) is printed.
+
+```sh
+sophon-cli skill-draft kind:bug-fix --backend lmstudio --model qwen3-coder --attempts 5
+```
 
 ## Measuring the effect with `/eval agent`
 
