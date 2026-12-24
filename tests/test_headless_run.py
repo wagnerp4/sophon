@@ -276,6 +276,61 @@ class HeadlessRunTests(unittest.TestCase):
         for expected in ("turn.start", "tool.call", "turn.end"):
             self.assertIn(expected, types)
 
+    def _stream_argv(self) -> list[str]:
+        return [
+            "--prompt",
+            "task",
+            "--model",
+            "fake-model",
+            "--workdir",
+            str(self.workdir),
+            "--sandbox-profile",
+            "full",
+            "--allow",
+            "shell_exec",
+            "--output-format",
+            "stream-json",
+        ]
+
+    def test_stream_json_prints_events_in_order_then_the_result(self) -> None:
+        out = io.StringIO()
+        backend = ScriptedBackend([_shell("echo hi"), _say("done")])
+        code = main(self._stream_argv(), stdout=out, complete_turn=backend)
+        self.assertEqual(code, EXIT_COMPLETED)
+        lines = [json.loads(line) for line in out.getvalue().splitlines()]
+        result, events = lines[-1], lines[:-1]
+        self.assertEqual(result["type"], "result")
+        self.assertEqual(result["final_message"], "done")
+        self.assertIsNone(result["event_log"])
+        self.assertEqual(events[0]["type"], "session.start")
+        self.assertEqual(events[-1]["type"], "session.end")
+        self.assertEqual(
+            [event["seq"] for event in events], list(range(1, len(events) + 1))
+        )
+        types = {event["type"] for event in events}
+        self.assertTrue({"turn.start", "tool.call", "turn.end"} <= types)
+        self.assertNotIn("result", types)
+
+    def test_stream_json_still_streams_when_the_session_file_is_off(self) -> None:
+        # SOPHON_EVENT_LOG=0 is set in setUp: the stream is the only sink.
+        out = io.StringIO()
+        main(
+            self._stream_argv(), stdout=out, complete_turn=ScriptedBackend([_say("ok")])
+        )
+        first = json.loads(out.getvalue().splitlines()[0])
+        self.assertEqual(first["type"], "session.start")
+
+    def test_stream_and_file_carry_the_same_events(self) -> None:
+        log_path = self.tmp / "events.jsonl"
+        out = io.StringIO()
+        backend = ScriptedBackend([_shell("echo hi"), _say("done")])
+        with mock.patch.dict(os.environ, {"SOPHON_EVENT_LOG": str(log_path)}):
+            main(self._stream_argv(), stdout=out, complete_turn=backend)
+        lines = [json.loads(line) for line in out.getvalue().splitlines()]
+        streamed = lines[:-1]
+        self.assertEqual(streamed, read_events(log_path))
+        self.assertEqual(lines[-1]["event_log"], str(log_path.resolve()))
+
 
 if __name__ == "__main__":
     unittest.main()

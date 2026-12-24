@@ -10,6 +10,8 @@ Each chat session writes an append-only JSON Lines file: one JSON object per lin
 | `0`, `off`, `false`, `no` | Off. No file is created. |
 | any other value | On, written to that path. Sessions append to the same file; `session_id` tells them apart. |
 
+`sophon-cli run --output-format stream-json` also writes every line to stdout; see [headless-run.md](headless-run.md). That stream is separate from this switch.
+
 The default is on, as with `SOPHON_COMPACT`. Events hold full tool arguments and capped tool results, so turn it off where that is not acceptable.
 
 ## Line format

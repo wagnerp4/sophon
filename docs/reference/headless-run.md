@@ -38,7 +38,7 @@ The run takes its permissions only from the `--allow RULE` flags, and it does **
 | `--prompt TEXT` \| `-` | required | Task text, or `-` for stdin. |
 | `--model NAME` | required | Model name as the server lists it. |
 | `--backend` | `lmstudio` | `lmstudio` or `ollama`. Cloud APIs are not offered here. |
-| `--output-format` | `text` | `text`: the final message on stdout. `json`: one result object on stdout. |
+| `--output-format` | `text` | `text`: the final message on stdout. `json`: one result object on stdout. `stream-json`: the session events as JSONL, then the result object as the last line. |
 | `--max-rounds N` | `10` | Tool rounds before the model is asked for a final answer with no tools. |
 | `--timeout-s S` | `900` | Wall-clock budget for the whole run. |
 | `--command-timeout-s S` | `120` | Per shell command. |
@@ -103,7 +103,14 @@ One JSON object on stdout. `schema` is the result schema version, currently `1`.
 ## Event log
 
 The run writes the same JSONL events as a chat session: `session.start`, `turn.start`, `tool.call`,
-`tool.guard`, `turn.end`, `session.end`, plus the model spans. `SOPHON_EVENT_LOG` controls it.
+`tool.guard`, `turn.end`, `session.end`, plus the model spans. `SOPHON_EVENT_LOG` controls the file.
+
+With `--output-format stream-json` the same lines also go to stdout, in order, as they are written.
+The last line is the result object with `"type": "result"`, so a consumer reads until it sees that
+line. Event lines carry `schema`, `seq`, `type` and the other fields of the
+[event-log schema](event-log.md). Stream and file are independent: `SOPHON_EVENT_LOG=0` keeps the
+stream and drops the file. A run that fails before its loop starts (an unknown sandbox profile)
+prints only the result line.
 
 ## Measuring a change
 

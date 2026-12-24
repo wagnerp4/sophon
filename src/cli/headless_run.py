@@ -44,7 +44,7 @@ from utils.device.env_bootstrap import load_sophon_dotenv
 
 # Local servers only, as in eval-agent: a cloud API would spend money without a decision.
 LOCAL_BACKENDS = ("lmstudio", "ollama")
-OUTPUT_FORMATS = ("text", "json")
+OUTPUT_FORMATS = ("text", "json", "stream-json")
 DEFAULT_MAX_ROUNDS = 10
 RESULT_SCHEMA = 1
 
@@ -144,8 +144,11 @@ def run_headless(
     *,
     complete_turn: CompleteFn | None = None,
     clock: Clock = time.monotonic,
+    event_mirror: TextIO | None = None,
 ) -> RunReport:
     """Run the task once. complete_turn defaults to the chat backend; tests pass a scripted one.
+
+    event_mirror receives every event line as it is written (stream-json).
 
     Nothing the model or the backend does is raised out of here: a failure becomes status "error".
     """
@@ -172,7 +175,7 @@ def run_headless(
         harness=harness,
         shell_session=session,
     )
-    events = attach_chat_events(state, spec.workdir)
+    events = attach_chat_events(state, spec.workdir, mirror=event_mirror)
     state.events = events
     meter = UsageMeter(
         complete_turn or complete_chat_turn,
@@ -208,7 +211,9 @@ def run_headless(
     except Exception as exc:  # noqa: BLE001 - run boundary: the result names the error and exit code 3
         stop = STOP_ERROR
         error = f"{type(exc).__name__}: {exc}"
-    event_log = str(events.log.path) if events is not None else None
+    event_log = (
+        None if events is None or events.log.path is None else str(events.log.path)
+    )
     end_chat_events(state)
     status, exit_code = _status_for(stop, meter.backend_failed)
     return RunReport(
@@ -267,7 +272,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--output-format",
         choices=OUTPUT_FORMATS,
         default="text",
-        help="text: the final message; json: one result object on stdout",
+        help=(
+            "text: the final message; json: one result object on stdout; "
+            "stream-json: session events as JSONL, then the result as the last line"
+        ),
     )
     parser.add_argument("--backend", choices=LOCAL_BACKENDS, default="lmstudio")
     parser.add_argument(
@@ -360,7 +368,8 @@ def main(
         timeout_s=args.timeout_s,
         command_timeout_s=args.command_timeout_s,
     )
-    report = run_headless(spec, complete_turn=complete_turn)
+    mirror = out if args.output_format == "stream-json" else None
+    report = run_headless(spec, complete_turn=complete_turn, event_mirror=mirror)
     _print_report(report, args.output_format, out)
     return report.exit_code
 
@@ -371,5 +380,10 @@ def _print_report(report: RunReport, output_format: str, out: TextIO) -> None:
             print(redact_text(report.final_message), file=out)
         if report.error:
             print(f"sophon-cli run: {redact_text(report.error)}", file=sys.stderr)
+        return
+    if output_format == "stream-json":
+        # One line, after the events: a consumer reads "type": "result" as the end of the run.
+        line = {"type": "result", **report.to_json()}
+        print(json.dumps(line, ensure_ascii=False, separators=(",", ":")), file=out)
         return
     print(json.dumps(report.to_json(), ensure_ascii=False, indent=2), file=out)
