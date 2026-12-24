@@ -55,6 +55,10 @@ Skills: 12 · NexusTools: 18 · MCP: 24 · Injected: 3
 
 Short form when width is tight: `Tools: 45 (18n+24m+3i)`. `/tools` always prints the breakdown. Do not hide NexusTools inside the MCP count.
 
+## Server tools per route
+
+MCP tools reach the model's schema only where a route allows them. `tool_sets.mcp` in `.sophon/harness.yaml` maps a route glob to the connector names it keeps (`"*"` keeps all). Without a row, a full route keeps every connector, as before, and a core route (see [../../direction/sandbox.md](../../direction/sandbox.md#tool-sets-per-route)) keeps none. A new MCP server therefore does not widen a small local model's schema until its route is named. Per-route rows narrow the schema only. They never authorize a call: `Tool(specifier)` still decides that.
+
 ## `/tools` and `/help`
 
 `/help` stays grouped slash sections (session, model, generation, tools, speech, memory, skills, eval, train, later energy). The `tools` **section** documents NexusTools commands (`/search`, `/permissions`, `/obsidian-status`, …). It does not dump MCP names.

@@ -122,6 +122,26 @@ Resolution order: locked binding, `/sandbox NAME` session override, first matchi
 
 A lock binds what can be changed from chat, not the files: `harness.local.yaml` is human-written and can redefine a locked profile (even as `{backend: full}`) or add a locked binding that matches first. An empty route (no model loaded) matches no binding, not even a locked `*`.
 
+### Tool sets per route
+
+The model is offered one of two tool sets, chosen by its route's context window (`harness/toolset.py`, `tool_sets:` in `harness.yaml`):
+
+- **core**: `shell_ls`, `shell_read`, `shell_cd`, `shell_exec`, `editor_read`, `editor_propose_edit`. A route with a window at or below `small_window` (32768 by default; the chat's window is the loaded model's, or 32k for a local route whose window is unknown) gets this set.
+- **full**: every NexusTool, as before. Larger windows and API routes get it, and so does an unknown window.
+
+```yaml
+tool_sets:
+  small_window: 32768             # tokens; at or below this window the core set is offered
+  core: ["lmstudio:*"]            # route globs that always get the core set
+  full: ["api:*"]                 # route globs that always get the full set; beats core
+  mcp:                            # MCP connectors kept in the schema, per route glob
+    "lmstudio:*": [obsidian]      # "*" keeps all; a core route keeps none without a row
+```
+
+A profile's `tools:` list is an explicit choice and replaces the default: a route bound to `reader` above offers exactly what `reader` allows, whatever its window. Every offered tool still passes the profile's allow-list and `net` rules. `/tokens` prints the set a route is offered, its schema cost in tokens, and the full set's cost for comparison. Without a window (the default for a caller that passes none), nothing is narrowed.
+
+Not built yet: loading the tools outside the core set on demand (a search tool that returns their schemas, CTX-2 and PROT-4). Until then a small route that needs `vault_*` or `web_search` must be given a `full` or `tools:` row.
+
 ```text
 /sandbox                     profile, mode, backend, source, route
 /sandbox NAME                session override. Refused under a locked binding
