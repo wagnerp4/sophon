@@ -79,6 +79,7 @@ def run_in_process(
     import uuid
 
     from cli.agent_runtime import inject_system_extra, run_tool_loop
+    from cli.chat_events import subagent_span
 
     if session_tools is None or execute_tool is None:
         from cli.chat import _execute_one_tool, _session_tool_bundle
@@ -93,39 +94,55 @@ def run_in_process(
         seed = completed_turn_seed(list(getattr(parent_state, "messages", None) or []))
     else:
         seed = []
-    child = clone_child_session(
+    with subagent_span(
         parent_state,
+        run_id=run_id,
+        provider=provider,
         depth=child_depth,
-        seed=seed,
         agent_type=request.agent_type,
-    )
-    tools, extra = session_tools(child)
-    tools = filter_child_tools(list(tools or []), request.agent_type)
-    call_messages = [dict(m) for m in list(getattr(child, "messages", None) or [])]
-    call_messages.append({"role": "user", "content": request.prompt})
-    extras = [DELEGATION_SCOPE]
-    # sophon-004: the parent's repo rules go first, so the child follows the same AGENTS.md.
-    parent_rules = getattr(getattr(parent_state, "last_rules", None), "text", "")
-    if getattr(parent_state, "rules_enabled", False) and parent_rules:
-        extras.insert(0, parent_rules)
-    if extra:
-        extras.append(extra)
-    call_messages = inject_system_extra(call_messages, "\n\n".join(extras))
-    try:
-        outcome = run_tool_loop(
-            child,
-            call_messages,
-            tools=tools,
-            execute_tool=execute_tool,
-            complete_turn=complete_turn,
+        label=request.description,
+        prompt=request.prompt,
+        seed_len=len(seed),
+    ) as span:
+        child = clone_child_session(
+            parent_state,
+            depth=child_depth,
+            seed=seed,
+            agent_type=request.agent_type,
         )
-        text = str(outcome.text or "").strip()
-        stop = map_stop_reason(outcome.stop_reason)
-        diagnostic = None
-    except Exception as exc:
-        text = ""
-        stop = "error"
-        diagnostic = str(exc)
+        if span.events is not None:
+            # The child logs into its own span subtree, not the parent's turn.
+            child.events = span.events
+        tools, extra = session_tools(child)
+        tools = filter_child_tools(list(tools or []), request.agent_type)
+        call_messages = [dict(m) for m in list(getattr(child, "messages", None) or [])]
+        call_messages.append({"role": "user", "content": request.prompt})
+        extras = [DELEGATION_SCOPE]
+        # sophon-004: the parent's repo rules go first, so the child follows the same AGENTS.md.
+        parent_rules = getattr(getattr(parent_state, "last_rules", None), "text", "")
+        if getattr(parent_state, "rules_enabled", False) and parent_rules:
+            extras.insert(0, parent_rules)
+        if extra:
+            extras.append(extra)
+        call_messages = inject_system_extra(call_messages, "\n\n".join(extras))
+        try:
+            outcome = run_tool_loop(
+                child,
+                call_messages,
+                tools=tools,
+                execute_tool=execute_tool,
+                complete_turn=complete_turn,
+            )
+            text = str(outcome.text or "").strip()
+            stop = map_stop_reason(outcome.stop_reason)
+            diagnostic = None
+        except Exception as exc:
+            text = ""
+            stop = "error"
+            diagnostic = str(exc)
+        span.stop_reason = stop
+        span.diagnostic = diagnostic
+        span.output = text
     run = SubagentRun(
         id=run_id,
         provider=provider,

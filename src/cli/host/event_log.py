@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 # Bump when a field is renamed, removed or changes meaning. Adding fields keeps the version.
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 # Per string value in an event. Longer text keeps its head and says how much was cut.
 MAX_TEXT_CHARS = 16_000
 REDACTED = "[redacted]"

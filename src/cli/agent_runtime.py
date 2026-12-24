@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from backend.openai_compat import TRUNCATED_STOP_REASONS
-from cli.chat_events import guard_event, model_span, tool_event
+from cli.chat_events import guard_event, model_span, tool_event, tool_scope
 from cli.chat_trace import ToolCallTrace, args_preview, tool_api_label
 from cli.tool_guards import (
     CANCELLED_MESSAGE,
@@ -344,7 +344,8 @@ def run_tool_loop(
             tool_t0 = time.perf_counter()
             if hasattr(state, "tool_images"):
                 state.tool_images = []  # only what this call's executor leaves goes with its result
-            result = execute_tool(state, call)
+            with tool_scope(state) as tool_span:
+                result = execute_tool(state, call)
             latency = time.perf_counter() - tool_t0
             row = ToolCallTrace(
                 name=name or "unknown",
@@ -363,6 +364,7 @@ def run_tool_loop(
                 result=str(result),
                 ok=row.ok,
                 latency_s=latency,
+                span_id=tool_span,
             )
             if emit_tool is not None and not quiet:
                 emit_tool(name or "unknown", args, str(result), latency)
