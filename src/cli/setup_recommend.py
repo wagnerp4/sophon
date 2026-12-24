@@ -229,6 +229,12 @@ def infer_quant_label(text: str, cli_quant: str = "") -> str:
     return "server-gguf"
 
 
+def server_quant_label(name: str) -> str:
+    """The quant /setup gives a server-listed model. Measured results are keyed by this label."""
+    quant = infer_quant_label(name, "server-gguf")
+    return quant if quant != "fp16" else "server-gguf"
+
+
 def bytes_per_param(quant: str) -> float:
     return _QUANT_BYTES.get(quant, 0.55)
 
@@ -529,7 +535,7 @@ def _server_candidates(
         if is_non_chat_name(name):
             skipped += 1
             continue
-        quant = infer_quant_label(name, "server-gguf")
+        quant = server_quant_label(name)
         params_b = infer_params_b(name)
         model_max = infer_model_max_ctx(name)
         ctx, fits, weights, kv, headroom = _largest_fitting_ctx(
@@ -546,7 +552,7 @@ def _server_candidates(
         combo = SetupCombo(
             backend=backend,
             model_id=name,
-            quant=quant if quant != "fp16" else "server-gguf",
+            quant=quant,
             cli_quant="none",
             ctx=ctx,
             model_max_ctx=model_max,
