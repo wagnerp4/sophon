@@ -230,8 +230,10 @@ and queue a Review ask. It cannot write `facts.md`. Human
 commands: `/memory status|list|search|note|promote|revoke|compact`. Full contract:
 [direction/memory.md](direction/memory.md).
 
-Skills are on by default. Chat scans `.sophon/skills`, `~/.sophon/skills`, and
-read-only `.cursor/skills` / `.claude/skills` (not `skills-cursor`). The catalog
+Skills are on by default. Chat scans `~/.sophon/skills` and, for a trusted repo,
+`.sophon/skills` plus read-only `.cursor/skills` / `.claude/skills` in the repo
+(not `skills-cursor`). Repo skills are trusted the same way as the repo's
+AGENTS.md (`/rules trust`); `/skills` names any repo skill folder it did not load. The catalog
 is injected each turn. Full `SKILL.md` bodies attach via `/skill attach` or
 `skill_read`. Create and import queue Review. Model tools
 (`skill_list` / `skill_read` / `skill_read_file`) are gated by

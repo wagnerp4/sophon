@@ -13,13 +13,15 @@ def skills_enabled() -> bool:
     return raw not in _DISABLE
 
 
-def open_skill_catalog(project_root: Path | None = None) -> SkillCatalog | None:
+def open_skill_catalog(
+    project_root: Path | None = None, *, project_trusted: bool = False
+) -> SkillCatalog | None:
     if not skills_enabled():
         return None
     if project_root is None:
         from utils.device.env_bootstrap import sophon_project_root
 
         project_root = sophon_project_root()
-    catalog = SkillCatalog(project_root=Path(project_root))
+    catalog = SkillCatalog(project_root=Path(project_root), project_trusted=project_trusted)
     catalog.refresh()
     return catalog
