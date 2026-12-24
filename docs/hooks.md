@@ -22,7 +22,7 @@ Status: phase 1. Five events are implemented, in chat and in `sophon-cli run`: `
 | File | Read when | Notes |
 | --- | --- | --- |
 | `~/.sophon/hooks.yaml` | Always | Your own hooks, outside any repo. |
-| `<repo>/.sophon/hooks.yaml` | Only when the repo is trusted, and each hook once you approve it | Same trust as the repo's `AGENTS.md` and project skills: `/rules trust` in chat. Then each hook still needs your approval (see Approval). The model cannot write this file (see Limits). |
+| `<repo>/.sophon/hooks.yaml` | Only when the repo is trusted, and each hook once you approve it | `<repo>` is the repo of the folder you launched the chat in (its git root), or of `--workdir` for `sophon-cli run`. Same trust as that repo's `AGENTS.md` and project skills: `/rules trust` in chat. Then each hook still needs your approval (see Approval). The model cannot write this file (see Limits). |
 | `--hooks FILE` on `sophon-cli run` | When given | Repeat the flag for more files. |
 
 Hooks from the three sources run in that order. Within a file, they run in the order written.
@@ -49,9 +49,8 @@ If the record cannot be read, nothing is approved and approving does not overwri
 
 An approval takes effect from the next session, like any change to a hook file.
 
-Which folder is approved: `/hooks` covers the project root the chat loads hooks from (the sophon
-checkout, see `sophon_project_root`). `sophon-cli hooks --repo PATH` covers `PATH`, so pass the
-`--workdir` that a `sophon-cli run` uses.
+Which folder is approved: `/hooks` covers the repo the chat loads hooks from, the one you launched it
+in. `sophon-cli hooks --repo PATH` covers `PATH`, so pass the `--workdir` that a `sophon-cli run` uses.
 
 User hooks (`~/.sophon/hooks.yaml`) are not approved hook by hook. They are your own file, outside
 any repo, and no repo can change them. The threat approval answers is a repo's hook file changing
