@@ -2111,7 +2111,7 @@ def _cmd_rules(state: _SessionState, arg: str) -> bool:
 
 @_register(
     "setup",
-    "Device recommender: /setup reads and prints top 10, then install rank 1 or skip. /setup apply | skip | why.",
+    "Device recommender: /setup reads and prints top 10, then install rank 1 or skip. /setup apply | skip | why | measure (tool probe and smoke set on local candidates).",
 )
 def _cmd_setup(state: _SessionState, arg: str) -> bool:
     from cli.setup_commands import handle_setup

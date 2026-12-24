@@ -201,6 +201,12 @@ validity). A candidate without a result shows `-`.
 - **Ranking.** Local before download, then known size, as before. Within those, a model with a
   measured result ranks above one without, then the higher smoke pass rate, then the higher
   validity, then the old speed and context score. With no cache, the order is the old order.
+- **`/setup measure`** runs the probe and the smoke set (3 attempts per task) on the top three
+  listed local models that have no smoke result, and caches each one. It runs on the server the
+  model is listed on and does not switch the session's model. The first run can take a long
+  time, because each candidate runs 15 smoke attempts.
+- **Hugging Face candidates** are not measured: each quant would need its own load. They keep
+  the old order.
 
 ## Limits
 
@@ -236,5 +242,6 @@ validity). A candidate without a result shows `-`.
 | `src/eval/agent/slash.py` | `/eval agent` |
 | `src/eval/agent/results_cache.py` | Measured results per model and quant, `.sophon/agent-eval-cache.json` |
 | `src/eval/agent/probe.py` | Tool-call probe: five scripted requests, parse-valid and correct-tool rates |
+| `src/cli/setup_measure.py` | `/setup measure`: probe and smoke on the top local candidates without a result |
 | `src/cli/setup_recommend.py` | `/setup` ranking, measured columns, cache read |
 | `data/agent_tasks/` | The task set |
