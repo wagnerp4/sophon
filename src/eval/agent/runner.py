@@ -16,10 +16,11 @@ from typing import Any
 
 from cli.key_prompt import redact_secrets
 from eval.agent.attempt import SYSTEM_PROMPT, AttemptResult, AttemptSpec, run_attempt
+from eval.agent.hooks import hook_record
 from eval.agent.metrics import Clock, CompleteFn, RunRecord
 from eval.agent.report import SuiteReport, sophon_commit, summarize, write_report
 from eval.agent.task import AgentTask
-from eval.agent.tools import EVAL_ALLOW_RULES, EVAL_HOOKS, EVAL_TOOLS, build_harness
+from eval.agent.tools import EVAL_ALLOW_RULES, EVAL_TOOLS, build_harness
 
 Emit = Callable[[str], None]
 
@@ -100,7 +101,7 @@ def harness_spec(
         "advisor": _advisor_spec(spec),
         "tools": [str(tool["function"]["name"]) for tool in EVAL_TOOLS],
         "allow_rules": list(EVAL_ALLOW_RULES),
-        "hooks": list(EVAL_HOOKS),
+        "hooks": hook_record(spec.hooks),
         "system_prompt_sha256": hashlib.sha256(
             SYSTEM_PROMPT.encode("utf-8")
         ).hexdigest()[:16],

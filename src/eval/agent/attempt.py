@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from cli.advisor import Advisor, AdvisorBudget, AdvisorConfig
 from cli.advisor_call import advisor_complete
 from cli.agent_runtime import complete_chat_turn, run_tool_loop
+from eval.agent.hooks import SuiteHooks, attach_suite_hooks
 from eval.agent.metrics import (
     STOP_COMPLETED,
     STOP_ERROR,
@@ -42,6 +43,7 @@ from eval.agent.workdir import (
     remove_workdir,
     run_checker,
 )
+from hooks.contract import HookResult
 
 SYSTEM_PROMPT = (
     "You are working in a project folder on a shell. Use the shell_* tools to read and change "
@@ -65,6 +67,8 @@ class AttemptSpec:
     # The advisor every attempt runs with, or None for none. It is part of the suite, not the
     # environment: SOPHON_ADVISOR does not reach an eval run.
     advisor: AdvisorConfig | None = None
+    # The hooks every attempt runs with, or None for none: the file the suite names, nothing more.
+    hooks: SuiteHooks | None = None
 
 
 @dataclass
@@ -124,6 +128,9 @@ def run_attempt(
     )
     advisor_meter = AdvisorMeter()
     advisor = _attempt_advisor(spec.advisor, state, energy_root, advisor_meter)
+    hook_runs: list[HookResult] = []
+    if spec.hooks is not None:
+        attach_suite_hooks(state, harness, workdir, spec.hooks, hook_runs)
     messages: list[dict[str, object]] = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": task.instruction},
@@ -185,6 +192,8 @@ def run_attempt(
         advisor_calls=advisor_meter.calls,
         advisor_input_tokens=advisor_meter.input_tokens,
         advisor_output_tokens=advisor_meter.output_tokens,
+        hook_runs=len(hook_runs),
+        hook_blocks=sum(1 for run in hook_runs if run.blocks),
     )
     _discard(workdir, keep_workdir)
     return AttemptResult(record, messages)

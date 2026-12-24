@@ -175,7 +175,7 @@ class AgentEvalAdvisorTests(unittest.TestCase):
             },
         )
         self.assertIsNone(without["advisor"])
-        self.assertEqual(with_advisor["hooks"], [])
+        self.assertEqual(with_advisor["hooks"], {"file_sha256": None, "hooks": []})
 
     def test_suite_totals_count_advisor_calls_apart_from_model_tokens(self) -> None:
         advisor = _Advisor()
