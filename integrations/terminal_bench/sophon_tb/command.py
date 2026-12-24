@@ -18,6 +18,7 @@ SHIM_PATH = f"{INSTALL_ROOT}/bin/sophon-cli"
 AGENT_LOGS_DIR = "/logs/agent"
 EVENT_LOG_FILE = "sophon-events.jsonl"
 STREAM_FILE = "sophon-stream.jsonl"
+STDERR_FILE = "sophon-stderr.txt"
 
 # The headless run has no prompts, so the five eval rules are the whole permission set.
 # Each shell_exec still passes the harness circuit breaker and the sandbox profile.
@@ -65,7 +66,9 @@ if [ "${{1:-}}" != "run" ]; then
 fi
 shift
 export PYTHONPATH="{src}${{PYTHONPATH:+:$PYTHONPATH}}"
-exec "{python}" -c 'import sys; from cli.headless_run import main; raise SystemExit(main(sys.argv[1:]))' "$@"
+# -P keeps the task folder off sys.path: a task may ship its own eval.py or utils.py, which would
+# shadow Sophon's packages of the same name when the shell's working folder is /app.
+exec "{python}" -P -c 'import sys; from cli.headless_run import main; raise SystemExit(main(sys.argv[1:]))' "$@"
 """
 
 
@@ -167,10 +170,14 @@ def build_run_command(settings: SophonRunSettings) -> str:
     quoted = " ".join(shlex.quote(part) for part in argv)
     event_log = shlex.quote(f"{AGENT_LOGS_DIR}/{EVENT_LOG_FILE}")
     stream = shlex.quote(f"{AGENT_LOGS_DIR}/{STREAM_FILE}")
-    # Budget exits (0, 1) end the agent normally; any other code fails the step loudly.
+    stderr = shlex.quote(f"{AGENT_LOGS_DIR}/{STDERR_FILE}")
+    # Budget exits (0, 1) end the agent normally, but only when the stream holds a result. A
+    # Python crash also exits 1 and leaves the stream empty, so it fails here. Exit 0 with no
+    # result is a failure too. The traceback goes to STDERR_FILE, since nothing else keeps it.
     return (
-        f"SOPHON_EVENT_LOG={event_log} {quoted} > {stream}; rc=$?; "
-        f'if [ "$rc" -le 1 ]; then exit 0; fi; exit "$rc"'
+        f"SOPHON_EVENT_LOG={event_log} {quoted} > {stream} 2>> {stderr}; rc=$?; "
+        f'if [ "$rc" -le 1 ] && [ -s {stream} ]; then exit 0; fi; '
+        f'if [ "$rc" -eq 0 ]; then exit 3; fi; exit "$rc"'
     )
 
 

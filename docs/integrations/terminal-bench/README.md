@@ -121,7 +121,13 @@ All under the trial's `agent/` folder:
 | `sophon-events.jsonl` | The session event log (`session.start`, `turn.*`, `model.*`, `tool.call`, ...). |
 | `sophon-stream.jsonl` | The same events followed by the result object as the last line. |
 | `sophon-result.json` | The final result object: status, exit code, tokens, rounds, tool calls, denials. |
+| `sophon-stderr.txt` | Python errors from `sophon-cli run`, such as an import crash. Read it first when a trial has no result. |
 | `setup/` | Output of the install and setup steps. |
+
+A run that exits 1 with an empty stream, or exits 0 with no result, fails the trial. Exit 1 is a
+budget stop only when the stream holds a result, so a crash is no longer recorded as a clean run.
+The launcher runs Python with `-P`, so a task's own `eval.py` or `utils.py` in the working folder
+cannot shadow Sophon's packages.
 
 ## Tests
 
