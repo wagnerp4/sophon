@@ -139,8 +139,11 @@ def _write_transcript(run_dir: Path, task_id: str, attempt: int, result: Attempt
 def _attempt_line(task_id: str, attempt: int, result: AttemptResult) -> str:
     record = result.record
     verdict = "pass" if record.passed else ("infra" if record.infra_error else "fail")
-    return (
+    line = (
         f"{task_id} #{attempt}: {verdict} stop={record.stop_reason} rounds={record.rounds} "
         f"calls={record.tool_calls} tokens={record.input_tokens + record.output_tokens} "
         f"{record.wall_s:.1f}s"
     )
+    if record.error:
+        line += f" error={record.error[:200]}"
+    return line

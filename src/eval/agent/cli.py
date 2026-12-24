@@ -1,7 +1,8 @@
 """`sophon-cli eval-agent`: run the agent task suite without the TUI, for scripts and CI.
 
 Exit codes: 0 when the suite ran, 1 when --fail-below is set and the pass rate is under it,
-2 for a usage or setup error. A task that fails is not an error: it is in the report.
+2 for a usage or setup error, 3 when any attempt failed for infrastructure reasons (its pass rate
+says nothing about the model). A task that fails is not an error: it is in the report.
 """
 
 from __future__ import annotations
@@ -155,6 +156,13 @@ def main(argv: list[str] | None = None) -> int:
     print()
     print(format_table(report))
     print(f"results: {run_dir / 'results.json'}")
+    if report.infra_error_rate > 0:
+        print(
+            f"sophon-cli eval-agent: {report.infra_error_rate:.0%} of attempts failed for "
+            "infrastructure reasons (server, sandbox or harness), so the pass rate is not a model result",
+            file=sys.stderr,
+        )
+        return 3
     if args.fail_below is not None and report.pass_rate < args.fail_below:
         print(
             f"sophon-cli eval-agent: pass rate {report.pass_rate:.3f} is below {args.fail_below:.3f}",

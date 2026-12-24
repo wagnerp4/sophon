@@ -137,6 +137,33 @@ class RunSuiteTests(unittest.TestCase):
         self.assertTrue(all(": pass " in line for line in lines), lines)
 
 
+class InfraTests(unittest.TestCase):
+    def test_progress_line_names_the_error_of_an_infrastructure_failure(self) -> None:
+        def down(state: object, messages: list, tools: list | None) -> object:
+            raise ConnectionError("server is down")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tasks_dir = root / "tasks"
+            tasks_dir.mkdir()
+            _write_task(tasks_dir, "write-two", smoke=True)
+            lines: list[str] = []
+            report, _ = run_suite(
+                load_agent_tasks(tasks_dir),
+                AttemptSpec(backend_id="lmstudio", model="m", sandbox="full"),
+                attempts=1,
+                out_root=root / "out",
+                suite_name="t",
+                tasks_dir=tasks_dir,
+                project_root=root,
+                complete_turn=down,
+                emit=lines.append,
+            )
+        self.assertEqual(report.infra_error_rate, 1.0)
+        self.assertIn("infra", lines[0])
+        self.assertIn("server is down", lines[0])
+
+
 class CliTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -222,6 +249,38 @@ class CliTests(unittest.TestCase):
                 ]
             )
         self.assertEqual(code, 0)
+
+    def test_infrastructure_failure_exits_three_even_without_a_gate(self) -> None:
+        report = SuiteReport(
+            suite="smoke",
+            created_utc="t",
+            harness={},
+            attempts=1,
+            passes=0,
+            pass_rate=0.0,
+            pass_interval_95=(0.0, 0.8),
+            infra_error_rate=1.0,
+            invalid_call_rate=None,
+            mean_rounds=0.0,
+            input_tokens=0,
+            output_tokens=0,
+            tokens_per_solved=None,
+            seconds_per_solved=None,
+            tokens_estimated=False,
+        )
+        with mock.patch.object(agent_cli, "run_suite", return_value=(report, self.root)):
+            code, _, err = self._main(
+                [
+                    "--tasks-dir",
+                    str(self.tasks_dir),
+                    "--model",
+                    "m",
+                    "--out-dir",
+                    str(self.root / "out"),
+                ]
+            )
+        self.assertEqual(code, 3)
+        self.assertIn("infrastructure", err)
 
 
 if __name__ == "__main__":
