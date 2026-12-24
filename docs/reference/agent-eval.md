@@ -178,10 +178,10 @@ the untouched fixture. The runner never shows it to the model.
   it.
 - **The unit tests use a scripted backend.** They check the runner, the checkers and the
   accounting. No model runs in CI. A smoke run needs a local server and is run by hand.
-- **Metrics come from the chat loop, not an event log.** The per-run numbers are read from the
-  completion results and the tool loop. When the event log (`SOPHON_EVENT_LOG`, its schema in
-  `docs/reference/event-log.md` on the `feat/event-log` branch) is merged, the same
-  `RunRecord` can be filled from it. That is a follow-up; this code does not depend on it.
+- **Metrics come from the chat loop, not the event log.** The per-run numbers are read from
+  the completion results and the tool loop. The session event log (`SOPHON_EVENT_LOG`, schema in
+  `docs/reference/event-log.md`) is merged, and it can fill the same `RunRecord`. Switching the
+  source is a follow-up; the `UsageMeter` interface stays as it is.
 - **No pass^k yet.** The report gives pass rate over attempts. Reliability across repeated
   attempts of the same task (pass^k) is a follow-up.
 
