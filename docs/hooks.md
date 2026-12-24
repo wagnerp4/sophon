@@ -22,10 +22,41 @@ Status: phase 1. Five events are implemented, in chat and in `sophon-cli run`: `
 | File | Read when | Notes |
 | --- | --- | --- |
 | `~/.sophon/hooks.yaml` | Always | Your own hooks, outside any repo. |
-| `<repo>/.sophon/hooks.yaml` | Only when the repo is trusted | Same trust as the repo's `AGENTS.md` and project skills: `/rules trust` in chat. A repo cannot add a hook for itself without you trusting it. The model cannot write this file (see Limits). |
+| `<repo>/.sophon/hooks.yaml` | Only when the repo is trusted, and each hook once you approve it | Same trust as the repo's `AGENTS.md` and project skills: `/rules trust` in chat. Then each hook still needs your approval (see Approval). The model cannot write this file (see Limits). |
 | `--hooks FILE` on `sophon-cli run` | When given | Repeat the flag for more files. |
 
 Hooks from the three sources run in that order. Within a file, they run in the order written.
+
+## Approval
+
+A project hook runs only after you approve it. Trusting the repo (`/rules trust`) lets its file
+load; approval then goes hook by hook. Each hook is identified by a content hash of what it does:
+its event, its command, its matcher, its timeout and its `on_failure`. Reordering the file keeps the
+approvals. Changing any of those gives the hook a new hash, so that hook is skipped until you
+approve again, and its unchanged neighbours keep running.
+
+```text
+/hooks                      status: trust, each project hook, the diff since the last approval
+/hooks approve              accept the repo's current hook file
+sophon-cli hooks status     the same, in a terminal (--repo PATH)
+sophon-cli hooks approve    asks first; --yes for scripts
+```
+
+The record is `~/.sophon/hook-approvals.json`, keyed by repo, with the hashes and the file text you
+approved. It is outside any repo, so a repo cannot approve itself, and the model cannot write it:
+the editor and memory tools refuse it, and a shell command in `full` has it put back (see Limits).
+If the record cannot be read, nothing is approved and approving does not overwrite it.
+
+An approval takes effect from the next session, like any change to a hook file.
+
+Which folder is approved: `/hooks` covers the project root the chat loads hooks from (the sophon
+checkout, see `sophon_project_root`). `sophon-cli hooks --repo PATH` covers `PATH`, so pass the
+`--workdir` that a `sophon-cli run` uses.
+
+User hooks (`~/.sophon/hooks.yaml`) are not approved hook by hook. They are your own file, outside
+any repo, and no repo can change them. The threat approval answers is a repo's hook file changing
+under a repo you trusted, for example after a `git pull`. `--hooks FILE` on `sophon-cli run` is
+the command line, which you typed.
 
 Hook files are read when a session starts (chat start, or the start of a `sophon-cli run`). A change
 to a file applies from the next session; a running session keeps the hooks it started with.
@@ -157,7 +188,4 @@ passes is a finding about the hook.
 
 - `PostToolUse` replacing the result text. It adds context only.
 - Handler types other than `command` (`http`, `prompt`, `agent`).
-- Approval by hash. Repo hooks are trusted per repo, as `AGENTS.md` is. A changed hook file in a
-  trusted repo runs as changed.
 - Hooks that rewrite tool arguments.
-- A `/hooks` status command.

@@ -133,9 +133,10 @@ These were decided for the first implementation. Each is a default that is easy 
    hook change should not be a permission change. The model cannot edit either file through the
    editor or memory tools.
 2. **Handler types.** `command` only, as above.
-3. **Trust.** The repo's hooks follow the `AGENTS.md` trust (`/rules trust`), per repo. The per-hook
-   hash approval of HOOK-5 (rule 4 above) is not built. A changed hook file in a trusted repo runs
-   as changed. This is the main thing to revisit before hooks ship in a repo you do not own.
+3. **Trust.** The repo's hooks follow the `AGENTS.md` trust (`/rules trust`), per repo, and each
+   project hook also needs approval by content hash (HOOK-5, rule 4 above): `/hooks approve` or
+   `sophon-cli hooks approve`, recorded in `~/.sophon/hook-approvals.json`. A changed hook is skipped
+   until approved again. User hooks are not approved hook by hook; see [hooks.md](../hooks.md#approval).
 4. **Headless runs.** `sophon-cli run` reads the user's hooks and the `--hooks FILE` arguments
    always, and the repo's hooks only when the repo is trusted. This differs from the first
    suggestion in question 4: a run does take a developer's user-level hooks, because the user asked

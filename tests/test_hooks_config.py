@@ -142,13 +142,22 @@ class LoadHookSetTests(unittest.TestCase):
             project_root=self.root, project_trusted=False, user_path=self.home_hooks
         )
         trusted = load_hook_set(
-            project_root=self.root, project_trusted=True, user_path=self.home_hooks
+            project_root=self.root,
+            project_trusted=True,
+            user_path=self.home_hooks,
+            project_approved=self.approved_project_hashes(),
         )
         self.assertNotIn(("project-hook",), [spec.argv for spec in untrusted.specs])
         self.assertEqual(
             [(spec.argv, spec.source) for spec in trusted.specs],
             [(("user-hook",), "user"), (("project-hook",), "project")],
         )
+
+    def approved_project_hashes(self) -> frozenset[str]:
+        from hooks.config import hook_hash
+
+        spec = parse_hooks_text(self.project_line, source="project", origin="test").specs[0]
+        return frozenset({hook_hash(spec)})
 
     def test_command_line_files_come_last_and_missing_ones_are_silent_for_user_only(
         self,
@@ -162,6 +171,7 @@ class LoadHookSetTests(unittest.TestCase):
             project_trusted=True,
             user_path=self.tmp / "absent" / "hooks.yaml",
             cli_paths=(cli_file,),
+            project_approved=self.approved_project_hashes(),
         )
         self.assertEqual([spec.source for spec in hooks.specs], ["project", "cli"])
         self.assertEqual(hooks.problems, ())

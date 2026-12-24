@@ -7,6 +7,8 @@ is only read when the caller says the root is trusted (cli.rules_commands, the A
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -72,27 +74,59 @@ def project_hooks_path(project_root: Path) -> Path:
     return Path(project_root) / HARNESS_DIRNAME / HOOKS_FILENAME
 
 
+def hook_hash(spec: HookSpec) -> str:
+    """Content hash of what a hook does (HOOK-5): event, argv, matcher, timeout and on_failure.
+
+    Not the file or the position: a reordered file keeps its approvals, and any edit to what a
+    hook runs or how it is judged gives it a new hash.
+    """
+    matcher = list(spec.matcher) if isinstance(spec.matcher, tuple) else spec.matcher
+    payload = {
+        "event": spec.event,
+        "argv": list(spec.argv),
+        "matcher": matcher,
+        "timeout": spec.timeout_s,
+        "on_failure": spec.on_failure,
+    }
+    text = json.dumps(payload, sort_keys=True, ensure_ascii=True)
+    return hashlib.sha256(text.encode("ascii")).hexdigest()
+
+
 def load_hook_set(
     *,
     project_root: Path,
     project_trusted: bool,
     user_path: Path | None = None,
     cli_paths: tuple[Path, ...] = (),
+    project_approved: frozenset[str] = frozenset(),
 ) -> HookSet:
     """Hooks from the user file, the command line, and (when trusted) the project file.
 
     Order: user, then project, then command line. Within a file, config order is kept.
+    A project hook also needs its hash in project_approved (see hooks.approval); the others are
+    skipped and reported as problems. User and command-line hooks need no approval.
     """
     collector = _Collector()
     _read_file(user_path or user_hooks_path(), SOURCE_USER, collector)
     if project_trusted:
-        _read_file(project_hooks_path(project_root), SOURCE_PROJECT, collector)
+        _read_file(
+            project_hooks_path(project_root),
+            SOURCE_PROJECT,
+            collector,
+            approved=project_approved,
+        )
     for path in cli_paths:
         _read_file(Path(path), SOURCE_CLI, collector)
     return HookSet(tuple(collector.specs), tuple(collector.problems))
 
 
-def _read_file(path: Path, source: str, collector: _Collector) -> None:
+def _read_file(
+    path: Path,
+    source: str,
+    collector: _Collector,
+    *,
+    approved: frozenset[str] | None = None,
+) -> None:
     origin = str(path)
     try:
         if not path.is_file():
@@ -108,7 +142,18 @@ def _read_file(path: Path, source: str, collector: _Collector) -> None:
         collector.problems.append(f"{origin}: cannot read ({exc.__class__.__name__})")
         return
     parsed = parse_hooks_text(text, source=source, origin=origin)
-    collector.specs.extend(parsed.specs)
+    if approved is not None:
+        for spec in parsed.specs:
+            if hook_hash(spec) in approved:
+                collector.specs.append(spec)
+            else:
+                word = spec.argv[0] if spec.argv else "?"
+                collector.problems.append(
+                    f"{origin}: {spec.event} hook not approved yet (runs {word}); "
+                    "/hooks shows what changed, /hooks approve accepts it"
+                )
+    else:
+        collector.specs.extend(parsed.specs)
     collector.problems.extend(parsed.problems)
 
 

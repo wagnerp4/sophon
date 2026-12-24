@@ -36,10 +36,14 @@ def attach_hooks(
     """
     from cli.rules_commands import project_skills_trusted
     from harness import ensure_harness
+    from hooks.approval import approved_hashes
 
     trusted = project_skills_trusted(root)
     hook_set = load_hook_set(
-        project_root=root, project_trusted=trusted, cli_paths=tuple(cli_paths)
+        project_root=root,
+        project_trusted=trusted,
+        cli_paths=tuple(cli_paths),
+        project_approved=approved_hashes(root),
     )
     for problem in hook_set.problems:
         _note(events, HOOK_CONFIG_EVENT, {"problem": problem})
