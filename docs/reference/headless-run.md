@@ -30,6 +30,9 @@ The run takes its permissions only from the `--allow RULE` flags, and it does **
   breaker still denies destructive commands, and the sandbox profile still confines the command.
 - A denied call returns an error to the model and is counted in `permission_denials`. It does not
   stop the run.
+- Hooks are the one other input. The user's `~/.sophon/hooks.yaml` and any `--hooks FILE` always
+  load. The repo's `.sophon/hooks.yaml` loads only when the repo is trusted (`/rules trust` in
+  chat). A `PreToolUse` hook can deny a call or allow it past the prompt. See [hooks](../hooks.md).
 
 ## Flags
 
