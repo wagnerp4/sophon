@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from eval.agent.probe import ProbeSummary
 from eval.agent.report import SuiteReport
 
 CACHE_FILENAME = "agent-eval-cache.json"
@@ -90,18 +91,30 @@ def store_suite(path: Path, key: ModelKey, report: SuiteReport, run_dir: Path) -
             "infrastructure reasons, so the pass rate is not a model result)"
         )
     data = load_cache(path)
-    entry = find_entry(data, key)
-    if entry is None:
-        entry = {
-            "backend": key.backend,
-            "model": key.model,
-            "quant": key.quant,
-            "suites": {},
-        }
-        data["entries"].append(entry)
-    entry["suites"][suite] = suite_summary(report, run_dir)
+    _entry_for(data, key)["suites"][suite] = suite_summary(report, run_dir)
     _write_atomic(path, data)
     return f"(cached {suite} for {key.backend}:{key.model} {key.quant} in {path})"
+
+
+def record_probe(project_root: Path, key: ModelKey, probe: ProbeSummary) -> str:
+    """Store a tool-call probe. Like record_report, a failure is shown, not raised."""
+    try:
+        return store_probe(cache_path(project_root), key, probe)
+    except (CacheError, OSError) as exc:
+        return f"(not cached: {exc})"
+
+
+def store_probe(path: Path, key: ModelKey, probe: ProbeSummary) -> str:
+    """Keep the latest tool-call probe for this model. A probe with failed calls is not kept."""
+    if probe.infra_errors > 0:
+        return (
+            f"(probe not cached: {probe.infra_errors} of {len(probe.rows)} calls failed "
+            "for infrastructure reasons)"
+        )
+    data = load_cache(path)
+    _entry_for(data, key)["probe"] = probe.to_json()
+    _write_atomic(path, data)
+    return f"(cached tool probe for {key.backend}:{key.model} {key.quant} in {path})"
 
 
 def suite_summary(report: SuiteReport, run_dir: Path) -> dict[str, Any]:
@@ -122,6 +135,21 @@ def suite_summary(report: SuiteReport, run_dir: Path) -> dict[str, Any]:
         "run_dir": str(run_dir),
         "harness": report.harness,
     }
+
+
+def _entry_for(data: dict[str, Any], key: ModelKey) -> dict[str, Any]:
+    """The entry for this model and quant, created empty when it is new."""
+    entry = find_entry(data, key)
+    if entry is None:
+        entry = {
+            "backend": key.backend,
+            "model": key.model,
+            "quant": key.quant,
+            "suites": {},
+            "probe": None,
+        }
+        data["entries"].append(entry)
+    return entry
 
 
 def _key_of(entry: object) -> ModelKey | None:
