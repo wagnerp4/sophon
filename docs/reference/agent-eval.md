@@ -21,6 +21,7 @@ From the chat, on the session's local model (see [Limits](#limits)):
 /eval agent            smoke subset, 3 attempts per task
 /eval agent all 2      all tasks, 2 attempts each
 /eval agent bugfix-pagination,read-package-version 5
+/eval agent smoke 3 advisor=anthropic:NAME
 ```
 
 Flags for `sophon-cli eval-agent`:
@@ -35,6 +36,7 @@ Flags for `sophon-cli eval-agent`:
 | `--sandbox` | `workspace-write` | Sandbox profile for shell commands. |
 | `--command-timeout-s` | `120` | Limit for one shell command. |
 | `--keep-workdirs` | off | Keep each attempt's folder for inspection. |
+| `--advisor PROVIDER:MODEL` | off | Advisor for every attempt, a hosted API. See [Advisor](#advisor). |
 | `--fail-below RATE` | off | Exit 1 when the pass rate (0 to 1) is below `RATE`. |
 | `--list` | off | Print the tasks and their budgets, then exit. |
 | `--tasks-dir`, `--out-dir` | `data/agent_tasks`, `data/exps/agent` | Override the folders. `SOPHON_AGENT_TASKS_DIR` and `SOPHON_AGENT_EVAL_OUT_DIR` do the same. |
@@ -73,6 +75,8 @@ matches, except for the field you changed.
 | Task budgets | `max_rounds` and `timeout_s` per task |
 | System prompt | SHA-256 prefix. The prompt is fixed in `src/eval/agent/attempt.py`. |
 | Task suite | Number of tasks and a digest of their files |
+| Advisor | Provider, model and caps when the suite names one (`--advisor`, or `advisor=` in `/eval agent`). `null` when off. `SOPHON_ADVISOR` is never read by the eval. |
+| Hooks | The hook set the attempts run. Always `[]`: the eval runs no hooks yet (see [Hooks](#hooks)). |
 
 Nothing asks for approval. A call the harness would prompt for is denied, and the run counts
 the denial. The eval never reads a `.sophon/harness.yaml` from the workdir: its policy is in
@@ -89,7 +93,8 @@ code (`src/eval/agent/tools.py`), so a task cannot relax it.
 | `tool_calls`, `invalid_tool_calls` | All calls, and calls with an unknown tool name or arguments that do not match the schema. |
 | `permission_denials` | Calls the harness refused without a prompt. |
 | `model_calls` | Completions requested, including the final answer after the round budget. |
-| `input_tokens`, `output_tokens`, `tokens_estimated` | Summed from each completion. If a backend reports no counts, they are estimated from text and the flag is set. |
+| `input_tokens`, `output_tokens`, `tokens_estimated` | Summed from each completion. If a backend reports no counts, they are estimated from text and the flag is set. These are the model under test only. |
+| `advisor_calls`, `advisor_input_tokens`, `advisor_output_tokens` | The advisor's completed calls and the tokens they reported. Zero when no advisor ran. Kept apart from the fields above. |
 | `wall_s` | Wall time for the attempt, model calls and checker included. |
 | `check_exit`, `error` | Checker exit code and redacted output tail; the error text when the attempt did not finish. |
 
@@ -101,6 +106,21 @@ code (`src/eval/agent/tools.py`), so a task cannot relax it.
   passed attempts. Harness changes at a fixed model show up here more than in pass rate.
 - **Infra error rate** and **invalid call rate** (invalid calls over all tool calls).
 - Per task: attempts, passes, mean rounds, invalid calls, tokens and time per solved attempt.
+
+## Advisor
+
+The advisor is the route in [energy.md](../direction/energy.md#advisor-route-opt-in): a model with no tools that is asked for a short plan or correction at fixed checkpoints. In the eval it is opt-in per suite, so a report says whether it ran.
+
+- **Named by the suite, not the environment.** `--advisor PROVIDER:MODEL` or `advisor=PROVIDER:MODEL` names it. `SOPHON_ADVISOR` and `/energy advisor` do not reach an eval run, so a run with the same flags always has the same advisor. It must be a hosted API with a key in `.env`. A local model is refused.
+- **One budget per attempt.** Each attempt is one session, so the session cap (`SOPHON_ADVISOR_MAX_SESSION`, default 8) applies per attempt and the turn cap per turn, as in the chat.
+- **Spend is ledgered.** Advisor calls are written to the spend ledger under the sophon checkout, not under the attempt's folder, which is removed. The energy caps apply to them.
+- **Kept out of the model totals.** The advisor's tokens are not in `input_tokens`, `output_tokens` or `tokens per solved`. They are reported as `advisor_*`, so a comparison shows both.
+
+To compare with and without the advisor, run the same suite twice with the same model, tasks, attempts and sampling, changing only the advisor flag. The two `harness` blocks differ in `advisor` and nothing else. Compare pass rate first, then tokens per solved plus the advisor's tokens. A single pass-rate difference over a few attempts is within the interval; read it with the Wilson interval.
+
+## Hooks
+
+The eval runs no hooks, and the report says so (`"hooks": []`). Hooks are a design in [hooks.md](../direction/hooks.md) and no loop point runs them yet. When one does, the eval runs hooks only when the suite names them, and the spec records the set, so a hook never changes the eval silently. Subagent runs will inherit the parent's hooks for the same reason: a delegated call must not bypass a gate the parent has.
 
 ## Task format
 
@@ -239,7 +259,7 @@ validity). A candidate without a result shows `-`.
 | `src/eval/agent/report.py` | Aggregation, `results.json`, table |
 | `src/eval/agent/runner.py` | Suite runner, transcripts, harness spec |
 | `src/eval/agent/cli.py` | `sophon-cli eval-agent` |
-| `src/eval/agent/slash.py` | `/eval agent` |
+| `src/eval/agent/slash.py` | `/eval agent`, and the `advisor=` token |
 | `src/eval/agent/results_cache.py` | Measured results per model and quant, `.sophon/agent-eval-cache.json` |
 | `src/eval/agent/probe.py` | Tool-call probe: five scripted requests, parse-valid and correct-tool rates |
 | `src/cli/setup_measure.py` | `/setup measure`: probe and smoke on the top local candidates without a result |
