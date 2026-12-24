@@ -51,6 +51,25 @@ class WildcardRefusalTests(unittest.TestCase):
                 self.assertEqual(rules, [f"shell_exec({command})"])
                 self.assertFalse(any(rule.endswith(" *)") for rule in rules))
 
+    def test_git_saves_exact_command_not_wildcard(self) -> None:
+        for command in (
+            "git status",
+            "git -c x=y log",
+            "git -c core.pager=evil log",
+            "git -c alias.st='!sh -c evil' st",
+            "git log --oneline -5",
+            "/usr/bin/git.exe status",
+        ):
+            with self.subTest(command=command):
+                rules = infer_persist_rules("shell_exec", command=command)
+                self.assertEqual(rules, [f"shell_exec({command})"])
+                self.assertFalse(any(rule.endswith(" *)") for rule in rules))
+
+    def test_git_note_explains_the_exact_command_rule(self) -> None:
+        plan = persist_plan("shell_exec", command="git -c x=y log")
+        self.assertEqual(plan.rules, ("shell_exec(git -c x=y log)",))
+        self.assertTrue(any("'git' can run any code" in note for note in plan.notes))
+
     def test_versioned_runners_and_paths_are_refused(self) -> None:
         for command in ("python3.12 x.py", "/usr/bin/python3 x.py", "PYTHON.EXE x.py"):
             with self.subTest(command=command):
@@ -73,8 +92,8 @@ class WildcardRefusalTests(unittest.TestCase):
 
     def test_ordinary_programs_keep_prefix_rules(self) -> None:
         self.assertEqual(
-            infer_persist_rules("shell_exec", command="git status"),
-            ["shell_exec(git *)"],
+            infer_persist_rules("shell_exec", command="rg TODO src"),
+            ["shell_exec(rg *)"],
         )
         self.assertEqual(
             infer_persist_rules("shell_exec", command="ls -la"), ["shell_exec(ls *)"]

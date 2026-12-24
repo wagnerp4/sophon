@@ -34,7 +34,7 @@ def format_permission_prompt(
         f"{persist} add command to allow-list",
         f"{deny} decline",
         "On Windows the command is PowerShell. Option 2 stores the program as a prefix,",
-        "except shells, interpreters and runners, which store the exact command.",
+        "except shells, interpreters, runners, git and wrappers, which store the exact command.",
         "Left and right move. Enter confirms.",
     ]
     if request.reason:

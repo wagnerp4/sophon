@@ -51,7 +51,7 @@ class MatchTests(unittest.TestCase):
         rules = infer_persist_rules("shell_exec", command="uv run pytest")
         self.assertEqual(rules, ["shell_exec(uv run pytest)"])
         rules = infer_persist_rules("shell_exec", command="git status && pytest -q")
-        self.assertEqual(rules, ["shell_exec(git *)", "shell_exec(pytest *)"])
+        self.assertEqual(rules, ["shell_exec(git status)", "shell_exec(pytest *)"])
 
 
 class GateTests(unittest.TestCase):
@@ -127,14 +127,22 @@ class GateTests(unittest.TestCase):
         local = self.workspace / ".sophon" / "harness.local.yaml"
         self.assertTrue(local.is_file())
         text = local.read_text(encoding="utf-8")
-        self.assertIn("shell_exec(git *)", text)
+        self.assertIn("shell_exec(git status)", text)
+        self.assertNotIn("git *", text)
         again = self.harness.authorize(
+            "shell_exec",
+            {"command": "git status"},
+            cwd=self.workspace,
+            ask=lambda _r: DECISION_DENY,
+        )
+        self.assertTrue(again.allowed)
+        other = self.harness.authorize(
             "shell_exec",
             {"command": "git log"},
             cwd=self.workspace,
             ask=lambda _r: DECISION_DENY,
         )
-        self.assertTrue(again.allowed)
+        self.assertFalse(other.allowed)
 
     def test_circuit_breaker_asks_even_if_allowlisted(self) -> None:
         self.harness.policy.allow = ["shell_exec"]

@@ -114,8 +114,8 @@ def first_token(command: str) -> str:
 
 # Programs that run whatever they are given, so `prog *` would allow any code later on.
 # Shells and interpreters run arbitrary code; package and task runners run repo scripts or
-# install hooks; wrappers run their arguments as a new command. `git` is left out on purpose:
-# `git status` is the common case, and the gap is listed as an open question.
+# install hooks; wrappers run their arguments as a new command; git runs aliases (`!cmd`),
+# hooks and whatever `-c core.sshCommand=...` or `-c core.pager=...` names.
 _UNSAFE_WILDCARD_PROGRAMS = frozenset(
     {
         # shells
@@ -125,6 +125,8 @@ _UNSAFE_WILDCARD_PROGRAMS = frozenset(
         # package managers and task runners
         "npm", "npx", "pnpm", "yarn", "bunx", "uv", "uvx", "pip", "pipx", "make", "gmake",
         "just", "cargo", "go", "rake", "gradle", "mvn",
+        # version control that can run configured commands
+        "git",
         # wrappers that execute their arguments
         "env", "sudo", "doas", "su", "nohup", "nice", "timeout", "time", "xargs", "exec",
         "eval", "command", "builtin", "source", ".", "stdbuf", "watch", "find",
