@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from cli.host.event_log import capped_text
 
@@ -129,24 +129,30 @@ def parse_advisor_env(
         "yes",
     ):
         return None, ""
-    spec = str(source.get(ADVISOR_MODEL_ENV, "") or "").strip()
-    provider, sep, model = spec.partition(":")
+    named, problem = parse_advisor_model(str(source.get(ADVISOR_MODEL_ENV, "") or ""))
+    if named is None:
+        return None, f"{ADVISOR_MODEL_ENV} {problem}"
+    return (
+        replace(
+            named,
+            max_session=_int_env(source, ADVISOR_MAX_SESSION_ENV, DEFAULT_MAX_SESSION),
+            max_turn=_int_env(source, ADVISOR_MAX_TURN_ENV, DEFAULT_MAX_TURN),
+            failure_streak=max(
+                1, _int_env(source, ADVISOR_FAILURE_STREAK_ENV, DEFAULT_FAILURE_STREAK)
+            ),
+        ),
+        "",
+    )
+
+
+def parse_advisor_model(spec: str) -> tuple[AdvisorConfig | None, str]:
+    """An advisor named as provider:model, with the default caps; None and the reason when it is
+    not that form. Shared by the environment route and the suite flags."""
+    provider, sep, model = str(spec or "").strip().partition(":")
     provider, model = provider.strip().lower(), model.strip()
     if not sep or not provider or not model:
-        return (
-            None,
-            f"{ADVISOR_MODEL_ENV} must be provider:model (for example anthropic:NAME)",
-        )
-    config = AdvisorConfig(
-        provider=provider,
-        model=model,
-        max_session=_int_env(source, ADVISOR_MAX_SESSION_ENV, DEFAULT_MAX_SESSION),
-        max_turn=_int_env(source, ADVISOR_MAX_TURN_ENV, DEFAULT_MAX_TURN),
-        failure_streak=max(
-            1, _int_env(source, ADVISOR_FAILURE_STREAK_ENV, DEFAULT_FAILURE_STREAK)
-        ),
-    )
-    return config, ""
+        return None, "must be provider:model (for example anthropic:NAME)"
+    return AdvisorConfig(provider=provider, model=model), ""
 
 
 def task_is_nontrivial(task: str) -> bool:

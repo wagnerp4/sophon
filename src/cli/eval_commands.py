@@ -33,7 +33,7 @@ def format_eval_help() -> str:
             "  /eval                     show suites + last run",
             "  /eval model [task] [N]    run model benchmark (default hellaswag)",
             "  /eval rag [N]             RAG ablation vs default LEANN index",
-            "  /eval agent [smoke|all|IDS] [N]  agent task suite on the session's local model, N attempts each",
+            "  /eval agent [smoke|all|IDS] [N] [advisor=PROVIDER:MODEL]  agent task suite on the session's local model, N attempts each",
             "  /eval train               list indexed LoRA adapters",
             "  /rag-index [--rebuild]    rebuild vault+project corpus",
         ]

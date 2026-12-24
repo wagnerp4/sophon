@@ -48,9 +48,27 @@ class RunRecord:
     check_output: str
     workdir: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
+    # The advisor's spend, apart from the model under test. Zero when the suite ran no advisor.
+    advisor_calls: int = 0
+    advisor_input_tokens: int = 0
+    advisor_output_tokens: int = 0
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)
+
+
+class AdvisorMeter:
+    """Counts the advisor's completed calls and their reported tokens for one attempt."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+        self.input_tokens = 0
+        self.output_tokens = 0
+
+    def add(self, input_tokens: int, output_tokens: int) -> None:
+        self.calls += 1
+        self.input_tokens += input_tokens
+        self.output_tokens += output_tokens
 
 
 class UsageMeter:

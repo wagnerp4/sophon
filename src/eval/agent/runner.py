@@ -19,7 +19,7 @@ from eval.agent.attempt import SYSTEM_PROMPT, AttemptResult, AttemptSpec, run_at
 from eval.agent.metrics import Clock, CompleteFn, RunRecord
 from eval.agent.report import SuiteReport, sophon_commit, summarize, write_report
 from eval.agent.task import AgentTask
-from eval.agent.tools import EVAL_ALLOW_RULES, EVAL_TOOLS, build_harness
+from eval.agent.tools import EVAL_ALLOW_RULES, EVAL_HOOKS, EVAL_TOOLS, build_harness
 
 Emit = Callable[[str], None]
 
@@ -59,6 +59,7 @@ def run_suite(
                     complete_turn=complete_turn,
                     keep_workdir=keep_workdirs,
                     clock=clock,
+                    energy_root=project_root,
                 )
                 records.append(result.record)
                 _write_transcript(run_dir, task.id, attempt, result)
@@ -96,8 +97,10 @@ def harness_spec(
         },
         "attempts_per_task": attempts,
         "sophon_commit": sophon_commit(project_root),
+        "advisor": _advisor_spec(spec),
         "tools": [str(tool["function"]["name"]) for tool in EVAL_TOOLS],
         "allow_rules": list(EVAL_ALLOW_RULES),
+        "hooks": list(EVAL_HOOKS),
         "system_prompt_sha256": hashlib.sha256(
             SYSTEM_PROMPT.encode("utf-8")
         ).hexdigest()[:16],
@@ -122,6 +125,20 @@ def harness_spec(
         },
         "platform": sys.platform,
         "python": ".".join(str(part) for part in sys.version_info[:3]),
+    }
+
+
+def _advisor_spec(spec: AttemptSpec) -> dict[str, Any] | None:
+    """The advisor every attempt ran with, or None. Read against the advisor totals in the report."""
+    config = spec.advisor
+    if config is None:
+        return None
+    return {
+        "provider": config.provider,
+        "model": config.model,
+        "max_session": config.max_session,
+        "max_turn": config.max_turn,
+        "failure_streak": config.failure_streak,
     }
 
 
