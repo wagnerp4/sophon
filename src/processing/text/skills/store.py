@@ -73,3 +73,13 @@ def import_skill(
     dest = _write_root(project_root, user) / spec.name / "SKILL.md"
     before = dest.read_text(encoding="utf-8", errors="replace") if dest.is_file() else ""
     return SkillProposal(path=dest, before=before, after=text, name=spec.name)
+
+
+def draft_proposal(project_root: Path, text: str, *, user: bool = False) -> SkillProposal:
+    """A Review proposal for SKILL.md text that a draft run has already produced and checked."""
+    spec, perr = parse_skill(text)
+    if spec is None or perr is not None:
+        raise ValueError(f"invalid skill: {perr}")
+    dest = _write_root(project_root, user) / spec.name / "SKILL.md"
+    before = dest.read_text(encoding="utf-8", errors="replace") if dest.is_file() else ""
+    return SkillProposal(path=dest, before=before, after=text, name=spec.name)

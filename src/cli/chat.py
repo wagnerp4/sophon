@@ -4279,7 +4279,7 @@ def _queue_skill_proposal(state: _SessionState, proposal) -> str:
 
 @_register(
     "skill",
-    "Skills: list|show <name>|attach <name>|detach [name]|create <name>|import <path>.",
+    "Skills: list|show <name>|attach <name>|detach [name]|create <name>|import <path>|draft <tasks> [N].",
     aliases=("skills",),
 )
 def _cmd_skill(state: _SessionState, arg: str) -> bool:
@@ -4394,7 +4394,16 @@ def _cmd_skill(state: _SessionState, arg: str) -> bool:
         _emit(f"(skill {_queue_skill_proposal(state, proposal)})")
         return False
 
-    _emit("usage: /skill [list|show <name>|attach <name>|detach [name]|create <name>|import <path>]")
+    if sub == "draft":
+        from cli.skill_draft_commands import run_skill_draft
+
+        run_skill_draft(state, rest, _emit)
+        return False
+
+    _emit(
+        "usage: /skill [list|show <name>|attach <name>|detach [name]|create <name>|import <path>"
+        "|draft <ids|smoke|all|kind:KIND> [N]]"
+    )
     return False
 
 

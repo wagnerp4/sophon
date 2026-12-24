@@ -647,6 +647,31 @@ def main() -> None:
     cli()
 
 
+@cli.command("skill-draft", context_settings={"help_option_names": ["-h", "--help"]})
+@click.argument("selector")
+@click.option("--attempts", default=5, type=int, show_default=True, help="Attempts per task.")
+@click.option("--backend", required=True, help="Local executor backend: lmstudio or ollama.")
+@click.option("--model", required=True, help="Executor model name on that backend.")
+@click.option("--project-root", type=click.Path(file_okay=False, path_type=Path), default=None)
+def skill_draft_command(
+    selector: str, attempts: int, backend: str, model: str, project_root: Path | None
+) -> None:
+    """Draft a skill with SOPHON_SKILL_WRITER, re-test it on the executor, and keep it in scratch."""
+    from cli.skill_draft_commands import run_skill_draft_headless
+    from utils.device.env_bootstrap import sophon_project_root
+
+    if attempts < 1:
+        raise click.BadParameter("must be at least 1", param_hint="--attempts")
+    run_skill_draft_headless(
+        selector,
+        attempts,
+        backend,
+        model,
+        project_root or sophon_project_root(),
+        emit=click.echo,
+    )
+
+
 @cli.command(
     "eval-agent",
     context_settings={"help_option_names": [], "ignore_unknown_options": True},
