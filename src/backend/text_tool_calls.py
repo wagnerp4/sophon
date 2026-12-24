@@ -9,12 +9,14 @@ parse_error set, so it is not run and the error goes back to the model (the G3 r
 from __future__ import annotations
 
 import json
+import os
 import re
 import uuid
 from dataclasses import dataclass
 from typing import Any
 
 from backend.openai_compat import ToolCall, _arguments_object
+from backend.providers import provider_spec
 
 # <tool_call>{"name": ..., "arguments": {...}}</tool_call> (Hermes, Qwen).
 _TAGGED = re.compile(r"<tool_call>(.*?)</tool_call>", re.IGNORECASE | re.DOTALL)
@@ -38,6 +40,8 @@ _JSON_TYPES: dict[str, tuple[type, ...]] = {
     "object": (dict,),
 }
 _STRUCTURED_TYPES = frozenset({"integer", "number", "boolean", "array", "object"})
+_ON = frozenset({"on", "1", "true", "yes"})
+_OFF = frozenset({"off", "0", "false", "no"})
 
 
 @dataclass(frozen=True)
@@ -216,3 +220,21 @@ def parse_text_tool_calls(
         pos = f.end
     pieces.append(text[pos:])
     return TextToolCalls(calls, "".join(pieces).strip())
+
+
+def text_tool_calls_enabled(route: str) -> bool:
+    """Whether a route reads tool calls from reply text. Local routes default on, cloud routes off.
+    SOPHON_<ROUTE>_TEXT_TOOL_CALLS, then SOPHON_TEXT_TOOL_CALLS, override the default with on or off."""
+    token = str(route or "").strip().lower()
+    spec = provider_spec(token)
+    enabled = bool(spec is not None and spec.is_local)
+    for key in (f"SOPHON_{token.upper()}_TEXT_TOOL_CALLS", "SOPHON_TEXT_TOOL_CALLS"):
+        raw = os.environ.get(key, "").strip().lower()
+        if not raw:
+            continue
+        if raw in _ON:
+            return True
+        if raw in _OFF:
+            return False
+        raise ValueError(f"{key} must be on or off, not {raw!r}")
+    return enabled

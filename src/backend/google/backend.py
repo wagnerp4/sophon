@@ -5,6 +5,7 @@ from typing import Any
 
 from backend.openai_compat import _http_json, chat_completions, openai_compat_base_url
 from backend.providers import first_env, provider_spec
+from backend.text_tool_calls import text_tool_calls_enabled
 
 _DEFAULT_OPENAI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai"
 _DEFAULT_NATIVE_BASE = "https://generativelanguage.googleapis.com/v1beta"
@@ -133,6 +134,7 @@ def chat_complete(
             timeout_s=deadline,
             tools=tools,
             tool_choice=tool_choice,
+            text_tool_calls=text_tool_calls_enabled("google"),
         )
     except RuntimeError as exc:
         text = str(exc).lower()

@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import os
 import random
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from backend.text_tool_calls import parse_text_tool_calls
+from backend import openai_compat
+from backend.text_tool_calls import parse_text_tool_calls, text_tool_calls_enabled
+from cli.chat_events import ModelCall
 
 # The reply Nemotron-3-Nano 4B gave in the financial-document-processor trial (#81 report, failure
 # mode 2). Its tool-call block is malformed: a closing </parameter> with no opening tag and no
@@ -162,6 +166,129 @@ class RefusalTests(unittest.TestCase):
         read = parse_text_tool_calls(reply, TOOLS)
         self.assertEqual(read.calls, [])
         self.assertEqual(read.text, reply)
+
+
+class RouteSwitchTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._saved = {k: v for k, v in os.environ.items() if "TEXT_TOOL_CALLS" in k}
+        for key in self._saved:
+            del os.environ[key]
+
+    def tearDown(self) -> None:
+        for key in [k for k in os.environ if "TEXT_TOOL_CALLS" in k]:
+            del os.environ[key]
+        os.environ.update(self._saved)
+
+    def test_local_routes_default_on_and_cloud_routes_off(self) -> None:
+        self.assertTrue(text_tool_calls_enabled("lmstudio"))
+        self.assertTrue(text_tool_calls_enabled("hf"))
+        self.assertFalse(text_tool_calls_enabled("openai"))
+        self.assertFalse(text_tool_calls_enabled("google"))
+
+    def test_route_variable_overrides_the_default(self) -> None:
+        os.environ["SOPHON_LMSTUDIO_TEXT_TOOL_CALLS"] = "off"
+        self.assertFalse(text_tool_calls_enabled("lmstudio"))
+        os.environ["SOPHON_OPENAI_TEXT_TOOL_CALLS"] = "on"
+        self.assertTrue(text_tool_calls_enabled("openai"))
+
+    def test_global_variable_applies_to_every_route(self) -> None:
+        os.environ["SOPHON_TEXT_TOOL_CALLS"] = "off"
+        self.assertFalse(text_tool_calls_enabled("lmstudio"))
+        os.environ["SOPHON_TEXT_TOOL_CALLS"] = "on"
+        self.assertTrue(text_tool_calls_enabled("openai"))
+
+    def test_unknown_value_is_refused_not_guessed(self) -> None:
+        os.environ["SOPHON_TEXT_TOOL_CALLS"] = "maybe"
+        with self.assertRaises(ValueError):
+            text_tool_calls_enabled("lmstudio")
+
+
+class ChatCompletionsTests(unittest.TestCase):
+    """The OpenAI-compatible path with the HTTP call replaced by a canned response."""
+
+    def _reply(self, message: dict) -> dict:
+        return {"choices": [{"message": message, "finish_reason": "stop"}]}
+
+    def _run(
+        self, message: dict, *, text_tool_calls: bool
+    ) -> openai_compat.ChatCompletionResult:
+        with mock.patch.object(
+            openai_compat, "_http_json", return_value=self._reply(message)
+        ):
+            return openai_compat.chat_completions(
+                "http://127.0.0.1:1234/v1",
+                model="nemotron",
+                messages=[{"role": "user", "content": "read a.txt"}],
+                max_tokens=64,
+                tools=TOOLS,
+                text_tool_calls=text_tool_calls,
+            )
+
+    def test_text_call_is_read_when_the_route_allows_it(self) -> None:
+        message = {
+            "role": "assistant",
+            "content": '<tool_call>{"name": "shell_read", "arguments": {"path": "a.txt"}}</tool_call>',
+        }
+        result = self._run(message, text_tool_calls=True)
+        self.assertEqual(len(result.tool_calls), 1)
+        self.assertEqual(result.tool_calls[0].source, "text")
+        self.assertEqual(result.text, "")
+
+    def test_text_call_is_left_alone_when_the_route_does_not(self) -> None:
+        content = '<tool_call>{"name": "shell_read", "arguments": {"path": "a.txt"}}</tool_call>'
+        result = self._run(
+            {"role": "assistant", "content": content}, text_tool_calls=False
+        )
+        self.assertEqual(result.tool_calls, [])
+        self.assertEqual(result.text, content)
+
+    def test_structured_calls_win_over_text(self) -> None:
+        message = {
+            "role": "assistant",
+            "content": '<tool_call>{"name": "shell_read", "arguments": {"path": "text.txt"}}</tool_call>',
+            "tool_calls": [
+                {
+                    "id": "c1",
+                    "type": "function",
+                    "function": {
+                        "name": "shell_read",
+                        "arguments": '{"path": "structured.txt"}',
+                    },
+                }
+            ],
+        }
+        result = self._run(message, text_tool_calls=True)
+        self.assertEqual([c.source for c in result.tool_calls], ["structured"])
+        self.assertEqual(result.tool_calls[0].arguments, {"path": "structured.txt"})
+
+    def test_malformed_sample_gets_no_call_and_keeps_its_text(self) -> None:
+        result = self._run(
+            {"role": "assistant", "content": NEMOTRON_MALFORMED_REPLY},
+            text_tool_calls=True,
+        )
+        self.assertEqual(result.tool_calls, [])
+        self.assertEqual(result.text, NEMOTRON_MALFORMED_REPLY)
+
+
+class EventPathTests(unittest.TestCase):
+    def test_model_call_records_which_path_made_the_calls(self) -> None:
+        from backend.openai_compat import ChatCompletionResult, ToolCall
+
+        text_call = ToolCall(id="t", name="shell_read", arguments={}, source="text")
+        structured = ToolCall(id="s", name="shell_read", arguments={})
+
+        call = ModelCall()
+        call.record(ChatCompletionResult(text="", tool_calls=[text_call]))
+        self.assertEqual(call.tool_call_path, "text")
+        self.assertEqual(call.tool_calls, 1)
+
+        call = ModelCall()
+        call.record(ChatCompletionResult(text="", tool_calls=[structured]))
+        self.assertEqual(call.tool_call_path, "structured")
+
+        call = ModelCall()
+        call.record(ChatCompletionResult(text="hello"))
+        self.assertIsNone(call.tool_call_path)
 
 
 class NoCrashTests(unittest.TestCase):

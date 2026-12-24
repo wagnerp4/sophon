@@ -35,6 +35,7 @@ class ModelCall:
     cache_write_tokens: int | None = None
     finish_reason: str | None = None
     tool_calls: int = 0
+    tool_call_path: str | None = None  # "structured" or "text": which path produced the calls
     error: str | None = None
 
     def record(self, result: object) -> None:
@@ -48,7 +49,11 @@ class ModelCall:
         self.cache_write_tokens = _int_or_none(getattr(result, "cache_write_tokens", None))
         finish = getattr(result, "finish_reason", None)
         self.finish_reason = str(finish) if finish else None
-        self.tool_calls = len(getattr(result, "tool_calls", None) or [])
+        calls = list(getattr(result, "tool_calls", None) or [])
+        self.tool_calls = len(calls)
+        if calls:
+            from_text = any(getattr(call, "source", "") == "text" for call in calls)
+            self.tool_call_path = "text" if from_text else "structured"
 
 
 @dataclass
@@ -302,6 +307,7 @@ class ChatEvents:
                     "cached_tokens": call.cached_tokens,
                     "cache_write_tokens": call.cache_write_tokens,
                     "tool_calls": call.tool_calls,
+                    "tool_call_path": call.tool_call_path,
                     "error": call.error,
                     "text": capped_text(call.text) if call.text is not None else None,
                 },
