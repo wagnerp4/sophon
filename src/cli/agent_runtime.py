@@ -7,7 +7,22 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from backend.openai_compat import TRUNCATED_STOP_REASONS
-from cli.chat_events import guard_event, model_span, tool_event, tool_scope
+from cli.advisor import (
+    BEFORE_DONE,
+    FAILURES,
+    LOOP_GUARD,
+    TURN_START,
+    Advisor,
+    Consult,
+    advice_message,
+)
+from cli.chat_events import (
+    advisor_event,
+    guard_event,
+    model_span,
+    tool_event,
+    tool_scope,
+)
 from cli.chat_trace import ToolCallTrace, args_preview, tool_api_label
 from cli.tool_guards import (
     CANCELLED_MESSAGE,
@@ -241,6 +256,7 @@ def _stand_in_result(
     call: object,
     name: str,
     args: dict[str, Any],
+    advisor: Advisor | None = None,
 ) -> str | None:
     """The result that replaces a call the guards stop, or None when the call may run."""
     if cancel is not None and cancel.is_set():  # type: ignore[attr-defined]
@@ -253,8 +269,59 @@ def _stand_in_result(
     streak = repeats.observe(name, args)
     if repeats.fires(streak):
         guard_event(state, kind="repeat", name=name, detail=f"{streak} identical calls in a row")
+        if advisor is not None:
+            advisor.note_loop_guard()
         return repeat_message(name, streak)
     return None
+
+
+def _task_text(call_messages: list[dict[str, object]]) -> str:
+    """The text of the latest user message: the task this turn is for."""
+    for message in reversed(call_messages):
+        if message.get("role") == "user":
+            return content_to_text(message.get("content"))
+    return ""
+
+
+def _ask_advisor(
+    state: object,
+    advisor: Advisor,
+    trigger: str,
+    say: Callable[[str], None] | None,
+    detail: str = "",
+) -> str | None:
+    """Consult the advisor at one checkpoint; the advice text when it gave some, else None."""
+    result: Consult = advisor.consult(trigger, detail)
+    advisor_event(
+        state,
+        trigger=result.trigger,
+        outcome=result.outcome,
+        reason=result.reason,
+        text=result.text,
+        provider=advisor.config.provider,
+        model=advisor.config.model,
+    )
+    if say is not None and result.outcome == "advised":
+        say(f"(advisor, {trigger}): {result.text}")
+    if say is not None and result.outcome == "error":
+        say(f"(advisor unavailable: {result.reason})")
+    return result.text if result.outcome == "advised" else None
+
+
+def _advisor_checkpoint(
+    state: object,
+    advisor: Advisor,
+    working: list[dict[str, object]],
+    say: Callable[[str], None] | None,
+) -> None:
+    """After a round of tool calls: a loop guard that fired, or a failure streak, goes to the advisor."""
+    for trigger in (LOOP_GUARD, FAILURES):
+        if advisor.wants(trigger):
+            advice = _ask_advisor(state, advisor, trigger, say)
+            if advice:
+                working.append(
+                    {"role": "user", "content": advice_message(advice, trigger)}
+                )
 
 
 def run_tool_loop(
@@ -268,6 +335,7 @@ def run_tool_loop(
     emit_tool: Callable[[str, dict, str, float], None] | None = None,
     emit_line: Callable[[str], None] | None = None,
     budget: TurnBudget | None = None,
+    advisor: Advisor | None = None,
 ) -> ToolLoopOutcome:
     complete = complete_turn or complete_chat_turn
     quiet = bool(getattr(state, "quiet", False))
@@ -286,6 +354,12 @@ def run_tool_loop(
     cancel = getattr(state, "turn_cancel", None)  # set by the TUI's Esc; the loop stops before its next tool
     repeats = RepeatGuard()
     round_i = 0
+    if advisor is not None:
+        advisor.begin_turn(_task_text(call_messages))
+        if advisor.wants(TURN_START):
+            advice = _ask_advisor(state, advisor, TURN_START, say)
+            if advice:
+                working.append({"role": "user", "content": advice_message(advice, TURN_START)})
     while True:
         if budget is not None:
             fit = fit_request(state, working, budget, overhead=overhead, say=say)
@@ -307,6 +381,13 @@ def run_tool_loop(
                 emit_think(thought)
         tool_calls = list(getattr(completion, "tool_calls", None) or [])
         if not tool_calls:
+            # Before declaring done: a turn that used tools gets one look from the advisor.
+            if advisor is not None and advisor.turn.actions and advisor.wants(BEFORE_DONE):
+                advice = _ask_advisor(state, advisor, BEFORE_DONE, say)
+                if advice:
+                    working.append({"role": "assistant", "content": text if text.strip() else "(no reply)"})
+                    working.append({"role": "user", "content": advice_message(advice, BEFORE_DONE)})
+                    continue
             break
         if stop_reason in TRUNCATED_STOP_REASONS:
             # A cut-off reply may have a cut-off call; running it would act on half its arguments.
@@ -330,7 +411,7 @@ def run_tool_loop(
             args = getattr(call, "arguments", None)
             if not isinstance(args, dict):
                 args = {}
-            stand_in = _stand_in_result(state, repeats, cancel, call, name, args)
+            stand_in = _stand_in_result(state, repeats, cancel, call, name, args, advisor)
             if stand_in is not None:
                 working.append(
                     {
@@ -340,6 +421,8 @@ def run_tool_loop(
                         "content": stand_in,
                     }
                 )
+                if advisor is not None:
+                    advisor.observe_call(name or "unknown", args_preview(name, args), False, stand_in)
                 continue
             if name == "speak":
                 spoke = True
@@ -358,6 +441,8 @@ def run_tool_loop(
                 permission=str(getattr(state, "last_permission", "") or ""),
             )
             tool_rows.append(row)
+            if advisor is not None:
+                advisor.observe_call(row.name, row.args_preview, row.ok, str(result))
             tool_event(
                 state,
                 name=row.name,
@@ -395,6 +480,8 @@ def run_tool_loop(
             if getattr(state, "tool_images", None):
                 state.tool_images = []
             working.append(tool_message)
+        if advisor is not None:
+            _advisor_checkpoint(state, advisor, working, say)
         round_i += 1
         if cancel is not None and cancel.is_set():
             if emit_line is not None and not quiet:

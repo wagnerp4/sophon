@@ -170,6 +170,18 @@ Span: single event; parent is the turn. Emitted each time a tool-loop guard stop
 | `name` | Tool name, or an empty string for a guard that is not about one call. |
 | `detail` | `{text, truncated, chars}`: the parse error, the streak, the finish reason or the round count. |
 
+### `advisor.consult`
+
+Span: single event; parent is the turn. Emitted at each advisor checkpoint the turn reaches, whether or not the advisor was asked. The advisor's own request is a `model.request` / `model.response` pair with `purpose` `advisor`, and its spend row has the same purpose. See [the advisor route](../direction/energy.md#advisor-route-opt-in).
+
+| `data` field | Meaning |
+| --- | --- |
+| `trigger` | `turn-start`, `failures` (a streak of failed tool calls), `loop-guard` (the repeat guard stopped a call) or `before-done` (a turn that used tools is about to end). |
+| `outcome` | `advised`: the advice was sent into the next turn. `skipped`: not asked, because a budget or the energy cap stopped it, or the reply was empty. `error`: the call failed; the turn went on without advice. |
+| `provider`, `model` | The advisor route from `SOPHON_ADVISOR_MODEL`. |
+| `reason` | `{text, truncated, chars}`: why it was skipped, or the error as `ErrorType: message`. Empty when advised. |
+| `advice` | `{text, truncated, chars}`: the advice text when advised. Empty otherwise. |
+
 ## Schema history
 
 - **2**: a subagent run's events hang under its own `subagent` span, not the parent's turn. The `tool.call` span id is the parent of that subagent span. Added `subagent.start` and `subagent.end`. Readers that assumed every model or tool event sits directly under a turn must follow `parent_span_id` through the subagent span.

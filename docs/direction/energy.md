@@ -97,6 +97,33 @@ TODO: DeepSeek `ChatBackendId` + `SOPHON_DEEPSEEK_API_KEY`.
 Done (G9): Anthropic cache reads and writes are priced apart in the ledger. Still open: OpenAI cached-token pricing (its `cached_tokens` is parsed but priced at the full input rate), the 1-hour TTL (writes at 2x, not sent by the backend), and a check of the 1.25x / 0.1x multipliers against a real billed response.
 TODO: Per-provider caps (`/energy cap openai daily 5`). v1 is one global USD cap.
 
+## Advisor route (opt-in)
+
+A local executor can keep the tools while a hosted model gives short advice without tools. Off unless `SOPHON_ADVISOR=on`.
+
+```text
+SOPHON_ADVISOR=on
+SOPHON_ADVISOR_MODEL=anthropic:NAME   # provider:model; a hosted API with its key in .env
+SOPHON_ADVISOR_MAX_SESSION=8          # advisor calls per chat session (0 = none)
+SOPHON_ADVISOR_MAX_TURN=2             # advisor calls per turn (0 = none)
+SOPHON_ADVISOR_FAILURE_STREAK=3       # failed tool calls in a row that trigger a check
+```
+
+Each checkpoint is asked at most once per turn:
+
+- `turn-start`: a request of 200 characters or more, before the first model call.
+- `failures`: the failure streak is reached.
+- `loop-guard`: the repeat guard stopped a repeated call.
+- `before-done`: a turn that used tools is about to end without a tool call.
+
+The brief holds the task, the last six actions (name, argument preview, ok or failed) and the latest failing output. Every part is redacted and capped as event-log text is. The request has no tools and runs under the energy gate, so the caps above stop it too. Its reply goes into the executor's next turn as a note labelled as advice. Each checkpoint is recorded as `advisor.consult` in the [event log](../reference/event-log.md), and each call is a spend row with `purpose` `advisor`.
+
+If the advisor is unavailable, the turn goes on without advice and the chat says so. A missing key or a non-API provider leaves the route off, and the chat says why once.
+
+`/energy advisor` shows the route for this session (on, its model and the calls so far). `/energy advisor on` and `/energy advisor off` override `SOPHON_ADVISOR` for the session; `/energy advisor auto` returns to the environment.
+
+Not done yet: subagents and `/eval agent` do not pass an advisor, so they run as before.
+
 ## Non-goals
 
 - Wrapping the Claude Code or Codex CLIs as “API mode”.

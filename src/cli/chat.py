@@ -1824,7 +1824,7 @@ def _cmd_backend(state: _SessionState, arg: str) -> bool:
     return False
 
 
-@_register("energy", "Energy regime: /energy [local|api [PROVIDER]|cap|on-limit|persist].")
+@_register("energy", "Energy regime: /energy [local|api [PROVIDER]|cap|on-limit|persist|advisor].")
 def _cmd_energy(state: _SessionState, arg: str) -> bool:
     from backend.energy.ledger import sum_month, sum_today
     from backend.energy.regime import (
@@ -1851,6 +1851,11 @@ def _cmd_energy(state: _SessionState, arg: str) -> bool:
     if head == "persist":
         path = persist_energy(session)
         _emit(f"(wrote {path})")
+        return False
+    if head == "advisor":
+        from cli.advisor_commands import advisor_command
+
+        advisor_command(state, parts[1:], _emit)
         return False
     if head == "cap":
         if len(parts) == 1:
@@ -1920,7 +1925,7 @@ def _cmd_energy(state: _SessionState, arg: str) -> bool:
             model = picked
         apply_energy_backend(state, provider, model)
         return False
-    _emit("usage: /energy [local|api [PROVIDER]|cap|persist]")
+    _emit("usage: /energy [local|api [PROVIDER]|cap|persist|advisor]")
     return False
 
 
@@ -5778,6 +5783,7 @@ def _run_tool_loop(
     *,
     tools: list[dict],
 ) -> _ServerLoopOutcome:
+    from cli.advisor_call import make_advisor
     from cli.agent_runtime import run_tool_loop
     from cli.turn_compact import turn_budget_for
 
@@ -5793,6 +5799,7 @@ def _run_tool_loop(
         emit_tool=lambda name, args, result, latency: _emit_tool_heartbeat(state, name, args, result, latency),
         emit_line=_emit,
         budget=budget,
+        advisor=make_advisor(state, say=_emit),
     )
     return _ServerLoopOutcome(
         text=outcome.text,
