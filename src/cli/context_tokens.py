@@ -33,7 +33,7 @@ def section_texts(state: _SessionState) -> dict[str, str]:
 
     memory_pack = chat._build_memory_pack(state)
     memory_turns = [] if memory_pack is not None else chat._load_memory_turns(state)
-    tools, tool_hint = chat._session_tool_bundle(state)
+    tools, tool_hint, runtime = chat._session_tool_parts(state)
     retrieval_text = render_retrieval_block(
         state.last_retrieval, max_chunks=state.retrieval_top_k
     )
@@ -48,6 +48,7 @@ def section_texts(state: _SessionState) -> dict[str, str]:
         or "",
         "skills catalog": chat._build_skills_block(state) or "",
         "retrieval": retrieval_text or "",
+        "editor context": runtime or "",
         "conversation": _conversation_text(state),
     }
 

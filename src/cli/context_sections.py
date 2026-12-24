@@ -12,6 +12,7 @@ SECTION_NAMES: tuple[str, ...] = (
     "memory pack",
     "skills catalog",
     "retrieval",
+    "editor context",
     "conversation",
 )
 

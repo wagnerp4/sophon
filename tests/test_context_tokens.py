@@ -115,7 +115,9 @@ class ChatTokensCommandTests(unittest.TestCase):
             mock.patch.object(chat, "_build_memory_pack", return_value=None),
             mock.patch.object(chat, "_load_memory_turns", return_value=[]),
             mock.patch.object(chat, "_build_skills_block", return_value=None),
-            mock.patch.object(chat, "_session_tool_bundle", return_value=([], "HINT")),
+            mock.patch.object(
+                chat, "_session_tool_parts", return_value=([], "HINT", None)
+            ),
         ]
         for patcher in patches:
             patcher.start()
@@ -152,6 +154,18 @@ class ChatTokensCommandTests(unittest.TestCase):
         )
         self.chat._cmd_tokens(self.state, "")
         self.assertGreater(self._section_tokens()["retrieval"], 0)
+
+    def test_editor_buffer_has_its_own_row(self) -> None:
+        self.chat._session_tool_parts = lambda state: (
+            [],
+            "HINT",
+            "Open buffer:\nx = 2",
+        )
+        self.chat._cmd_tokens(self.state, "")
+        tokens = self._section_tokens()
+        # "Open buffer:\nx = 2" is 18 chars; the system prompt no longer carries it.
+        self.assertEqual(tokens["editor context"], 5)
+        self.assertEqual(tokens["system prompt"], 3)
 
     def test_tokens_uses_the_loaded_tokenizer_when_there_is_one(self) -> None:
         self.state.processor = SimpleNamespace(tokenizer=_WordTokenizer())

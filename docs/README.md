@@ -488,7 +488,7 @@ Inspect what is loaded inside the chat:
 ```
 
 `/tokens` prints the last reply's context size against the window, then each prompt section
-(system prompt, tool schemas, rules, memory pack, skills catalog, retrieval, conversation) with
+(system prompt, tool schemas, rules, memory pack, skills catalog, retrieval, editor context, conversation) with
 its tokens and share of the window. It counts with the tokenizer of a loaded local model when it
 exposes one; otherwise (LM Studio, Ollama, API) it uses chars/4, and it says which method it used. Retrieval is the last turn's hits.
 
