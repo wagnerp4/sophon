@@ -1,0 +1,149 @@
+# Terminal-Bench 2 with Harbor
+
+Sophon runs on [Terminal-Bench 2.0](https://github.com/harbor-framework/harbor) through
+[Harbor](https://github.com/harbor-framework/harbor). For each trial Harbor starts a Docker
+container, Sophon installs itself there, one non-interactive `sophon-cli run` does the task, and
+Harbor's verifier grades the result. The adapter is [`integrations/terminal_bench/`](../../../integrations/terminal_bench/)
+(package `sophon_tb`, agent `sophon_tb.agent:SophonAgent`). Harbor is a tool for running the
+benchmark, not a Sophon dependency.
+
+Only local backends are reachable (`lmstudio`, `ollama`). A cloud model name fails the trial before
+Sophon starts.
+
+## Prerequisites
+
+- Docker. Verified on Docker Desktop with WSL2 (Harbor 0.31.0, Terminal-Bench `terminal-bench@2.0`).
+- Harbor 0.31.0 needs Python 3.12. Keep its venv outside the repo:
+
+  ```bash
+  uv venv -p 3.12 ~/sophon-tb/harbor-venv
+  uv pip install --python ~/sophon-tb/harbor-venv/bin/python harbor==0.31.0
+  export HARBOR=~/sophon-tb/harbor-venv/bin/harbor
+  ```
+
+- For a real model: LM Studio or Ollama on the host. Under Docker Desktop, containers reach the host
+  as `host.docker.internal`. Check the endpoint from a container before a run:
+  `docker run --rm alpine wget -qO- http://host.docker.internal:1234/v1/models`.
+
+Check the setup first with `docker info` and `$HARBOR --version`.
+
+## Run the oracle (no model)
+
+The oracle runs Terminal-Bench's reference solutions. It separates infrastructure failures from
+agent failures, so run it before any agent run:
+
+```bash
+$HARBOR run -d terminal-bench@2.0 -a oracle -l 2 -n 1 -o ~/sophon-tb/jobs -y --job-name oracle-smoke
+```
+
+Every oracle trial should score `1.0`. A failing oracle trial is an infrastructure problem, not an
+agent result. Drop `-l 2` for the full set.
+
+## Dry run with a scripted model (no model)
+
+`scripts/fake_openai.py` answers one `shell_exec` call and then "dry run complete". It checks
+install, run, logs and token reporting. It does not measure anything. Start it, then:
+
+```bash
+python3 -I integrations/terminal_bench/scripts/fake_openai.py &   # port 18111
+PYTHONPATH=integrations/terminal_bench $HARBOR run -d terminal-bench@2.0 \
+  -a sophon_tb.agent:SophonAgent -m lmstudio/fake-model \
+  -i adaptive-rejection-sampler -l 1 -n 1 -o ~/sophon-tb/jobs -y --job-name sophon-dry \
+  --ae SOPHON_LM_STUDIO_HOST=http://host.docker.internal:18111/v1 --ak max_rounds=3
+```
+
+The trial should finish with the agent status `completed`. The reward is expected to be `0`.
+
+## Run Sophon with a local model
+
+```bash
+PYTHONPATH=integrations/terminal_bench $HARBOR run -d terminal-bench@2.0 \
+  -a sophon_tb.agent:SophonAgent -m lmstudio/<model-id-as-lm-studio-lists-it> \
+  --ae SOPHON_LM_STUDIO_HOST=http://host.docker.internal:1234/v1 \
+  --ak max_rounds=30 --ak timeout_s=1200 \
+  --override-cpus 4 --override-memory-mb 8192 \
+  -n 1 -o ~/sophon-tb/jobs -y --job-name <run-name>
+```
+
+For Ollama use `-m ollama/<model>` and `--ae OLLAMA_HOST=http://host.docker.internal:11434`.
+
+The `-m` value picks the backend: `lmstudio/` or `ollama/` as a prefix, or a bare name that goes to
+LM Studio. Names starting with a cloud provider (`openai/`, `anthropic/`, ...) are refused.
+
+### Agent options (`--ak`)
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `max_rounds` | `10` | Tool rounds before a final answer is forced. |
+| `timeout_s` | `900` | Wall-clock budget for the run inside the container. Keep it below Harbor's agent timeout. |
+| `command_timeout_s` | `120` | Per shell command. |
+| `max_new_tokens` | `1024` | Per model call. |
+| `temperature`, `top_p` | `0.0`, `1.0` | Sampling. |
+| `sandbox_profile` | `full` | Sandbox for shell tools. `full` means no confinement inside the container, because the container is the boundary. |
+| `workdir` | `/app` | Folder the shell tools start in and stay in. |
+| `sophon_src` | this checkout's `src/` | Host path to Sophon's `src/` folder to copy into each container. |
+
+The run allows the five eval rules (`shell_exec`, `shell_pwd`, `shell_cd`, `shell_ls`,
+`shell_read`). There are no prompts, so anything else is denied.
+
+## Smoke and full runs
+
+- Smoke: 10 tasks, 1 attempt: add `-l 10 -k 1`. `-l 10` takes the first 10 tasks Harbor lists, which
+  is not a stratified sample. To pick tasks, use `-i <glob>` (repeatable) instead.
+- Baseline: all 89 tasks, 3 attempts: no `-l`, add `-k 3`. That is 267 trials.
+
+Use the same resource limits and the same concurrency for every run you compare. Resource limits
+alone moved scores by about 6 points (EVAL-8), so record the values with each result. The
+`--override-cpus 4 --override-memory-mb 8192` above is an example, not a tuned value. Do not start
+the full run without a budget for the model.
+
+## What to report per run
+
+Harbor writes `result.json` per job, and `agent/sophon-result.json` per trial.
+
+- **pass@1** and the **mean over attempts**, with intervals (a 3-attempt run gives 3 values per task).
+- **Tokens and cost per solved task.** Local backends report tokens and no cost (`cost_usd` is
+  `null`). Report tokens per solved task, and say cost is not applicable.
+- **Wall time:** median per trial and total.
+- **Infrastructure error rate:** trials that Harbor marks as exceptions. Sophon's own failures
+  (exit code 3, the backend or sandbox failed) also end the trial as an agent error, so report them
+  separately from Harbor and Docker errors. Oracle failures are infrastructure failures.
+- **Harness spec:** model id and quantization, Sophon revision (the `agent_info.version` field, with
+  `+dirty` when the checkout had local changes), Harbor version, dataset version, sandbox profile,
+  `max_rounds`, timeouts, allowed rules, CPU and memory limits, concurrency and the command line.
+
+## Logs per trial
+
+All under the trial's `agent/` folder:
+
+| File | Content |
+| --- | --- |
+| `sophon-events.jsonl` | The session event log (`session.start`, `turn.*`, `model.*`, `tool.call`, ...). |
+| `sophon-stream.jsonl` | The same events followed by the result object as the last line. |
+| `sophon-result.json` | The final result object: status, exit code, tokens, rounds, tool calls, denials. |
+| `setup/` | Output of the install and setup steps. |
+
+## Tests
+
+The command and parsing tests need no Harbor or Docker, and run in CI (`tests/`):
+
+```bash
+uv run --with pytest pytest -q tests/test_terminal_bench_command.py tests/test_terminal_bench_agent.py
+```
+
+The agent tests need Harbor (Python 3.12) and skip without it:
+
+```bash
+~/sophon-tb/harbor-venv/bin/python tests/test_terminal_bench_agent.py
+```
+
+## Limits
+
+- Local backends only. Cloud APIs need their own decision under the `/energy api` regime.
+- The container runs Sophon with no sandbox layer. The container is the boundary.
+- Setup needs Python 3.11 or newer in the image (apt installs it when missing), and network access
+  to PyPI for `python-dotenv` and `pyyaml`.
+- Sophon's headless run is one prompt, one session, and no resume. See
+  [headless run](../../reference/headless-run.md).
+- Not yet run: a smoke or full benchmark with a real model. The oracle (2 tasks) and the scripted
+  dry run (1 task) are the only trials run so far.
