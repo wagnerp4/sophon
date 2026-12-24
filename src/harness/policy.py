@@ -11,6 +11,7 @@ import yaml
 HARNESS_DIRNAME = ".sophon"
 HARNESS_FILE = "harness.yaml"
 HARNESS_LOCAL_FILE = "harness.local.yaml"
+HOOKS_FILE = "hooks.yaml"  # repo-level hooks (hooks package); trusted roots only
 MODES = ("plan", "chat", "agent")
 _MAX_POLICY_BYTES = 1 << 20
 
