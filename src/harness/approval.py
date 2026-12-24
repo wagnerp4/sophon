@@ -22,6 +22,7 @@ class PermissionRequest:
     cwd: str = ""
     workspace: str = ""
     reason: str = ""
+    persist_note: str = ""  # why option 2 saves less than the command, if it does
 
 
 @dataclass

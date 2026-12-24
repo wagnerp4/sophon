@@ -7,7 +7,7 @@ SOPHON_SHELL_TOOLS=1
 # SOPHON_SHELL_TIMEOUT_S=60
 ```
 
-With `SOPHON_OBSIDIAN_TOOLS=1` and `SOPHON_SHELL_TOOLS=1`, LM Studio chat gets speak + vault_* + shell_* together. `shell_exec` still needs harness approval (1 this time / 2 allow-list / 3 decline) unless the prefix is in `.sophon/harness.local.yaml`. Check with `/tools` and `/permissions`.
+With `SOPHON_OBSIDIAN_TOOLS=1` and `SOPHON_SHELL_TOOLS=1`, LM Studio chat gets speak + vault_* + shell_* together. `shell_exec` still needs harness approval (1 this time / 2 allow-list / 3 decline) unless the prefix is in `.sophon/harness.local.yaml`. Option 2 saves the program as a prefix (`git *`), but for shells, interpreters and package runners (`python`, `bash`, `npm`, `env`, ...) it saves only the exact command, since a prefix would allow any code. Check with `/tools` and `/permissions`.
 
 Editor chat (LM Studio) can propose file edits without writing disk until you accept them. Tools are on by default:
 

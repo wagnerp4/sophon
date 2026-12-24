@@ -49,7 +49,7 @@ class MatchTests(unittest.TestCase):
 
     def test_persist_prefix(self) -> None:
         rules = infer_persist_rules("shell_exec", command="uv run pytest")
-        self.assertEqual(rules, ["shell_exec(uv *)"])
+        self.assertEqual(rules, ["shell_exec(uv run pytest)"])
         rules = infer_persist_rules("shell_exec", command="git status && pytest -q")
         self.assertEqual(rules, ["shell_exec(git *)", "shell_exec(pytest *)"])
 

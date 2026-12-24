@@ -17,7 +17,7 @@ from harness.approval import (
 from harness.match import (
     allow_command,
     any_command_match,
-    infer_persist_rules,
+    persist_plan,
     rule_matches,
     split_compound,
 )
@@ -253,14 +253,15 @@ class Harness:
         workspace: Path,
         arguments: dict[str, Any] | None = None,
     ) -> AuthResult:
-        persist = infer_persist_rules(tool, command=command, target=target)
+        plan = persist_plan(tool, command=command, target=target)
         request = PermissionRequest(
             tool=tool,
             summary=_summary(tool, command=command, target=target, arguments=arguments),
-            persist_rules=persist,
+            persist_rules=list(plan.rules),
             cwd=str(cwd),
             workspace=str(workspace),
             reason="",
+            persist_note=" ".join(plan.notes),
         )
         if tool in ("editor_propose_edit", "memory_propose") and target is not None:
             if is_policy_path(target, self.project_root):

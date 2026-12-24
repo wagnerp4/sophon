@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 _OPERATORS = ("&&", "||", "|&")
@@ -111,32 +112,104 @@ def first_token(command: str) -> str:
     return base
 
 
+# Programs that run whatever they are given, so `prog *` would allow any code later on.
+# Shells and interpreters run arbitrary code; package and task runners run repo scripts or
+# install hooks; wrappers run their arguments as a new command. `git` is left out on purpose:
+# `git status` is the common case, and the gap is listed as an open question.
+_UNSAFE_WILDCARD_PROGRAMS = frozenset(
+    {
+        # shells
+        "sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "pwsh", "powershell", "cmd",
+        # interpreters
+        "python", "py", "node", "nodejs", "deno", "bun", "ruby", "perl", "php", "lua",
+        # package managers and task runners
+        "npm", "npx", "pnpm", "yarn", "bunx", "uv", "uvx", "pip", "pipx", "make", "gmake",
+        "just", "cargo", "go", "rake", "gradle", "mvn",
+        # wrappers that execute their arguments
+        "env", "sudo", "doas", "su", "nohup", "nice", "timeout", "time", "xargs", "exec",
+        "eval", "command", "builtin", "source", ".", "stdbuf", "watch", "find",
+    }
+)
+_VERSIONED_RUNNER = re.compile(r"^(python|pip|ruby|perl|php|node|lua)[0-9.]*$")
+_ASSIGNMENT_WORD = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
+
+@dataclass(frozen=True)
+class PersistPlan:
+    """Rules option 2 would save, and a note for the user when something was held back."""
+
+    rules: tuple[str, ...]
+    notes: tuple[str, ...] = ()
+
+
+def _wildcard_unsafe(command_part: str) -> bool:
+    """True when `<program> *` would allow code the user has not seen; unknown forms count as unsafe."""
+    text = command_part.strip()
+    first_word = text.split(None, 1)[0] if text else ""
+    if _ASSIGNMENT_WORD.match(first_word):
+        return True  # `FOO=1 bash` would otherwise be saved as the prefix `FOO=1 *`
+    # first_token() drops a leading `sudo`, so also check the raw first word.
+    raw_name = Path(first_word.strip("'\"")).name.lower().removesuffix(".exe")
+    for name in (first_token(text).lower(), raw_name):
+        if not name or name in _UNSAFE_WILDCARD_PROGRAMS:
+            return True
+        if _VERSIONED_RUNNER.match(name) is not None:
+            return True
+    return False
+
+
+def _shell_persist_plan(command: str) -> PersistPlan:
+    rules: list[str] = []
+    notes: list[str] = []
+    parts = split_compound(command) or ([command.strip()] if command.strip() else [])
+    for part in parts:
+        if _wildcard_unsafe(part):
+            program = first_token(part) or part.strip()
+            exact = part.strip()
+            if not exact:
+                continue
+            if "*" in exact:
+                notes.append(
+                    f"'{program}' can run any code and this command contains '*', "
+                    "so option 2 saves nothing for it."
+                )
+                continue
+            rule = format_rule("shell_exec", exact)
+            notes.append(
+                f"'{program}' can run any code, so option 2 saves only this exact command, "
+                f"not '{program} *'."
+            )
+        else:
+            rule = format_rule("shell_exec", f"{first_token(part)} *")
+        if rule not in rules:
+            rules.append(rule)
+    return PersistPlan(rules=tuple(rules), notes=tuple(notes))
+
+
+def persist_plan(
+    tool: str,
+    *,
+    command: str = "",
+    target: Path | None = None,
+) -> PersistPlan:
+    """What option 2 would save for this call; never a bare `shell_exec` (that allows everything)."""
+    name = str(tool or "").strip()
+    if not name:
+        return PersistPlan(rules=())
+    if name == "shell_exec":
+        return _shell_persist_plan(command)
+    if target is not None:
+        return PersistPlan(rules=(format_rule(name, str(target)),))
+    return PersistPlan(rules=(name,))
+
+
 def infer_persist_rules(
     tool: str,
     *,
     command: str = "",
     target: Path | None = None,
 ) -> list[str]:
-    name = str(tool or "").strip()
-    if not name:
-        return []
-    if name == "shell_exec":
-        rules: list[str] = []
-        seen: set[str] = set()
-        parts = split_compound(command) or ([command.strip()] if command.strip() else [])
-        for part in parts:
-            token = first_token(part)
-            if not token:
-                continue
-            rule = format_rule(name, f"{token} *")
-            if rule in seen:
-                continue
-            seen.add(rule)
-            rules.append(rule)
-        return rules or [name]
-    if target is not None:
-        return [format_rule(name, str(target))]
-    return [name]
+    return list(persist_plan(tool, command=command, target=target).rules)
 
 
 def specifier_matches(pattern: str, text: str) -> bool:
