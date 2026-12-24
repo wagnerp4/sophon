@@ -23,7 +23,7 @@ from typing import Callable, Literal
 
 from cli.hub_errors import download_failure_reply, take_secret_and_resume
 from cli.chat_stats import SessionStats, initial_debug_mode_from_env
-from cli.hook_wiring import apply_prompt_hook, attach_hooks
+from cli.hook_wiring import apply_prompt_hook, attach_hooks, project_hooks_root
 from cli.chat_events import (
     ChatEvents,
     attach_chat_events,
@@ -6347,7 +6347,7 @@ def prepare_chat_session_or_shell(
 ) -> _SessionState:
     state = _prepare_chat_session_or_shell(params, on_load_progress=on_load_progress)
     state.events = attach_chat_events(state, sophon_project_root())
-    attach_hooks(state, sophon_project_root(), events=state.events)
+    attach_hooks(state, project_hooks_root(state), events=state.events)
     return state
 
 

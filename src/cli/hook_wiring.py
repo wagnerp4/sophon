@@ -22,6 +22,16 @@ HOOK_CONFIG_EVENT = "hook.config"
 _STDERR_CHARS = 2_000
 
 
+def project_hooks_root(state: object) -> Path:
+    """The repo whose .sophon hooks a chat loads: the repo of the folder it was launched in (or of
+    its editor workspace). AGENTS.md and project skills use the same root, so one trust decides all
+    three. Not the sophon checkout the chat runs from."""
+    from cli.rules_commands import _start_dir
+    from processing.text.context.rules import repo_root
+
+    return repo_root(_start_dir(state))
+
+
 def attach_hooks(
     state: object,
     root: Path,

@@ -95,12 +95,12 @@ def approve(root: Path) -> tuple[bool, str]:
     )
 
 
-def hooks_root() -> Path:
-    """The directory whose .sophon/hooks.yaml the chat loads: the root chat passes to
-    hook_wiring.attach_hooks, so the approval shown here is the one the session checks."""
-    from utils.device.env_bootstrap import sophon_project_root
+def hooks_root(state: Any) -> Path:
+    """The repo whose .sophon/hooks.yaml the chat loads (hook_wiring.project_hooks_root), so the
+    approval shown here is the one the session checks."""
+    from cli.hook_wiring import project_hooks_root
 
-    return sophon_project_root()
+    return project_hooks_root(state)
 
 
 def handle_hooks(state: Any, arg: str) -> bool:
@@ -109,7 +109,7 @@ def handle_hooks(state: Any, arg: str) -> bool:
 
     parts = (arg or "").split()
     sub = parts[0].lower() if parts else ""
-    root = hooks_root()
+    root = hooks_root(state)
     if sub in ("", "status"):
         for line in status_lines(root):
             _emit(line)
