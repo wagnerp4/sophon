@@ -20,6 +20,7 @@ from sophon_tb.command import (
     ALLOW_RULES,
     EVENT_LOG_FILE,
     SHIM_PATH,
+    SOPHON_SRC_DIR,
     SophonRunSettings,
     build_run_command,
     read_result,
@@ -203,6 +204,11 @@ class RenderShimTests(unittest.TestCase):
 
     def test_shim_keeps_the_task_folder_off_sys_path(self) -> None:
         self.assertIn(" -P -c ", render_shim("abc123"))
+
+    def test_shim_does_not_inherit_the_task_pythonpath(self) -> None:
+        shim = render_shim("abc123")
+        self.assertIn(f'export PYTHONPATH="{SOPHON_SRC_DIR}"\n', shim)
+        self.assertNotIn("$PYTHONPATH", shim)
 
     def test_revision_label_is_sanitised(self) -> None:
         shim = render_shim('abc"; rm -rf /; "')

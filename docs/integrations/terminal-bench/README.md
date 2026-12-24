@@ -160,14 +160,17 @@ All under the trial's `agent/` folder:
 A run that exits 1 with an empty stream, or exits 0 with no result, fails the trial. Exit 1 is a
 budget stop only when the stream holds a result, so a crash is no longer recorded as a clean run.
 The launcher runs Python with `-P`, so a task's own `eval.py` or `utils.py` in the working folder
-cannot shadow Sophon's packages.
+cannot shadow Sophon's packages. It also does not inherit the task's `PYTHONPATH`, so a task module
+cannot shadow a dependency such as `yaml`.
 
 ## Tests
 
-The command and parsing tests need no Harbor or Docker, and run in CI (`tests/`):
+The command, parsing and install-script tests need no Harbor or Docker, and run in CI (`tests/`).
+The install tests run the real setup script under bash with stub interpreters, to check which
+Python it picks and the uv fallback:
 
 ```bash
-uv run --with pytest pytest -q tests/test_terminal_bench_command.py tests/test_terminal_bench_agent.py
+uv run --with pytest pytest -q tests/test_terminal_bench_command.py tests/test_terminal_bench_install.py tests/test_terminal_bench_agent.py
 ```
 
 The agent tests need Harbor (Python 3.12) and skip without it:
@@ -180,8 +183,10 @@ The agent tests need Harbor (Python 3.12) and skip without it:
 
 - Local backends only. Cloud APIs need their own decision under the `/energy api` regime.
 - The container runs Sophon with no sandbox layer. The container is the boundary.
-- Setup needs Python 3.11 or newer in the image (apt installs it when missing), and network access
-  to PyPI for `python-dotenv` and `pyyaml`.
+- Setup builds Sophon's venv from the first Python 3.11+ on the image's PATH, trying `python3.13`,
+  `python3.12`, `python3.11`, then `python3`. A 3.10 `python3` next to a 3.11 interpreter is fine.
+  If none qualifies, setup installs uv (pinned to 0.13.9, from astral.sh) and uv's managed Python
+  3.12 (from GitHub). Setup also needs network access to PyPI for `python-dotenv` and `pyyaml`.
 - Sophon's headless run is one prompt, one session, and no resume. See
   [headless run](../../reference/headless-run.md).
 - A 10-task smoke with a real model (Nemotron 4B, Q4_K_M, local llama.cpp) has run. Its pass rate

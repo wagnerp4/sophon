@@ -65,9 +65,11 @@ if [ "${{1:-}}" != "run" ]; then
   exit 2
 fi
 shift
-export PYTHONPATH="{src}${{PYTHONPATH:+:$PYTHONPATH}}"
-# -P keeps the task folder off sys.path: a task may ship its own eval.py or utils.py, which would
-# shadow Sophon's packages of the same name when the shell's working folder is /app.
+# PYTHONPATH is not inherited: a task's entries would come before the venv's site-packages and
+# could shadow its dependencies (a task's yaml.py, say). -P keeps the task folder off sys.path: a
+# task may ship its own eval.py or utils.py, which would shadow Sophon's packages of the same name
+# when the shell's working folder is /app.
+export PYTHONPATH="{src}"
 exec "{python}" -P -c 'import sys; from cli.headless_run import main; raise SystemExit(main(sys.argv[1:]))' "$@"
 """
 
