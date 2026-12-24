@@ -55,6 +55,16 @@ class TurnSpan:
     messages_added: int = 0
 
 
+@dataclass
+class SubagentSpan:
+    """One subagent run. events is the child's view of the log; None when logging is off."""
+
+    events: ChatEvents | None
+    stop_reason: str = "completed"
+    diagnostic: str | None = None
+    output: str = ""
+
+
 def _int_or_none(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
@@ -109,11 +119,14 @@ def session_config(state: object) -> dict[str, Any]:
 class ChatEvents:
     """Emits the session's events, keeping the span ids that parent each new event."""
 
-    def __init__(self, log: EventLog, root: Path) -> None:
+    def __init__(self, log: EventLog, root: Path, *, run_span: str | None = None) -> None:
         self.log = log
         self.root = root
-        self.run_span = new_span_id()
+        # A subagent view passes its own span id as run_span, so its turns hang under the subagent.
+        self.run_span = run_span or new_span_id()
         self.turn_span: str | None = None
+        # The tool call being executed, so a subagent it starts can hang under that call.
+        self.tool_span: str | None = None
         self.turns = 0
         self._ended = False
 
@@ -171,6 +184,57 @@ class ChatEvents:
                 data={
                     "outcome": outcome,
                     "messages_added": span.messages_added,
+                    "elapsed_s": round(time.perf_counter() - t0, 3),
+                },
+            )
+
+    @contextmanager
+    def subagent(
+        self,
+        *,
+        run_id: str,
+        provider: str,
+        depth: int,
+        agent_type: str,
+        label: str,
+        prompt: str,
+        seed_len: int,
+    ) -> Iterator[SubagentSpan]:
+        """A subagent run: its own turn tree, under the tool call that started it."""
+        span = new_span_id()
+        parent = self.tool_span or self.parent_span
+        self.log.emit(
+            "subagent.start",
+            span_id=span,
+            parent_span_id=parent,
+            data={
+                "run_id": run_id,
+                "provider": provider,
+                "depth": depth,
+                "agent_type": agent_type,
+                "label": label,
+                "prompt": capped_text(prompt),
+                "seed_len": seed_len,
+            },
+        )
+        record = SubagentSpan(events=ChatEvents(self.log, self.root, run_span=span))
+        t0 = time.perf_counter()
+        try:
+            with record.events.turn():
+                yield record
+        except BaseException as exc:
+            record.stop_reason = "error"
+            record.diagnostic = type(exc).__name__
+            raise
+        finally:
+            self.log.emit(
+                "subagent.end",
+                span_id=span,
+                parent_span_id=parent,
+                data={
+                    "stop_reason": record.stop_reason,
+                    "diagnostic": capped_text(record.diagnostic) if record.diagnostic else None,
+                    "output": capped_text(record.output),
                     "elapsed_s": round(time.perf_counter() - t0, 3),
                 },
             )
@@ -240,10 +304,11 @@ class ChatEvents:
         permission: str,
         sandbox_mode: str | None,
         sandbox_profile: str | None,
+        span_id: str | None = None,
     ) -> None:
         self.log.emit(
             "tool.call",
-            span_id=new_span_id(),
+            span_id=span_id or new_span_id(),
             parent_span_id=self.parent_span,
             data={
                 "name": name,
@@ -409,6 +474,50 @@ def model_span(
         yield call
 
 
+@contextmanager
+def tool_scope(state: object) -> Iterator[str | None]:
+    """Around one tool execution: yields the span id its tool.call event will carry."""
+    events = events_of(state)
+    if events is None:
+        yield None
+        return
+    span = new_span_id()
+    previous, events.tool_span = events.tool_span, span
+    try:
+        yield span
+    finally:
+        events.tool_span = previous
+
+
+@contextmanager
+def subagent_span(
+    state: object,
+    *,
+    run_id: str,
+    provider: str,
+    depth: int,
+    agent_type: str,
+    label: str,
+    prompt: str,
+    seed_len: int,
+) -> Iterator[SubagentSpan]:
+    """A subagent run under the current tool call. Without an event log, the span has no events."""
+    events = events_of(state)
+    if events is None:
+        yield SubagentSpan(events=None)
+        return
+    with events.subagent(
+        run_id=run_id,
+        provider=provider,
+        depth=depth,
+        agent_type=agent_type,
+        label=label,
+        prompt=prompt,
+        seed_len=seed_len,
+    ) as span:
+        yield span
+
+
 def guard_event(state: object, *, kind: str, name: str, detail: str) -> None:
     """A tool-loop guard fired: round_cap, repeat, parse_error, truncated or cancelled."""
     events = events_of(state)
@@ -426,6 +535,7 @@ def tool_event(
     result: str,
     ok: bool,
     latency_s: float,
+    span_id: str | None = None,
 ) -> None:
     events = events_of(state)
     if events is None:
@@ -433,6 +543,7 @@ def tool_event(
     harness = getattr(state, "harness", None)
     profile = getattr(harness, "sandbox_profile", None)
     events.tool_call(
+        span_id=span_id,
         name=name,
         api=api,
         args=args,
