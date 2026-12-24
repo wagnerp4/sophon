@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import logging
 import os
 import shutil
 import subprocess
@@ -9,6 +10,14 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from integrations.shell.output_prune import (
+    max_age_days,
+    max_total_bytes,
+    prune_tool_output,
+    remember_session_output,
+)
+
+_log = logging.getLogger(__name__)
 _DEFAULT_TIMEOUT_S = 60.0
 _MAX_OUTPUT_CHARS = 12_000
 
@@ -54,7 +63,19 @@ def save_full_output(text: str, root: Path) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"shell-{time.time_ns()}.txt"
     path.write_text(redact_secrets(text), encoding="utf-8")
+    remember_session_output(path)
+    _prune_after_write(directory)
     return path
+
+
+def _prune_after_write(directory: Path) -> None:
+    """Keep the folder within its age and size limits. A failure here never hides the output."""
+    try:
+        prune_tool_output(
+            directory, max_age_days=max_age_days(), max_total_bytes=max_total_bytes()
+        )
+    except OSError as exc:
+        _log.warning("tool-output pruning failed in %s: %s", directory, exc)
 
 
 @dataclass
@@ -70,7 +91,12 @@ class ShellSession:
     cwd: Path = field(default_factory=Path.cwd)
 
     def _fit(self, text: str) -> str:
-        """Output as the model gets it: a long one keeps its head and tail, and its full text is saved."""
+        """Output as the model gets it: secrets redacted, a long one keeps its head and tail, and its full text is saved."""
+        # Before any cut, so no secret survives in the head or tail. Lazy: the shell path
+        # does not load the CLI.
+        from cli.key_prompt import redact_secrets
+
+        text = redact_secrets(text)
         if len(text) <= _MAX_OUTPUT_CHARS:
             return text
         root = Path(getattr(self, "sandbox_workspace", None) or self.cwd)
