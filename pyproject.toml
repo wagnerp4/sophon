@@ -129,6 +129,7 @@ packages = [
     "sophon.harness",
     "sophon.harness.subagent",
     "sophon.harness.tools",
+    "sophon.hooks",
     "sophon.utils",
     "sophon.utils.device",
     "sophon.utils.download",
