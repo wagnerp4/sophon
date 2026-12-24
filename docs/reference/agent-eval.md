@@ -32,7 +32,7 @@ Flags for `sophon-cli eval-agent`:
 | `--backend` | `lmstudio` | `lmstudio` or `ollama`. |
 | `--tasks` | `smoke` | `smoke`, `all`, or comma-separated ids. |
 | `--attempts N` | `3` | Attempts per task. |
-| `--temperature`, `--top-p`, `--max-new-tokens` | `0.0`, `1.0`, `1024` | Sampling, recorded in the report. The token limit is explained in [Output token limit](headless-run.md#output-token-limit). |
+| `--temperature`, `--top-p`, `--max-new-tokens` | `0.0`, `1.0`, `2048` | Sampling, recorded in the report. The token limit is explained in [Output token limit](headless-run.md#output-token-limit). |
 | `--sandbox` | `workspace-write` | Sandbox profile for shell commands. |
 | `--command-timeout-s` | `120` | Limit for one shell command. |
 | `--keep-workdirs` | off | Keep each attempt's folder for inspection. |

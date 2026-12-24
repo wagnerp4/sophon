@@ -45,7 +45,7 @@ The run takes its permissions only from the `--allow RULE` flags, and it does **
 | `--max-rounds N` | `10` | Tool rounds before the model is asked for a final answer with no tools. |
 | `--timeout-s S` | `900` | Wall-clock budget for the whole run. |
 | `--command-timeout-s S` | `120` | Per shell command. |
-| `--max-new-tokens N` | `1024` | Per model call. See [Output token limit](#output-token-limit). |
+| `--max-new-tokens N` | `2048` | Per model call. See [Output token limit](#output-token-limit). |
 | `--temperature`, `--top-p` | `0.0`, `1.0` | Sampling. |
 | `--sandbox-profile NAME` | `workspace-write` | Sandbox profile for the shell tools. An unknown name is an error (exit 3). |
 | `--workdir PATH` | `.` | Folder the shell tools start in and stay in. |
@@ -65,12 +65,14 @@ A denied call does not change the exit code.
 ## Output token limit
 
 Each model call sends `max_tokens` (Ollama: `num_predict`) set to `--max-new-tokens`, default
-`1024`. The default stays at 1024: the recorded Nemotron 4B runs used it, and a different default
-changes what a run measures. A reply that stops for length is not a final answer. The run asks the
-model to continue, up to two times per turn. Each continuation is one more model call and does not
-count as a round. Calls in a cut-off reply are not run. A reply still cut off after the
-continuations ends the run with status `truncated` and exit code 1. For a separate comparison,
-run with `--max-new-tokens 2048` and compare it with its own setting, not the default.
+`2048`. The default was 1024 until the Nemotron 4B re-run (`/eval agent` smoke: 6/15 at 1024,
+8/15 at 2048, with fewer truncated runs and fewer total tokens at 2048). Runs recorded at 1024 are
+compared by passing `--max-new-tokens 1024` explicitly.
+
+A reply that stops for length is not a final answer. The run asks the model to continue, up to two
+times per turn. Each continuation is one more model call and does not count as a round. Calls in a
+cut-off reply are not run. A reply still cut off after the continuations ends the run with status
+`truncated` and exit code 1.
 
 ## Result object (`--output-format json`)
 

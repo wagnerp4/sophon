@@ -110,7 +110,7 @@ LM Studio. Names starting with a cloud provider (`openai/`, `anthropic/`, ...) a
 | `max_rounds` | `10` | Tool rounds before a final answer is forced. |
 | `timeout_s` | `900` | Wall-clock budget for the run inside the container. Keep it below Harbor's agent timeout. |
 | `command_timeout_s` | `120` | Per shell command. |
-| `max_new_tokens` | `1024` | Per model call. |
+| `max_new_tokens` | `2048` | Per model call. |
 | `temperature`, `top_p` | `0.0`, `1.0` | Sampling. |
 | `sandbox_profile` | `full` | Sandbox for shell tools. `full` means no confinement inside the container, because the container is the boundary. |
 | `workdir` | `/app` | Folder the shell tools start in and stay in. |
