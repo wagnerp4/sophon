@@ -80,6 +80,10 @@ $env:PYTHONPATH = "C:\Software\Python\NLP\sophon\src"
   `SOPHON_LEANN_ENTRYPOINT`, `SOPHON_LEANN_ROOT`, `SOPHON_LIGHTRAG_DIR`,
   `SOPHON_LIGHTRAG_MODE`, `SOPHON_LIGHTRAG_EMBED_MODEL`,
   `SOPHON_LIGHTRAG_EMBED_DIM`, `SOPHON_VAULT_PATH`.
+- Context layout: `SOPHON_STABLE_PREFIX` (default on). The system prompt, rules, skills
+  catalog and earlier conversation stay byte-identical across turns; memory, retrieval and
+  the open editor buffer go into the last user turn. `0` restores the old order (per-turn
+  blocks as system messages before the conversation).
 - Memory: `SOPHON_MEMORY_DB`, `SOPHON_MEMORY_SESSION`, `SOPHON_MEMORY_USER`,
   `SOPHON_MEMORY_RECALL_TURNS`, `SOPHON_MEMORY_DIR`, `SOPHON_MEMORY_BUDGET_CHARS`,
   `SOPHON_MEMORY_TOOLS`. Five-tier layer: see

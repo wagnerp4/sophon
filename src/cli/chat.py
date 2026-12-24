@@ -4924,6 +4924,7 @@ def _build_skills_block(state: _SessionState) -> str | None:
 def _build_call_messages(
     state: _SessionState,
     retrieval: RetrievalResult | None,
+    turn_context: str | None = None,
 ) -> tuple[list[dict[str, object]], ContextBuildResult]:
     memory_pack = _build_memory_pack(state)
     memory_turns = [] if memory_pack is not None else _load_memory_turns(state)
@@ -4938,6 +4939,7 @@ def _build_call_messages(
         and not pack_has_content
         and not skills_block
         and not rules_block
+        and not turn_context
     ):
         return list(state.messages), ContextBuildResult(messages=list(state.messages))
     base = [m for m in state.messages if m.get("role") != "system"]
@@ -4949,6 +4951,7 @@ def _build_call_messages(
         skills_block=skills_block,
         system_text=state.system_text,
         rules_block=rules_block,
+        turn_context=turn_context,
         max_retrieval_chunks=state.retrieval_top_k,
     )
     return built.messages, built
@@ -5691,6 +5694,14 @@ def _completion_token_counts(completion: object, *, text: str) -> tuple[int, int
 
 
 def _session_tool_bundle(state: _SessionState) -> tuple[list[dict], str | None]:
+    tools, stable_extra, runtime = _session_tool_parts(state)
+    extra = "\n\n".join(part for part in (stable_extra, runtime) if part)
+    return tools, extra or None
+
+
+def _session_tool_parts(state: _SessionState) -> tuple[list[dict], str | None, str | None]:
+    """Tool schemas, the stable system hint, and the per-turn editor runtime text, kept apart so
+    the runtime text can move into the last user turn (SOPHON_STABLE_PREFIX)."""
     from cli.chat_tools import chat_tools_system_hint
     from cli.code_assist import editor_context_hint, ensure_assist
     from harness import ensure_harness, harness_system_hint
@@ -5728,16 +5739,15 @@ def _session_tool_bundle(state: _SessionState) -> tuple[list[dict], str | None]:
         subagent_tool=spawn_on,
     )
     runtime = editor_context_hint(state) if editor_on else None
-    extra = "\n\n".join(
+    stable_extra = "\n\n".join(
         part
         for part in (
             hint,
             harness_system_hint(ensure_harness(state)),
-            runtime,
         )
         if part
     )
-    return tools, extra or None
+    return tools, stable_extra or None, runtime or None
 
 
 def _inject_system_extra(call_messages: list[dict[str, object]], extra: str) -> list[dict[str, object]]:
@@ -5833,14 +5843,14 @@ def _run_generation(state: _SessionState) -> None:
         pass
 
     retrieval = _run_retrieval(state)
-    call_messages, built = _build_call_messages(state, retrieval)
+    tools, extra, runtime = _session_tool_parts(state)
+    call_messages, built = _build_call_messages(state, retrieval, turn_context=runtime)
     call_messages = _inject_token_budget(call_messages, state.params.max_new_tokens)
     call_messages = _prepare_images(state, call_messages)
     if state.debug and built.injected_blocks:
         _emit(f"(context: injected {', '.join(built.injected_blocks)})")
     _emit_context_heartbeat(state, built)
 
-    tools, extra = _session_tool_bundle(state)
     if extra:
         call_messages = _inject_system_extra(call_messages, extra)
 

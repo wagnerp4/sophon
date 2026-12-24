@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from typing import Iterable, TYPE_CHECKING
 
 from ..retrieval.types import RetrievalResult
@@ -11,6 +12,8 @@ if TYPE_CHECKING:
 
 _DEFAULT_RETRIEVAL_HEADER = "Retrieved context (use only if relevant):"
 _DEFAULT_MEMORY_HEADER = "Earlier conversation summary:"
+
+STABLE_PREFIX_ENV = "SOPHON_STABLE_PREFIX"
 
 
 def _chunk_to_text(chunk: dict, max_chars: int) -> str:
@@ -86,6 +89,32 @@ def render_memory_pack(pack: "MemoryPack | None") -> str | None:
     return "\n".join(lines).strip()
 
 
+def stable_prefix_from_env() -> bool:
+    """Stable prefix is on unless SOPHON_STABLE_PREFIX is 0, false, off or no."""
+    raw = os.environ.get(STABLE_PREFIX_ENV, "").strip().lower()
+    return raw not in {"0", "false", "off", "no"}
+
+
+def _last_user_index(messages: list[Message]) -> int | None:
+    for index in range(len(messages) - 1, -1, -1):
+        if messages[index].get("role") == "user":
+            return index
+    return None
+
+
+def _prepend_to_user_turn(message: Message, text: str) -> Message:
+    """Copy of a user message with per-turn text placed before what the user wrote."""
+    out = dict(message)
+    content = message.get("content")
+    if isinstance(content, list):
+        out["content"] = [{"type": "text", "text": text}, *content]
+    elif content:
+        out["content"] = f"{text}\n\n{content}"
+    else:
+        out["content"] = text
+    return out
+
+
 def build_messages_for_model(
     base_messages: list[Message],
     *,
@@ -95,6 +124,8 @@ def build_messages_for_model(
     skills_block: str | None = None,
     system_text: str | None = None,
     rules_block: str | None = None,
+    turn_context: str | None = None,
+    stable_prefix: bool | None = None,
     max_retrieval_chunks: int = 5,
     max_retrieval_chars: int = 800,
     max_memory_turns: int = 6,
@@ -102,10 +133,15 @@ def build_messages_for_model(
     """
     Compose the message list passed to generate_response for this turn only.
 
-    The returned list is a fresh copy of base_messages. Optional retrieval and memory blocks are
-    injected as additional system messages right after any existing system prompt or system_text so
-    the canonical chat transcript on the caller is not mutated.
+    The returned list is a fresh copy of base_messages. With the stable prefix (default), the
+    system text, rules and skills catalog come first, then the conversation, and every block that
+    changes per turn (memory, retrieval, turn_context) is placed in front of the last user message.
+    The prefix then stays byte-identical across turns, so the runtime can reuse its KV cache.
+    With stable_prefix=False (SOPHON_STABLE_PREFIX=0) those blocks are system messages between the
+    rules and the conversation, as before.
     """
+    if stable_prefix is None:
+        stable_prefix = stable_prefix_from_env()
     out: list[Message] = []
     injected: list[str] = []
     if system_text is not None and str(system_text).strip():
@@ -126,23 +162,53 @@ def build_messages_for_model(
         memory_block = pack_block
     else:
         memory_block = render_memory_block(memory_turns or (), max_turns=max_memory_turns)
+    context_block = str(turn_context).strip() if turn_context and str(turn_context).strip() else None
 
+    per_turn: list[tuple[str, str]] = []
     if memory_block:
-        out.append({"role": "system", "content": memory_block})
-        injected.append("memory")
-    if skills_block and str(skills_block).strip():
-        out.append({"role": "system", "content": str(skills_block).strip()})
-        injected.append("skills")
+        per_turn.append(("memory", memory_block))
     if retrieval_block:
-        out.append({"role": "system", "content": retrieval_block})
-        injected.append("retrieval")
+        per_turn.append(("retrieval", retrieval_block))
+    if context_block:
+        per_turn.append(("context", context_block))
 
+    skills_text = str(skills_block).strip() if skills_block and str(skills_block).strip() else None
+    if not stable_prefix:
+        if memory_block:
+            out.append({"role": "system", "content": memory_block})
+            injected.append("memory")
+        if skills_text:
+            out.append({"role": "system", "content": skills_text})
+            injected.append("skills")
+        if retrieval_block:
+            out.append({"role": "system", "content": retrieval_block})
+            injected.append("retrieval")
+        if context_block:
+            out.append({"role": "system", "content": context_block})
+            injected.append("context")
+    elif skills_text:
+        out.append({"role": "system", "content": skills_text})
+        injected.append("skills")
+
+    body: list[Message] = []
     for msg in base_messages:
         if not isinstance(msg, dict):
             continue
         if system_text is not None and msg.get("role") == "system":
             continue
-        out.append(dict(msg))
+        body.append(dict(msg))
+
+    user_index = _last_user_index(body) if stable_prefix and per_turn else None
+    if user_index is not None:
+        turn_text = "\n\n".join(text for _, text in per_turn)
+        body[user_index] = _prepend_to_user_turn(body[user_index], turn_text)
+        injected.extend(name for name, _ in per_turn)
+    elif stable_prefix and per_turn:
+        # No user turn to carry the blocks (a tool-only tail): keep them as system messages.
+        for name, text in per_turn:
+            out.append({"role": "system", "content": text})
+            injected.append(name)
+    out.extend(body)
 
     return ContextBuildResult(
         messages=out,
