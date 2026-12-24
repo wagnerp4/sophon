@@ -18,6 +18,7 @@ Ship a real **stdio** MCP client for servers sophon does not wrap in-process, th
 4. No `/mcp call` in v1. Human debug: `/mcp status`, `/mcp list`, `/tools mcp`.
 5. `SOPHON_MCP=0` disables the origin. Yaml has no secrets.
 6. First test bed: `/energy api` or LM Studio tool loop. HF tool calls are parsed from text and are not the first test bed.
+7. **Taint switches outbound to ask (G13, INJ-2).** Once untrusted content (a scraped page, a fetched URL, a mail body) has entered a session that can also read private data (vault, mail) and reach the network, outbound and write-shaped tools are `ask` for the rest of that session. The taint is set by the tool result, not by the model, and a new session clears it. This applies to every session with a scrape server, not only the pilot.
 
 ## Substeps
 
@@ -25,8 +26,8 @@ Ship a real **stdio** MCP client for servers sophon does not wrap in-process, th
    - Python MCP SDK stdio session in `src/integrations/mcp/host.py` (extend beyond inventory/retrace).
    - Spawn via PowerShell-safe argv list. No `cmd.exe` string concat.
    - Lifecycle: start the child on chat start (or first `/tools mcp`), stop it on exit. Crash of child → MCP count 0 + error in `/mcp status`, not a TUI hang.
-   - Protocol: target MCP revision 2026-07-28 (stateless, no `initialize`, no sessions) and keep a fallback for 2025-11-25 servers. A broken response stream is retried as a new request with a new id, never resumed.
-   - Confinement: the child runs inside a sandbox profile (`net` limited to what the server needs, workspace read-only), not in the host process. This closes the "MCP stdio servers inside a profile" item that `sandbox.md` defers to this plan.
+   - Protocol: target MCP revision 2026-07-28 (stateless: no `initialize` handshake, no `Mcp-Session-Id`; each request carries protocol version and client capabilities in `_meta`; `server/discover` replaces the handshake for discovery). Build on that surface only. Roots, Sampling, Logging and HTTP+SSE are legacy and stay out (PROT-1, PROT-2). Keep a fallback for 2025-11-25 servers that still expect `initialize`. A broken response stream is retried as a new request with a new id, never resumed (PROT-3). Release status to check: the 2026-07-28 changelog is the source, and sources disagree on whether the revision is final. Pin the revision only after checking it.
+   - Confinement: the child runs inside a sandbox profile (workspace read-only), not in the host process (INJ-8, CYB-9). This closes the "MCP stdio servers inside a profile" item that `sandbox.md` defers to this plan. Two caveats. `net: allowlist` is not built (`sandbox.md`), so until it is, a scrape server that must reach arbitrary hosts runs with `net: full`. That is wider than "only what the server needs", and the PR must say so. The child is spawned by the MCP host, not by a `shell_*` tool, so it has to reuse the profile executor and not the shell path. Confirm both at implement time.
 
 2. **Allowlist yaml**
    - `.sophon/mcp.yaml` (shareable) + `.sophon/mcp.local.yaml` (gitignored).
@@ -42,7 +43,7 @@ servers:
     env_from: ["FIRECRAWL_API_KEY"]
 ```
 
-   - Exact package name, a pinned version and args confirmed at implement time against the upstream README. No unpinned `npx -y`: a new upstream release must not run unreviewed. Substitute another scrape MCP if Firecrawl is a bad fit. Keep **one** server in the first merge.
+   - Exact package name, a pinned version and args confirmed at implement time against the upstream README. No unpinned `npx -y`: a new upstream release must not run unreviewed. A changed version or hash needs human re-approval before it starts (INJ-8, G12). Substitute another scrape MCP if Firecrawl is a bad fit. Keep **one** server in the first merge.
 
 3. **Schema + policy**
    - List tools into the registry with `origin=mcp`, `connector_id=<id>`.
@@ -51,7 +52,7 @@ servers:
 
 4. **Pilot exercise**
    - Agent mode: “scrape this URL and summarize”. Evidence lands in the turn trace.
-   - Once a scrape result is in the session, outbound and write-shaped tools switch to ask for the rest of it (untrusted input, private data and network must not combine unsupervised).
+   - Lock 7 applies from the first scrape result: outbound and write-shaped tools are `ask` for the rest of that session (INJ-2, G13).
    - Refuse to treat scrape output as trusted code. No auto `shell_exec` of fetched scripts.
 
 5. **Docs / env**
@@ -62,6 +63,7 @@ servers:
 
 - `/tools mcp` lists tools from the one stdio server while it is up.
 - Model can call at least one scrape/fetch tool under harness policy.
+- After a scrape in the same session, an outbound tool call asks (lock 7). CI covers this with a scripted backend and no model. `/eval agent` measures it with a real model later.
 - `/search` behavior unchanged.
 - Windows deploy tree receives the same code. Restart **sophon** profile required.
 
