@@ -1,0 +1,63 @@
+"""`/eval agent [smoke|all|IDS] [N]` in the chat. Runs the task suite on the session's local model."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from eval.agent.attempt import AttemptSpec
+from eval.agent.cli import LOCAL_BACKENDS, default_out_dir, default_tasks_dir
+from eval.agent.report import format_table
+from eval.agent.runner import run_suite
+from eval.agent.task import load_agent_tasks, select_tasks
+from utils.device.env_bootstrap import sophon_project_root
+
+DEFAULT_SLASH_ATTEMPTS = 3
+Emit = Callable[[str], None]
+
+
+def run_agent_slash(state: object, args: list[str], emit: Emit) -> None:
+    """Run the suite on the session's server model. Output goes through emit, like /eval model."""
+    backend = str(getattr(state, "backend_id", "") or "")
+    model = str(getattr(state, "server_model", "") or "")
+    if backend not in LOCAL_BACKENDS or not model:
+        emit(
+            "(eval agent runs on a local server model: /backend lmstudio or /backend ollama, then /model NAME)"
+        )
+        return
+    selector = args[0] if args else "smoke"
+    attempts = DEFAULT_SLASH_ATTEMPTS
+    if len(args) >= 2:
+        if not args[1].isdigit() or int(args[1]) < 1:
+            emit("usage: /eval agent [smoke|all|IDS] [N]")
+            return
+        attempts = int(args[1])
+    tasks_dir = default_tasks_dir()
+    try:
+        tasks = select_tasks(load_agent_tasks(tasks_dir), selector)
+    except (OSError, ValueError) as exc:
+        emit(f"(eval agent: {exc})")
+        return
+    if not tasks:
+        emit("(eval agent: no tasks selected)")
+        return
+    spec = AttemptSpec(backend_id=backend, model=model)
+    emit(f"eval agent: {len(tasks)} task(s) x {attempts} attempt(s) on {backend}:{model}")
+    try:
+        report, run_dir = run_suite(
+            tasks,
+            spec,
+            attempts=attempts,
+            out_root=default_out_dir(),
+            suite_name=selector,
+            tasks_dir=tasks_dir,
+            project_root=sophon_project_root(),
+            emit=emit,
+        )
+    except (OSError, ValueError) as exc:
+        emit(f"(eval agent failed: {exc})")
+        return
+    for line in format_table(report).splitlines():
+        emit(line)
+    emit(
+        f"(eval agent done pass={report.pass_rate:.3f} n={report.attempts} out={run_dir / 'results.json'})"
+    )

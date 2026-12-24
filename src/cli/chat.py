@@ -2919,7 +2919,11 @@ def _cmd_rag_index(state: _SessionState, arg: str) -> bool:
     return False
 
 
-@_register("eval", "Benchmarks: /eval | /eval model [task] [N] | /eval rag [N] | /eval train.")
+@_register(
+    "eval",
+    "Benchmarks: /eval | /eval model [task] [N] | /eval rag [N] | "
+    "/eval agent [smoke|all|IDS] [N] | /eval train.",
+)
 def _cmd_eval(state: _SessionState, arg: str) -> bool:
     from cli.eval_commands import (
         available_model_tasks,
@@ -2964,6 +2968,16 @@ def _cmd_eval(state: _SessionState, arg: str) -> bool:
         model_path = state.model_path or None
         preset_key = state.preset_key
     quantization = state.quantization or "none"
+
+    if suite == "agent":
+        from eval.agent.slash import run_agent_slash
+
+        state.eval_running = True
+        try:
+            run_agent_slash(state, parts[1:], _emit)
+        finally:
+            state.eval_running = False
+        return False
 
     if suite == "model":
         task_id = "hellaswag"
