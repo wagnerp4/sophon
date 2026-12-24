@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from cli.key_prompt import redact_secrets
-from eval.agent.attempt import SYSTEM_PROMPT, AttemptResult, AttemptSpec, run_attempt
+from eval.agent.attempt import AttemptResult, AttemptSpec, run_attempt, system_prompt
 from eval.agent.hooks import hook_record
 from eval.agent.metrics import Clock, CompleteFn, RunRecord
 from eval.agent.report import SuiteReport, sophon_commit, summarize, write_report
@@ -38,6 +38,7 @@ def run_suite(
     keep_workdirs: bool = False,
     emit: Emit | None = None,
     clock: Clock = time.monotonic,
+    system_extra: str | None = None,
 ) -> tuple[SuiteReport, Path]:
     """Run every task `attempts` times. Returns the report and the folder it was written to."""
     if attempts < 1:
@@ -61,6 +62,7 @@ def run_suite(
                     keep_workdir=keep_workdirs,
                     clock=clock,
                     energy_root=project_root,
+                    system_extra=system_extra,
                 )
                 records.append(result.record)
                 _write_transcript(run_dir, task.id, attempt, result)
@@ -68,7 +70,14 @@ def run_suite(
                     emit(_attempt_line(task.id, attempt, result))
     finally:
         shutil.rmtree(scratch)
-    spec_dict = harness_spec(spec, tasks, tasks_dir, project_root, attempts=attempts)
+    spec_dict = harness_spec(
+        spec,
+        tasks,
+        tasks_dir,
+        project_root,
+        attempts=attempts,
+        system_extra=system_extra,
+    )
     report = summarize(suite_name, created.isoformat(), spec_dict, tasks, records)
     write_report(report, run_dir)
     return report, run_dir
@@ -81,6 +90,7 @@ def harness_spec(
     project_root: Path,
     *,
     attempts: int,
+    system_extra: str | None = None,
 ) -> dict[str, Any]:
     """Everything that defines the harness under test, so a number can be read against it."""
     profile = build_harness(project_root, spec.sandbox).sandbox_profile
@@ -103,8 +113,13 @@ def harness_spec(
         "allow_rules": list(EVAL_ALLOW_RULES),
         "hooks": hook_record(spec.hooks),
         "system_prompt_sha256": hashlib.sha256(
-            SYSTEM_PROMPT.encode("utf-8")
+            system_prompt(system_extra).encode("utf-8")
         ).hexdigest()[:16],
+        "system_extra_sha256": (
+            hashlib.sha256(system_extra.encode("utf-8")).hexdigest()[:16]
+            if system_extra and system_extra.strip()
+            else None
+        ),
         "sandbox": {
             "profile": spec.sandbox,
             "backend": profile.shell_backend if profile is not None else None,
