@@ -338,6 +338,15 @@ TRUNCATION_REQUEST = (
     "Your last reply was cut off by the output token limit before it finished. Do not repeat it. "
     "Continue briefly: make the next tool call, or give a short final answer."
 )
+# A task run cut off while still reasoning, with no call made: a small local model then repeats the
+# reasoning and runs out again, so the request names the one thing to do next (see TRUNCATION_PATH).
+TRUNCATION_NUDGE = (
+    "Your last reply ran out of output tokens while you were still reasoning, and it made no tool "
+    "call. Stop reasoning now. Emit the next tool call immediately, in the tool-call format: the "
+    "tool's name and a JSON object of its arguments. Do not restate the plan or the task."
+)
+TRUNCATION_PATH_NUDGE = "nudge"  # the task-mode request above
+TRUNCATION_PATH_GENERIC = "generic"  # the request for every other cut-off reply
 
 
 def run_tool_loop(
@@ -405,17 +414,24 @@ def run_tool_loop(
             detail = f"finish_reason={stop_reason}; {len(tool_calls)} tool call(s) not run"
             if truncations < TRUNCATION_CONTINUES:
                 truncations += 1
+                # Task mode with no call made: the reply is reasoning that never reached one.
+                nudged = gate is not None and not tool_calls
+                path = TRUNCATION_PATH_NUDGE if nudged else TRUNCATION_PATH_GENERIC
                 guard_event(
                     state,
                     kind="truncated",
                     name="",
-                    detail=f"{detail}; continuing ({truncations} of {TRUNCATION_CONTINUES})",
+                    detail=(
+                        f"{detail}; continuing ({truncations} of {TRUNCATION_CONTINUES}); "
+                        f"path={path}"
+                    ),
                 )
                 if say is not None:
                     say("(reply hit the token limit; asking the model to continue)")
                 said = text if text.strip() else "(no reply)"
                 working.append({"role": "assistant", "content": said})
-                working.append({"role": "user", "content": TRUNCATION_REQUEST})
+                request = TRUNCATION_NUDGE if nudged else TRUNCATION_REQUEST
+                working.append({"role": "user", "content": request})
                 continue
             guard_event(
                 state,

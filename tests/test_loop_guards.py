@@ -16,6 +16,7 @@ if str(_SRC) not in sys.path:
 from backend.openai_compat import TRUNCATED_STOP_REASONS, ToolCall
 from cli import agent_runtime
 from cli.chat_events import ChatEvents
+from cli.completion_check import completion_gate
 from cli.host.event_log import EventLog, read_events
 from cli.tool_guards import (
     DEFAULT_TOOL_MAX_ROUNDS,
@@ -95,6 +96,14 @@ class _LoopCase(unittest.TestCase):
         self.events.close()
         return [
             e["data"]["kind"]
+            for e in read_events(self.log_path)
+            if e["type"] == "tool.guard"
+        ]
+
+    def guard_details(self) -> list[str]:
+        self.events.close()
+        return [
+            e["data"]["detail"]["text"]
             for e in read_events(self.log_path)
             if e["type"] == "tool.guard"
         ]
@@ -258,6 +267,45 @@ class TruncatedReplyLoopTests(_LoopCase):
         self.assertEqual(outcome.rounds, 0)
         self.assertEqual(len(script.tools_seen), cap + 1)
         self.assertEqual(self.guard_kinds(), ["truncated"] * (cap + 1))
+
+    def test_task_mode_cut_off_reasoning_gets_the_next_call_nudge(self) -> None:
+        script = _Script(
+            [
+                _completion("We need to build it. Not possible.", finish="length"),
+                _completion("", [_call("shell_ls", {"path": "."})]),
+                _completion("built"),
+            ]
+        )
+        executed: list[str] = []
+        outcome = self.run_loop(script, executed, gate=completion_gate(2))
+        self.assertEqual(executed, ["shell_ls"])
+        requests = [m["content"] for m in outcome.working if m["role"] == "user"]
+        self.assertIn(agent_runtime.TRUNCATION_NUDGE, requests)
+        self.assertNotIn(agent_runtime.TRUNCATION_REQUEST, requests)
+        self.assertIn("tool-call format", agent_runtime.TRUNCATION_NUDGE)
+        self.assertIn("Stop reasoning", agent_runtime.TRUNCATION_NUDGE)
+        self.assertTrue(self.guard_details()[0].endswith("path=nudge"))
+
+    def test_outside_task_mode_the_generic_continue_is_kept(self) -> None:
+        script = _Script([_completion("cut", finish="length"), _completion("done")])
+        outcome = self.run_loop(script, [])
+        requests = [m["content"] for m in outcome.working if m["role"] == "user"]
+        self.assertEqual(requests, ["go", agent_runtime.TRUNCATION_REQUEST])
+        self.assertTrue(self.guard_details()[0].endswith("path=generic"))
+
+    def test_task_mode_cut_off_reply_with_a_call_keeps_the_generic_request(self) -> None:
+        script = _Script(
+            [
+                _completion(
+                    "", [_call("shell_ls", {"path": "."})], finish="length"
+                ),
+                _completion("done"),
+            ]
+        )
+        outcome = self.run_loop(script, [], gate=completion_gate(2))
+        requests = [m["content"] for m in outcome.working if m["role"] == "user"]
+        self.assertIn(agent_runtime.TRUNCATION_REQUEST, requests)
+        self.assertTrue(self.guard_details()[0].endswith("path=generic"))
 
     def test_a_truncated_reply_with_calls_still_runs_none_of_them(self) -> None:
         script = _Script(
