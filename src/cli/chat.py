@@ -5771,7 +5771,12 @@ def _run_tool_loop(
     tools: list[dict],
 ) -> _ServerLoopOutcome:
     from cli.agent_runtime import run_tool_loop
+    from cli.turn_budget import TurnBudget
 
+    budget = TurnBudget(
+        context_length=_context_length_for(state),
+        reserve=int(state.params.max_new_tokens or 0),
+    )
     outcome = run_tool_loop(
         state,
         call_messages,
@@ -5780,6 +5785,7 @@ def _run_tool_loop(
         emit_think=_emit_think,
         emit_tool=lambda name, args, result, latency: _emit_tool_heartbeat(state, name, args, result, latency),
         emit_line=_emit,
+        budget=budget,
     )
     return _ServerLoopOutcome(
         text=outcome.text,

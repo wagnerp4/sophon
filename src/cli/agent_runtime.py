@@ -15,6 +15,7 @@ from cli.tool_guards import (
     parse_error_message,
     repeat_message,
 )
+from cli.turn_budget import TurnBudget, fit_request, tools_overhead
 
 
 def content_to_text(content: object) -> str:
@@ -264,9 +265,12 @@ def run_tool_loop(
     emit_think: Callable[[str], None] | None = None,
     emit_tool: Callable[[str, dict, str, float], None] | None = None,
     emit_line: Callable[[str], None] | None = None,
+    budget: TurnBudget | None = None,
 ) -> ToolLoopOutcome:
     complete = complete_turn or complete_chat_turn
     quiet = bool(getattr(state, "quiet", False))
+    say = None if quiet else emit_line
+    overhead = tools_overhead(tools) if budget is not None else 0
     working = [dict(m) for m in call_messages]
     t0 = time.perf_counter()
     spoke = False
@@ -281,6 +285,13 @@ def run_tool_loop(
     repeats = RepeatGuard()
     round_i = 0
     while True:
+        if budget is not None:
+            fit = fit_request(state, working, budget, overhead=overhead, say=say)
+            working = fit.messages
+            if fit.overflow is not None:
+                text = fit.overflow
+                stop_reason = "overflow"
+                break
         completion = complete(state, working, tools)
         text = str(getattr(completion, "text", None) or "")
         in_tok, out_tok, stop_reason = completion_token_counts(completion, text=text)
@@ -395,6 +406,13 @@ def run_tool_loop(
             )
             if emit_line is not None and not quiet:
                 emit_line("(tool loop hit max rounds; requesting final answer)")
+            if budget is not None:
+                fit = fit_request(state, working, budget, say=say)
+                working = fit.messages
+                if fit.overflow is not None:
+                    text = fit.overflow
+                    stop_reason = "overflow"
+                    break
             completion = complete(state, working, None)
             text = str(getattr(completion, "text", None) or text)
             in_tok, out_tok, stop_reason = completion_token_counts(completion, text=text)

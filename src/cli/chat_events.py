@@ -292,6 +292,45 @@ class ChatEvents:
             },
         )
 
+    def trim(self, *, tokens_before: int, tokens_after: int, limit: int, elided_results: int) -> None:
+        self.log.emit(
+            "context.trim",
+            span_id=new_span_id(),
+            parent_span_id=self.parent_span,
+            data={
+                "tokens_before": tokens_before,
+                "tokens_after": tokens_after,
+                "limit": limit,
+                "elided_results": elided_results,
+            },
+        )
+
+    def overflow(
+        self,
+        *,
+        tokens_before: int,
+        tokens_after: int,
+        limit: int,
+        context_length: int,
+        reserve: int,
+        largest_item_tokens: int,
+        reason: str,
+    ) -> None:
+        self.log.emit(
+            "context.overflow",
+            span_id=new_span_id(),
+            parent_span_id=self.parent_span,
+            data={
+                "tokens_before": tokens_before,
+                "tokens_after": tokens_after,
+                "limit": limit,
+                "context_length": context_length,
+                "reserve": reserve,
+                "largest_item_tokens": largest_item_tokens,
+                "reason": reason,
+            },
+        )
+
     def close(self) -> None:
         self.session_end()
         self.log.close()
