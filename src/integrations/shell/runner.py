@@ -89,6 +89,8 @@ class ShellResult:
 @dataclass
 class ShellSession:
     cwd: Path = field(default_factory=Path.cwd)
+    # The repo whose .sophon holds the policy files. None: the guard uses cwd.
+    policy_root: Path | None = None
 
     def _fit(self, text: str) -> str:
         """Output as the model gets it: secrets redacted, a long one keeps its head and tail, and its full text is saved."""

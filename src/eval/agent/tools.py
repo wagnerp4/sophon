@@ -81,6 +81,7 @@ def build_session(
     session.sandbox_net = ""
     session.sandbox_vm = ""
     session.sandbox_workspace = workdir
+    session.policy_root = harness.project_root
     session.sandbox_timeout_s = command_timeout_s
     return session
 

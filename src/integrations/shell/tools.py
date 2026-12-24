@@ -130,7 +130,10 @@ def shell_chat_tools() -> list[dict[str, Any]]:
     return [SHELL_PWD_TOOL, SHELL_CD_TOOL, SHELL_LS_TOOL, SHELL_READ_TOOL, SHELL_EXEC_TOOL]
 
 
-def execute_shell_tool(session: ShellSession, name: str, arguments: dict[str, Any]) -> str:
+def execute_shell_tool(
+    session: ShellSession, name: str, arguments: dict[str, Any], *, human: bool = False
+) -> str:
+    """Run one shell tool. human: the call was typed in the human's own shell mode, not by a model."""
     from integrations.shell import executor
 
     if executor.is_confined(session) and name in (SHELL_PWD, SHELL_CD, SHELL_LS, SHELL_READ):
@@ -183,14 +186,28 @@ def execute_shell_tool(session: ShellSession, name: str, arguments: dict[str, An
         command = str(arguments.get("command") or "").strip()
         if not command:
             return "error: command is required"
-        result = session.run(command)
+        guard = None if human else _policy_guard(session)
+        try:
+            result = session.run(command)
+        finally:  # a command that raises may still have written the files
+            reverted = guard.revert_changes() if guard is not None else ""
         body = result.output.strip() or f"(exit {result.exit_code})"
-        if result.handled_as_cd:
-            return body
-        if result.exit_code != 0 and f"(exit {result.exit_code})" not in body:
-            return f"{body}\n(exit {result.exit_code})"
-        return body
+        exit_note = f"(exit {result.exit_code})"
+        if result.exit_code != 0 and not result.handled_as_cd and exit_note not in body:
+            body = f"{body}\n{exit_note}"
+        return f"{body}\n{reverted}" if reverted else body
     return f"error: unknown shell tool {name!r}"
+
+
+def _policy_guard(session: ShellSession):
+    """The guard for a model's command. None where the profile already keeps the files read-only."""
+    from harness.policy import project_policy_paths, user_policy_paths
+    from harness.policy_guard import PolicyGuard
+
+    if str(getattr(session, "sandbox_mode", "full") or "full") != "full":
+        return None  # read-only, workspace-write and vm: the OS or the VM holds the host files
+    root = session.policy_root or session.cwd
+    return PolicyGuard((*project_policy_paths(root), *user_policy_paths()))
 
 
 def ensure_shell_session(cwd: Path | None = None) -> ShellSession:

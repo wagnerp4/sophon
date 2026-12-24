@@ -22,7 +22,7 @@ Status: phase 1. Five events are implemented, in chat and in `sophon-cli run`: `
 | File | Read when | Notes |
 | --- | --- | --- |
 | `~/.sophon/hooks.yaml` | Always | Your own hooks, outside any repo. |
-| `<repo>/.sophon/hooks.yaml` | Only when the repo is trusted | Same trust as the repo's `AGENTS.md` and project skills: `/rules trust` in chat. A repo cannot add a hook for itself without you trusting it. The model's editor and memory tools refuse to write this file. |
+| `<repo>/.sophon/hooks.yaml` | Only when the repo is trusted | Same trust as the repo's `AGENTS.md` and project skills: `/rules trust` in chat. A repo cannot add a hook for itself without you trusting it. The model cannot write this file (see Limits). |
 | `--hooks FILE` on `sophon-cli run` | When given | Repeat the flag for more files. |
 
 Hooks from the three sources run in that order. Within a file, they run in the order written.
@@ -143,10 +143,13 @@ passes is a finding about the hook.
   child's turns. `SessionStart` and `UserPromptSubmit` do not run for a child.
 - `/eval agent` in the chat runs no hooks. `sophon-cli eval-agent --hooks FILE` runs the one file it
   names in every attempt, and not the user's or the repo's hooks (see the agent eval reference).
-- The editor and memory tools refuse to write `.sophon/hooks.yaml`, but a shell command can. The
-  sandbox does not protect `.sophon/` from shell writes, which is also true of `.sophon/harness.yaml`
-  today. A shell write takes effect at the next session start, and a `shell_exec` in a writable
-  profile still needs an allow rule or a prompt.
+- The model's editor and memory tools refuse to write the hook files, `harness.yaml`,
+  `harness.local.yaml`, `mcp.yaml`, `injected.yaml` and the user's `~/.sophon/hooks.yaml`.
+  A model's shell command cannot change them either. In the `read-only` and `workspace-write`
+  profiles the OS keeps `.sophon` read-only. In `full`, which runs unconfined, the guard reads these
+  files before each such command and puts back any it changed, after the command exits. A process
+  the command leaves running can still write them later. The human's own `!` shell is not guarded.
+  A shell write to a hook file is therefore reverted, not run, as long as the command ends first.
 - A hook's stdout is read whole by the runner before it is capped, so a hook that writes very large
   output uses memory until it exits.
 

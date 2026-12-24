@@ -12,6 +12,9 @@ HARNESS_DIRNAME = ".sophon"
 HARNESS_FILE = "harness.yaml"
 HARNESS_LOCAL_FILE = "harness.local.yaml"
 HOOKS_FILE = "hooks.yaml"  # repo-level hooks (hooks package); trusted roots only
+# mcp.yaml starts MCP servers and injected.yaml adds tool names; both are read at start.
+MCP_FILE = "mcp.yaml"
+INJECTED_FILE = "injected.yaml"
 MODES = ("plan", "chat", "agent")
 _MAX_POLICY_BYTES = 1 << 20
 
@@ -197,23 +200,35 @@ def trusted_rules_path() -> Path:
     return Path.home() / ".sophon" / "trusted-rules.txt"
 
 
+def project_policy_paths(project_root: Path) -> tuple[Path, ...]:
+    """Files in the repo's .sophon that the harness reads at start and the model must not write."""
+    folder = harness_dir(project_root)
+    extra = (folder / HOOKS_FILE, folder / MCP_FILE, folder / INJECTED_FILE)
+    return (*policy_file_paths(project_root), *extra)
+
+
+def user_policy_paths() -> tuple[Path, ...]:
+    """User-level files the model must not write: hooks outside any repo, and the rules trust list.
+    Empty when no home directory can be resolved: there is nothing at a home path to protect."""
+    try:
+        return (Path.home() / HARNESS_DIRNAME / HOOKS_FILE, trusted_rules_path())
+    except RuntimeError:
+        return ()
+
+
 def is_policy_path(path: Path, project_root: Path) -> bool:
     try:
         resolved = path.expanduser().resolve()
     except OSError:
         resolved = path.expanduser()
-    try:
-        if resolved == trusted_rules_path().resolve():
-            return True  # models must never edit the rules trust list
-    except (OSError, RuntimeError):
-        pass  # no resolvable HOME: nothing to protect at that path
     protected = []
     # A hook is a command that runs outside the gate: the model must not add one for itself.
-    for candidate in (*policy_file_paths(project_root), harness_dir(project_root) / HOOKS_FILE):
+    # An MCP server entry starts a process the same way.
+    for candidate in (*project_policy_paths(project_root), *user_policy_paths()):
         try:
             protected.append(candidate.resolve())
-        except OSError:
-            protected.append(candidate)
+        except (OSError, RuntimeError):
+            protected.append(candidate)  # no resolvable HOME or a link loop: compare as spelled
     return resolved in protected
 
 
