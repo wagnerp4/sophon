@@ -14,7 +14,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from eval.agent.metrics import RunRecord
+from eval.agent.metrics import STOP_UNVERIFIED, RunRecord
 from eval.agent.task import AgentTask
 
 Z_95 = 1.959963984540054
@@ -80,6 +80,9 @@ class SuiteReport:
     advisor_output_tokens: int = 0
     hook_runs: int = 0
     hook_blocks: int = 0
+    # Attempts that ended unverified, and completion-check turns sent. Zero when the checks were off.
+    unverified: int = 0
+    completion_checks: int = 0
     tasks: list[TaskSummary] = field(default_factory=list)
     runs: list[dict[str, Any]] = field(default_factory=list)
 
@@ -133,6 +136,8 @@ def summarize(
         advisor_output_tokens=sum(record.advisor_output_tokens for record in records),
         hook_runs=sum(record.hook_runs for record in records),
         hook_blocks=sum(record.hook_blocks for record in records),
+        unverified=sum(1 for record in records if record.stop_reason == STOP_UNVERIFIED),
+        completion_checks=sum(record.completion_checks for record in records),
         tasks=summaries,
         runs=[record.to_json() for record in records],
     )

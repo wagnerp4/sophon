@@ -83,7 +83,11 @@ class _Advisor:
 
 def _spec(advisor: AdvisorConfig | None = None) -> AttemptSpec:
     return AttemptSpec(
-        backend_id="lmstudio", model="fake-model", sandbox="full", advisor=advisor
+        backend_id="lmstudio",
+        model="fake-model",
+        sandbox="full",
+        advisor=advisor,
+        completion_checks=0,
     )
 
 

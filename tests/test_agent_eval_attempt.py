@@ -46,7 +46,9 @@ def _task(budget: TaskBudget | None = None, checker: str = _FIX_CHECKER) -> Agen
 
 
 def _spec(sandbox: str = "full") -> AttemptSpec:
-    return AttemptSpec(backend_id="lmstudio", model="fake-model", sandbox=sandbox)
+    return AttemptSpec(
+        backend_id="lmstudio", model="fake-model", sandbox=sandbox, completion_checks=0
+    )
 
 
 def _shell(command: str, *, prompt: int = 100, out: int = 10) -> ChatCompletionResult:

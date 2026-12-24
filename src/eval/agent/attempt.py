@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from cli.advisor import Advisor, AdvisorBudget, AdvisorConfig
 from cli.advisor_call import advisor_complete
 from cli.agent_runtime import complete_chat_turn, run_tool_loop
+from cli.completion_check import DEFAULT_MAX_CHECKS, completion_gate
 from eval.agent.hooks import SuiteHooks, attach_suite_hooks
 from eval.agent.metrics import (
     STOP_COMPLETED,
@@ -75,6 +76,8 @@ class AttemptSpec:
     advisor: AdvisorConfig | None = None
     # The hooks every attempt runs with, or None for none: the file the suite names, nothing more.
     hooks: SuiteHooks | None = None
+    # Completion checks per attempt (cli.completion_check): 0 turns them off, as before they existed.
+    completion_checks: int = DEFAULT_MAX_CHECKS
 
 
 @dataclass
@@ -143,6 +146,7 @@ def run_attempt(
         {"role": "system", "content": system_prompt(system_extra)},
         {"role": "user", "content": task.instruction},
     ]
+    gate = completion_gate(spec.completion_checks)
     stop = STOP_COMPLETED
     error: str | None = None
     rounds = 0
@@ -155,11 +159,17 @@ def run_attempt(
             execute_tool=executor,
             complete_turn=meter,
             advisor=advisor,
+            gate=gate,
         )
         rounds = outcome.rounds
         tool_calls = len(outcome.tools)
         messages = outcome.working
-        stop = loop_stop_reason(outcome.stop_reason, rounds, task.budget.max_rounds)
+        stop = loop_stop_reason(
+            outcome.stop_reason,
+            rounds,
+            task.budget.max_rounds,
+            outcome.completion_status,
+        )
     except AttemptTimeout as exc:
         stop = STOP_TIMEOUT
         error = str(exc)
@@ -201,6 +211,7 @@ def run_attempt(
         advisor_output_tokens=advisor_meter.output_tokens,
         hook_runs=len(hook_runs),
         hook_blocks=sum(1 for run in hook_runs if run.blocks),
+        completion_checks=gate.checks_sent if gate is not None else 0,
     )
     _discard(workdir, keep_workdir)
     return AttemptResult(record, messages)
