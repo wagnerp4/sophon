@@ -42,7 +42,11 @@ def _summarize_prefix(
     from backend.energy.gate import estimate_usd
     from backend.energy.regime import ensure_energy, is_api_backend
     from cli.agent_runtime import complete_chat_turn
-    from processing.text.context.compact import estimate_tokens, summary_messages
+    from processing.text.context.compact import (
+        estimate_tokens,
+        pin_summary,
+        summary_messages,
+    )
 
     if getattr(state, "compact_failed", False):
         return None
@@ -83,6 +87,7 @@ def _summarize_prefix(
         state.compact_failed = True
         say(text or "(in-turn compact failed; auto disabled for this session)")
         return None
+    text = pin_summary(text, prefix)
     _fold_session(state, text)
     return text
 
