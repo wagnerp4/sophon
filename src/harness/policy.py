@@ -24,6 +24,7 @@ class Policy:
     deny: list[str] = field(default_factory=list)
     sandboxes: dict[str, Any] = field(default_factory=dict)  # raw; parsed by harness.sandbox_profile
     assign: list[Any] = field(default_factory=list)
+    tool_sets: Any = field(default_factory=dict)  # raw; parsed by harness.toolset
     # Sandbox settings that could not be read. Any one of them makes the sandbox resolve to an error.
     sandbox_errors: list[str] = field(default_factory=list)
     # Set when a policy file is there but cannot be used. The gate then refuses gated tools.
@@ -96,9 +97,12 @@ def merge_policy(base: Policy, overlay: Policy, *, replace_lists: bool = False) 
     # Profiles merge by name. Overlay bindings go first, because the first match wins.
     sandboxes = {**base.sandboxes, **overlay.sandboxes}
     assign = list(overlay.assign) + list(base.assign)
+    # tool_sets is one mapping: the overlay's replaces the base's, as mode and sandbox do.
+    tool_sets = overlay.tool_sets or base.tool_sets
     return Policy(
         workspace=workspace, mode=mode, sandbox=sandbox, allow=allow, ask=ask, deny=deny,
-        sandboxes=sandboxes, assign=assign, sandbox_errors=[*base.sandbox_errors, *overlay.sandbox_errors],
+        sandboxes=sandboxes, assign=assign, tool_sets=tool_sets,
+        sandbox_errors=[*base.sandbox_errors, *overlay.sandbox_errors],
     )  # fmt: skip
 
 
@@ -137,6 +141,7 @@ def policy_from_mapping(data: dict[str, Any] | None) -> Policy:
         deny=_string_list(perms.get("deny")),
         sandboxes=dict(sandboxes),
         assign=list(assign),
+        tool_sets=payload.get("tool_sets") or {},
         sandbox_errors=errors,
     )
 
@@ -153,6 +158,7 @@ def policy_to_mapping(policy: Policy) -> dict[str, Any]:
         },
         **({"sandboxes": dict(policy.sandboxes)} if policy.sandboxes else {}),
         **({"assign": list(policy.assign)} if policy.assign else {}),
+        **({"tool_sets": policy.tool_sets} if policy.tool_sets else {}),
     }
 
 
