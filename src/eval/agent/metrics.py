@@ -12,6 +12,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from backend.openai_compat import TRUNCATED_STOP_REASONS
 from cli.agent_runtime import content_to_text, estimate_token_count
 
 CompleteFn = Callable[[object, list[dict[str, object]], list[dict] | None], Any]
@@ -21,6 +22,18 @@ STOP_COMPLETED = "completed"
 STOP_MAX_ROUNDS = "max-rounds"
 STOP_TIMEOUT = "timeout"
 STOP_ERROR = "error"
+# The last reply was still cut off by the token limit after the loop's continuations.
+STOP_TRUNCATED = "truncated"
+
+
+def loop_stop_reason(finish_reason: str, rounds: int, max_rounds: int) -> str:
+    """How a finished tool loop ends. A reply still cut off is not a completed run, whatever the
+    round count; the round cap comes next."""
+    if finish_reason in TRUNCATED_STOP_REASONS:
+        return STOP_TRUNCATED
+    if rounds >= max_rounds:
+        return STOP_MAX_ROUNDS
+    return STOP_COMPLETED
 
 
 class AttemptTimeout(Exception):
