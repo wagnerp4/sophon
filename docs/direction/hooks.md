@@ -1,7 +1,8 @@
 # Hooks: design
 
 Status: phase 1 is implemented for five events: `SessionStart`, `UserPromptSubmit`, `PreToolUse`,
-`PostToolUse` and `Stop`. Subagent runs and eval attempts run no hooks yet. The user guide is
+`PostToolUse` and `Stop`. Subagent runs run the parent's hooks. Eval attempts run the one hooks file a
+suite names (`sophon-cli eval-agent --hooks`). The user guide is
 [hooks.md](../hooks.md). The principle is HOOK-1 in the vault's Harness Engineering catalog:
 adopt the hook vocabulary that Claude Code and Codex share, so that an existing hook script ports to
 Sophon without edits. This note maps each shared event to a
@@ -86,7 +87,8 @@ These follow from HOOK-2 and HOOK-3. They are part of the design, not optional.
    `additionalContext` (HOOK-8).
 7. **Coverage is said, not assumed.** Hooks see the tool calls that pass through
    `Harness.authorize` and `run_tool_loop`. Any path that bypasses them is listed in the docs.
-   Subagent calls are one such path today (see the mapping table).
+   Subagent calls run through `run_tool_loop` on a child state copied from the parent, and the
+   child's gate carries the parent's hook engine (see [subagents.md](subagents.md)).
 
 ## Logging
 
