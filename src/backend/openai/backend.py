@@ -9,6 +9,7 @@ from backend.openai_compat import (
     openai_compat_base_url,
 )
 from backend.providers import first_env, provider_spec
+from backend.text_tool_calls import text_tool_calls_enabled
 
 _DEFAULT_BASE = "https://api.openai.com/v1"
 
@@ -116,6 +117,7 @@ def chat_complete(
         "tools": tools,
         "tool_choice": tool_choice,
         "max_token_field": "max_completion_tokens" if uses_max_completion_tokens(model) else "max_tokens",
+        "text_tool_calls": text_tool_calls_enabled("openai"),
     }
     if not omit_sampling:
         kwargs["temperature"] = temperature

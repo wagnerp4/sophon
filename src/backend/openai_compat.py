@@ -199,6 +199,7 @@ def chat_completions(
     tool_choice: str | dict[str, Any] | None = None,
     max_token_field: str = "max_tokens",
     extra_headers: dict[str, str] | None = None,
+    text_tool_calls: bool = False,
 ) -> ChatCompletionResult:
     url = f"{base_url.rstrip('/')}/chat/completions"
     # TODO: stream SSE tokens into the TUI heartbeat
@@ -237,6 +238,12 @@ def chat_completions(
     tool_calls = _parse_tool_calls(message)
     finish = choice0.get("finish_reason")
     finish_reason = str(finish) if finish is not None else None
+    if text_tool_calls and tools and not tool_calls and text:
+        # Only when the server returned no structured call: a call written as text is read here.
+        from backend.text_tool_calls import parse_text_tool_calls
+
+        read = parse_text_tool_calls(text, tools)
+        tool_calls, text = read.calls, read.text
     if not text and reasoning and not tool_calls:
         text = reasoning
     if not text and not tool_calls:
