@@ -5672,10 +5672,12 @@ def _execute_one_tool(state: _SessionState, call) -> str:
         session.sandbox_vm = profile.vm if profile is not None and profile.mode == "vm" else ""
         session.sandbox_timeout_s = profile.timeout_s if profile is not None else None
         session.sandbox_workspace = harness.workspace_path()
+        session.policy_root = harness.project_root
         preview = args.get("command") or args.get("path") or ""
         progress(name, preview)
         try:
-            return execute_shell_tool(session, str(name), args)
+            human = bool(getattr(call, "human", False))
+            return execute_shell_tool(session, str(name), args, human=human)
         except Exception as exc:
             return f"error: {exc}"
     if name in EDITOR_TOOL_NAMES:

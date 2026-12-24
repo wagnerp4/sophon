@@ -63,7 +63,7 @@ class ChatWiringTests(unittest.TestCase):
     def test_a_shell_tool_runs_with_the_profiles_backend_net_and_limit(self) -> None:
         seen: dict[str, object] = {}
 
-        def execute(session, name, args):
+        def execute(session, name, args, **_kwargs):
             seen.update(mode=session.sandbox_mode, backend=session.sandbox_backend)
             seen.update(net=session.sandbox_net, timeout=session.sandbox_timeout_s)
             return "ok"
@@ -81,7 +81,7 @@ class ChatWiringTests(unittest.TestCase):
         }
         seen: dict[str, object] = {}
 
-        def execute(session, name, args):
+        def execute(session, name, args, **_kwargs):
             seen.update(mode=session.sandbox_mode, backend=session.sandbox_backend)
             return "ok"
 
