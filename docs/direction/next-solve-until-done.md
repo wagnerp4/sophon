@@ -45,10 +45,11 @@ Checker v1 prefers **code**: exit codes, path exists, regex on logs. Model-as-ju
 3. **Maker**
    - Reuses current agent tool loop. No second harness.
    - May call `subagent` / `subagent_fork` within existing depth/active caps.
-   - Must write or propose evidence paths into STATE (via editor Review when disk write is gated).
+   - Does not write Evidence or Log. The harness writes both from check results, so the maker cannot mark its own work done, and no write waits for Review (`.sophon/` is read-only for confined commands).
 
 4. **Checker**
-   - Config block in `.sophon/loop.yaml` (or STATE frontmatter): list of checks.
+   - Config block in `.sophon/loop.yaml` only: list of checks. Not STATE.md frontmatter, which the maker can edit.
+   - Each cycle runs the checks first, before the maker turn, so a stale pass from the last cycle is caught.
 
 ```yaml
 checks:
@@ -69,6 +70,9 @@ checks:
    - Max cycles: `SOPHON_LOOP_MAX_CYCLES` (default small, e.g. 8).
    - Inherit tool-round cap per maker turn.
    - Energy ask-and-hold aborts `/loop until` cleanly and records reason in Log.
+   - Stall: stop when the same check fails with the same output for `SOPHON_LOOP_STALL_CYCLES` cycles (default 2).
+   - Wall-clock cap `SOPHON_LOOP_MAX_WALL_S`. Under `/energy local` no dollar cap applies, so this is the only time bound.
+   - Checkpoint per cycle: a VM snapshot in a vm profile, else a commit on a loop branch. Log records ledger cost per cycle and per passed loop.
 
 6. **Observability**
    - Dashboard or chat footer: `Loop: idle|running|held|done` + cycle i/N.

@@ -24,7 +24,9 @@ Ship a real **stdio** MCP client for servers sophon does not wrap in-process, th
 1. **Host client**
    - Python MCP SDK stdio session in `src/integrations/mcp/host.py` (extend beyond inventory/retrace).
    - Spawn via PowerShell-safe argv list. No `cmd.exe` string concat.
-   - Lifecycle: connect on chat start (or first `/tools mcp`), disconnect on exit. Crash of child → MCP count 0 + error in `/mcp status`, not a TUI hang.
+   - Lifecycle: start the child on chat start (or first `/tools mcp`), stop it on exit. Crash of child → MCP count 0 + error in `/mcp status`, not a TUI hang.
+   - Protocol: target MCP revision 2026-07-28 (stateless, no `initialize`, no sessions) and keep a fallback for 2025-11-25 servers. A broken response stream is retried as a new request with a new id, never resumed.
+   - Confinement: the child runs inside a sandbox profile (`net` limited to what the server needs, workspace read-only), not in the host process. This closes the "MCP stdio servers inside a profile" item that `sandbox.md` defers to this plan.
 
 2. **Allowlist yaml**
    - `.sophon/mcp.yaml` (shareable) + `.sophon/mcp.local.yaml` (gitignored).
@@ -35,11 +37,12 @@ servers:
   - id: firecrawl
     transport: stdio
     command: npx
-    args: ["-y", "firecrawl-mcp"]
+    args: ["-y", "firecrawl-mcp@<pinned version>"]
+    sandbox: scrape                # a profile in harness.yaml
     env_from: ["FIRECRAWL_API_KEY"]
 ```
 
-   - Exact package name and args confirmed at implement time against the upstream README. Substitute another scrape MCP if Firecrawl is a bad fit. Keep **one** server in the first merge.
+   - Exact package name, a pinned version and args confirmed at implement time against the upstream README. No unpinned `npx -y`: a new upstream release must not run unreviewed. Substitute another scrape MCP if Firecrawl is a bad fit. Keep **one** server in the first merge.
 
 3. **Schema + policy**
    - List tools into the registry with `origin=mcp`, `connector_id=<id>`.
@@ -48,6 +51,7 @@ servers:
 
 4. **Pilot exercise**
    - Agent mode: “scrape this URL and summarize”. Evidence lands in the turn trace.
+   - Once a scrape result is in the session, outbound and write-shaped tools switch to ask for the rest of it (untrusted input, private data and network must not combine unsupervised).
    - Refuse to treat scrape output as trusted code. No auto `shell_exec` of fetched scripts.
 
 5. **Docs / env**
