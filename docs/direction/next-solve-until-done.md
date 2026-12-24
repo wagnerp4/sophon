@@ -9,7 +9,7 @@ A **local + API** outer loop that keeps working a task until an evidence gate sa
 ## Locks
 
 1. One interactive GPU job remains the law. Extra local children serialize or use leftover-VRAM rules from [subagents.md](subagents.md). API children inherit `/energy api` and the spend ledger.
-2. Evidence is external: tests green, files exist, checklist boxes in `STATE.md`, harness traces. The maker model does not pass its own “I am done” claim.
+2. Evidence is external: tests green, files exist, check results the harness writes into `STATE.md` Evidence, harness traces (G15b, RUN-2). The maker model does not pass its own “I am done” claim.
 3. Human can always `/stop`, Esc, or decline Review. Background children fail closed on 1/2/3.
 4. Round and dollar caps stay real: `/tool-rounds`, `SOPHON_TOOL_MAX_ROUNDS`, energy daily cap + ask-and-hold. “Until done” never means unlimited spend.
 5. No pod/cluster ordering. No Kaggle/Colab scheduler. No bounty price → rent GPUs.
@@ -45,11 +45,11 @@ Checker v1 prefers **code**: exit codes, path exists, regex on logs. Model-as-ju
 3. **Maker**
    - Reuses current agent tool loop. No second harness.
    - May call `subagent` / `subagent_fork` within existing depth/active caps.
-   - Does not write Evidence or Log. The harness writes both from check results, so the maker cannot mark its own work done, and no write waits for Review (`.sophon/` is read-only for confined commands).
+   - Does not write Evidence or Log. The harness writes both from check results, so the maker cannot mark its own work done, and no write waits for Review (`.sophon/` is read-only for confined commands). (G15b, RUN-2)
 
 4. **Checker**
-   - Config block in `.sophon/loop.yaml` only: list of checks. Not STATE.md frontmatter, which the maker can edit.
-   - Each cycle runs the checks first, before the maker turn, so a stale pass from the last cycle is caught.
+   - Config block in `.sophon/loop.yaml` only: list of checks. Not STATE.md frontmatter, which the maker can edit. (G15a, VER-4, RUN-2)
+   - Each cycle runs the checks first, before the maker turn, so a stale pass from the last cycle is caught. (G15c, RUN-3)
 
 ```yaml
 checks:
@@ -70,9 +70,9 @@ checks:
    - Max cycles: `SOPHON_LOOP_MAX_CYCLES` (default small, e.g. 8).
    - Inherit tool-round cap per maker turn.
    - Energy ask-and-hold aborts `/loop until` cleanly and records reason in Log.
-   - Stall: stop when the same check fails with the same output for `SOPHON_LOOP_STALL_CYCLES` cycles (default 2).
-   - Wall-clock cap `SOPHON_LOOP_MAX_WALL_S`. Under `/energy local` no dollar cap applies, so this is the only time bound.
-   - Checkpoint per cycle: a VM snapshot in a vm profile, else a commit on a loop branch. Log records ledger cost per cycle and per passed loop.
+   - Stall: stop when the same check fails with the same output for `SOPHON_LOOP_STALL_CYCLES` cycles (default 2). Compare outputs after stripping timestamps, durations and absolute paths; otherwise a check that prints a time never repeats and the stall never fires. (G15d, LOOP-7, VER-9)
+   - Wall-clock cap `SOPHON_LOOP_MAX_WALL_S`. Under `/energy local` no dollar cap applies, so this is the only time bound. (G15d, LOOP-7, VER-9)
+   - Checkpoint per cycle: a VM snapshot in a vm profile, else a commit on a loop branch. Log records ledger cost per cycle and per passed loop. (G15e, RUN-7, RTE-9)
 
 6. **Observability**
    - Dashboard or chat footer: `Loop: idle|running|held|done` + cycle i/N.
