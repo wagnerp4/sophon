@@ -19,6 +19,9 @@ that names them is accepted but does nothing.
 
 Hooks from the three sources run in that order. Within a file, they run in the order written.
 
+Hook files are read when a session starts (chat start, or the start of a `sophon-cli run`). A change
+to a file applies from the next session; a running session keeps the hooks it started with.
+
 ## Config format
 
 ```yaml
@@ -125,6 +128,15 @@ changes: run the smoke set with and without the hook file, on the same model and
 compare pass rate, rounds and tool calls. A blocked call shows up as a `tool.call` with
 `permission: deny` and a `hook.run` event with `blocks: true`. A blocked call the task still
 passes is a finding about the hook.
+
+## Limits
+
+- The editor and memory tools refuse to write `.sophon/hooks.yaml`, but a shell command can. The
+  sandbox does not protect `.sophon/` from shell writes, which is also true of `.sophon/harness.yaml`
+  today. A shell write takes effect at the next session start, and a `shell_exec` in a writable
+  profile still needs an allow rule or a prompt.
+- A hook's stdout is read whole by the runner before it is capped, so a hook that writes very large
+  output uses memory until it exits.
 
 ## Not in this version
 
