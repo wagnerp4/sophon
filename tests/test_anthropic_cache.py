@@ -15,6 +15,8 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from backend.anthropic import backend as anthropic
+from backend.energy.gate import estimate_usd
+from cli.chat_events import ModelCall
 
 _BREAKPOINT = {"type": "ephemeral"}
 
@@ -236,6 +238,52 @@ class UsageParsingTests(unittest.TestCase):
             )
         self.assertEqual(result.cache_write_tokens, 900)
         self.assertEqual(result.prompt_tokens, 905)
+
+
+class CostAndEventTests(unittest.TestCase):
+    def test_cache_reads_bill_at_a_tenth_and_writes_at_one_and_a_quarter(self) -> None:
+        # claude-sonnet-4-5 base input is $3.00 per million tokens; output $15.00.
+        plain, _ = estimate_usd("anthropic", "claude-sonnet-4-5", 1_000_000, 0)
+        split, _ = estimate_usd(
+            "anthropic",
+            "claude-sonnet-4-5",
+            1_000_000,
+            0,
+            cache_read_tokens=600_000,
+            cache_write_tokens=100_000,
+        )
+        self.assertAlmostEqual(plain, 3.00)
+        # 300k uncached at $3, 600k read at $0.30, 100k written at $3.75
+        self.assertAlmostEqual(split, 0.9 + 0.18 + 0.375)
+
+    def test_cache_split_is_ignored_for_other_providers(self) -> None:
+        plain, _ = estimate_usd("openai", "gpt-4o", 1_000, 0)
+        split, _ = estimate_usd("openai", "gpt-4o", 1_000, 0, cache_read_tokens=500)
+        self.assertEqual(plain, split)
+
+    def test_model_call_records_cache_write_tokens_from_the_result(self) -> None:
+        call = ModelCall()
+        call.record(
+            _FakeResult(prompt_tokens=2600, cached_tokens=2000, cache_write_tokens=500)
+        )
+        self.assertEqual(call.cached_tokens, 2000)
+        self.assertEqual(call.cache_write_tokens, 500)
+
+    def test_model_call_without_cache_fields_leaves_them_none(self) -> None:
+        call = ModelCall()
+        call.record(_FakeResult(prompt_tokens=10))
+        self.assertIsNone(call.cache_write_tokens)
+
+
+class _FakeResult:
+    def __init__(self, **fields: Any) -> None:
+        self.text = "ok"
+        self.prompt_tokens = fields.get("prompt_tokens")
+        self.completion_tokens = None
+        self.cached_tokens = fields.get("cached_tokens")
+        self.cache_write_tokens = fields.get("cache_write_tokens")
+        self.finish_reason = "stop"
+        self.tool_calls: list[Any] = []
 
 
 if __name__ == "__main__":

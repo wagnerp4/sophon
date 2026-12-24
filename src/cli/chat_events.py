@@ -30,6 +30,7 @@ class ModelCall:
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     cached_tokens: int | None = None
+    cache_write_tokens: int | None = None
     finish_reason: str | None = None
     tool_calls: int = 0
     error: str | None = None
@@ -42,6 +43,7 @@ class ModelCall:
             getattr(result, "completion_tokens", None)
         )
         self.cached_tokens = _int_or_none(getattr(result, "cached_tokens", None))
+        self.cache_write_tokens = _int_or_none(getattr(result, "cache_write_tokens", None))
         finish = getattr(result, "finish_reason", None)
         self.finish_reason = str(finish) if finish else None
         self.tool_calls = len(getattr(result, "tool_calls", None) or [])
@@ -219,6 +221,7 @@ class ChatEvents:
                     "prompt_tokens": call.prompt_tokens,
                     "completion_tokens": call.completion_tokens,
                     "cached_tokens": call.cached_tokens,
+                    "cache_write_tokens": call.cache_write_tokens,
                     "tool_calls": call.tool_calls,
                     "error": call.error,
                     "text": capped_text(call.text) if call.text is not None else None,
