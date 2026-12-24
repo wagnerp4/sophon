@@ -6,8 +6,15 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from cli.chat_events import model_span, tool_event
+from backend.openai_compat import TRUNCATED_STOP_REASONS
+from cli.chat_events import guard_event, model_span, tool_event
 from cli.chat_trace import ToolCallTrace, args_preview, tool_api_label
+from cli.tool_guards import (
+    CANCELLED_MESSAGE,
+    RepeatGuard,
+    parse_error_message,
+    repeat_message,
+)
 
 
 def content_to_text(content: object) -> str:
@@ -224,6 +231,29 @@ class ToolLoopOutcome:
     working: list[dict[str, object]] = field(default_factory=list)
 
 
+def _stand_in_result(
+    state: object,
+    repeats: RepeatGuard,
+    cancel: object,
+    call: object,
+    name: str,
+    args: dict[str, Any],
+) -> str | None:
+    """The result that replaces a call the guards stop, or None when the call may run."""
+    if cancel is not None and cancel.is_set():  # type: ignore[attr-defined]
+        guard_event(state, kind="cancelled", name=name, detail="stop requested before this tool ran")
+        return CANCELLED_MESSAGE
+    error = str(getattr(call, "parse_error", "") or "")
+    if error:
+        guard_event(state, kind="parse_error", name=name, detail=error)
+        return parse_error_message(name, error)
+    streak = repeats.observe(name, args)
+    if repeats.fires(streak):
+        guard_event(state, kind="repeat", name=name, detail=f"{streak} identical calls in a row")
+        return repeat_message(name, streak)
+    return None
+
+
 def run_tool_loop(
     state: object,
     call_messages: list[dict[str, object]],
@@ -247,6 +277,8 @@ def run_tool_loop(
     reasoning_parts: list[str] = []
     tool_rows: list[ToolCallTrace] = []
     max_rounds = getattr(state, "tool_max_rounds", None)
+    cancel = getattr(state, "turn_cancel", None)  # set by the TUI's Esc; the loop stops before its next tool
+    repeats = RepeatGuard()
     round_i = 0
     while True:
         completion = complete(state, working, tools)
@@ -263,6 +295,17 @@ def run_tool_loop(
         tool_calls = list(getattr(completion, "tool_calls", None) or [])
         if not tool_calls:
             break
+        if stop_reason in TRUNCATED_STOP_REASONS:
+            # A cut-off reply may have a cut-off call; running it would act on half its arguments.
+            guard_event(
+                state,
+                kind="truncated",
+                name="",
+                detail=f"finish_reason={stop_reason}; {len(tool_calls)} tool call(s) not run",
+            )
+            if emit_line is not None and not quiet:
+                emit_line(f"(reply hit the token limit; {len(tool_calls)} tool call(s) not run)")
+            break
         assistant_msg: dict[str, object] = {
             "role": "assistant",
             "content": text if text.strip() else None,
@@ -271,11 +314,22 @@ def run_tool_loop(
         working.append(assistant_msg)
         for call in tool_calls:
             name = str(getattr(call, "name", "") or "")
-            if name == "speak":
-                spoke = True
             args = getattr(call, "arguments", None)
             if not isinstance(args, dict):
                 args = {}
+            stand_in = _stand_in_result(state, repeats, cancel, call, name, args)
+            if stand_in is not None:
+                working.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": str(getattr(call, "id", None) or name),
+                        "name": str(name),
+                        "content": stand_in,
+                    }
+                )
+                continue
+            if name == "speak":
+                spoke = True
             tool_t0 = time.perf_counter()
             if hasattr(state, "tool_images"):
                 state.tool_images = []  # only what this call's executor leaves goes with its result
@@ -327,7 +381,18 @@ def run_tool_loop(
                 state.tool_images = []
             working.append(tool_message)
         round_i += 1
+        if cancel is not None and cancel.is_set():
+            if emit_line is not None and not quiet:
+                emit_line("(tool loop cancelled)")
+            stop_reason = "cancelled"
+            break
         if max_rounds is not None and round_i >= max_rounds:
+            guard_event(
+                state,
+                kind="round_cap",
+                name="",
+                detail=f"{max_rounds} tool round(s); final answer requested without tools",
+            )
             if emit_line is not None and not quiet:
                 emit_line("(tool loop hit max rounds; requesting final answer)")
             completion = complete(state, working, None)

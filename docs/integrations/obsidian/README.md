@@ -39,7 +39,7 @@ can you list notes in the vault root?
 search the vault for rust
 ```
 
-Tools exposed to LM Studio: `vault_search`, `vault_list`, `vault_read`, `vault_recent` (read-only). sophon runs a multi-round tool loop and feeds results back to the model. The loop is unlimited by default (`/tool-rounds`, `/unlimited`, or `SOPHON_TOOL_MAX_ROUNDS`).
+Tools exposed to LM Studio: `vault_search`, `vault_list`, `vault_read`, `vault_recent` (read-only). sophon runs a multi-round tool loop and feeds results back to the model. The loop is capped at 25 rounds by default (`/tool-rounds`, `/unlimited`, or `SOPHON_TOOL_MAX_ROUNDS`).
 
 ## Phase 2 — LM Studio native MCP
 

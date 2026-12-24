@@ -676,7 +676,7 @@ def hf_chat_complete(
     tools: list | None = None,
 ):
     from backend.hf.tool_parse import parse_generated_tool_calls, strip_tool_call_text
-    from backend.openai_compat import ChatCompletionResult
+    from backend.openai_compat import TRUNCATED_STOP_REASONS, ChatCompletionResult
 
     result = generate_response(
         processor,
@@ -701,7 +701,10 @@ def hf_chat_complete(
         text = strip_tool_call_text(text)
     else:
         text = strip_special_tokens(text, extra_specials=extra_specials)
-    finish = "tool_calls" if calls else result.stop_reason
+    # A reply cut at the token limit keeps that reason even when some calls parsed from it.
+    finish = result.stop_reason
+    if calls and finish not in TRUNCATED_STOP_REASONS:
+        finish = "tool_calls"
     return ChatCompletionResult(
         text=text,
         tool_calls=calls,
