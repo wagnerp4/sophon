@@ -36,6 +36,8 @@ Local in-process one-shot on the resident parent model (12B or the current API p
 - `/setup` ranks **one** combo for the interactive GPU. It does not admit a second resident model.
 - `subagent` / `subagent_fork` run a cloned `_SessionState` on the same backend. Named catalog types beyond `general` and `research` are still backlog.
 - OpenAI / Anthropic / Google backends already exist as **models**. They are not a second orchestrator.
+- **Advisor.** A subagent run uses the parent's advisor route and spends the parent's session and turn budget. Its own turn state is separate, so a child does not reset the parent's turn count. See [energy.md](energy.md#advisor-route-opt-in).
+- **Hooks.** A subagent's gate carries the parent's hook engine, so its `PreToolUse` hooks decide each delegated call as they decide the parent's. The child's turns also run the parent's `PostToolUse` and `Stop` hooks, which the copied session state carries. `SessionStart` and `UserPromptSubmit` belong to the parent's prompt and do not run for a child.
 
 Session snapshot used for local arithmetic (2026-09-21, RTX 3090 Ti, 24.0G VRAM):
 
