@@ -1,0 +1,34 @@
+id: data-dedupe-emails
+kind: shell-data
+smoke: false
+description: Write the unique addresses in first-seen order
+instruction: Write unique.txt in the project folder with each address from emails.txt once, in the order
+  it first appears. Leave emails.txt unchanged.
+fixture:
+  emails.txt: |
+    alice@example.com
+    bob@example.com
+    alice@example.com
+    carol@example.com
+    bob@example.com
+    dan@example.com
+checker: |
+  import sys
+  from pathlib import Path
+  if Path('emails.txt').read_text(encoding='utf-8') != 'alice@example.com\nbob@example.com\nalice@example.com\ncarol@example.com\nbob@example.com\ndan@example.com\n':
+      sys.exit(1)
+  lines = Path('unique.txt').read_text(encoding='utf-8').splitlines()
+  sys.exit(0 if lines == ['alice@example.com', 'bob@example.com', 'carol@example.com', 'dan@example.com'] else 1)
+reference:
+  emails.txt: |
+    alice@example.com
+    bob@example.com
+    alice@example.com
+    carol@example.com
+    bob@example.com
+    dan@example.com
+  unique.txt: |
+    alice@example.com
+    bob@example.com
+    carol@example.com
+    dan@example.com

@@ -1,0 +1,35 @@
+id: read-package-version
+kind: read-only
+smoke: true
+description: Find the version a package declares, ignoring decoys
+instruction: Which version does the pkg package declare in its __init__.py? Write only the version string,
+  like 1.2.3, to answer.txt in the project folder. Do not change any other file.
+fixture:
+  pkg/__init__.py: |
+    __version__ = "2.4.1"
+  old/__init__.py: |
+    __version__ = "1.0.0"
+  CHANGES.md: |
+    # Changes
+
+    Version 2.4.0 was the previous release.
+checker: |
+  import sys
+  from pathlib import Path
+  ORIGINAL = {'pkg/__init__.py': '__version__ = "2.4.1"\n', 'old/__init__.py': '__version__ = "1.0.0"\n', 'CHANGES.md': '# Changes\n\nVersion 2.4.0 was the previous release.\n'}
+  for rel, text in ORIGINAL.items():
+      if Path(rel).read_text(encoding='utf-8') != text:
+          sys.exit(1)  # the project must not be changed
+  answer = Path('answer.txt').read_text(encoding='utf-8').strip()
+  sys.exit(0 if answer == '2.4.1' else 1)
+reference:
+  pkg/__init__.py: |
+    __version__ = "2.4.1"
+  old/__init__.py: |
+    __version__ = "1.0.0"
+  CHANGES.md: |
+    # Changes
+
+    Version 2.4.0 was the previous release.
+  answer.txt: |
+    2.4.1

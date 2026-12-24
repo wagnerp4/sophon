@@ -1,0 +1,39 @@
+id: data-rename-drafts
+kind: shell-data
+smoke: false
+description: Rename every draft_ file in a folder to final_
+instruction: In the docs/ folder, rename every file whose name starts with draft_ so it starts with final_
+  instead (draft_intro.md becomes final_intro.md). Do not change any file's contents and do not touch
+  the other files.
+budget:
+  max_rounds: 16
+  timeout_s: 420
+fixture:
+  docs/draft_intro.md: |
+    Intro text
+  docs/draft_setup.md: |
+    Setup text
+  docs/notes.md: |
+    Notes
+  docs/final_api.md: |
+    API
+checker: |
+  import sys
+  from pathlib import Path
+  files = {p.as_posix(): p.read_text(encoding='utf-8') for p in Path('docs').iterdir()}
+  ok = files == {
+      'docs/final_intro.md': 'Intro text\n',
+      'docs/final_setup.md': 'Setup text\n',
+      'docs/notes.md': 'Notes\n',
+      'docs/final_api.md': 'API\n',
+  }
+  sys.exit(0 if ok else 1)
+reference:
+  docs/notes.md: |
+    Notes
+  docs/final_api.md: |
+    API
+  docs/final_intro.md: |
+    Intro text
+  docs/final_setup.md: |
+    Setup text

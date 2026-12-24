@@ -1,0 +1,49 @@
+id: read-which-method-raises
+kind: read-only
+smoke: false
+description: Name the method that raises KeyError for a missing key
+instruction: Which method of class Store in store.py raises KeyError when a key is missing? Write only
+  the method name to answer.txt in the project folder. Do not change any other file.
+fixture:
+  store.py: |
+    class Store:
+        def __init__(self):
+            self._data = {}
+
+        def put(self, key, value):
+            self._data[key] = value
+
+        def get(self, key):
+            if key not in self._data:
+                raise KeyError(key)
+            return self._data[key]
+
+        def remove(self, key):
+            return self._data.pop(key, None)
+checker: |
+  import sys
+  from pathlib import Path
+  ORIGINAL = {'store.py': 'class Store:\n    def __init__(self):\n        self._data = {}\n\n    def put(self, key, value):\n        self._data[key] = value\n\n    def get(self, key):\n        if key not in self._data:\n            raise KeyError(key)\n        return self._data[key]\n\n    def remove(self, key):\n        return self._data.pop(key, None)\n'}
+  for rel, text in ORIGINAL.items():
+      if Path(rel).read_text(encoding='utf-8') != text:
+          sys.exit(1)  # the project must not be changed
+  answer = Path('answer.txt').read_text(encoding='utf-8').strip()
+  sys.exit(0 if answer == 'get' else 1)
+reference:
+  store.py: |
+    class Store:
+        def __init__(self):
+            self._data = {}
+
+        def put(self, key, value):
+            self._data[key] = value
+
+        def get(self, key):
+            if key not in self._data:
+                raise KeyError(key)
+            return self._data[key]
+
+        def remove(self, key):
+            return self._data.pop(key, None)
+  answer.txt: |
+    get

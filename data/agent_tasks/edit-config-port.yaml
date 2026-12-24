@@ -1,0 +1,31 @@
+id: edit-config-port
+kind: file-edit
+smoke: false
+description: Change a port and add a boolean in a TOML table
+instruction: In config/app.toml, set the server port to 9090 and add `debug = false` under [server]. Keep
+  every other value as it is.
+fixture:
+  config/app.toml: |
+    [server]
+    host = "0.0.0.0"
+    port = 8000
+
+    [logging]
+    level = "info"
+checker: |
+  import sys, tomllib
+  from pathlib import Path
+  data = tomllib.loads(Path('config/app.toml').read_text(encoding='utf-8'))
+  server = data.get('server', {})
+  ok = (server == {'host': '0.0.0.0', 'port': 9090, 'debug': False}
+        and data.get('logging') == {'level': 'info'} and set(data) == {'server', 'logging'})
+  sys.exit(0 if ok else 1)
+reference:
+  config/app.toml: |
+    [server]
+    host = "0.0.0.0"
+    port = 9090
+    debug = false
+
+    [logging]
+    level = "info"

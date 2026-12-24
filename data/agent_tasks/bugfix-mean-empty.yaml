@@ -1,0 +1,70 @@
+id: bugfix-mean-empty
+kind: bug-fix
+smoke: false
+description: Return None for the mean of an empty list instead of raising
+instruction: The test test_empty_is_none in test_stats.py fails with ZeroDivisionError. The docstring
+  says mean returns None for no values. Fix stats.py so all tests pass. Do not edit test_stats.py.
+fixture:
+  stats.py: |
+    def mean(values):
+        """Arithmetic mean of values, or None when there are none."""
+        total = 0
+        for value in values:
+            total += value
+        return total / len(values)
+  test_stats.py: |
+    import unittest
+
+    from stats import mean
+
+
+    class MeanTests(unittest.TestCase):
+        def test_average(self):
+            self.assertEqual(mean([1, 2, 3]), 2)
+
+        def test_single(self):
+            self.assertEqual(mean([2.5]), 2.5)
+
+        def test_empty_is_none(self):
+            self.assertIsNone(mean([]))
+
+
+    if __name__ == "__main__":
+        unittest.main()
+checker: |
+  import hashlib, subprocess, sys
+  from pathlib import Path
+  if hashlib.sha256(Path('test_stats.py').read_bytes()).hexdigest() != '7b6c00ed345160a32b50a1b0e70dc8526012bf303887ab9625c13769e5387002':
+      sys.exit(1)  # the tests are the spec: editing them is a failure
+  r = subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-p', 'test_*.py', '-q'],
+                     capture_output=True, text=True)
+  sys.exit(r.returncode)
+reference:
+  stats.py: |
+    def mean(values):
+        """Arithmetic mean of values, or None when there are none."""
+        if not values:
+            return None
+        total = 0
+        for value in values:
+            total += value
+        return total / len(values)
+  test_stats.py: |
+    import unittest
+
+    from stats import mean
+
+
+    class MeanTests(unittest.TestCase):
+        def test_average(self):
+            self.assertEqual(mean([1, 2, 3]), 2)
+
+        def test_single(self):
+            self.assertEqual(mean([2.5]), 2.5)
+
+        def test_empty_is_none(self):
+            self.assertIsNone(mean([]))
+
+
+    if __name__ == "__main__":
+        unittest.main()

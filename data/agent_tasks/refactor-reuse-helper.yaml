@@ -1,0 +1,76 @@
+id: refactor-reuse-helper
+kind: refactor
+smoke: false
+description: Make a function reuse the helper it duplicates
+instruction: report() in report.py repeats the calculation that order_total() already does. Change report()
+  to call order_total() and remove the duplicated loop. The printed output must stay the same.
+budget:
+  max_rounds: 16
+  timeout_s: 420
+fixture:
+  report.py: |
+    ORDERS = [
+        {"id": 1, "items": [{"price": 2.5, "qty": 4}, {"price": 1.0, "qty": 1}]},
+        {"id": 2, "items": [{"price": 10.0, "qty": 2}]},
+    ]
+
+
+    def order_total(order):
+        total = 0.0
+        for item in order["items"]:
+            total += item["price"] * item["qty"]
+        return total
+
+
+    def report():
+        lines = []
+        for order in ORDERS:
+            total = 0.0
+            for item in order["items"]:
+                total += item["price"] * item["qty"]
+            lines.append(f"order {order['id']}: {total:.2f}")
+        return lines
+
+
+    if __name__ == "__main__":
+        print("\n".join(report()))
+checker: |
+  import ast, subprocess, sys
+  from pathlib import Path
+  tree = ast.parse(Path('report.py').read_text(encoding='utf-8'))
+  funcs = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+  if 'report' not in funcs or 'order_total' not in funcs:
+      sys.exit(1)
+  body = funcs['report']
+  calls = [n for n in ast.walk(body) if isinstance(n, ast.Call)
+           and isinstance(n.func, ast.Name) and n.func.id == 'order_total']
+  muls = [n for n in ast.walk(body) if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Mult)]
+  if not calls or muls:
+      sys.exit(1)
+  out = subprocess.run([sys.executable, 'report.py'], capture_output=True, text=True).stdout
+  sys.exit(0 if out.strip() == 'order 1: 11.00\norder 2: 20.00' else 1)
+reference:
+  report.py: |
+    ORDERS = [
+        {"id": 1, "items": [{"price": 2.5, "qty": 4}, {"price": 1.0, "qty": 1}]},
+        {"id": 2, "items": [{"price": 10.0, "qty": 2}]},
+    ]
+
+
+    def order_total(order):
+        total = 0.0
+        for item in order["items"]:
+            total += item["price"] * item["qty"]
+        return total
+
+
+    def report():
+        lines = []
+        for order in ORDERS:
+            total = order_total(order)
+            lines.append(f"order {order['id']}: {total:.2f}")
+        return lines
+
+
+    if __name__ == "__main__":
+        print("\n".join(report()))

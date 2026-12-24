@@ -18,6 +18,8 @@ data/*
 !data/assets/**
 !data/benchmarks/
 !data/benchmarks/**
+!data/agent_tasks/
+!data/agent_tasks/**
 evaluation_runs/
 data/exps/
 
