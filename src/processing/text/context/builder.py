@@ -5,6 +5,7 @@ from typing import Iterable, TYPE_CHECKING
 
 from ..retrieval.types import RetrievalResult
 
+from .compact import restate_block
 from .types import ContextBuildResult, Message
 
 if TYPE_CHECKING:
@@ -163,6 +164,9 @@ def build_messages_for_model(
     else:
         memory_block = render_memory_block(memory_turns or (), max_turns=max_memory_turns)
     context_block = str(turn_context).strip() if turn_context and str(turn_context).strip() else None
+    # The summary's pinned constraints sit at the start of a long history; restating them next to
+    # the question keeps them in view. Only this per-turn block changes, never the prefix.
+    constraints_block = restate_block(base_messages)
 
     per_turn: list[tuple[str, str]] = []
     if memory_block:
@@ -171,6 +175,8 @@ def build_messages_for_model(
         per_turn.append(("retrieval", retrieval_block))
     if context_block:
         per_turn.append(("context", context_block))
+    if constraints_block:
+        per_turn.append(("constraints", constraints_block))
 
     skills_text = str(skills_block).strip() if skills_block and str(skills_block).strip() else None
     if not stable_prefix:
@@ -186,6 +192,9 @@ def build_messages_for_model(
         if context_block:
             out.append({"role": "system", "content": context_block})
             injected.append("context")
+        if constraints_block:
+            out.append({"role": "system", "content": constraints_block})
+            injected.append("constraints")
     elif skills_text:
         out.append({"role": "system", "content": skills_text})
         injected.append("skills")

@@ -9,6 +9,7 @@ SUMMARY_MARK = "Conversation summary (compacted):"
 # Pinned constraints are copied from the user's own sentences, never written by the summarizer:
 # a model rewrite drifts (governance decay after compaction), so the section is rebuilt in code.
 PINNED_HEADING = "Pinned constraints (user-stated, verbatim):"
+PINNED_RESTATE_HEADING = "Constraints in force (restated from the summary):"
 MAX_PIN_CHARS = 300
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|\n+")
 _FENCED_BLOCK = re.compile(r"```.*?```", re.DOTALL)
@@ -185,6 +186,19 @@ def pin_summary(summary: str, prefix: list[dict[str, Any]]) -> str:
     if not pins:
         return body
     return f"{body}\n\n{render_pinned(pins)}" if body else render_pinned(pins)
+
+
+def restate_block(messages: list[Any]) -> str | None:
+    """The pinned constraints of the summary notes in a request, for restating near its end."""
+    pins: list[str] = []
+    for item in messages:
+        if not isinstance(item, dict):
+            continue
+        content = str(item.get("content") or "")
+        if item.get("role") == "user" and content.startswith(SUMMARY_MARK):
+            pins.extend(pinned_in(content))
+    unique = list(dict.fromkeys(pins))
+    return render_pinned(unique, PINNED_RESTATE_HEADING) if unique else None
 
 
 def estimate_summary_usd(provider: str, model: str, prefix: list[dict[str, Any]]) -> tuple[float, str]:

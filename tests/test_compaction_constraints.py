@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -12,6 +13,7 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from cli.turn_budget import TurnBudget, fit_request
+from processing.text.context.builder import build_messages_for_model
 from processing.text.context.compact import (
     PINNED_HEADING,
     SUMMARY_MARK,
@@ -181,6 +183,64 @@ class ScriptedCompactionTests(unittest.TestCase):
         self.assertTrue(_section(second_note).startswith(_section(first_note)))
         # The newest turn is kept verbatim in the tail; it is pinned once a later fold drops it.
         self.assertEqual(second[-1], again[-1])
+
+
+class RestatementTests(unittest.TestCase):
+    def _note_history(self, question: str) -> list[dict]:
+        note = apply_summary(
+            pin_summary(
+                "Decisions: start.", [{"role": "user", "content": FIRST_CONSTRAINT}]
+            ),
+            [],
+        )[0]["content"]
+        return [
+            {"role": "user", "content": note},
+            {"role": "assistant", "content": "Understood."},
+            {"role": "user", "content": question},
+        ]
+
+    def test_pins_are_restated_in_the_last_user_turn_and_the_prefix_is_unchanged(
+        self,
+    ) -> None:
+        first = build_messages_for_model(
+            self._note_history("question one"), system_text="SYSTEM", stable_prefix=True
+        ).messages
+        second = build_messages_for_model(
+            self._note_history("question two"), system_text="SYSTEM", stable_prefix=True
+        ).messages
+
+        last = str(first[-1]["content"])
+        self.assertIn(
+            f'Constraints in force (restated from the summary):\n- "{FIRST_CONSTRAINT}"',
+            last,
+        )
+        self.assertTrue(last.endswith("question one"))
+        self.assertEqual(
+            [m for m in first[:-1] if "restated" in str(m.get("content"))], []
+        )
+        # Only the last user turn differs between the two requests, so the prefix is identical.
+        self.assertEqual(
+            json.dumps(first[:-1], sort_keys=True),
+            json.dumps(second[:-1], sort_keys=True),
+        )
+
+    def test_without_a_summary_nothing_is_restated(self) -> None:
+        history = [{"role": "user", "content": "plain question"}]
+        built = build_messages_for_model(
+            history, system_text="SYSTEM", stable_prefix=True
+        )
+        self.assertNotIn("restated", str(built.messages[-1]["content"]))
+        self.assertNotIn("constraints", built.injected_blocks)
+
+    def test_without_the_stable_prefix_the_restatement_is_a_system_message(
+        self,
+    ) -> None:
+        built = build_messages_for_model(
+            self._note_history("question"), system_text="SYSTEM", stable_prefix=False
+        )
+        restated = [m for m in built.messages if "restated" in str(m.get("content"))]
+        self.assertEqual(restated[0]["role"], "system")
+        self.assertIn("constraints", built.injected_blocks)
 
 
 if __name__ == "__main__":
