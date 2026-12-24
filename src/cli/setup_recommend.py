@@ -16,6 +16,13 @@ from backend.hf.registry import (
     resolve_preset_dir,
 )
 from backend.providers import is_server_backend
+from eval.agent.results_cache import (
+    CacheError,
+    ModelKey,
+    cache_path,
+    find_entry,
+    load_cache,
+)
 
 SCORE_RECIPE = (
     "local before download, then score = 2*tok/s + 5*log10(ctx) + 30*local + 15*tools[agent] - 10*n_deps"
@@ -81,6 +88,10 @@ class SetupCombo:
     current: bool = False
     lmstudio_listed: bool = True
     max_new_tokens: int = 512
+    smoke_pass_rate: float | None = None
+    smoke_attempts: int = 0
+    tool_valid_rate: float | None = None
+    tool_correct_rate: float | None = None
 
     def switch_target(self) -> str:
         if self.backend == "hf":
@@ -585,6 +596,45 @@ def _harness_agent(state: Any) -> bool:
     return str(mode or "").lower() == "agent"
 
 
+MEASURED_BACKENDS = ("lmstudio", "ollama")
+
+
+def attach_measures(combos: list[SetupCombo], data: dict[str, Any]) -> None:
+    """Copy the cached smoke and tool-probe results onto each local server candidate, in place."""
+    for combo in combos:
+        if combo.backend not in MEASURED_BACKENDS:
+            continue
+        entry = find_entry(data, ModelKey(combo.backend, combo.model_id, combo.quant))
+        if entry is None:
+            continue
+        smoke = (entry.get("suites") or {}).get("smoke")
+        if isinstance(smoke, dict):
+            combo.smoke_pass_rate = _rate_or_none(smoke.get("pass_rate"))
+            combo.smoke_attempts = int(smoke.get("attempts") or 0)
+        probe = entry.get("probe")
+        if isinstance(probe, dict):
+            combo.tool_valid_rate = _rate_or_none(probe.get("parse_valid_rate"))
+            combo.tool_correct_rate = _rate_or_none(probe.get("correct_tool_rate"))
+
+
+def _rate_or_none(value: object) -> float | None:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def rank_combos(pool: list[SetupCombo]) -> list[SetupCombo]:
+    """Best first. Local before download, then with or without parameter count, then measured
+    results (smoke pass rate, then tool validity), then the speed and context score. With no
+    measurements every candidate has the same measured fields, so the order is the speed one."""
+    return sorted(pool, key=_rank_key, reverse=True)
+
+
+def _rank_key(row: SetupCombo) -> tuple[bool, bool, bool, float, float, float]:
+    measured = row.smoke_pass_rate is not None or row.tool_valid_rate is not None
+    smoke = row.smoke_pass_rate if row.smoke_pass_rate is not None else -1.0
+    valid = row.tool_valid_rate if row.tool_valid_rate is not None else -1.0
+    return (row.disk_local, row.params_b is not None, measured, smoke, valid, row.score)
+
+
 def format_setup_table(report_or_rows: SetupReport | list[SetupCombo], device: DeviceSnapshot | None = None) -> str:
     if isinstance(report_or_rows, SetupReport):
         rows = report_or_rows.shown
@@ -597,7 +647,7 @@ def format_setup_table(report_or_rows: SetupReport | list[SetupCombo], device: D
     vram = format_gib(device.vram_total_bytes if device is not None else None, 0)
     lines = [
         f"device: {gpu or 'cpu'}  VRAM {vram}  recipe: {recipe}",
-        f"{'#':>2} {'backend':<9} {'model':<28} {'quant':<11} {'tok/s':>6} {'disk':<12} {'vram':>6} {'ctx':>6} {'fit':>6} {'local':<8} {'tools':<5} {'deps'}",
+        f"{'#':>2} {'backend':<9} {'model':<28} {'quant':<11} {'tok/s':>6} {'disk':<12} {'vram':>6} {'ctx':>6} {'pass':>5} {'valid':>5} {'fit':>6} {'local':<8} {'tools':<5} {'deps'}",
     ]
     for index, combo in enumerate(rows, start=1):
         mark = "*" if combo.current else " "
@@ -622,10 +672,25 @@ def format_setup_table(report_or_rows: SetupReport | list[SetupCombo], device: D
         if len(model) > 28:
             model = model[:25] + "..."
         lines.append(
-            f"{mark}{rank:>2} {combo.backend:<9} {model:<28} {combo.quant:<11} {tok:>6} {disk:<12} {vram_need:>6} {combo.ctx:>6} {fit:>6} {local:<8} {tools:<5} {deps}"
+            f"{mark}{rank:>2} {combo.backend:<9} {model:<28} {combo.quant:<11} {tok:>6} {disk:<12} {vram_need:>6} {combo.ctx:>6} {_pct(combo.smoke_pass_rate):>5} {_pct(combo.tool_valid_rate):>5} {fit:>6} {local:<8} {tools:<5} {deps}"
         )
-    lines.append("rank 1 is the recommend. * current. tok/s * = measured this session.")
+    lines.append(
+        "rank 1 is the recommend. * current. tok/s * = measured this session. "
+        "pass = smoke pass rate, valid = tool-call validity (cached, see /setup measure)."
+    )
     return "\n".join(lines)
+
+
+def _pct(rate: float | None) -> str:
+    return "-" if rate is None else f"{rate:.0%}"
+
+
+def _read_measures(root: Path) -> tuple[dict[str, Any], str]:
+    """The agent eval cache, or an empty one plus the reason it could not be read."""
+    try:
+        return load_cache(cache_path(root)), ""
+    except CacheError as exc:
+        return {"entries": []}, f"agent eval cache not read, so no measured results: {exc}"
 
 
 def build_setup_report(state: Any) -> SetupReport:
@@ -641,13 +706,11 @@ def build_setup_report(state: Any) -> SetupReport:
             combos.extend(rows)
             skipped += skip_n
     current = _current_combo(state, device, agent=agent)
+    cache_data, cache_note = _read_measures(root)
+    attach_measures([*combos, current], cache_data)
     fitting = [row for row in combos if row.fits and not row.cpu_offload]
     pool = fitting if fitting else [row for row in combos if row.cpu_offload]
-    ranked = sorted(
-        pool,
-        key=lambda row: (row.disk_local, row.params_b is not None, row.score),
-        reverse=True,
-    )
+    ranked = rank_combos(pool)
     shown = ranked[:10]
     if current is not None:
         present = any(
@@ -664,8 +727,16 @@ def build_setup_report(state: Any) -> SetupReport:
         f"disk_free={format_gib(device.disk_free_bytes)} bnb={'ok' if device.bitsandbytes_ok else 'missing'}",
         f"scored {len(combos)} chat / skipped {skipped} non-chat",
     ]
+    if cache_note:
+        header.append(cache_note)
     if not fitting:
         header.append("no CUDA-fit candidate. table is CPU-offload rank (below any CUDA-fit).")
+    unmeasured = [row for row in shown if row.backend in MEASURED_BACKENDS and row.smoke_pass_rate is None]
+    if unmeasured:
+        header.append(
+            f"{len(unmeasured)} shown local model(s) have no smoke result. "
+            "/setup measure runs the tool probe and smoke set on the top few."
+        )
     body = "\n".join(header) + "\n" + table
     return SetupReport(
         device=device,
