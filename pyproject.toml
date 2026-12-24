@@ -97,6 +97,7 @@ packages = [
     "sophon.cli.tui.screens",
     "sophon.cli.tui.tiles",
     "sophon.eval",
+    "sophon.eval.agent",
     "sophon.eval.datasets",
     "sophon.eval.datasets.hellaswag",
     "sophon.integrations",
