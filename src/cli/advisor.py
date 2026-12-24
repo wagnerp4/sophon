@@ -189,14 +189,19 @@ class Advisor:
         config: AdvisorConfig,
         budget: AdvisorBudget,
         ask: Callable[[list[dict[str, str]]], str],
+        *,
+        owns_turns: bool = True,
     ) -> None:
         self.config = config
         self.budget = budget
         self._ask = ask
         self.turn = TurnState()
+        # A subagent's advisor shares its parent's budget and must not reset the parent's turn count.
+        self._owns_turns = owns_turns
 
     def begin_turn(self, task: str) -> None:
-        self.budget.start_turn()
+        if self._owns_turns:
+            self.budget.start_turn()
         self.turn = TurnState(task=task)
 
     def wants(self, trigger: str) -> bool:

@@ -125,6 +125,23 @@ def make_advisor(
     )
 
 
+def subagent_advisor(parent_state: object, child_state: object) -> Advisor | None:
+    """The advisor for one subagent run: the parent's route and model, and the parent's budget.
+
+    The child's calls are logged under the child's span, but they spend the parent's session and
+    turn caps, so delegation cannot buy more advice than the parent turn could."""
+    config, _problem = advisor_config_for(parent_state)
+    if config is None:
+        return None
+    budget = _budget_for(parent_state, config)
+    return Advisor(
+        config,
+        budget,
+        lambda messages: advisor_complete(child_state, config, messages),
+        owns_turns=False,
+    )
+
+
 def _say_once(state: object, say: Callable[[str], None] | None, problem: str) -> None:
     if not problem or say is None or getattr(state, "_advisor_said", "") == problem:
         return
