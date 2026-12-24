@@ -41,6 +41,8 @@ def clone_child_session(
             sandbox_floor=_floor(parent_harness),
             session_allow=list(parent_harness.session_allow),
             session_bindings=list(parent_harness.session_bindings),
+            # The PreToolUse gate: a delegated call must pass the same hooks as the parent's.
+            hooks=parent_harness.hooks,
         )
     return child
 
@@ -78,6 +80,7 @@ def run_in_process(
 ) -> SubagentRun:
     import uuid
 
+    from cli.advisor_call import subagent_advisor
     from cli.agent_runtime import inject_system_extra, run_tool_loop
     from cli.chat_events import subagent_span
 
@@ -113,6 +116,8 @@ def run_in_process(
         if span.events is not None:
             # The child logs into its own span subtree, not the parent's turn.
             child.events = span.events
+        # The parent's advisor route, with the parent's budget: a child cannot advise past the parent's caps.
+        advisor = subagent_advisor(parent_state, child)
         tools, extra = session_tools(child)
         tools = filter_child_tools(list(tools or []), request.agent_type)
         call_messages = [dict(m) for m in list(getattr(child, "messages", None) or [])]
@@ -132,6 +137,7 @@ def run_in_process(
                 tools=tools,
                 execute_tool=execute_tool,
                 complete_turn=complete_turn,
+                advisor=advisor,
             )
             text = str(outcome.text or "").strip()
             stop = map_stop_reason(outcome.stop_reason)
