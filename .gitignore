@@ -30,5 +30,6 @@ data/exps/
 .sophon/.agent-eval-cache-*.tmp
 .sophon/energy.local.yaml
 .sophon/tool-output/
+.sophon/skill-drafts/
 .env.*
 !.env.example
