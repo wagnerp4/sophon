@@ -102,6 +102,7 @@ class HeadlessRunTests(unittest.TestCase):
             "allow": (),
             "timeout_s": 120.0,
             "command_timeout_s": 30.0,
+            "completion_checks": 0,
         }
         base.update(overrides)
         return RunSpec(**base)  # type: ignore[arg-type]
@@ -209,6 +210,7 @@ class HeadlessRunTests(unittest.TestCase):
                 "model_calls",
                 "tokens",
                 "cost_usd",
+                "completion_checks",
                 "wall_s",
                 "event_log",
                 "run",
@@ -244,6 +246,8 @@ class HeadlessRunTests(unittest.TestCase):
                 str(self.workdir),
                 "--sandbox-profile",
                 "full",
+                "--completion-checks",
+                "0",
                 "--output-format",
                 "json",
             ],
@@ -269,6 +273,8 @@ class HeadlessRunTests(unittest.TestCase):
                     str(self.workdir),
                     "--sandbox-profile",
                     "full",
+                    "--completion-checks",
+                    "0",
                 ],
                 stdout=out,
                 complete_turn=backend,
@@ -317,6 +323,8 @@ class HeadlessRunTests(unittest.TestCase):
             str(self.workdir),
             "--sandbox-profile",
             "full",
+            "--completion-checks",
+            "0",
             "--allow",
             "shell_exec",
             "--output-format",

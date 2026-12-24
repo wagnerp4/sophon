@@ -14,6 +14,7 @@ from typing import Any
 
 from backend.openai_compat import TRUNCATED_STOP_REASONS
 from cli.agent_runtime import content_to_text, estimate_token_count
+from cli.completion_check import STATUS_UNVERIFIED
 
 CompleteFn = Callable[[object, list[dict[str, object]], list[dict] | None], Any]
 Clock = Callable[[], float]
@@ -24,15 +25,21 @@ STOP_TIMEOUT = "timeout"
 STOP_ERROR = "error"
 # The last reply was still cut off by the token limit after the loop's continuations.
 STOP_TRUNCATED = "truncated"
+# The model declared done without evidence, and the completion checks ran out (see cli.completion_check).
+STOP_UNVERIFIED = "unverified"
 
 
-def loop_stop_reason(finish_reason: str, rounds: int, max_rounds: int) -> str:
+def loop_stop_reason(
+    finish_reason: str, rounds: int, max_rounds: int, completion_status: str = ""
+) -> str:
     """How a finished tool loop ends. A reply still cut off is not a completed run, whatever the
-    round count; the round cap comes next."""
+    round count; the round cap comes next, then a final answer the completion checks never verified."""
     if finish_reason in TRUNCATED_STOP_REASONS:
         return STOP_TRUNCATED
     if rounds >= max_rounds:
         return STOP_MAX_ROUNDS
+    if completion_status == STATUS_UNVERIFIED:
+        return STOP_UNVERIFIED
     return STOP_COMPLETED
 
 
@@ -68,6 +75,8 @@ class RunRecord:
     # Hook runs in this attempt, and how many of them blocked a call or a reply.
     hook_runs: int = 0
     hook_blocks: int = 0
+    # Completion-check turns the harness sent in this attempt (zero-action nudges not counted).
+    completion_checks: int = 0
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)

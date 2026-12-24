@@ -352,6 +352,19 @@ class ChatEvents:
             data={"kind": kind, "name": name, "detail": capped_text(detail)},
         )
 
+    def completion(self, *, outcome: str, checks: int, max_checks: int, actions: int) -> None:
+        self.log.emit(
+            "completion.check",
+            span_id=new_span_id(),
+            parent_span_id=self.parent_span,
+            data={
+                "outcome": outcome,
+                "checks": checks,
+                "max_checks": max_checks,
+                "actions": actions,
+            },
+        )
+
     def advisor(
         self, *, trigger: str, outcome: str, reason: str, text: str, provider: str, model: str
     ) -> None:
@@ -572,6 +585,16 @@ def guard_event(state: object, *, kind: str, name: str, detail: str) -> None:
     if events is None:
         return
     events.guard(kind=kind, name=name, detail=detail)
+
+
+def completion_event(
+    state: object, *, outcome: str, checks: int, max_checks: int, actions: int
+) -> None:
+    """A task run's completion decision: zero-action, asked, verified or unverified."""
+    events = events_of(state)
+    if events is None:
+        return
+    events.completion(outcome=outcome, checks=checks, max_checks=max_checks, actions=actions)
 
 
 def advisor_event(

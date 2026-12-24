@@ -182,6 +182,17 @@ Span: single event; parent is the turn. Emitted at each advisor checkpoint the t
 | `reason` | `{text, truncated, chars}`: why it was skipped, or the error as `ErrorType: message`. Empty when advised. |
 | `advice` | `{text, truncated, chars}`: the advice text when advised. Empty otherwise. |
 
+### `completion.check`
+
+Span: single event; parent is the turn. Emitted in task mode each time the model gives a final answer, when the completion checks are on (see [completion checks](headless-run.md#completion-checks)).
+
+| `data` field | Meaning |
+| --- | --- |
+| `outcome` | `zero-action`: the run was sent to start the tools. `asked`: the checklist turn was sent. `verified`: accepted after tool calls that followed the last checklist turn. `unverified`: accepted without evidence after the cap; the run ends `unverified`. |
+| `checks` | Checklist turns sent so far. |
+| `max_checks` | The cap from `--completion-checks`. |
+| `actions` | Tool calls made so far in the run. |
+
 ### `hook.run`
 
 Span: single event; not nested in a span. Written once for each hook that runs, whatever its event, whether or not it blocked (see [hooks](../hooks.md)).

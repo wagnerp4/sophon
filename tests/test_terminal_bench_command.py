@@ -100,6 +100,8 @@ class SettingsTests(unittest.TestCase):
             _settings(max_rounds=0)
         with self.assertRaises(ValueError):
             _settings(timeout_s=0)
+        with self.assertRaises(ValueError):
+            _settings(completion_checks=-1)
 
 
 class BuildRunCommandTests(unittest.TestCase):
@@ -114,6 +116,11 @@ class BuildRunCommandTests(unittest.TestCase):
         self.assertIn("--backend lmstudio", self.command)
         self.assertIn("--model qwen2.5-coder-7b", self.command)
         self.assertIn("--max-rounds 25", self.command)
+        self.assertIn("--completion-checks 2", self.command)
+
+    def test_completion_checks_can_be_turned_off(self) -> None:
+        command = build_run_command(_settings(completion_checks=0))
+        self.assertIn("--completion-checks 0", command)
         self.assertIn("--sandbox-profile full", self.command)
         self.assertIn("--workdir /app", self.command)
 

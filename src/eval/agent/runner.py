@@ -112,6 +112,7 @@ def harness_spec(
         "tools": [str(tool["function"]["name"]) for tool in EVAL_TOOLS],
         "allow_rules": list(EVAL_ALLOW_RULES),
         "hooks": hook_record(spec.hooks),
+        "completion_checks": spec.completion_checks,
         "system_prompt_sha256": hashlib.sha256(
             system_prompt(system_extra).encode("utf-8")
         ).hexdigest()[:16],

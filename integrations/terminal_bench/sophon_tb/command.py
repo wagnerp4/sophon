@@ -109,6 +109,8 @@ class SophonRunSettings:
     backend: str
     model: str
     max_rounds: int = 10
+    # Completion checks before a final answer is accepted; 0 turns them off (cli.completion_check).
+    completion_checks: int = 2
     timeout_s: float = 900.0
     command_timeout_s: float = 120.0
     max_new_tokens: int = 2048
@@ -129,6 +131,8 @@ class SophonRunSettings:
             )
         if self.max_rounds < 1:
             raise ValueError("max_rounds must be at least 1")
+        if self.completion_checks < 0:
+            raise ValueError("completion_checks cannot be negative")
         if self.timeout_s <= 0 or self.command_timeout_s <= 0:
             raise ValueError("timeouts must be positive")
 
@@ -152,6 +156,8 @@ def build_run_command(settings: SophonRunSettings) -> str:
         settings.model,
         "--max-rounds",
         str(settings.max_rounds),
+        "--completion-checks",
+        str(settings.completion_checks),
         "--timeout-s",
         _number(settings.timeout_s),
         "--command-timeout-s",

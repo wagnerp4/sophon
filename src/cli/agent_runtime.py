@@ -18,12 +18,14 @@ from cli.advisor import (
 )
 from cli.chat_events import (
     advisor_event,
+    completion_event,
     guard_event,
     model_span,
     tool_event,
     tool_scope,
 )
 from cli.chat_trace import ToolCallTrace, args_preview, tool_api_label
+from cli.completion_check import CompletionCheck
 from cli.hook_wiring import stop_hook_block, with_post_tool_context
 from cli.tool_guards import (
     CANCELLED_MESSAGE,
@@ -250,6 +252,8 @@ class ToolLoopOutcome:
     tools: list[ToolCallTrace]
     rounds: int
     working: list[dict[str, object]] = field(default_factory=list)
+    # The completion gate's verdict, "verified" or "unverified"; empty when no gate decided the end.
+    completion_status: str = ""
 
 
 def _stand_in_result(
@@ -348,6 +352,7 @@ def run_tool_loop(
     emit_line: Callable[[str], None] | None = None,
     budget: TurnBudget | None = None,
     advisor: Advisor | None = None,
+    gate: CompletionCheck | None = None,
 ) -> ToolLoopOutcome:
     complete = complete_turn or complete_chat_turn
     quiet = bool(getattr(state, "quiet", False))
@@ -437,7 +442,23 @@ def run_tool_loop(
                 round_i += 1
                 stop_active = True
                 continue
+            # Task mode: a final answer must show the work is done. Bounded by the gate's cap.
+            if gate is not None:
+                decision = gate.on_final_answer()
+                completion_event(
+                    state,
+                    outcome=decision.outcome,
+                    checks=gate.checks_sent,
+                    max_checks=gate.max_checks,
+                    actions=gate.actions,
+                )
+                if decision.continues:
+                    working.append({"role": "assistant", "content": text if text.strip() else "(no reply)"})
+                    working.append({"role": "user", "content": decision.message})
+                    continue
             break
+        if gate is not None:
+            gate.count_actions(len(tool_calls))
         assistant_msg: dict[str, object] = {
             "role": "assistant",
             "content": text if text.strip() else None,
@@ -572,4 +593,5 @@ def run_tool_loop(
         tools=tool_rows,
         rounds=round_i,
         working=working,
+        completion_status=gate.status if gate is not None else "",
     )

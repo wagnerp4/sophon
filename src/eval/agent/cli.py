@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 from cli.advisor_call import suite_advisor
+from cli.completion_check import DEFAULT_MAX_CHECKS
 from cli.setup_recommend import server_quant_label
 from eval.agent.attempt import AttemptSpec
 from eval.agent.hooks import load_suite_hooks
@@ -91,6 +92,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="advisor model for every attempt, a hosted API (default: none)",
     )
     parser.add_argument(
+        "--completion-checks",
+        type=int,
+        default=DEFAULT_MAX_CHECKS,
+        metavar="N",
+        help=f"completion checks per attempt (default: {DEFAULT_MAX_CHECKS}; 0 turns them off)",
+    )
+    parser.add_argument(
         "--hooks",
         default=None,
         metavar="FILE",
@@ -147,6 +155,9 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
+    if args.completion_checks < 0:
+        print("sophon-cli eval-agent: --completion-checks cannot be negative", file=sys.stderr)
+        return 2
     if args.attempts < 1 or not selected:
         print(
             "sophon-cli eval-agent: --attempts must be at least 1 and some task must be selected",
@@ -175,6 +186,7 @@ def main(argv: list[str] | None = None) -> int:
         command_timeout_s=args.command_timeout_s,
         advisor=advisor,
         hooks=hooks,
+        completion_checks=args.completion_checks,
     )
     out_dir = (
         Path(args.out_dir).expanduser().resolve() if args.out_dir else default_out_dir()

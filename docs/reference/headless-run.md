@@ -43,6 +43,7 @@ The run takes its permissions only from the `--allow RULE` flags, and it does **
 | `--backend` | `lmstudio` | `lmstudio` or `ollama`. Cloud APIs are not offered here. |
 | `--output-format` | `text` | `text`: the final message on stdout. `json`: one result object on stdout. `stream-json`: the session events as JSONL, then the result object as the last line. |
 | `--max-rounds N` | `10` | Tool rounds before the model is asked for a final answer with no tools. |
+| `--completion-checks N` | `2` | Checklist turns before a final answer is accepted, and one zero-action nudge if the model answers before any tool call. `0` turns both off. See [completion checks](#completion-checks). |
 | `--timeout-s S` | `900` | Wall-clock budget for the whole run. |
 | `--command-timeout-s S` | `120` | Per shell command. |
 | `--max-new-tokens N` | `2048` | Per model call. See [Output token limit](#output-token-limit). |
@@ -56,7 +57,7 @@ The run takes its permissions only from the `--allow RULE` flags, and it does **
 | Code | Meaning |
 | --- | --- |
 | `0` | `completed`: the model stopped calling tools. |
-| `1` | Stopped short: a budget (`max-rounds` or `timeout`), or `truncated`: the last reply was still cut off by the token limit after its continuations. The result still holds whatever the model produced. |
+| `1` | Stopped short: a budget (`max-rounds` or `timeout`), `truncated`: the last reply was still cut off by the token limit after its continuations, or `unverified`: the model declared done without evidence after the completion checks. The result still holds whatever the model produced. |
 | `2` | Usage error: bad flags, empty prompt, missing `--workdir`. Nothing ran. |
 | `3` | `error`: the backend failed, or the sandbox profile did not resolve. See `error` in the result. |
 
@@ -105,7 +106,8 @@ One JSON object on stdout. `schema` is the result schema version, currently `1`.
 }
 ```
 
-- `status` is one of `completed`, `max-rounds`, `timeout`, `truncated`, `error`.
+- `status` is one of `completed`, `max-rounds`, `timeout`, `truncated`, `unverified`, `error`.
+- `completion_checks` is the number of checklist turns sent. `run.completion_checks_max` is the cap.
 - `tokens.estimated` is `true` when the backend reported no token counts and they were estimated
   from the text.
 - `cost_usd` is always `null` for the local backends. It is kept so a paid backend can fill it in
@@ -140,3 +142,20 @@ after the change, with the same model, and compare pass rates.
 - No approval prompts, so a task that needs a non-allowed tool fails with a denial rather than
   waiting for a human.
 - Local backends only. Cloud APIs need their own decision under the `/energy api` regime.
+
+## Completion checks
+
+A small local model often answers before it has acted, or says it is done without checking. In
+task mode the loop does not take such an answer at once:
+
+1. **Zero-action nudge.** A final answer with no tool call yet gets one short turn that asks the
+   model to start with the tools. It is sent once per run.
+2. **Checklist.** The first final answer after some tool calls gets one short turn: restate the
+   deliverables, run the command or test that proves each one, and fix what is missing. The
+   checklist is sent at most `--completion-checks` times.
+3. **Accept or end.** A final answer is accepted as `completed` when the model made tool calls
+   after the last checklist turn. When the cap is reached and the model still gives no evidence,
+   the run ends as `unverified`, not `completed`.
+
+Each decision is a `completion.check` event. The checks are for task mode only: interactive chat
+does not use them.
