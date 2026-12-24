@@ -1,7 +1,8 @@
 """Keep one agent turn inside the context window: trim, compact, or stop (CMP-1, CMP-10).
 
 The check runs before every model call in the tool loop. Stage 1 elides older tool results of
-this turn by rule. Stage 2 stops the turn with a message the user and the model both read.
+this turn by rule. Stage 2 folds the conversation before this turn into one summary. Stage 3
+stops the turn with a message the user and the model both read. See docs/direction/compact.md.
 """
 
 from __future__ import annotations
@@ -18,15 +19,17 @@ from integrations.shell.runner import truncate_output
 TRIM_LIMIT_CHARS = 1200
 ELIDED_MARK = "re-run the tool to see it"
 
+Summarize = Callable[[list[dict[str, object]]], str | None]
 Say = Callable[[str], None]
 
 
 @dataclass(frozen=True)
 class TurnBudget:
-    """The window of the model in use and the reply reserve."""
+    """The window of the model in use, the reply reserve, and the compaction for this turn."""
 
     context_length: int
     reserve: int
+    summarize: Summarize | None = None
 
     @property
     def limit(self) -> int:
@@ -74,6 +77,22 @@ def tools_overhead(tools: list[dict] | None) -> int:
     if not tools:
         return 0
     return len(json.dumps(tools, ensure_ascii=False, default=str)) // 4
+
+
+def split_for_turn(messages: list[dict[str, object]]) -> tuple[list[dict], list[dict]]:
+    """(earlier conversation, the current turn), system messages kept with the tail."""
+    from processing.text.context.compact import split_prefix_tail
+
+    return split_prefix_tail([dict(m) for m in messages], keep=1)
+
+
+def fold(tail: list[dict[str, object]], summary: str) -> list[dict[str, object]]:
+    """System messages, then one summary note, then the kept tail."""
+    from processing.text.context.compact import apply_summary
+
+    system = [m for m in tail if m.get("role") == "system"]
+    body = [m for m in tail if m.get("role") != "system"]
+    return [*system, *apply_summary(summary, body)]
 
 
 def current_turn_start(messages: list[dict[str, object]]) -> int:
@@ -129,7 +148,7 @@ def fit_request(
     overhead: int = 0,
     say: Say | None = None,
 ) -> Fit:
-    """The request to send now, after trimming, or an overflow stop."""
+    """The request to send now, after trimming and compaction, or an overflow stop."""
     limit = budget.limit
     before = request_tokens(messages, overhead)
     if before <= limit:
@@ -150,6 +169,35 @@ def fit_request(
         if say is not None:
             say(f"(trimmed {elided} older tool result(s) to fit the context window)")
 
+    if after_trim > limit and budget.summarize is not None:
+        prefix, tail = split_for_turn(current)
+        if prefix:
+            summary = budget.summarize(prefix)
+            if summary:
+                current = fold(tail, summary)
+                after_compact = request_tokens(current, overhead)
+                if events is not None:
+                    events.compaction(
+                        dropped=prefix,
+                        kept=tail,
+                        tokens_before=after_trim,
+                        tokens_after=after_compact,
+                        summary=summary,
+                    )
+                if say is not None:
+                    say(
+                        f"(compacted {len(prefix)} earlier message(s) to fit the context window)"
+                    )
+            elif events is not None:
+                events.compaction(
+                    dropped=prefix,
+                    kept=tail,
+                    tokens_before=after_trim,
+                    tokens_after=after_trim,
+                    summary=None,
+                    failed="not applied during the turn",
+                )
+
     after = request_tokens(current, overhead)
     if after <= limit:
         return Fit(current)
@@ -158,7 +206,7 @@ def fit_request(
     reason = (
         f"one item alone is about {largest} tokens"
         if largest + overhead > limit
-        else "trimming did not free enough room"
+        else "trimming and compaction did not free enough room"
     )
     text = (
         f"Turn stopped: the request needs about {after} tokens, but the model's window of "

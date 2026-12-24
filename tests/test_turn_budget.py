@@ -26,6 +26,7 @@ from cli.turn_budget import (
     latest_round_start,
     request_tokens,
 )
+from processing.text.context.compact import SUMMARY_MARK
 
 # A 1,000-token window with a 100-token reply reserve leaves 900 tokens (3,600 characters).
 WINDOW = 1000
@@ -73,9 +74,16 @@ class _Case(unittest.TestCase):
             turn_cancel=threading.Event(),
             events=self.events,
         )
+        self.summaries: list[list[dict]] = []
 
-    def budget(self) -> TurnBudget:
-        return TurnBudget(context_length=WINDOW, reserve=RESERVE)
+    def summarize(self, prefix: list[dict]) -> str | None:
+        self.summaries.append(prefix)
+        return "decisions: kept going"
+
+    def budget(self, summarize: object = "default") -> TurnBudget:
+        if summarize == "default":
+            summarize = self.summarize
+        return TurnBudget(context_length=WINDOW, reserve=RESERVE, summarize=summarize)
 
     def run_loop(
         self, messages: list[dict], backend: _Backend, results: dict[str, str], **kw
@@ -154,7 +162,51 @@ class TrimStageTests(_Case):
         self.assertEqual(trims[0]["elided_results"], 1)
         self.assertLessEqual(trims[0]["tokens_after"], WINDOW - RESERVE)
         self.assertGreater(trims[0]["tokens_before"], trims[0]["tokens_after"])
+        self.assertEqual(self.summaries, [])
         self.assertEqual(self.events_of("compaction"), [])
+
+
+class CompactStageTests(_Case):
+    def test_earlier_turns_are_summarized_when_trimming_is_not_enough(self) -> None:
+        big_answer = "old " * 1000  # about 1,000 tokens on its own
+        messages = [
+            {"role": "user", "content": "old question"},
+            {"role": "assistant", "content": big_answer},
+            {"role": "user", "content": "go"},
+        ]
+        backend = _Backend([_completion("done")])
+        outcome = self.run_loop(messages, backend, {})
+        self.assertEqual(outcome.stop_reason, "stop")
+        self.assertEqual(len(self.summaries), 1)
+        self.assertEqual(
+            [m["content"] for m in self.summaries[0]], ["old question", big_answer]
+        )
+        sent = backend.seen[0]
+        self.assertTrue(str(sent[0]["content"]).startswith(SUMMARY_MARK))
+        self.assertEqual(sent[-1]["content"], "go")
+        compactions = self.events_of("compaction")
+        self.assertEqual(len(compactions), 1)
+        self.assertGreater(
+            compactions[0]["tokens_before"], compactions[0]["tokens_after"]
+        )
+        self.assertEqual(compactions[0]["dropped_messages"], 2)
+        self.assertEqual(compactions[0]["kept_messages"], 1)
+        self.assertEqual(self.events_of("context.trim"), [])
+
+    def test_failed_summary_moves_on_to_the_overflow_stop(self) -> None:
+        messages = [
+            {"role": "user", "content": "old question"},
+            {"role": "assistant", "content": "old " * 1000},
+            {"role": "user", "content": "go"},
+        ]
+        backend = _Backend([])
+        outcome = self.run_loop(
+            messages, backend, {}, budget=self.budget(lambda _p: None)
+        )
+        self.assertEqual(outcome.stop_reason, "overflow")
+        self.assertEqual(backend.seen, [])
+        compactions = self.events_of("compaction")
+        self.assertEqual(compactions[0]["failed"], "not applied during the turn")
 
 
 class OverflowStageTests(_Case):
@@ -165,6 +217,7 @@ class OverflowStageTests(_Case):
         self.assertIn("Turn stopped", outcome.text)
         self.assertIn("one item alone", outcome.text)
         self.assertEqual(backend.seen, [])
+        self.assertEqual(self.summaries, [])
         overflow = self.events_of("context.overflow")
         self.assertEqual(len(overflow), 1)
         self.assertEqual(overflow[0]["context_length"], WINDOW)
@@ -179,6 +232,7 @@ class OverflowStageTests(_Case):
         self.assertEqual(outcome.stop_reason, "overflow")
         self.assertEqual(len(backend.seen), 1)
         self.assertEqual(self.events_of("context.trim"), [])
+        self.assertEqual(self.events_of("compaction"), [])
         self.assertEqual(len(self.events_of("context.overflow")), 1)
 
     def test_final_answer_after_the_round_cap_is_checked_too(self) -> None:

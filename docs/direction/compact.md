@@ -51,7 +51,21 @@ Before assembling the next model request, if auto is on and estimated conversati
 
 `context_length` comes from the loaded combo (`/setup` ctx, LM Studio reported n_ctx, or API model table). If unknown, fall back to 32k for local and 128k for API.
 
-Do not compact in the middle of an in-flight tool loop. Wait for the turn to settle, then compact before the next user message or before the next parent request after a one-shot subagent returns.
+Do not compact in the middle of an in-flight tool loop. Wait for the turn to settle, then compact before the next user message or before the next parent request after a one-shot subagent returns. The one exception is the in-turn overflow path below, which runs only when a tool loop would otherwise overflow the window.
+
+## In-turn overflow path
+
+A long agent turn can fill the window with its own tool results. Before every model call in the tool loop (the first call, each later round, and the final answer after the round cap), the loop checks the request. The check has three stages, in order, and stops at the first one that brings the request under the limit.
+
+Limit: `context_length` minus the reply reserve (`max_new_tokens`). Size: `chars / 4` over message text and tool-call arguments, plus the tool schemas. Images are not counted.
+
+1. **Trim (CMP-1).** Elide older tool results of the current turn, oldest first. A result over 1,200 characters is cut with the shell's head/tail rule (`truncate_output`, reused): about 300 characters of head, 600 of tail, and a marker between them that says how many characters were cut and to re-run the tool to see them. The latest round's results are never elided. System messages, user and assistant text, and the pinned blocks (system prompt, rules, skills, memory pack, RAG block) are never touched. Event `context.trim`.
+2. **Compact.** Still over: summarize the conversation before the current turn into one `Conversation summary (compacted):` note, the same summary as the trigger path, using the same model. Only the current turn stays verbatim on this path (`keep = 1`), because the in-flight turn must not lose its own results. The same prefix is replaced in the session's messages, so the next turn does not summarize it again. Gates are the ones above: local when auto is on; API only after `/compact billed on` and a confirmed estimate, otherwise the path is skipped with a line that says why. A failed summary disables auto for the session, as above. Event `compaction`, parent = turn, `failed` set when the summary was not applied.
+3. **Stop (CMP-10).** Still over after 1 and 2, or one item alone (the current user message, or the latest round's result) fills the window. The turn ends with no further model call. Its reply is the overflow message, which names the request size, the window and the reserve, and suggests `/compact now`, `/clear` or a larger window. The message is stored as the assistant turn, so the model reads it next turn. Event `context.overflow`.
+
+Every stage that changes the request emits its event with token counts before and after (see [event-log.md](../reference/event-log.md)). Trim and compaction also print one HUD line each.
+
+Not in scope: a provider's own overflow error (CMP-10's compact-and-retry). The check runs before the call, so the provider should not see an oversize request from this loop.
 
 ## Algorithm (v1)
 
