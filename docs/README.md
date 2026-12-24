@@ -35,6 +35,7 @@ Optional: if `.env.example` ships in-tree, copy to `.env` and set `HF_TOKEN`. Ov
 | `src/backend/` | HF runtime (`hf/backend`, `hf/paths`, `hf/const`, `hf/registry`) and Ollama (`ollama/backend`). |
 | `src/cli/` | `infer`/`chat` backends (`inference.py`, `chat.py`), Click front-end (`terminal.py`), TTS flags (`flags/tts.py`), UI backends (`backends/`), desktop spawn (`host/`). |
 | `src/eval/` | `sophon-benchmark` runner (`runner`, `scorers`, `task_spec`). |
+| `src/eval/agent/` | Agent task-suite eval: task loader, headless attempts, checkers, reports (`sophon-cli eval-agent`, `/eval agent`; [reference/agent-eval.md](reference/agent-eval.md)). |
 | `src/processing/audio/` | Audio I/O pipelines (`speech/` TTS backends). |
 | `src/processing/text/context/` | Assemble transient message lists for the model call. |
 | `src/processing/text/memory/` | SQLite-backed chat memory (`SqliteMemoryStore`). |
@@ -42,6 +43,7 @@ Optional: if `.env.example` ships in-tree, copy to `.env` and set `HF_TOKEN`. Ov
 | `src/utils/` | Hub downloads (`utils/download/`). |
 | `src/utils/device/` | `.env` / project-root discovery (`env_bootstrap`), `sophon-system-check` (`system_check`). |
 | `data/benchmarks/` | YAML task manifests (`data/benchmarks/README.md`). |
+| `data/agent_tasks/` | Agent task suite: one YAML task per file ([reference/agent-eval.md](reference/agent-eval.md)). |
 | `docs/trainer/` | LoRA SFT operator manual (models, hparams, datasets, stages, devices, adapters). |
 | `config/finetune/` | Default and pipeline YAML recipes (`default.yaml`, `qa-chain.yaml`). |
 | `docs/integrations/` | External host notes (for example Toad). |
