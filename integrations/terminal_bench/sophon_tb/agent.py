@@ -31,29 +31,11 @@ from sophon_tb.command import (
     split_model_name,
     usage_from_result,
 )
+from sophon_tb.install_script import INSTALL_COMMAND
 
 RESULT_FILE = "sophon-result.json"
 # The checkout this file lives in: integrations/terminal_bench/sophon_tb/agent.py -> repo/src.
 _DEFAULT_SOPHON_SRC = Path(__file__).resolve().parents[3] / "src"
-
-# Runs as root once per image. The venv holds only the light dependencies of the headless path:
-# Sophon's torch-based stacks are imported lazily and the run never reaches them.
-INSTALL_COMMAND = """set -euo pipefail
-if ! command -v python3 >/dev/null 2>&1; then
-  command -v apt-get >/dev/null 2>&1 || { echo "python3 is missing and apt-get is absent" >&2; exit 1; }
-  apt-get update -qq && apt-get install -y -qq python3 python3-venv
-fi
-python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' \\
-  || { echo "Sophon needs Python 3.11 or newer" >&2; exit 1; }
-if [ ! -x /installed-agent/venv/bin/python ]; then
-  python3 -m venv /installed-agent/venv 2>/dev/null || {
-    command -v apt-get >/dev/null 2>&1 || { echo "python3-venv is missing" >&2; exit 1; }
-    apt-get update -qq && apt-get install -y -qq python3-venv
-    python3 -m venv /installed-agent/venv
-  }
-fi
-/installed-agent/venv/bin/pip install -q "python-dotenv>=1.0.0" "pyyaml>=6.0"
-"""
 
 
 class SophonOptions(InstalledAgentOptions):
