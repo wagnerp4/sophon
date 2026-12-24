@@ -13,7 +13,7 @@ A **subagent** is the inner primitive: one child under a parent turn (spawn, for
 - One chat session. One preload worker in the Textual app.
 - Eval and RAG rebuild are slash commands in Chat, synchronous from the user's point of view.
 - No swarm UI. Workshop pane was removed. Use Chat + Editor until a swarm overlay exists.
-- No spawn tool yet. Local GPU admission is still `/setup` for a single combo.
+- One-shot `subagent` and `subagent_fork` exist ([subagents.md](subagents.md)). Local GPU admission is still `/setup` for a single combo.
 
 ## Loop formula
 

@@ -20,7 +20,9 @@ Parent comparison: [harness-comparison.md](harness-comparison.md). Specs: [energ
 4. In-process Obsidian MCP retrace.
 5. Zotero retrace and injected listing.
 
-Out: OS sandbox, worktrees, continuable subagents, hooks, HF generate-then-display, wrapping vendor CLIs.
+Status: all five steps have code on main (`backend/energy/`, `processing/text/context/compact.py`, `/tools` origins, `integrations/mcp/host.py` with the Obsidian and Zotero retrace and injected names).
+
+Out: OS sandbox, worktrees, continuable subagents, hooks, HF tool-call decoding, wrapping vendor CLIs.
 
 ## Reminders
 

@@ -44,9 +44,9 @@ Named types stop at `general` and `research` (research drops `shell_exec` and pr
 
 ## Tools
 
-Sophon is native lab packs (vault, Zotero, Overleaf, no-key academic search) rather than MCP-first. MCP is currently a zero in the HUD (`Skills: N · Tools: N · MCP: 0`) and a TODO in `harness_inventory_counts`. Claude, Codex, Cursor, and Hermes treat MCP as a first-class channel. Cursor also has browser/Task as product surface. Hermes has a large toolset plus Python RPC.
+Sophon is native lab packs (vault, Zotero, Overleaf, no-key academic search) rather than MCP-first. MCP is an in-process retrace of Obsidian and Zotero (`integrations/mcp/host.py`). No stdio client yet. Claude, Codex, Cursor, and Hermes treat MCP as a first-class channel. Cursor also has browser/Task as product surface. Hermes has a large toolset plus Python RPC.
 
-HF chat is still mostly generate-then-display. Tool calling is on LM Studio and other server backends.
+HF chat parses tool calls from generated text (`backend/hf/tool_parse.py`), with no constrained decode. Server backends get tool calls from the API.
 
 Intended split: MCP-first for model-facing I/O connectors, NexusTools for the `/command` family and HITL. Spec: [../integrations/mcp/README.md](../integrations/mcp/README.md).
 
@@ -58,7 +58,7 @@ Not in the first three workstreams.
 
 ## Context
 
-No conversation auto-compact. Window = trailing turns + a budgeted memory pack + `/tool-rounds`. Claude, Codex, Cursor, and Hermes all compact. DSH projects history from an append-only log. Sophon traces permission decisions in the turn log. It is not DSH’s “if it reached the model, it is in the log” invariant.
+Conversation compact exists (`/compact`, [compact.md](compact.md)): one summary of older turns between turns, never inside a tool loop. Window = summary + trailing turns + a budgeted memory pack + `/tool-rounds`. Claude, Codex, Cursor, and Hermes all compact. DSH projects history from an append-only log. Sophon traces permission decisions in the turn log. It is not DSH’s “if it reached the model, it is in the log” invariant.
 
 `/memory compact` collapses scratch notes into an episode. That is not conversation compact. Spec: [compact.md](compact.md).
 
@@ -82,7 +82,7 @@ Not wrapping Claude Code / Codex / DSH as the child runtime. No plugin marketpla
 
 ## Unfinished relative to the shared contract
 
-OS sandbox, worktrees, background children + settlement, MCP, conversation compact, hooks, named catalog, HF tool calling. First three to specify for implementation: energy mode, MCP + NexusTools, auto-compact.
+Worktrees, background children + settlement, stdio MCP, hooks, named catalog, an append-only event log, an agent task suite. Energy and compact have shipped; the OS sandbox has shipped steps 1-8 ([sandbox.md](sandbox.md)). Gap list against published harness principles: `Harness gap backlog` in [../TODO.md](../TODO.md).
 
 ## References
 

@@ -132,7 +132,7 @@ Circuit breakers do not apply to MCP blobs. MCP filesystem servers that can `rm 
 5. Zotero second. Overleaf stays native.
 6. **Next:** stdio transport + one allowlisted scrape/fetch server. Plan: [../../direction/next-mcp-stdio-scrape.md](../../direction/next-mcp-stdio-scrape.md). Umbrella: [../../direction/next-mcp-retrieval-loop.md](../../direction/next-mcp-retrieval-loop.md).
 
-TODO: HF local tool calling still generate-then-display. MCP on HF waits for that backend work. Energy `local` + LM Studio is the first MCP test bed.
+HF parses tool calls from generated text, with no constrained decode. Energy `local` + LM Studio stays the first MCP test bed.
 
 ## Non-goals
 
