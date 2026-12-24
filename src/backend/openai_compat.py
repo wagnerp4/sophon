@@ -91,6 +91,7 @@ class ToolCall:
     name: str
     arguments: dict[str, Any] = field(default_factory=dict)
     parse_error: str = ""  # set when the arguments were not a JSON object; the call must not run
+    source: str = "structured"  # "structured" from the server's tool_calls, "text" read from the reply
 
 
 @dataclass
