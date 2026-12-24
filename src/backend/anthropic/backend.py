@@ -228,6 +228,7 @@ def _parse_anthropic_response(data: dict[str, Any]) -> ChatCompletionResult:
         finish = "length"
     prompt_tokens = None
     completion_tokens = None
+    cached_tokens = None
     usage = data.get("usage")
     if isinstance(usage, dict):
         try:
@@ -235,6 +236,8 @@ def _parse_anthropic_response(data: dict[str, Any]) -> ChatCompletionResult:
                 prompt_tokens = int(usage["input_tokens"])
             if usage.get("output_tokens") is not None:
                 completion_tokens = int(usage["output_tokens"])
+            if usage.get("cache_read_input_tokens") is not None:
+                cached_tokens = int(usage["cache_read_input_tokens"])
         except (TypeError, ValueError):
             pass
     text = "".join(text_parts).strip()
@@ -249,6 +252,7 @@ def _parse_anthropic_response(data: dict[str, Any]) -> ChatCompletionResult:
         completion_tokens=completion_tokens,
         finish_reason=finish,
         reasoning=None,
+        cached_tokens=cached_tokens,
     )
 
 
