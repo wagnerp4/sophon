@@ -208,7 +208,8 @@ def is_policy_path(path: Path, project_root: Path) -> bool:
     except (OSError, RuntimeError):
         pass  # no resolvable HOME: nothing to protect at that path
     protected = []
-    for candidate in policy_file_paths(project_root):
+    # A hook is a command that runs outside the gate: the model must not add one for itself.
+    for candidate in (*policy_file_paths(project_root), harness_dir(project_root) / HOOKS_FILE):
         try:
             protected.append(candidate.resolve())
         except OSError:

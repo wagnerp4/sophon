@@ -85,6 +85,8 @@ class Harness:
     agent_type: str = ""
     sandbox_floor: object | None = None  # parent's profile for a subagent child
     session_bindings: list = field(default_factory=list)
+    # hooks.engine.HookEngine, or None. Duck-typed: the gate asks only pre_tool_use().
+    hooks: object | None = None
 
     @property
     def mode(self) -> str:
@@ -244,6 +246,10 @@ class Harness:
             return AuthResult.deny(resolution.error.removeprefix("error: "))
         if not resolution.profile.allows_tool(tool):
             return AuthResult.deny(f"sandbox profile {resolution.profile.name} does not allow {tool}")
+        # PreToolUse runs after the sandbox check and before the rules (docs/direction/hooks.md).
+        hook = self.hooks.pre_tool_use(tool, args) if self.hooks is not None else None
+        if hook is not None and hook.decision == "deny":
+            return AuthResult.deny(f"blocked by hook: {hook.reason}")
         result = self._evaluate(
             tool,
             command=command,
@@ -254,6 +260,9 @@ class Harness:
         )
         if result.verdict != "ask" or result.request is None:
             return result
+        # A hook's allow only skips the prompt. Deny rules, plan mode and the circuit breaker still stand.
+        if hook is not None and hook.decision == "allow" and result.request.reason != "circuit breaker":
+            return AuthResult.allow("allow by hook")
         decision = ask(result.request) if ask is not None else DECISION_DENY
         if decision == DECISION_PERSIST:
             self.persist_rules(result.persist_rules)

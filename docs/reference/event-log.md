@@ -182,6 +182,34 @@ Span: single event; parent is the turn. Emitted at each advisor checkpoint the t
 | `reason` | `{text, truncated, chars}`: why it was skipped, or the error as `ErrorType: message`. Empty when advised. |
 | `advice` | `{text, truncated, chars}`: the advice text when advised. Empty otherwise. |
 
+### `hook.run`
+
+Span: single event; not nested in a span. Written once for each hook that runs, before the tool call it guards is decided (see [hooks](../hooks.md)). It is written whether or not the hook blocked.
+
+| `data` field | Meaning |
+| --- | --- |
+| `event` | Hook event, for example `PreToolUse`. |
+| `tool` | Tool name the event is about. |
+| `hook` | Where the hook is configured: the file and the event entry, for example `/home/me/.sophon/hooks.yaml: PreToolUse[0]`. |
+| `source` | `user`, `project` or `cli`. |
+| `argv0` | First word of the hook's command. The rest of the argv is not logged. |
+| `exit_code` | The exit code, or `null` when the hook timed out or did not start. |
+| `decision` | `allow`, `deny`, `ask`, `block`, or empty when the hook had no opinion. |
+| `blocks` | `true` when this run stopped the tool call (a deny, or a failure with `on_failure: block`). |
+| `reason` | The reason the hook gave, redacted and capped. |
+| `failure` | Why the run counts as a failure (timeout, could not start, bad exit code, bad JSON), or empty. |
+| `on_failure` | The hook's failure mode: `allow` or `block`. |
+| `timed_out`, `duration_s` | Whether the timeout fired, and the wall time. |
+| `stderr` | The hook's stderr, redacted and capped at 2,000 characters. |
+
+### `hook.config`
+
+Span: single event. Written when a hooks file has a problem: it cannot be read, is not valid YAML, or has an entry that was skipped. The other hooks still load. With no event log open, the same problem goes to stderr.
+
+| `data` field | Meaning |
+| --- | --- |
+| `problem` | One line that names the file and the entry. |
+
 ## Schema history
 
 - **2**: a subagent run's events hang under its own `subagent` span, not the parent's turn. The `tool.call` span id is the parent of that subagent span. Added `subagent.start` and `subagent.end`. Readers that assumed every model or tool event sits directly under a turn must follow `parent_span_id` through the subagent span.
