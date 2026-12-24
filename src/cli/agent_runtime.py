@@ -24,6 +24,7 @@ from cli.chat_events import (
     tool_scope,
 )
 from cli.chat_trace import ToolCallTrace, args_preview, tool_api_label
+from cli.hook_wiring import stop_hook_block, with_post_tool_context
 from cli.tool_guards import (
     CANCELLED_MESSAGE,
     RepeatGuard,
@@ -360,6 +361,7 @@ def run_tool_loop(
             advice = _ask_advisor(state, advisor, TURN_START, say)
             if advice:
                 working.append({"role": "user", "content": advice_message(advice, TURN_START)})
+    stop_active = False  # a Stop hook has continued this turn: its next Stop run says so
     while True:
         if budget is not None:
             fit = fit_request(state, working, budget, overhead=overhead, say=say)
@@ -388,6 +390,14 @@ def run_tool_loop(
                     working.append({"role": "assistant", "content": text if text.strip() else "(no reply)"})
                     working.append({"role": "user", "content": advice_message(advice, BEFORE_DONE)})
                     continue
+            # Stop hooks may keep the turn going. Each continuation spends a round, so it is bounded.
+            reason = stop_hook_block(state, text, active=stop_active)
+            if reason and (max_rounds is None or round_i < max_rounds):
+                working.append({"role": "assistant", "content": text or None})
+                working.append({"role": "user", "content": f"A hook stopped this reply: {reason}"})
+                round_i += 1
+                stop_active = True
+                continue
             break
         if stop_reason in TRUNCATED_STOP_REASONS:
             # A cut-off reply may have a cut-off call; running it would act on half its arguments.
@@ -431,6 +441,7 @@ def run_tool_loop(
                 state.tool_images = []  # only what this call's executor leaves goes with its result
             with tool_scope(state) as tool_span:
                 result = execute_tool(state, call)
+            result = with_post_tool_context(state, name, args, str(result))
             latency = time.perf_counter() - tool_t0
             row = ToolCallTrace(
                 name=name or "unknown",

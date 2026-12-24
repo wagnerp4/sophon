@@ -1,7 +1,8 @@
 # Hooks: design
 
-Status: phase 1 is in progress. `PreToolUse` is implemented; the other events are not yet. The user
-guide is [hooks.md](../hooks.md). The principle is HOOK-1 in the vault's Harness Engineering catalog:
+Status: phase 1 is implemented for five events: `SessionStart`, `UserPromptSubmit`, `PreToolUse`,
+`PostToolUse` and `Stop`. Subagent runs and eval attempts run no hooks yet. The user guide is
+[hooks.md](../hooks.md). The principle is HOOK-1 in the vault's Harness Engineering catalog:
 adopt the hook vocabulary that Claude Code and Codex share, so that an existing hook script ports to
 Sophon without edits. This note maps each shared event to a
 point in Sophon's loop and fixes the rules that stop hooks from weakening the permission gate.

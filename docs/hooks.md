@@ -5,9 +5,17 @@ call before it runs and tell the model why. The vocabulary follows Claude Code a
 script written for either can run here without edits. The design is in
 [direction/hooks.md](direction/hooks.md).
 
-Status: phase 1. `PreToolUse` is implemented, in chat and in `sophon-cli run`. The other events
-(`PostToolUse`, `UserPromptSubmit`, `Stop`, `SessionStart`) are not implemented yet, and a config
-that names them is accepted but does nothing.
+Status: phase 1. Five events are implemented, in chat and in `sophon-cli run`: `SessionStart`,
+`UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `Stop`. Subagent runs and `/eval agent` attempts
+do not run hooks yet (see Limits).
+
+| Event | When | What a hook can do |
+| --- | --- | --- |
+| `SessionStart` | Once, when the session (or the run) starts | Add context. It goes on the first prompt. |
+| `UserPromptSubmit` | Before each prompt is answered | Refuse the prompt (`decision: "block"`; the reason is shown and the prompt is dropped), or add context to it. In a headless run a refused prompt ends the run as an error. |
+| `PreToolUse` | Before each tool call, after the sandbox check | Deny the call with a reason, or allow it past the prompt. |
+| `PostToolUse` | After each tool call ran | Add context after the result. It cannot change the result text or stop the call, which already ran. A block here becomes context saying so. |
+| `Stop` | When the model would end the turn with no tool call | Keep the turn going: `decision: "block"` with a `reason` adds the reason as a user message and runs the model again. Each continuation spends a round of `max-rounds`, so a hook that never relents ends the turn at the budget. `stop_hook_active` is `true` on the runs after the first continuation. |
 
 ## Where hooks come from
 
@@ -64,7 +72,7 @@ JSON on stdout (exit 0). Top level or inside `hookSpecificOutput` both work:
 - `permissionDecision`: `deny` stops the call and `reason` is shown to the model. `allow` skips the
   "ask" prompt. `ask` changes nothing in this version.
 - `decision: "block"` with `reason`: the same as `deny` for `PreToolUse`.
-- `additionalContext`: text for the model. Not used by `PreToolUse` yet.
+- `additionalContext`: text for the model, where the event allows it (see the table above).
 
 Malformed JSON, or a value that is not one of these, is a failure.
 
@@ -131,6 +139,8 @@ passes is a finding about the hook.
 
 ## Limits
 
+- Subagent runs and `/eval agent` attempts run no hooks. Their tool calls pass the gate with no hook
+  decision, as they did before hooks existed.
 - The editor and memory tools refuse to write `.sophon/hooks.yaml`, but a shell command can. The
   sandbox does not protect `.sophon/` from shell writes, which is also true of `.sophon/harness.yaml`
   today. A shell write takes effect at the next session start, and a `shell_exec` in a writable
@@ -140,7 +150,9 @@ passes is a finding about the hook.
 
 ## Not in this version
 
-- The `PostToolUse`, `UserPromptSubmit`, `Stop` and `SessionStart` events.
+- Hooks in subagent runs and in `/eval agent` attempts. A subagent's tool calls are not checked by a
+  hook yet, so a hook is not a boundary for subagent work.
+- `PostToolUse` replacing the result text. It adds context only.
 - Handler types other than `command` (`http`, `prompt`, `agent`).
 - Approval by hash. Repo hooks are trusted per repo, as `AGENTS.md` is. A changed hook file in a
   trusted repo runs as changed.
