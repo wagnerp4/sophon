@@ -70,8 +70,24 @@ class FullOutputTests(unittest.TestCase):
         saved = self._saved_files()[0].read_text(encoding="utf-8")
         self.assertNotIn(secret, saved)
         self.assertIn("[redacted]", saved)
-        # The head shown to the model is not redacted here, as before this change; only the
-        # file this change writes is.
+
+    def test_secrets_are_redacted_in_the_text_the_model_gets(self) -> None:
+        secret = "sk-abcdefghijklmnop1234"
+        head_out = self.session._fit(f"token={secret}\n" + "y" * 20_000)
+        short_out = self.session._fit(f"export KEY={secret}")
+        self.assertNotIn(secret, head_out)
+        self.assertIn("[redacted]", head_out)
+        self.assertNotIn(secret, short_out)
+        self.assertEqual(short_out, "export KEY=[redacted]")
+
+    def test_a_secret_mid_output_is_gone_from_text_and_file(self) -> None:
+        secret = "ghp_" + "A" * 36
+        text = "a" * 20_000 + f"\nfailed with {secret}\n" + "b" * 20_000
+        out = self.session._fit(text)
+        self.assertNotIn(secret, out)
+        self.assertEqual(
+            self._saved_files()[0].read_text(encoding="utf-8").count(secret), 0
+        )
 
     def test_a_save_failure_is_named_in_the_result(self) -> None:
         blocker = self.root / "not-a-folder"

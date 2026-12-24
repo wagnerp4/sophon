@@ -70,7 +70,12 @@ class ShellSession:
     cwd: Path = field(default_factory=Path.cwd)
 
     def _fit(self, text: str) -> str:
-        """Output as the model gets it: a long one keeps its head and tail, and its full text is saved."""
+        """Output as the model gets it: secrets redacted, a long one keeps its head and tail, and its full text is saved."""
+        # Before any cut, so no secret survives in the head or tail. Lazy: the shell path
+        # does not load the CLI.
+        from cli.key_prompt import redact_secrets
+
+        text = redact_secrets(text)
         if len(text) <= _MAX_OUTPUT_CHARS:
             return text
         root = Path(getattr(self, "sandbox_workspace", None) or self.cwd)
