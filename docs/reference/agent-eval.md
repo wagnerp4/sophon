@@ -179,6 +179,19 @@ run recorded (`harness` in `results.json`). A new run of the same suite replaces
 - Other selectors (`bugfix-pagination,...`) are not kept, because they are not a suite.
 - A damaged cache file is reported and left as it is. Move it aside to start over.
 
+### Tool-call probe
+
+A second, faster check goes into the same entry as `probe`. It makes five single model calls
+(`src/eval/agent/probe.py`), each asking for one shell tool (`shell_pwd`, `shell_ls`,
+`shell_read`, `shell_exec`, `shell_cd`), and grades the first tool call:
+
+- **parse-valid**: the arguments are a JSON object that fits the tool's schema, and the tool exists.
+- **correct-tool**: the call names the tool the request asks for.
+
+It takes seconds per model, where the smoke set takes minutes. It does not replace the smoke set:
+a model can call the right tool with the right arguments and still fail the task. A probe with a
+failed call is not kept.
+
 ## Limits
 
 - **Local servers only.** `lmstudio` and `ollama` are wired. Hugging Face in-process models
@@ -212,4 +225,5 @@ run recorded (`harness` in `results.json`). A new run of the same suite replaces
 | `src/eval/agent/cli.py` | `sophon-cli eval-agent` |
 | `src/eval/agent/slash.py` | `/eval agent` |
 | `src/eval/agent/results_cache.py` | Measured results per model and quant, `.sophon/agent-eval-cache.json` |
+| `src/eval/agent/probe.py` | Tool-call probe: five scripted requests, parse-valid and correct-tool rates |
 | `data/agent_tasks/` | The task set |
