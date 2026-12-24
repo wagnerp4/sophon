@@ -19,6 +19,16 @@ RunLog = Callable[[HookResult, dict[str, object]], None]
 
 
 @dataclass(frozen=True)
+class EventVerdict:
+    """What the hooks for a non-PreToolUse event said. contexts are text for the model."""
+
+    blocked: bool = False
+    reason: str = ""
+    contexts: tuple[str, ...] = ()
+    runs: tuple[HookResult, ...] = field(default=())
+
+
+@dataclass(frozen=True)
 class PreToolVerdict:
     """What the PreToolUse hooks decided for one tool call.
 
@@ -48,6 +58,48 @@ class HookEngine:
         self.cwd = Path(cwd)
         self.confine = confine
         self.on_run = on_run
+        # SessionStart context, given to the first prompt of the session and then dropped.
+        self._session_context: list[str] = []
+
+    def keep_session_context(self, contexts: tuple[str, ...]) -> None:
+        self._session_context.extend(contexts)
+
+    def take_session_context(self) -> list[str]:
+        taken, self._session_context = self._session_context, []
+        return taken
+
+    def run_event(
+        self, event: str, fields: dict[str, object], *, tool: str = ""
+    ) -> EventVerdict:
+        """Run the hooks for an event other than PreToolUse, in config order.
+
+        A block stops the run. On PostToolUse a block cannot stop the call, which already ran, so it
+        becomes context for the model instead.
+        """
+        if not self.has(event):
+            return EventVerdict()
+        payload = build_payload(
+            event, session_id=self.session_id, cwd=str(self.cwd), **fields
+        )
+        text = _dumps(payload)
+        runs: list[HookResult] = []
+        contexts: list[str] = []
+        for spec in self.specs:
+            if spec.event != event or (tool and not spec.matches_tool(tool)):
+                continue
+            result = run_hook(spec, text, cwd=self.cwd, confine=self.confine)
+            if self.on_run is not None:
+                self.on_run(result, {"event": event, "tool": tool})
+            runs.append(result)
+            if result.additional_context:
+                contexts.append(result.additional_context)
+            if result.blocks and event != "PostToolUse":
+                return EventVerdict(True, _reason(result), tuple(contexts), tuple(runs))
+            if result.blocks:
+                contexts.append(
+                    f"hook {spec.origin} blocked this result: {_reason(result)}"
+                )
+        return EventVerdict(False, "", tuple(contexts), tuple(runs))
 
     def has(self, event: str) -> bool:
         """True when at least one hook is configured for this event (skips building payloads)."""

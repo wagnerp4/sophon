@@ -23,7 +23,7 @@ from typing import Callable, Literal
 
 from cli.hub_errors import download_failure_reply, take_secret_and_resume
 from cli.chat_stats import SessionStats, initial_debug_mode_from_env
-from cli.hook_wiring import attach_hooks
+from cli.hook_wiring import apply_prompt_hook, attach_hooks
 from cli.chat_events import (
     ChatEvents,
     attach_chat_events,
@@ -6383,6 +6383,10 @@ def close_chat_session(state: _SessionState) -> None:
 
 dispatch_chat_line = _dispatch_command
 def run_chat_generation(state: _SessionState) -> None:
+    blocked = apply_prompt_hook(state, state.messages)
+    if blocked:
+        _emit(f"prompt blocked by hook: {blocked}")
+        return
     before = len(state.messages)
     with turn_span(state) as span:
         _run_generation(state)

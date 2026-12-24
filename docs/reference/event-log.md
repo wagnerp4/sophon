@@ -184,12 +184,12 @@ Span: single event; parent is the turn. Emitted at each advisor checkpoint the t
 
 ### `hook.run`
 
-Span: single event; not nested in a span. Written once for each hook that runs, before the tool call it guards is decided (see [hooks](../hooks.md)). It is written whether or not the hook blocked.
+Span: single event; not nested in a span. Written once for each hook that runs, whatever its event, whether or not it blocked (see [hooks](../hooks.md)).
 
 | `data` field | Meaning |
 | --- | --- |
-| `event` | Hook event, for example `PreToolUse`. |
-| `tool` | Tool name the event is about. |
+| `event` | Hook event: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse` or `Stop`. |
+| `tool` | Tool name the event is about, or empty for events that have no tool. |
 | `hook` | Where the hook is configured: the file and the event entry, for example `/home/me/.sophon/hooks.yaml: PreToolUse[0]`. |
 | `source` | `user`, `project` or `cli`. |
 | `argv0` | First word of the hook's command. The rest of the argv is not logged. |

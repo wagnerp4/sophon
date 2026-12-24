@@ -20,7 +20,7 @@ from typing import Any, TextIO
 
 from cli.agent_runtime import complete_chat_turn, run_tool_loop
 from cli.chat_events import attach_chat_events, end_chat_events, turn_span
-from cli.hook_wiring import attach_hooks
+from cli.hook_wiring import apply_prompt_hook, attach_hooks
 from cli.host.event_log import redact_text
 from eval.agent.metrics import (
     STOP_COMPLETED,
@@ -191,6 +191,11 @@ def run_headless(
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": spec.prompt},
     ]
+    blocked = apply_prompt_hook(state, messages)
+    if blocked:
+        # No one is there to answer for the prompt: the run ends as an error, with the reason.
+        end_chat_events(state)
+        return _failed(spec, started, clock, f"prompt blocked by hook: {blocked}")
     stop = STOP_COMPLETED
     error: str | None = None
     final = ""

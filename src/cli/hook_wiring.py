@@ -55,7 +55,74 @@ def attach_hooks(
     )
     harness.hooks = engine
     state.hooks = engine
+    _start_session(engine, events)
     return engine
+
+
+def _start_session(engine: HookEngine, events: Any) -> None:
+    """SessionStart: its context goes to the first prompt. A block here is logged, not enforced."""
+    verdict = engine.run_event("SessionStart", {"source": "startup"})
+    engine.keep_session_context(verdict.contexts)
+
+
+def hooks_of(state: object) -> HookEngine | None:
+    engine = getattr(state, "hooks", None)
+    return engine if isinstance(engine, HookEngine) else None
+
+
+def apply_prompt_hook(state: object, messages: list[dict[str, Any]]) -> str:
+    """UserPromptSubmit on the last message, which must be the user's prompt.
+
+    Returns "" when the prompt may go on. Returns the reason when a hook blocked it; the prompt is
+    then removed from messages. Otherwise any context goes on the prompt, with the session context
+    from SessionStart the first time.
+    """
+    engine = hooks_of(state)
+    if engine is None or not messages or messages[-1].get("role") != "user":
+        return ""
+    message = messages[-1]
+    # A generation can run again without a new prompt (a command that asks for one); check each once.
+    if getattr(state, "hook_checked_prompt", None) is message:
+        return ""
+    state.hook_checked_prompt = message
+    prompt = message.get("content")
+    text = prompt if isinstance(prompt, str) else ""
+    verdict = engine.run_event("UserPromptSubmit", {"prompt": text})
+    if verdict.blocked:
+        messages.pop()
+        return verdict.reason
+    contexts = [*engine.take_session_context(), *verdict.contexts]
+    if contexts and isinstance(prompt, str):
+        message["content"] = "\n\n".join([prompt, *contexts])
+    return ""
+
+
+def stop_hook_block(state: object, last_text: str, *, active: bool) -> str:
+    """Stop: the reason a hook gave for not ending the turn, or "" to end it."""
+    engine = hooks_of(state)
+    if engine is None:
+        return ""
+    verdict = engine.run_event(
+        "Stop", {"last_assistant_message": last_text, "stop_hook_active": active}
+    )
+    return verdict.reason if verdict.blocked else ""
+
+
+def with_post_tool_context(
+    state: object, tool: str, arguments: dict[str, Any], result: str
+) -> str:
+    """PostToolUse: the tool result, with any hook context added after it (it cannot be replaced)."""
+    engine = hooks_of(state)
+    if engine is None:
+        return result
+    verdict = engine.run_event(
+        "PostToolUse",
+        {"tool_name": tool, "tool_input": arguments, "tool_response": result},
+        tool=tool,
+    )
+    if not verdict.contexts:
+        return result
+    return "\n".join([result, *(f"[hook] {text}" for text in verdict.contexts)])
 
 
 def _session_id(events: Any) -> str:
