@@ -483,8 +483,14 @@ Inspect what is loaded inside the chat:
 /rag-status
 /rag-probe 10 what is sophon retrieval
 /memory-status
+/tokens
 /debug on
 ```
+
+`/tokens` prints the last reply's context size against the window, then each prompt section
+(system prompt, tool schemas, rules, memory pack, skills catalog, retrieval, editor context, conversation) with
+its tokens and share of the window. It counts with the tokenizer of a loaded local model when it
+exposes one; otherwise (LM Studio, Ollama, API) it uses chars/4, and it says which method it used. Retrieval is the last turn's hits.
 
 Wipe stored memory for the active session:
 
