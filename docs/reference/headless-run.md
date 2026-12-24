@@ -58,7 +58,7 @@ The run takes its permissions only from the `--allow RULE` flags, and it does **
 | Code | Meaning |
 | --- | --- |
 | `0` | `completed`: the model stopped calling tools. |
-| `1` | Stopped short: a budget (`max-rounds` or `timeout`), `truncated`: the last reply was still cut off by the token limit after its continuations, `unverified`: the model declared done without evidence after the completion checks, or `overflow`: the turn did not fit the context window after trimming. The result still holds whatever the model produced. |
+| `1` | Stopped short: a budget (`max-rounds` or `timeout`), `truncated`: the last reply was still cut off by the token limit after its continuations, `unverified`: the model declared done without evidence after the completion checks, `overflow`: the turn did not fit the context window after trimming, or `malformed-call`: the last reply held a tool call that did not parse, and the retries ran out. The result still holds whatever the model produced. |
 | `2` | Usage error: bad flags, empty prompt, missing `--workdir`. Nothing ran. |
 | `3` | `error`: the backend failed, or the sandbox profile did not resolve. See `error` in the result. |
 
@@ -75,6 +75,18 @@ A reply that stops for length is not a final answer. The run asks the model to c
 times per turn. Each continuation is one more model call and does not count as a round. Calls in a
 cut-off reply are not run. A reply still cut off after the continuations ends the run with status
 `truncated` and exit code 1.
+
+In a task run (`--completion-checks` above 0), a reply cut off while still reasoning, with no call
+made, gets a shorter request: stop reasoning and emit the next tool call now. The event log's
+`truncated` guard names the request used in its `detail` (`path=nudge` or `path=generic`).
+
+## Tool call that does not parse
+
+A reply that shows a tool-call marker but yields no call (for example a `</tool_call>` with no
+opening tag) is not a final answer. It is not run, and the model is asked to send the call again
+with the tool-call format and the tools offered. This happens at most two times per turn, and each
+retry spends a round. When the retries run out the run ends with status `malformed-call` and exit
+code 1.
 
 ## Result object (`--output-format json`)
 
