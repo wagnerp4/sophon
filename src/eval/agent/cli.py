@@ -15,6 +15,7 @@ from pathlib import Path
 from cli.advisor_call import suite_advisor
 from cli.completion_check import DEFAULT_MAX_CHECKS
 from cli.setup_recommend import server_quant_label
+from cli.turn_compact import TASK_CONTEXT_LENGTH
 from eval.agent.attempt import AttemptSpec
 from eval.agent.hooks import load_suite_hooks
 from eval.agent.report import format_table
@@ -97,6 +98,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_MAX_CHECKS,
         metavar="N",
         help=f"completion checks per attempt (default: {DEFAULT_MAX_CHECKS}; 0 turns them off)",
+    )
+    parser.add_argument(
+        "--context-length",
+        type=int,
+        default=TASK_CONTEXT_LENGTH,
+        metavar="TOKENS",
+        help=f"the model's context window (default: {TASK_CONTEXT_LENGTH})",
     )
     parser.add_argument(
         "--hooks",
@@ -187,6 +195,7 @@ def main(argv: list[str] | None = None) -> int:
         advisor=advisor,
         hooks=hooks,
         completion_checks=args.completion_checks,
+        context_length=args.context_length,
     )
     out_dir = (
         Path(args.out_dir).expanduser().resolve() if args.out_dir else default_out_dir()

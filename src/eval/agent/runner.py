@@ -113,6 +113,7 @@ def harness_spec(
         "allow_rules": list(EVAL_ALLOW_RULES),
         "hooks": hook_record(spec.hooks),
         "completion_checks": spec.completion_checks,
+        "context_length": spec.context_length,
         "system_prompt_sha256": hashlib.sha256(
             system_prompt(system_extra).encode("utf-8")
         ).hexdigest()[:16],
