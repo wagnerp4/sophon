@@ -115,9 +115,17 @@ class HeadlessHookTests(unittest.TestCase):
         )
 
     def _trust(self) -> None:
+        """Trust the repo and approve its project hooks, as /rules trust and /hooks approve do."""
+        from hooks.approval import record_approval
+
         (self.home / ".sophon" / "trusted-rules.txt").write_text(
             os.path.normcase(str(self.workdir.resolve())) + "\n", encoding="utf-8"
         )
+        hooks_file = self.workdir / ".sophon" / "hooks.yaml"
+        if hooks_file.is_file():
+            with mock.patch.dict(os.environ, {"HOME": str(self.home)}):
+                error = record_approval(self.workdir, hooks_file.read_text(encoding="utf-8"))
+            assert not error, error
 
     def test_user_hook_blocks_the_tool_and_the_log_says_so(self) -> None:
         self._write_user_hooks()

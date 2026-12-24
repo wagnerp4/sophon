@@ -15,6 +15,7 @@ HOOKS_FILE = "hooks.yaml"  # repo-level hooks (hooks package); trusted roots onl
 # mcp.yaml starts MCP servers and injected.yaml adds tool names; both are read at start.
 MCP_FILE = "mcp.yaml"
 INJECTED_FILE = "injected.yaml"
+APPROVALS_FILE = "hook-approvals.json"  # which project hooks the human accepted (hooks.approval)
 MODES = ("plan", "chat", "agent")
 _MAX_POLICY_BYTES = 1 << 20
 
@@ -208,10 +209,12 @@ def project_policy_paths(project_root: Path) -> tuple[Path, ...]:
 
 
 def user_policy_paths() -> tuple[Path, ...]:
-    """User-level files the model must not write: hooks outside any repo, and the rules trust list.
-    Empty when no home directory can be resolved: there is nothing at a home path to protect."""
+    """User-level files the model must not write: hooks outside any repo, the rules trust list, and
+    the record of approved project hooks (hooks.approval). Empty when no home directory can be
+    resolved: there is nothing at a home path to protect."""
     try:
-        return (Path.home() / HARNESS_DIRNAME / HOOKS_FILE, trusted_rules_path())
+        home_sophon = Path.home() / HARNESS_DIRNAME
+        return (home_sophon / HOOKS_FILE, trusted_rules_path(), home_sophon / APPROVALS_FILE)
     except RuntimeError:
         return ()
 

@@ -187,6 +187,12 @@ class ProjectHooksTrustTests(unittest.TestCase):
         (self.home / ".sophon" / "trusted-rules.txt").write_text(
             os.path.normcase(str(self.root.resolve())) + "\n", encoding="utf-8"
         )
+        self.assertIsNone(attach_hooks(state, self.root, events=None), "trusted is not approved")
+
+        from hooks.approval import record_approval
+
+        hooks_text = (self.root / ".sophon" / "hooks.yaml").read_text(encoding="utf-8")
+        self.assertEqual(record_approval(self.root, hooks_text), "")
         engine = attach_hooks(state, self.root, events=None)
         self.assertIsNotNone(engine)
         self.assertEqual([spec.argv for spec in engine.specs], [("project-hook",)])
