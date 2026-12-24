@@ -97,6 +97,7 @@ class ChatCompletionResult:
     finish_reason: str | None = None
     reasoning: str | None = None
     cached_tokens: int | None = None  # prompt tokens served from the provider's cache, when reported
+    cache_write_tokens: int | None = None  # prompt tokens written to the cache (Anthropic)
 
 
 def _parse_tool_calls(message: dict[str, Any]) -> list[ToolCall]:

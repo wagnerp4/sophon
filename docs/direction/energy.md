@@ -23,6 +23,7 @@ This is the same split as [orchestrator.md](orchestrator.md) and [subagents.md](
 - `ProviderSpec.is_local` already distinguishes local vs hosted ([src/backend/providers.py](../../src/backend/providers.py)).
 - DeepSeek HTTP is on the [TODO.md](../TODO.md) model list. It is not a `ChatBackendId` yet.
 - No daily/monthly USD cap. No degrade-to-local. No unload of the 12B when switching to API.
+- Anthropic requests carry `cache_control` breakpoints on the tools, the system text and the message before the final one (`src/backend/anthropic/backend.py`). Cached prefixes are written with the default 5-minute TTL, and a prefix shorter than the model minimum (1,024 to 4,096 tokens) is sent uncached with no error. `SOPHON_ANTHROPIC_PROMPT_CACHE=0` sends the plain request.
 - Subagent v1 inherits whichever parent is resident. `maxActive=1` is a GPU rule. It should not apply as a hard cap on API children once energy is `api` (API live-child cap is `SOPHON_SWARM_MAX_API` / a later `SOPHON_ENERGY_API_MAX_ACTIVE`).
 
 ## Intended slash surface
@@ -59,7 +60,7 @@ $env:SOPHON_ENERGY_ASK_TIMEOUT_S="60"
 
 Append-only JSONL under `data/energy/spend.jsonl` (or `~/.cache/sophon/energy/` when the checkout is on `/mnt/c` from WSL, same pattern as chat logs).
 
-Each row: UTC ts, provider, model, input tokens, output tokens, cached tokens if known, USD estimate, request id, session id. Secrets never land in the row.
+Each row: UTC ts, provider, model, input tokens, output tokens, USD estimate, request id, session id, and `cache_read_tokens` / `cache_write_tokens` (0 when the provider reports none). `input_tokens` is the whole prompt, cache included. For Anthropic, reads bill at 0.1x and 5-minute writes at 1.25x the base input rate; the same split is in the `model.response` event as `cached_tokens` and `cache_write_tokens`. Secrets never land in the row.
 
 Price table: checked-in `src/backend/energy/prices.yaml` with a dated snapshot. Unknown model: use that provider’s default chat rate and mark `estimate=rough`. Do not call a billing HTTP API in v1.
 
@@ -93,7 +94,7 @@ Failed API call (401, 429, insufficient quota) honors `on-limit`. 429 is not a s
 - Subagent admission reads `regime`. Local: `maxActiveLocal=1`. API: inherit parent route, cap by RPM/USD.
 
 TODO: DeepSeek `ChatBackendId` + `SOPHON_DEEPSEEK_API_KEY`.
-TODO: Prompt-cache pricing once Anthropic/OpenAI expose it on the usage object we already parse.
+Done (G9): Anthropic cache reads and writes are priced apart in the ledger. Still open: OpenAI cached-token pricing (its `cached_tokens` is parsed but priced at the full input rate), the 1-hour TTL (writes at 2x, not sent by the backend), and a check of the 1.25x / 0.1x multipliers against a real billed response.
 TODO: Per-provider caps (`/energy cap openai daily 5`). v1 is one global USD cap.
 
 ## Non-goals

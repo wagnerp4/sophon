@@ -189,6 +189,68 @@ def openai_messages_to_anthropic(messages: list[dict[str, Any]]) -> tuple[str, l
     return "\n\n".join(system_parts).strip(), out
 
 
+_PROMPT_CACHE_ENV = "SOPHON_ANTHROPIC_PROMPT_CACHE"
+
+# Anthropic prompt caching (docs: build-with-claude/prompt-caching):
+# - cache_control breakpoints are explicit; "ephemeral" means the default 5-minute TTL.
+#   {"type": "ephemeral", "ttl": "1h"} doubles the write price for longer gaps between turns.
+# - A prefix is cached only at or above the model's minimum: 1,024 tokens (Sonnet 4.6/5,
+#   Opus 4.8), 2,048 (Opus 4.7), 4,096 (Opus 4.5/4.6, Haiku 4.5). Shorter prompts are sent
+#   uncached with no error; usage shows both cache counters at 0.
+# - Each request accepts up to 4 breakpoints. Lookback is 20 blocks, so a breakpoint only
+#   finds entries that an earlier request wrote at its own breakpoint.
+# Breakpoints: the end of tools, the end of the system text, and the last block of the
+# message before the final one. That message is stable across the next request, while the
+# final message carries per-turn content (retrieval, memory pack) and is never cached.
+_CACHE_BREAKPOINT = {"type": "ephemeral"}
+
+
+def prompt_cache_enabled() -> bool:
+    """Whether requests carry cache_control breakpoints (off with SOPHON_ANTHROPIC_PROMPT_CACHE=0)."""
+    raw = os.environ.get(_PROMPT_CACHE_ENV, "1").strip().lower()
+    return raw not in ("0", "false", "no", "off")
+
+
+def _as_blocks(content: object) -> list[dict[str, Any]] | None:
+    """Content as a list of blocks, or None when there is nothing to mark (empty text)."""
+    if isinstance(content, str):
+        return [{"type": "text", "text": content}] if content.strip() else None
+    if isinstance(content, list) and content:
+        return [dict(block) for block in content if isinstance(block, dict)] or None
+    return None
+
+
+def apply_prompt_cache(
+    system_text: str,
+    tools: list[dict[str, Any]] | None,
+    messages: list[dict[str, Any]],
+) -> tuple[str | list[dict[str, Any]], list[dict[str, Any]] | None, list[dict[str, Any]]]:
+    """Return the system, tools and messages with cache_control breakpoints placed.
+
+    Inputs are not mutated. Empty system text, tools or messages get no breakpoint.
+    """
+    system: str | list[dict[str, Any]] = system_text
+    if system_text:
+        system = [{"type": "text", "text": system_text, "cache_control": dict(_CACHE_BREAKPOINT)}]
+    marked_tools: list[dict[str, Any]] | None = None
+    if tools:
+        marked_tools = [dict(tool) for tool in tools]
+        marked_tools[-1]["cache_control"] = dict(_CACHE_BREAKPOINT)
+    marked = [dict(message) for message in messages]
+    if len(marked) >= 2:
+        blocks = _as_blocks(marked[-2].get("content"))
+        if blocks:
+            blocks[-1]["cache_control"] = dict(_CACHE_BREAKPOINT)
+            marked[-2]["content"] = blocks
+    return system, marked_tools, marked
+
+
+def _usage_int(usage: dict[str, Any], key: str) -> int | None:
+    """A usage counter as an int, or None when absent or not a number."""
+    value = usage.get(key)
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
 def _parse_anthropic_response(data: dict[str, Any]) -> ChatCompletionResult:
     blocks = data.get("content")
     text_parts: list[str] = []
@@ -229,15 +291,20 @@ def _parse_anthropic_response(data: dict[str, Any]) -> ChatCompletionResult:
     prompt_tokens = None
     completion_tokens = None
     cached_tokens = None
+    cache_write_tokens = None
     usage = data.get("usage")
     if isinstance(usage, dict):
         try:
-            if usage.get("input_tokens") is not None:
-                prompt_tokens = int(usage["input_tokens"])
             if usage.get("output_tokens") is not None:
                 completion_tokens = int(usage["output_tokens"])
-            if usage.get("cache_read_input_tokens") is not None:
-                cached_tokens = int(usage["cache_read_input_tokens"])
+            cached_tokens = _usage_int(usage, "cache_read_input_tokens")
+            cache_write_tokens = _usage_int(usage, "cache_creation_input_tokens")
+            if usage.get("input_tokens") is not None:
+                # input_tokens excludes cached reads and writes. The prompt is all three,
+                # the total OpenAI reports, so context-fill checks see the real size.
+                prompt_tokens = (
+                    int(usage["input_tokens"]) + (cached_tokens or 0) + (cache_write_tokens or 0)
+                )
         except (TypeError, ValueError):
             pass
     text = "".join(text_parts).strip()
@@ -253,6 +320,7 @@ def _parse_anthropic_response(data: dict[str, Any]) -> ChatCompletionResult:
         finish_reason=finish,
         reasoning=None,
         cached_tokens=cached_tokens,
+        cache_write_tokens=cache_write_tokens,
     )
 
 
@@ -282,6 +350,11 @@ def chat_complete(
         if raw:
             deadline = float(raw)
     system_text, anth_messages = openai_messages_to_anthropic(list(messages))
+    converted = _openai_tools_to_anthropic(tools)
+    if prompt_cache_enabled():
+        system_text, converted, anth_messages = apply_prompt_cache(
+            system_text, converted, anth_messages
+        )
     body: dict[str, Any] = {
         "model": model,
         "max_tokens": int(max_new_tokens),
@@ -293,7 +366,6 @@ def chat_complete(
         body["temperature"] = float(temperature)
     if top_p is not None:
         body["top_p"] = float(top_p)
-    converted = _openai_tools_to_anthropic(tools)
     if converted:
         body["tools"] = converted
     url = f"{(base_url or anthropic_base_url()).rstrip('/')}/v1/messages"
