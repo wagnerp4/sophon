@@ -4,8 +4,10 @@ import importlib
 import os
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any
 
+from cli.setup_measure import measure_targets, run_measure
 from cli.setup_recommend import (
     SCORE_RECIPE,
     SetupCombo,
@@ -174,6 +176,29 @@ def _decide_after_table(state: Any) -> None:
     _emit("/setup skip: session unchanged")
 
 
+def _measure(state: Any) -> bool:
+    """Run the tool probe and smoke set on the top local candidates with no result, then re-rank."""
+    root = Path(getattr(state, "project_root", None) or Path.cwd())
+    report = build_setup_report(state)
+    targets = measure_targets(report.ranked)
+    if not targets:
+        _emit(
+            "setup measure: nothing to run. Every listed LM Studio or Ollama model already has "
+            "a smoke result, or no server is running (start one to list its models)."
+        )
+    else:
+        _emit(f"setup measure: {len(targets)} local candidate(s), in rank order")
+        run_measure(root, targets, emit=_emit)
+    report = build_setup_report(state)
+    _store_report(state, report)
+    _emit(report.table)
+    if report.pending is None:
+        _emit("no scored combination. session unchanged.")
+        return False
+    _decide_after_table(state)
+    return False
+
+
 def handle_setup(state: Any, arg: str) -> bool:
     raw = (arg or "").strip()
     action = raw.split(None, 1)[0].lower() if raw else ""
@@ -200,8 +225,10 @@ def handle_setup(state: Any, arg: str) -> bool:
         else:
             _emit("run /setup first")
         return False
+    if action == "measure":
+        return _measure(state)
     if action and action not in ("apply", "skip", "keep", "exit", "why"):
-        _emit("usage: /setup | /setup apply | /setup skip | /setup why")
+        _emit("usage: /setup | /setup apply | /setup skip | /setup why | /setup measure")
         return False
 
     report = build_setup_report(state)
