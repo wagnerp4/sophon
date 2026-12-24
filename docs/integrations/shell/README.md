@@ -38,6 +38,8 @@ Each asks first until an allow rule names it; the prompt shows the arguments as 
 
 Interactive shell typing lives in the Editor Terminal tab. Chat uses tool calls through the model.
 
+Command output longer than 12,000 characters reaches the model as its first 3,900 and last 7,800 characters, about 12,000 in all with a marker between them. The marker names the file that holds the full output: `.sophon/tool-output/shell-<ns>.txt` in the workspace, with secrets redacted. The end is kept because test and build failures print last.
+
 The LM Studio tool loop is capped at 25 rounds by default. Change it in chat with `/tool-rounds N` or `/unlimited`. Persist with `SOPHON_TOOL_MAX_ROUNDS` in `.env` (`unlimited` removes the cap).
 
 ## Sandbox
