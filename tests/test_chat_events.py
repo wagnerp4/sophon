@@ -14,14 +14,14 @@ _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from cli import chat_events
+from cli import agent_runtime, chat_events
 from cli.chat_events import (
     ChatEvents,
     attach_chat_events,
     end_chat_events,
     session_config,
 )
-from cli.host.event_log import EventLog, read_events
+from cli.host.event_log import MAX_TEXT_CHARS, EventLog, read_events
 
 
 def _events_in(root: Path) -> tuple[ChatEvents, Path]:
@@ -188,6 +188,121 @@ class CompactionEventTests(unittest.TestCase):
             data = _by_type(read_events(path), "compaction")[0]["data"]
         self.assertEqual(data["failed"], "empty summary")
         self.assertIsNone(data["summary"])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class ModelCallEmissionTests(unittest.TestCase):
+    """complete_chat_turn is the path the tool loop uses; it must emit request and response."""
+
+    def test_complete_chat_turn_emits_tokens_cache_and_stop_reason(self) -> None:
+        from backend.openai_compat import ChatCompletionResult
+
+        result = ChatCompletionResult(
+            text="answer",
+            prompt_tokens=40,
+            completion_tokens=5,
+            cached_tokens=32,
+            finish_reason="stop",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            events, path = _events_in(Path(tmp))
+            state = SimpleNamespace(
+                events=events,
+                backend_id="lmstudio",
+                server_model="qwen",
+                params=SimpleNamespace(max_new_tokens=32, temperature=0.5, top_p=1.0),
+            )
+            with (
+                mock.patch("backend.energy.gate.guard_completion", return_value=None),
+                mock.patch("backend.energy.gate.record_completion"),
+                mock.patch(
+                    "backend.chat_resolve.server_chat_complete", return_value=result
+                ),
+            ):
+                out = agent_runtime.complete_chat_turn(
+                    state, [{"role": "user", "content": "hi"}], None
+                )
+            events.close()
+            rows = read_events(path)
+        self.assertIs(out, result)
+        response = _by_type(rows, "model.response")[0]
+        self.assertEqual(response["data"]["prompt_tokens"], 40)
+        self.assertEqual(response["data"]["cached_tokens"], 32)
+        self.assertEqual(response["data"]["finish_reason"], "stop")
+        self.assertGreaterEqual(response["data"]["latency_s"], 0.0)
+        self.assertEqual(_by_type(rows, "model.request")[0]["data"]["model"], "qwen")
+
+
+class ToolLoopEmissionTests(unittest.TestCase):
+    def test_tool_call_logs_full_redacted_args_result_and_permission(self) -> None:
+        calls = iter(
+            [
+                SimpleNamespace(
+                    text="",
+                    tool_calls=[
+                        SimpleNamespace(
+                            id="c1",
+                            name="web_fetch",
+                            arguments={
+                                "url": "https://example.test",
+                                "api_key": "sk-abcdefghijk",
+                            },
+                        )
+                    ],
+                    prompt_tokens=5,
+                    completion_tokens=1,
+                    finish_reason="tool_calls",
+                ),
+                SimpleNamespace(
+                    text="done",
+                    tool_calls=[],
+                    prompt_tokens=9,
+                    completion_tokens=1,
+                    finish_reason="stop",
+                ),
+            ]
+        )
+
+        def fake_complete(_state, _messages, _tools):
+            return next(calls)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            events, path = _events_in(Path(tmp))
+            state = SimpleNamespace(
+                events=events,
+                last_permission="allow",
+                tool_max_rounds=None,
+                quiet=True,
+            )
+            with events.turn():
+                agent_runtime.run_tool_loop(
+                    state,
+                    [{"role": "user", "content": "go"}],
+                    tools=[],
+                    execute_tool=lambda _state, _call: (
+                        "fetched " + "x" * (MAX_TEXT_CHARS + 10)
+                    ),
+                    complete_turn=fake_complete,
+                )
+            events.close()
+            rows = read_events(path)
+
+        tool = _by_type(rows, "tool.call")[0]
+        data = tool["data"]
+        self.assertEqual(data["name"], "web_fetch")
+        self.assertEqual(data["arguments"]["url"], "https://example.test")
+        self.assertEqual(data["arguments"]["api_key"], "[redacted]")
+        self.assertEqual(data["permission"], "allow")
+        self.assertTrue(data["ok"])
+        self.assertTrue(data["result"]["truncated"])
+        self.assertIn("[truncated:", data["result"]["text"])
+        self.assertIsNone(data["sandbox_profile"])
+        self.assertEqual(
+            _by_type(rows, "turn.start")[0]["span_id"], tool["parent_span_id"]
+        )
 
 
 if __name__ == "__main__":

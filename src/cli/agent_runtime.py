@@ -6,6 +6,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from cli.chat_events import model_span, tool_event
 from cli.chat_trace import ToolCallTrace, args_preview, tool_api_label
 
 
@@ -166,37 +167,45 @@ def complete_chat_turn(state: object, messages: list[dict[str, object]], tools: 
     if blocked:
         return ChatCompletionResult(text=blocked, finish_reason="energy")
     messages = prepare_images(state, messages)
-    if backend_id == "hf":
-        from backend.hf.backend import hf_chat_complete
+    with model_span(
+        state,
+        messages=len(messages),
+        tools=len(tools or []),
+        max_new_tokens=max_new_tokens,
+        temperature=temperature,
+    ) as call:
+        if backend_id == "hf":
+            from backend.hf.backend import hf_chat_complete
 
-        meta = getattr(state, "meta", None)
-        result = hf_chat_complete(
-            getattr(state, "processor", None),
-            getattr(state, "model", None),
-            messages,
-            max_new_tokens=max_new_tokens,
-            enable_thinking=bool(getattr(state, "enable_thinking", False)),
-            temperature=temperature,
-            top_p=top_p,
-            top_k=getattr(params, "top_k", None),
-            repetition_penalty=getattr(params, "repetition_penalty", None),
-            seed=getattr(params, "seed", None),
-            extra_specials=getattr(meta, "special_tokens", None) if meta is not None else None,
-            eos_token_ids=(getattr(meta, "eos_token_ids", None) or None) if meta is not None else None,
-            tools=tools,
-        )
-    else:
-        from backend.chat_resolve import server_chat_complete
+            meta = getattr(state, "meta", None)
+            result = hf_chat_complete(
+                getattr(state, "processor", None),
+                getattr(state, "model", None),
+                messages,
+                max_new_tokens=max_new_tokens,
+                enable_thinking=bool(getattr(state, "enable_thinking", False)),
+                temperature=temperature,
+                top_p=top_p,
+                top_k=getattr(params, "top_k", None),
+                repetition_penalty=getattr(params, "repetition_penalty", None),
+                seed=getattr(params, "seed", None),
+                extra_specials=getattr(meta, "special_tokens", None) if meta is not None else None,
+                eos_token_ids=(getattr(meta, "eos_token_ids", None) or None) if meta is not None else None,
+                tools=tools,
+            )
+        else:
+            from backend.chat_resolve import server_chat_complete
 
-        result = server_chat_complete(
-            backend_id,
-            model=str(getattr(state, "server_model", None) or ""),
-            messages=messages_for_server(messages),
-            max_new_tokens=max_new_tokens,
-            temperature=temperature,
-            top_p=top_p,
-            tools=tools,
-        )
+            result = server_chat_complete(
+                backend_id,
+                model=str(getattr(state, "server_model", None) or ""),
+                messages=messages_for_server(messages),
+                max_new_tokens=max_new_tokens,
+                temperature=temperature,
+                top_p=top_p,
+                tools=tools,
+            )
+        call.record(result)
     record_completion(state, result, purpose=purpose)
     return result
 
@@ -272,15 +281,23 @@ def run_tool_loop(
                 state.tool_images = []  # only what this call's executor leaves goes with its result
             result = execute_tool(state, call)
             latency = time.perf_counter() - tool_t0
-            tool_rows.append(
-                ToolCallTrace(
-                    name=name or "unknown",
-                    api=tool_api_label(name),
-                    args_preview=args_preview(name, args),
-                    ok=not str(result).lower().startswith("error:"),
-                    latency_s=latency,
-                    permission=str(getattr(state, "last_permission", "") or ""),
-                )
+            row = ToolCallTrace(
+                name=name or "unknown",
+                api=tool_api_label(name),
+                args_preview=args_preview(name, args),
+                ok=not str(result).lower().startswith("error:"),
+                latency_s=latency,
+                permission=str(getattr(state, "last_permission", "") or ""),
+            )
+            tool_rows.append(row)
+            tool_event(
+                state,
+                name=row.name,
+                api=row.api,
+                args=args,
+                result=str(result),
+                ok=row.ok,
+                latency_s=latency,
             )
             if emit_tool is not None and not quiet:
                 emit_tool(name or "unknown", args, str(result), latency)

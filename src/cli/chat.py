@@ -23,6 +23,13 @@ from typing import Callable, Literal
 
 from cli.hub_errors import download_failure_reply, take_secret_and_resume
 from cli.chat_stats import SessionStats, initial_debug_mode_from_env
+from cli.chat_events import (
+    ChatEvents,
+    attach_chat_events,
+    end_chat_events,
+    model_span,
+    turn_span,
+)
 from cli.chat_trace import (
     HeartbeatStep,
     RetrievalTrace,
@@ -594,6 +601,7 @@ class _SessionState:
     compact_failed: bool = False
     seen_injected: list[str] = field(default_factory=list)
     _energy_purpose: str = "chat"
+    events: ChatEvents | None = None  # JSONL event log; None when SOPHON_EVENT_LOG is off
     # sophon-004: repo AGENTS.md injection (state read in cli.rules_commands)
     rules_enabled: bool = field(default_factory=rules_enabled_from_env)
     rules_loader: RulesLoader = field(default_factory=lambda: RulesLoader(rules_cap_from_env()))
@@ -1993,9 +2001,26 @@ def _run_compact(state: _SessionState, *, force: bool) -> None:
     text = str(getattr(result, "text", "") or "").strip()
     if getattr(result, "finish_reason", "") == "energy" or not text or text.startswith("(energy stop"):
         state.compact_failed = True
+        if state.events is not None:
+            state.events.compaction(
+                dropped=prefix,
+                kept=tail,
+                tokens_before=estimate_tokens(messages),
+                tokens_after=estimate_tokens(messages),
+                summary=None,
+                failed=text or "empty summary",
+            )
         _emit(text or "(compact failed; auto disabled for this session)")
         return
     state.messages = apply_summary(text, tail)
+    if state.events is not None:
+        state.events.compaction(
+            dropped=prefix,
+            kept=tail,
+            tokens_before=estimate_tokens(messages),
+            tokens_after=estimate_tokens(state.messages),
+            summary=text,
+        )
     _emit(f"(compacted {len(prefix)} turns -> summary; kept {before - len(prefix)} in the tail)")
 
 
@@ -5821,16 +5846,24 @@ def _run_generation(state: _SessionState) -> None:
         elif is_server_backend(state.backend_id):
             from backend.chat_resolve import server_chat_complete
 
-            t0 = time.perf_counter()
-            completion = server_chat_complete(
-                state.backend_id,
-                model=str(state.server_model or ""),
-                messages=_messages_for_server(call_messages),
+            with model_span(
+                state,
+                messages=len(call_messages),
+                tools=0,
                 max_new_tokens=state.params.max_new_tokens,
                 temperature=state.params.temperature,
-                top_p=state.params.top_p,
-                tools=None,
-            )
+            ) as call:
+                t0 = time.perf_counter()
+                completion = server_chat_complete(
+                    state.backend_id,
+                    model=str(state.server_model or ""),
+                    messages=_messages_for_server(call_messages),
+                    max_new_tokens=state.params.max_new_tokens,
+                    temperature=state.params.temperature,
+                    top_p=state.params.top_p,
+                    tools=None,
+                )
+                call.record(completion)
             text = getattr(completion, "text", None)
             if text is None:
                 text = str(completion)
@@ -5846,21 +5879,32 @@ def _run_generation(state: _SessionState) -> None:
         else:
             meta = state.meta
             assert meta is not None
-            result: GenerationResult = generate_response(
-                state.processor,
-                state.model,
-                call_messages,
+            with model_span(
+                state,
+                messages=len(call_messages),
+                tools=0,
                 max_new_tokens=state.params.max_new_tokens,
-                enable_thinking=state.enable_thinking,
                 temperature=state.params.temperature,
-                top_p=state.params.top_p,
-                top_k=state.params.top_k,
-                repetition_penalty=state.params.repetition_penalty,
-                seed=state.params.seed,
-                strip=state.strip,
-                extra_specials=meta.special_tokens,
-                eos_token_ids=meta.eos_token_ids or None,
-            )
+            ) as call:
+                result: GenerationResult = generate_response(
+                    state.processor,
+                    state.model,
+                    call_messages,
+                    max_new_tokens=state.params.max_new_tokens,
+                    enable_thinking=state.enable_thinking,
+                    temperature=state.params.temperature,
+                    top_p=state.params.top_p,
+                    top_k=state.params.top_k,
+                    repetition_penalty=state.params.repetition_penalty,
+                    seed=state.params.seed,
+                    strip=state.strip,
+                    extra_specials=meta.special_tokens,
+                    eos_token_ids=meta.eos_token_ids or None,
+                )
+                call.text = str(parsed_to_display_text(result.parsed))
+                call.prompt_tokens = result.input_tokens
+                call.completion_tokens = result.new_tokens
+                call.finish_reason = str(result.stop_reason) if result.stop_reason else None
             thought = getattr(result, "reasoning", None)
             if thought:
                 _emit_think(str(thought))
@@ -6190,7 +6234,7 @@ def should_eager_load_at_startup(
     return False
 
 
-def prepare_chat_session_or_shell(
+def _prepare_chat_session_or_shell(
     params: ChatCliParams,
     *,
     on_load_progress: Callable[[int, int, str], None] | None = None,
@@ -6228,6 +6272,16 @@ def prepare_chat_session_or_shell(
     return prepare_shell_chat_session(params, resolved_model_dir, preset_key, backend_id="hf")
 
 
+def prepare_chat_session_or_shell(
+    params: ChatCliParams,
+    *,
+    on_load_progress: Callable[[int, int, str], None] | None = None,
+) -> _SessionState:
+    state = _prepare_chat_session_or_shell(params, on_load_progress=on_load_progress)
+    state.events = attach_chat_events(state, sophon_project_root())
+    return state
+
+
 def chat_startup_lines(state: _SessionState) -> list[str]:
     from cli.chat_display import chat_session_header_lines
 
@@ -6252,6 +6306,7 @@ def _episode_summary_from_messages(messages: list[dict[str, object]]) -> tuple[s
 
 
 def close_chat_session(state: _SessionState) -> None:
+    end_chat_events(state)
     if state.sst_mic is not None:
         try:
             cancel_sst_recording(state)
@@ -6270,7 +6325,12 @@ def close_chat_session(state: _SessionState) -> None:
 
 
 dispatch_chat_line = _dispatch_command
-run_chat_generation = _run_generation
+def run_chat_generation(state: _SessionState) -> None:
+    before = len(state.messages)
+    with turn_span(state) as span:
+        _run_generation(state)
+        if span is not None:
+            span.messages_added = len(state.messages) - before
 
 
 def run_chat(params: ChatCliParams) -> None:
