@@ -6,9 +6,9 @@ Product constraints and intended architecture: [VISION.md](VISION.md), [directio
     - Name: sophon
     - DONE: policy yaml, allow-list, 1/2/3 prompt for shell_exec and out-of-workspace writes
     - DONE(docs): differences vs production CLIs (`direction/harness-comparison.md`)
-    - TODO: `/energy local|api` + spend ledger (`direction/energy.md`)
-    - TODO: `/compact` auto-on (`direction/compact.md`)
-    - TODO: MCP host + NexusTools origins (`integrations/mcp/README.md`)
+    - DONE: `/energy local|api` + spend ledger (`direction/energy.md`)
+    - DONE: `/compact`, auto-on in local energy (`direction/compact.md`)
+    - DONE: MCP inventory + NexusTools origins, in-process retrace (`integrations/mcp/README.md`). Stdio client is next
     - TODO: OS sandbox, net allowlist, ResearchAgent clone, plan-mode schema filter
     - DONE: sandbox steps 1-3 (Landlock launcher, bwrap hardening, child inherits sandbox)
     - DONE: sandbox profiles + model bindings (`direction/sandbox.md` steps 4-5)
@@ -21,6 +21,27 @@ Product constraints and intended architecture: [VISION.md](VISION.md), [directio
     - TODO: `net: allowlist` proxy (D4), credentials added by the proxy (D5)
     - Plan: `direction/next-energy-mcp-compact.md`
     - NEXT: stdio MCP + one scrape server (`direction/next-mcp-stdio-scrape.md`)
+- Harness gap backlog (2026-12-24)
+    - Source: the published harness principles (vault `Engineering/Software Engineering/Harness Engineering`, `Principle Catalog`) set against these docs and `main`. Full analysis: vault note `Sophon/Harness/Principle Gap Analysis`. Order: G2, G1, then the rest top down.
+    - Measurement
+        - TODO(G1): agent task suite. A fixed local model runs 20-50 tasks taken from real failures, several runs each. Report pass rate, rounds, tokens, wall time. Regression set held near 100%. Every harness change below is judged on it. `engine.md` step 1 (perf bench) is a part of it
+        - TODO(G2): append-only JSONL event log per session: every model message, tool call with its result, compact event, permission decision, sandbox profile. Feeds G1, resume and `/sandbox check`. Replaces the text tee in `cli/host/session_log.py` as the source of truth
+    - Loop guards (`cli/agent_runtime.py`)
+        - TODO(G3): default round cap instead of unlimited when `SOPHON_TOOL_MAX_ROUNDS` is unset. Block a repeated identical tool call in code. Check a stop flag between tool calls and bind Esc to it in the chat screen. Return argument parse errors to the model instead of dispatching `{}` or `{"text": raw}`. Run tool calls only from a response that ended normally
+        - TODO(G4): `truncate_output` keeps head and tail, writes the full output to the command's scratch folder, and returns the path. Test and build failures sit at the end
+        - TODO(G5): context check after each tool result inside a turn: trim old tool results by rule first, compact second, stop with an error when one item refills the window
+    - Request layout and cost
+        - TODO(G6): stable prefix for all backends (`engine.md` step 2): memory pack and retrieval move after the conversation, tool order fixed, no per-turn values before the history
+        - TODO(G7): per-section token count (system, tools, rules, memory, skills, retrieval, history) in `/context` or `/tools`. The default tool prefix alone was 2,963 tokens
+        - TODO(G8): narrow default tool set for small local routes via `tools:` on a built-in profile. Defer MCP schemas behind a search tool once they pass a share of the window
+        - TODO(G9): Anthropic `cache_control` breakpoints after the stable layers; ledger rows split cache reads and writes
+    - Security
+        - TODO(G10): option 2 never persists a wildcard for an interpreter, shell or package runner (`python *`, `bash *`, `npm run *`, `uv run *`). `harness/match.py` `infer_persist_rules`
+        - TODO(G11): skills catalog reads `.cursor/skills` and `.claude/skills` of a project only when the root is trusted, as `context/rules.py` does for AGENTS.md
+        - TODO(G12): stdio MCP servers run inside a sandbox profile, with a pinned package version (amended in `direction/next-mcp-stdio-scrape.md`)
+        - TODO(G13): after untrusted content (scrape, web, mail) enters a session, outbound and write-shaped tools switch to ask
+        - Open: G14 sandbox residuals stay in `direction/sandbox.md` steps 9-10 and D4-D5
+    - Loop plan: G15 amendments are in `direction/next-solve-until-done.md`
 - Skills
     - Name: Lembas
 - Agents = Model + Harness
@@ -86,7 +107,7 @@ Product constraints and intended architecture: [VISION.md](VISION.md), [directio
             - finetune on past conversation to see error patterns in similar task context (how?)
         - MCP
             - Spec: `docs/integrations/mcp/README.md` (model-only, NexusTools keep slash)
-            - TODO: MCP host, `.sophon/mcp.yaml`, HUD counts
+            - DONE: MCP inventory, `.sophon/mcp.yaml`, HUD counts. TODO: stdio client
             - NEXT: stdio + scrape server (`direction/next-mcp-stdio-scrape.md`)
             - TODO: Obsidian MCP (drop native `vault_*` from model schema when live)
             - TODO: Zotero MCP
