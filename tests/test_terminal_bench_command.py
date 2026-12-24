@@ -132,8 +132,38 @@ class BuildRunCommandTests(unittest.TestCase):
         )
         self.assertIn(f"> {AGENT_LOGS_DIR}/sophon-stream.jsonl", self.command)
 
-    def test_budget_exits_end_the_agent_normally(self) -> None:
-        self.assertIn('if [ "$rc" -le 1 ]; then exit 0; fi; exit "$rc"', self.command)
+    def test_stderr_is_kept_in_the_agent_logs_dir(self) -> None:
+        self.assertIn(f"2>> {AGENT_LOGS_DIR}/sophon-stderr.txt", self.command)
+
+    def test_exit_codes_decide_pass_or_fail_from_the_stream(self) -> None:
+        bash = shutil.which("bash")
+        if bash is None:
+            self.skipTest("bash is not installed")
+        cases = {
+            # name: (launcher body, expected exit, expect a traceback in stderr)
+            "completed": ('echo \'{"type": "result"}\'\nexit 0\n', 0, False),
+            "budget stop": ('echo \'{"type": "result"}\'\nexit 1\n', 0, False),
+            "crash with no output": ('echo "Traceback" >&2\nexit 1\n', 1, True),
+            "silent exit 0": ("exit 0\n", 3, False),
+            "backend failure": ('echo \'{"type": "result"}\'\nexit 3\n', 3, False),
+        }
+        for name, (body, expected, traceback) in cases.items():
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as temp_dir:
+                root = Path(temp_dir)
+                logs = root / "logs"
+                logs.mkdir()
+                launcher = root / "sophon-cli"
+                launcher.write_text("#!/usr/bin/env bash\n" + body, encoding="utf-8")
+                launcher.chmod(0o755)
+                command = self.command.replace(SHIM_PATH, str(launcher)).replace(
+                    AGENT_LOGS_DIR, str(logs)
+                )
+                run = subprocess.run(
+                    [bash, "-c", command], capture_output=True, text=True, check=False
+                )
+                self.assertEqual(run.returncode, expected, run.stderr)
+                stderr = (logs / "sophon-stderr.txt").read_text(encoding="utf-8")
+                self.assertEqual("Traceback" in stderr, traceback)
 
     def test_command_is_valid_bash(self) -> None:
         bash = shutil.which("bash")
@@ -170,6 +200,9 @@ class RenderShimTests(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(version.stdout.strip(), "sophon abc123def456+dirty")
+
+    def test_shim_keeps_the_task_folder_off_sys_path(self) -> None:
+        self.assertIn(" -P -c ", render_shim("abc123"))
 
     def test_revision_label_is_sanitised(self) -> None:
         shim = render_shim('abc"; rm -rf /; "')
