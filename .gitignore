@@ -26,6 +26,8 @@ data/exps/
 .sophon/memory/scratch/
 .sophon/memory/MEMORY-STATE.md
 .sophon/harness.local.yaml
+.sophon/agent-eval-cache.json
+.sophon/.agent-eval-cache-*.tmp
 .sophon/energy.local.yaml
 .sophon/tool-output/
 .env.*

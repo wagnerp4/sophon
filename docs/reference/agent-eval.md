@@ -166,6 +166,19 @@ the untouched fixture. The runner never shows it to the model.
 6. After a real run, open the transcripts of a few attempts. Check that a failure is the agent's
    fault and not a checker that expects one spelling. Fix the checker before trusting the number.
 
+## Results cache
+
+A finished `smoke` or `all` run is also kept per model and quantization, in
+`.sophon/agent-eval-cache.json` under the project root. The file is local to the machine and
+ignored by git. Each entry holds the latest result of each suite, with the harness spec that
+run recorded (`harness` in `results.json`). A new run of the same suite replaces the old one.
+
+- The quant is read from the model name, the way `/setup` labels a server model (`q4`, `q8`
+  or `server-gguf`). Two quantizations of one model are two entries.
+- A run with any infrastructure error is not kept, and the line says so.
+- Other selectors (`bugfix-pagination,...`) are not kept, because they are not a suite.
+- A damaged cache file is reported and left as it is. Move it aside to start over.
+
 ## Limits
 
 - **Local servers only.** `lmstudio` and `ollama` are wired. Hugging Face in-process models
@@ -198,4 +211,5 @@ the untouched fixture. The runner never shows it to the model.
 | `src/eval/agent/runner.py` | Suite runner, transcripts, harness spec |
 | `src/eval/agent/cli.py` | `sophon-cli eval-agent` |
 | `src/eval/agent/slash.py` | `/eval agent` |
+| `src/eval/agent/results_cache.py` | Measured results per model and quant, `.sophon/agent-eval-cache.json` |
 | `data/agent_tasks/` | The task set |
