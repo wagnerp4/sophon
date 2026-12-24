@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+# A separate package on purpose: Harbor (Python 3.12+) is a tool for running the benchmark, not a
+# dependency of Sophon. Sophon itself is installed into each task container from this checkout.
+[project]
+name = "sophon-tb"
+version = "0.1.0"
+description = "Harbor installed agent that runs Sophon's headless sophon-cli run in Terminal-Bench 2 containers."
+requires-python = ">=3.12"
+license = { text = "MIT" }
+dependencies = ["harbor==0.31.0"]
+
+[tool.setuptools]
+packages = ["sophon_tb"]
