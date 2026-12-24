@@ -24,6 +24,7 @@ This folder is the product map. Implementation status lives in [TODO.md](../TODO
 | [orchestrator.md](orchestrator.md) | Swarms, schedule, state, isolation |
 | [memory.md](memory.md) | Five-tier memory: tiers, budget, tools, promotion |
 | [skills.md](skills.md) | Agent Skills `SKILL.md` catalog, attach, Review create/import |
+| [hooks.md](hooks.md) | Hook design: Claude Code / Codex event names mapped to Sophon's loop points (HOOK-1; design only) |
 | [self-evolution.md](self-evolution.md) | Lembas skills, memory, eval gates |
 | [os-and-deploy.md](os-and-deploy.md) | Any-OS floor, WSL/Windows two-tree, Arch/Omarchy single-tree |
 
