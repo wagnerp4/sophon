@@ -253,6 +253,7 @@ class HeadlessEventTests(unittest.TestCase):
             "allow": ("shell_exec",),
             "timeout_s": 120.0,
             "command_timeout_s": 30.0,
+            "completion_checks": 0,
         }
         base.update(overrides)
         return RunSpec(**base)  # type: ignore[arg-type]

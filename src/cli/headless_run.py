@@ -4,9 +4,10 @@ Permissions come only from the --allow rules given on the command line. A call t
 for approval is denied, because nobody answers. The shell tools, the executor and the usage meter
 are the eval agent's (eval.agent.tools, eval.agent.metrics); the session event log is the chat's.
 
-Exit codes: 0 completed, 1 stopped short (a budget: max rounds or timeout; or a reply still cut
-off by the token limit, status "truncated"), 2 usage error, 3 error (the backend or the sandbox
-failed). A denied call is not an error: it is counted.
+Exit codes: 0 completed, 1 stopped short (a budget: max rounds or timeout; a reply still cut off
+by the token limit, status "truncated"; or a final answer the completion checks never verified,
+status "unverified"), 2 usage error, 3 error (the backend or the sandbox failed). A denied call is
+not an error: it is counted.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from typing import Any, TextIO
 
 from cli.agent_runtime import complete_chat_turn, run_tool_loop
 from cli.chat_events import attach_chat_events, end_chat_events, turn_span
+from cli.completion_check import DEFAULT_MAX_CHECKS, completion_gate
 from cli.hook_wiring import apply_prompt_hook, attach_hooks
 from cli.host.event_log import redact_text
 from eval.agent.metrics import (
@@ -80,6 +82,8 @@ class RunSpec:
     command_timeout_s: float
     # Hook files given on the command line. User hooks always load; the repo's only when trusted.
     hook_files: tuple[Path, ...] = ()
+    # Completion checks before the run may end; 0 turns them off (cli.completion_check).
+    completion_checks: int = DEFAULT_MAX_CHECKS
 
 
 @dataclass
@@ -101,6 +105,7 @@ class RunReport:
     tokens_estimated: bool
     wall_s: float
     event_log: str | None
+    completion_checks: int = 0
 
     def to_json(self) -> dict[str, Any]:
         """The result object. Text is redacted; cost is null because local backends have none."""
@@ -121,6 +126,7 @@ class RunReport:
                 "estimated": self.tokens_estimated,
             },
             "cost_usd": None,
+            "completion_checks": self.completion_checks,
             "wall_s": self.wall_s,
             "event_log": self.event_log,
             "run": {
@@ -129,6 +135,7 @@ class RunReport:
                 "sandbox": self.spec.sandbox,
                 "workdir": str(self.spec.workdir),
                 "max_rounds": self.spec.max_rounds,
+                "completion_checks_max": self.spec.completion_checks,
                 "allow": list(self.spec.allow),
                 "hooks": [str(path) for path in self.spec.hook_files],
             },
@@ -197,6 +204,7 @@ def run_headless(
         # No one is there to answer for the prompt: the run ends as an error, with the reason.
         end_chat_events(state)
         return _failed(spec, started, clock, f"prompt blocked by hook: {blocked}")
+    gate = completion_gate(spec.completion_checks)
     stop = STOP_COMPLETED
     error: str | None = None
     final = ""
@@ -210,11 +218,14 @@ def run_headless(
                 tools=list(EVAL_TOOLS),
                 execute_tool=executor,
                 complete_turn=meter,
+                gate=gate,
             )
         final = outcome.text
         rounds = outcome.rounds
         tool_calls = len(outcome.tools)
-        stop = loop_stop_reason(outcome.stop_reason, rounds, spec.max_rounds)
+        stop = loop_stop_reason(
+            outcome.stop_reason, rounds, spec.max_rounds, outcome.completion_status
+        )
     except AttemptTimeout as exc:
         stop = STOP_TIMEOUT
         error = str(exc)
@@ -242,6 +253,7 @@ def run_headless(
         tokens_estimated=meter.estimated,
         wall_s=round(clock() - started, 3),
         event_log=event_log,
+        completion_checks=gate.checks_sent if gate is not None else 0,
     )
 
 
@@ -334,6 +346,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="allow a tool without asking, e.g. shell_exec; repeat for more (default: none)",
     )
     parser.add_argument(
+        "--completion-checks",
+        type=int,
+        default=DEFAULT_MAX_CHECKS,
+        metavar="N",
+        help=(
+            "checklist turns before a final answer is accepted, and a zero-action nudge "
+            f"(default: {DEFAULT_MAX_CHECKS}; 0 turns both off). Ending without evidence after "
+            "the last turn is status unverified"
+        ),
+    )
+    parser.add_argument(
         "--hooks",
         action="append",
         default=[],
@@ -372,6 +395,8 @@ def main(
         parser.error("--max-rounds must be at least 1")
     if args.timeout_s <= 0 or args.command_timeout_s <= 0:
         parser.error("--timeout-s and --command-timeout-s must be positive")
+    if args.completion_checks < 0:
+        parser.error("--completion-checks cannot be negative")
     hook_files = tuple(Path(raw).expanduser().resolve() for raw in args.hooks)
     for path in hook_files:
         if not path.is_file():
@@ -390,6 +415,7 @@ def main(
         timeout_s=args.timeout_s,
         command_timeout_s=args.command_timeout_s,
         hook_files=hook_files,
+        completion_checks=args.completion_checks,
     )
     mirror = out if args.output_format == "stream-json" else None
     report = run_headless(spec, complete_turn=complete_turn, event_mirror=mirror)
