@@ -41,6 +41,8 @@ def clone_child_session(
             sandbox_floor=_floor(parent_harness),
             session_allow=list(parent_harness.session_allow),
             session_bindings=list(parent_harness.session_bindings),
+            # The PreToolUse gate: a delegated call must pass the same hooks as the parent's.
+            hooks=parent_harness.hooks,
         )
     return child
 
