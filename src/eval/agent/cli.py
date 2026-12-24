@@ -15,6 +15,7 @@ from pathlib import Path
 from cli.advisor_call import suite_advisor
 from cli.setup_recommend import server_quant_label
 from eval.agent.attempt import AttemptSpec
+from eval.agent.hooks import load_suite_hooks
 from eval.agent.report import format_table
 from eval.agent.results_cache import ModelKey, record_report
 from eval.agent.runner import run_suite
@@ -90,6 +91,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="advisor model for every attempt, a hosted API (default: none)",
     )
     parser.add_argument(
+        "--hooks",
+        default=None,
+        metavar="FILE",
+        help="a hooks.yaml every attempt runs; the user's and the repo's hooks are not read",
+    )
+    parser.add_argument(
         "--keep-workdirs",
         action="store_true",
         help="keep each attempt's folder for inspection",
@@ -146,6 +153,12 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
+    hooks = None
+    if args.hooks:
+        hooks, problem = load_suite_hooks(Path(args.hooks).expanduser().resolve())
+        if hooks is None:
+            print(f"sophon-cli eval-agent: --hooks {problem}", file=sys.stderr)
+            return 2
     advisor = None
     if args.advisor:
         advisor, problem = suite_advisor(args.advisor)
@@ -161,6 +174,7 @@ def main(argv: list[str] | None = None) -> int:
         sandbox=args.sandbox,
         command_timeout_s=args.command_timeout_s,
         advisor=advisor,
+        hooks=hooks,
     )
     out_dir = (
         Path(args.out_dir).expanduser().resolve() if args.out_dir else default_out_dir()

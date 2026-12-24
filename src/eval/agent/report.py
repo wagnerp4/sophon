@@ -78,6 +78,8 @@ class SuiteReport:
     advisor_calls: int = 0
     advisor_input_tokens: int = 0
     advisor_output_tokens: int = 0
+    hook_runs: int = 0
+    hook_blocks: int = 0
     tasks: list[TaskSummary] = field(default_factory=list)
     runs: list[dict[str, Any]] = field(default_factory=list)
 
@@ -129,6 +131,8 @@ def summarize(
         advisor_calls=sum(record.advisor_calls for record in records),
         advisor_input_tokens=sum(record.advisor_input_tokens for record in records),
         advisor_output_tokens=sum(record.advisor_output_tokens for record in records),
+        hook_runs=sum(record.hook_runs for record in records),
+        hook_blocks=sum(record.hook_blocks for record in records),
         tasks=summaries,
         runs=[record.to_json() for record in records],
     )
@@ -206,6 +210,14 @@ def format_table(report: SuiteReport) -> str:
         )
     else:
         lines.append("advisor off")
+    hooks = report.harness.get("hooks") or {}
+    if hooks.get("hooks"):
+        lines.append(
+            f"hooks {len(hooks['hooks'])} from file {str(hooks.get('file_sha256'))[:12]}  "
+            f"runs {report.hook_runs}  blocks {report.hook_blocks}"
+        )
+    else:
+        lines.append("hooks off")
     return "\n".join(lines)
 
 

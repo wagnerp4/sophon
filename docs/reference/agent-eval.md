@@ -37,6 +37,7 @@ Flags for `sophon-cli eval-agent`:
 | `--command-timeout-s` | `120` | Limit for one shell command. |
 | `--keep-workdirs` | off | Keep each attempt's folder for inspection. |
 | `--advisor PROVIDER:MODEL` | off | Advisor for every attempt, a hosted API. See [Advisor](#advisor). |
+| `--hooks FILE` | off | A hooks file every attempt runs. The only hooks file read. See [Hooks](#hooks). |
 | `--fail-below RATE` | off | Exit 1 when the pass rate (0 to 1) is below `RATE`. |
 | `--list` | off | Print the tasks and their budgets, then exit. |
 | `--tasks-dir`, `--out-dir` | `data/agent_tasks`, `data/exps/agent` | Override the folders. `SOPHON_AGENT_TASKS_DIR` and `SOPHON_AGENT_EVAL_OUT_DIR` do the same. |
@@ -76,7 +77,7 @@ matches, except for the field you changed.
 | System prompt | SHA-256 prefix. The prompt is fixed in `src/eval/agent/attempt.py`. |
 | Task suite | Number of tasks and a digest of their files |
 | Advisor | Provider, model and caps when the suite names one (`--advisor`, or `advisor=` in `/eval agent`). `null` when off. `SOPHON_ADVISOR` is never read by the eval. |
-| Hooks | The hook set the attempts run. Always `[]`: the eval runs no hooks yet (see [Hooks](#hooks)). |
+| Hooks | SHA-256 of the hooks file, and each hook's event, matcher, timeout and failure rule. Commands are not recorded. `null` and `[]` when no file is named. |
 
 Nothing asks for approval. A call the harness would prompt for is denied, and the run counts
 the denial. The eval never reads a `.sophon/harness.yaml` from the workdir: its policy is in
@@ -95,6 +96,7 @@ code (`src/eval/agent/tools.py`), so a task cannot relax it.
 | `model_calls` | Completions requested, including the final answer after the round budget. |
 | `input_tokens`, `output_tokens`, `tokens_estimated` | Summed from each completion. If a backend reports no counts, they are estimated from text and the flag is set. These are the model under test only. |
 | `advisor_calls`, `advisor_input_tokens`, `advisor_output_tokens` | The advisor's completed calls and the tokens they reported. Zero when no advisor ran. Kept apart from the fields above. |
+| `hook_runs`, `hook_blocks` | Hook runs in the attempt, and how many blocked a call or a reply. A blocked call is also a permission denial. |
 | `wall_s` | Wall time for the attempt, model calls and checker included. |
 | `check_exit`, `error` | Checker exit code and redacted output tail; the error text when the attempt did not finish. |
 
@@ -120,7 +122,13 @@ To compare with and without the advisor, run the same suite twice with the same 
 
 ## Hooks
 
-The eval runs no hooks, and the report says so (`"hooks": []`). Hooks are a design in [hooks.md](../direction/hooks.md) and no loop point runs them yet. When one does, the eval runs hooks only when the suite names them, and the spec records the set, so a hook never changes the eval silently. Subagent runs will inherit the parent's hooks for the same reason: a delegated call must not bypass a gate the parent has.
+A suite runs hooks only when it names a hooks file with `--hooks FILE`. That file is the only hooks file the attempt reads. The user's `~/.sophon/hooks.yaml` and the repo's `.sophon/hooks.yaml` are not read, so a result does not depend on a developer's own hooks. The file's SHA-256 and each hook's event, matcher and failure rule go in the spec. The commands do not, since they may carry secret-shaped arguments.
+
+- **Run:** `PreToolUse` (the gate, before the rules; a block is a permission denial), `PostToolUse` (its context goes to the model after the result) and `Stop` (a block continues the turn, within the round budget).
+- **Not run:** `SessionStart` and `UserPromptSubmit`. The instruction is the task, and it is fixed.
+- **Commands** run in the sandbox that `--sandbox` names, as chat hooks run in the session's profile. `full` runs them unconfined.
+- **Compare** with and without `--hooks`, on the same model, tasks and attempts. A hook that blocks a call the task still passes is a finding about the hook. `hook_blocks` shows how often it fired.
+- `/eval agent` in the chat runs no hooks. Named hooks are a command-line suite setting, the same as `--advisor` is for the advisor route.
 
 ## Task format
 

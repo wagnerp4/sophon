@@ -52,6 +52,9 @@ class RunRecord:
     advisor_calls: int = 0
     advisor_input_tokens: int = 0
     advisor_output_tokens: int = 0
+    # Hook runs in this attempt, and how many of them blocked a call or a reply.
+    hook_runs: int = 0
+    hook_blocks: int = 0
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)

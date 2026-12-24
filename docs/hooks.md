@@ -6,8 +6,8 @@ script written for either can run here without edits. The design is in
 [direction/hooks.md](direction/hooks.md).
 
 Status: phase 1. Five events are implemented, in chat and in `sophon-cli run`: `SessionStart`,
-`UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `Stop`. Subagent runs and `/eval agent` attempts
-do not run hooks yet (see Limits).
+`UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `Stop`. Subagent runs carry the parent's hooks, and
+`sophon-cli eval-agent --hooks FILE` runs one hooks file in each attempt (see Limits).
 
 | Event | When | What a hook can do |
 | --- | --- | --- |
@@ -139,8 +139,10 @@ passes is a finding about the hook.
 
 ## Limits
 
-- Subagent runs and `/eval agent` attempts run no hooks. Their tool calls pass the gate with no hook
-  decision, as they did before hooks existed.
+- Subagent runs run the parent's hooks: the `PreToolUse` gate, and `PostToolUse` and `Stop` for the
+  child's turns. `SessionStart` and `UserPromptSubmit` do not run for a child.
+- `/eval agent` in the chat runs no hooks. `sophon-cli eval-agent --hooks FILE` runs the one file it
+  names in every attempt, and not the user's or the repo's hooks (see the agent eval reference).
 - The editor and memory tools refuse to write `.sophon/hooks.yaml`, but a shell command can. The
   sandbox does not protect `.sophon/` from shell writes, which is also true of `.sophon/harness.yaml`
   today. A shell write takes effect at the next session start, and a `shell_exec` in a writable
@@ -150,8 +152,6 @@ passes is a finding about the hook.
 
 ## Not in this version
 
-- Hooks in subagent runs and in `/eval agent` attempts. A subagent's tool calls are not checked by a
-  hook yet, so a hook is not a boundary for subagent work.
 - `PostToolUse` replacing the result text. It adds context only.
 - Handler types other than `command` (`http`, `prompt`, `agent`).
 - Approval by hash. Repo hooks are trusted per repo, as `AGENTS.md` is. A changed hook file in a
