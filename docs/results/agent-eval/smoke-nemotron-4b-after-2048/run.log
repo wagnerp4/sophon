@@ -1,0 +1,32 @@
+sophon-cli eval-agent: 5 task(s) x 3 attempt(s), lmstudio:nemotron-4b
+bugfix-pagination #1: pass stop=completed rounds=6 calls=6 tokens=9024 29.6s
+bugfix-pagination #2: pass stop=completed rounds=6 calls=6 tokens=9024 29.8s
+bugfix-pagination #3: pass stop=completed rounds=6 calls=6 tokens=9018 29.7s
+data-count-errors #1: fail stop=max-rounds rounds=12 calls=12 tokens=18645 68.3s
+data-count-errors #2: fail stop=max-rounds rounds=12 calls=8 tokens=18981 66.5s
+data-count-errors #3: fail stop=max-rounds rounds=12 calls=11 tokens=18972 74.3s
+edit-add-changelog-entry #1: pass stop=completed rounds=6 calls=6 tokens=8045 35.3s
+edit-add-changelog-entry #2: pass stop=completed rounds=7 calls=7 tokens=9221 35.9s
+edit-add-changelog-entry #3: fail stop=completed rounds=11 calls=11 tokens=16960 88.8s
+read-package-version #1: fail stop=max-rounds rounds=12 calls=12 tokens=17764 107.3s
+read-package-version #2: fail stop=truncated rounds=6 calls=6 tokens=24454 216.3s
+read-package-version #3: fail stop=truncated rounds=9 calls=9 tokens=27115 225.6s
+refactor-vat-constant #1: pass stop=completed rounds=3 calls=3 tokens=4676 22.7s
+refactor-vat-constant #2: pass stop=completed rounds=3 calls=3 tokens=4676 22.3s
+refactor-vat-constant #3: pass stop=completed rounds=3 calls=3 tokens=4676 22.3s
+
+agent eval: suite=smoke attempts=15 model=nemotron-4b
+pass rate 53.3%  95% interval 30.1% to 75.2%  infra errors 0.0%
+
+task                         kind         pass   rate rounds  tok/solved  s/solved
+bugfix-pagination            bug-fix      3/3    100%    6.0       9,022      29.7
+data-count-errors            shell-data   0/3      0%   12.0           -         -
+edit-add-changelog-entry     file-edit    2/3     67%    8.0      17,113      80.0
+read-package-version         read-only    0/3      0%    9.0           -         -
+refactor-vat-constant        refactor     3/3    100%    3.0       4,676      22.4
+
+tokens 201,251 (reported)  tokens per solved 25,156  seconds per solved 134.4  invalid calls 0.0%
+advisor off
+hooks off
+results: ~/.cache/sophon-first-real-runs/rerun-eval-2048/20261224T155647Z_lmstudio_nemotron-4b/results.json
+(cached smoke for lmstudio:nemotron-4b server-gguf in ~/orca/workspaces/sophon/first-real-runs/.sophon/agent-eval-cache.json)

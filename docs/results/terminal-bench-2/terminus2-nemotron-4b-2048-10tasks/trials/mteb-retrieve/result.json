@@ -1,0 +1,180 @@
+{
+    "schema_version": 1,
+    "id": "af598bb0-f575-4327-86f1-54840734bcd5",
+    "task_name": "mteb-retrieve",
+    "trial_name": "mteb-retrieve__ZwRSYGf",
+    "trial_uri": "file://~/sophon-tb/jobs/terminus2-tb10/mteb-retrieve__ZwRSYGf",
+    "task_id": {
+        "git_url": "https://github.com/laude-institute/terminal-bench-2.git",
+        "git_commit_id": "69671fbaac6d67a7ef0dfec016cc38a64ef7a77c",
+        "path": "mteb-retrieve"
+    },
+    "source": "terminal-bench",
+    "task_checksum": "c9b88a67c599defd76f11c87dc596dbfd16e2e3ea1e40d1abec4033db888473f",
+    "config": {
+        "schema_version": 1,
+        "task": {
+            "path": "mteb-retrieve",
+            "git_url": "https://github.com/laude-institute/terminal-bench-2.git",
+            "git_commit_id": "69671fbaac6d67a7ef0dfec016cc38a64ef7a77c",
+            "name": null,
+            "ref": null,
+            "overwrite": false,
+            "download_dir": null,
+            "source": "terminal-bench"
+        },
+        "trial_name": "mteb-retrieve__ZwRSYGf",
+        "trials_dir": "~/sophon-tb/jobs/terminus2-tb10",
+        "install_only": false,
+        "atif_versions": null,
+        "atif_allow_major_conversion": false,
+        "timeout_multiplier": 1.0,
+        "agent_timeout_multiplier": 2.0,
+        "verifier_timeout_multiplier": null,
+        "agent_setup_timeout_multiplier": null,
+        "environment_build_timeout_multiplier": null,
+        "agent": {
+            "name": "terminus-2",
+            "import_path": null,
+            "model_name": "openai/nemotron-4b",
+            "base_url": "http://127.0.0.1:18434/v1",
+            "model_api_key_name": "OPENAI_API_KEY",
+            "model_api_format": null,
+            "skip_model_parsing": false,
+            "n_concurrent": null,
+            "concurrency_group": null,
+            "skills": [],
+            "override_timeout_sec": null,
+            "override_setup_timeout_sec": null,
+            "max_timeout_sec": null,
+            "resume_trajectory": false,
+            "load_trajectory": null,
+            "extra_allowed_hosts": [],
+            "kwargs": {
+                "temperature": 0,
+                "max_turns": 30,
+                "llm_call_kwargs": {
+                    "max_tokens": 2048
+                }
+            },
+            "mcp_servers": []
+        },
+        "user_agent": null,
+        "environment": {
+            "type": "docker",
+            "import_path": null,
+            "force_build": false,
+            "delete": true,
+            "stream": false,
+            "record": false,
+            "cpu_enforcement_policy": "auto",
+            "memory_enforcement_policy": "auto",
+            "override_cpus": 2,
+            "override_memory_mb": 4096,
+            "override_storage_mb": null,
+            "override_gpus": null,
+            "override_tpu": null,
+            "mounts": null,
+            "extra_docker_compose": [],
+            "kwargs": {},
+            "extra_allowed_hosts": []
+        },
+        "verifier": {
+            "override_timeout_sec": null,
+            "max_timeout_sec": null,
+            "disable": false
+        },
+        "override_error_policy": {},
+        "artifacts": [],
+        "extra_instruction_paths": [],
+        "extra_instructions": [],
+        "job_id": "df8c4a61-8e25-4f27-b6fb-ad30f204ab29",
+        "source_trial": null
+    },
+    "agent_info": {
+        "name": "terminus-2",
+        "version": "2.0.0",
+        "model_info": {
+            "name": "nemotron-4b",
+            "provider": "openai"
+        }
+    },
+    "agent_result": {
+        "n_input_tokens": 80351,
+        "n_cache_tokens": 76754,
+        "n_output_tokens": 5980,
+        "cost_usd": null,
+        "model_usage": {
+            "nemotron-4b": {
+                "n_input_tokens": 80351,
+                "n_cache_tokens": 76754,
+                "n_output_tokens": 5980,
+                "cost_usd": null
+            }
+        },
+        "rollout_details": [],
+        "metadata": {
+            "n_episodes": 30,
+            "api_request_times_msec": [
+                35351.56512260437,
+                13101.500988006592,
+                15397.472858428955,
+                9454.287052154541,
+                12753.167867660522,
+                13898.805856704712,
+                8253.525018692017,
+                9124.691724777222,
+                17019.63973045349,
+                8493.03674697876,
+                7896.370410919189,
+                12390.275478363037,
+                10472.438097000122,
+                14902.053117752075,
+                16718.90377998352,
+                7076.339483261108,
+                15984.94291305542,
+                60542.87028312683,
+                23185.98699569702,
+                67331.8247795105,
+                9566.588640213013,
+                7499.11093711853,
+                9720.000982284546,
+                8136.3725662231445,
+                20652.437686920166,
+                16049.082517623901,
+                13722.940921783447,
+                10968.095541000366,
+                14842.947483062744,
+                23939.626216888428
+            ],
+            "summarization_count": 0
+        }
+    },
+    "verifier_result": {
+        "rewards": {
+            "reward": 0.0
+        }
+    },
+    "verifier_environment_mode": "shared",
+    "exception_info": null,
+    "started_at": "2026-12-24T18:22:07.048443Z",
+    "finished_at": "2026-12-24T18:39:45.839605Z",
+    "environment_setup": {
+        "started_at": "2026-12-24T18:22:07.052179Z",
+        "finished_at": "2026-12-24T18:22:08.599090Z"
+    },
+    "agent_setup": {
+        "started_at": "2026-12-24T18:22:08.599113Z",
+        "finished_at": "2026-12-24T18:22:10.462926Z"
+    },
+    "agent_execution": {
+        "started_at": "2026-12-24T18:22:10.463229Z",
+        "finished_at": "2026-12-24T18:30:51.309063Z"
+    },
+    "verifier": {
+        "started_at": "2026-12-24T18:30:51.683270Z",
+        "finished_at": "2026-12-24T18:39:41.097308Z"
+    },
+    "step_results": null,
+    "reward_valid": true
+}

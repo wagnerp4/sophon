@@ -1,0 +1,36 @@
+   Building sophon @ file://~/orca/workspaces/sophon/first-real-runs
+      Built sophon @ file://~/orca/workspaces/sophon/first-real-runs
+Uninstalled 1 package in 20ms
+Installed 1 package in 2ms
+sophon-cli eval-agent: 5 task(s) x 3 attempt(s), lmstudio:nemotron-4b
+bugfix-pagination #1: fail stop=max-rounds rounds=12 calls=12 tokens=25024 116.3s
+bugfix-pagination #2: fail stop=max-rounds rounds=12 calls=12 tokens=40821 155.6s
+bugfix-pagination #3: pass stop=completed rounds=8 calls=8 tokens=13666 52.4s
+data-count-errors #1: fail stop=truncated rounds=8 calls=8 tokens=22203 133.1s
+data-count-errors #2: fail stop=max-rounds rounds=12 calls=11 tokens=19297 74.3s
+data-count-errors #3: fail stop=max-rounds rounds=12 calls=11 tokens=19296 80.9s
+edit-add-changelog-entry #1: pass stop=completed rounds=9 calls=9 tokens=12773 57.1s
+edit-add-changelog-entry #2: fail stop=truncated rounds=7 calls=7 tokens=18173 130.3s
+edit-add-changelog-entry #3: pass stop=max-rounds rounds=12 calls=12 tokens=17991 93.5s
+read-package-version #1: fail stop=truncated rounds=4 calls=4 tokens=13122 103.1s
+read-package-version #2: fail stop=completed rounds=7 calls=7 tokens=8998 36.3s
+read-package-version #3: fail stop=truncated rounds=9 calls=9 tokens=21433 152.2s
+refactor-vat-constant #1: pass stop=completed rounds=3 calls=3 tokens=4676 23.5s
+refactor-vat-constant #2: pass stop=completed rounds=3 calls=3 tokens=4676 23.2s
+refactor-vat-constant #3: pass stop=completed rounds=3 calls=3 tokens=4676 23.1s
+
+agent eval: suite=smoke attempts=15 model=nemotron-4b
+pass rate 40.0%  95% interval 19.8% to 64.3%  infra errors 0.0%
+
+task                         kind         pass   rate rounds  tok/solved  s/solved
+bugfix-pagination            bug-fix      1/3     33%   10.7      79,511     324.3
+data-count-errors            shell-data   0/3      0%   10.7           -         -
+edit-add-changelog-entry     file-edit    2/3     67%    9.3      24,468     140.5
+read-package-version         read-only    0/3      0%    6.7           -         -
+refactor-vat-constant        refactor     3/3    100%    3.0       4,676      23.3
+
+tokens 246,825 (reported)  tokens per solved 41,138  seconds per solved 209.1  invalid calls 0.0%
+advisor off
+hooks off
+results: ~/.cache/sophon-first-real-runs/rerun-eval-1024/20261224T153541Z_lmstudio_nemotron-4b/results.json
+(cached smoke for lmstudio:nemotron-4b server-gguf in ~/orca/workspaces/sophon/first-real-runs/.sophon/agent-eval-cache.json)

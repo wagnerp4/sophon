@@ -1,0 +1,180 @@
+{
+    "schema_version": 1,
+    "id": "854b99e5-89f3-4838-b193-b9c82e2b03ae",
+    "task_name": "tune-mjcf",
+    "trial_name": "tune-mjcf__fwaCfuf",
+    "trial_uri": "file://~/sophon-tb/jobs/terminus2-tb10/tune-mjcf__fwaCfuf",
+    "task_id": {
+        "git_url": "https://github.com/laude-institute/terminal-bench-2.git",
+        "git_commit_id": "69671fbaac6d67a7ef0dfec016cc38a64ef7a77c",
+        "path": "tune-mjcf"
+    },
+    "source": "terminal-bench",
+    "task_checksum": "0014600ed83c316bbc3b495879f147f234d06578281af02817c9955794d4ebef",
+    "config": {
+        "schema_version": 1,
+        "task": {
+            "path": "tune-mjcf",
+            "git_url": "https://github.com/laude-institute/terminal-bench-2.git",
+            "git_commit_id": "69671fbaac6d67a7ef0dfec016cc38a64ef7a77c",
+            "name": null,
+            "ref": null,
+            "overwrite": false,
+            "download_dir": null,
+            "source": "terminal-bench"
+        },
+        "trial_name": "tune-mjcf__fwaCfuf",
+        "trials_dir": "~/sophon-tb/jobs/terminus2-tb10",
+        "install_only": false,
+        "atif_versions": null,
+        "atif_allow_major_conversion": false,
+        "timeout_multiplier": 1.0,
+        "agent_timeout_multiplier": 2.0,
+        "verifier_timeout_multiplier": null,
+        "agent_setup_timeout_multiplier": null,
+        "environment_build_timeout_multiplier": null,
+        "agent": {
+            "name": "terminus-2",
+            "import_path": null,
+            "model_name": "openai/nemotron-4b",
+            "base_url": "http://127.0.0.1:18434/v1",
+            "model_api_key_name": "OPENAI_API_KEY",
+            "model_api_format": null,
+            "skip_model_parsing": false,
+            "n_concurrent": null,
+            "concurrency_group": null,
+            "skills": [],
+            "override_timeout_sec": null,
+            "override_setup_timeout_sec": null,
+            "max_timeout_sec": null,
+            "resume_trajectory": false,
+            "load_trajectory": null,
+            "extra_allowed_hosts": [],
+            "kwargs": {
+                "temperature": 0,
+                "max_turns": 30,
+                "llm_call_kwargs": {
+                    "max_tokens": 2048
+                }
+            },
+            "mcp_servers": []
+        },
+        "user_agent": null,
+        "environment": {
+            "type": "docker",
+            "import_path": null,
+            "force_build": false,
+            "delete": true,
+            "stream": false,
+            "record": false,
+            "cpu_enforcement_policy": "auto",
+            "memory_enforcement_policy": "auto",
+            "override_cpus": 2,
+            "override_memory_mb": 4096,
+            "override_storage_mb": null,
+            "override_gpus": null,
+            "override_tpu": null,
+            "mounts": null,
+            "extra_docker_compose": [],
+            "kwargs": {},
+            "extra_allowed_hosts": []
+        },
+        "verifier": {
+            "override_timeout_sec": null,
+            "max_timeout_sec": null,
+            "disable": false
+        },
+        "override_error_policy": {},
+        "artifacts": [],
+        "extra_instruction_paths": [],
+        "extra_instructions": [],
+        "job_id": "df8c4a61-8e25-4f27-b6fb-ad30f204ab29",
+        "source_trial": null
+    },
+    "agent_info": {
+        "name": "terminus-2",
+        "version": "2.0.0",
+        "model_info": {
+            "name": "nemotron-4b",
+            "provider": "openai"
+        }
+    },
+    "agent_result": {
+        "n_input_tokens": 261743,
+        "n_cache_tokens": 252151,
+        "n_output_tokens": 22074,
+        "cost_usd": null,
+        "model_usage": {
+            "nemotron-4b": {
+                "n_input_tokens": 261743,
+                "n_cache_tokens": 252151,
+                "n_output_tokens": 22074,
+                "cost_usd": null
+            }
+        },
+        "rollout_details": [],
+        "metadata": {
+            "n_episodes": 30,
+            "api_request_times_msec": [
+                51431.14638328552,
+                66404.32238578796,
+                88331.08043670654,
+                33456.55536651611,
+                36203.362464904785,
+                56708.0819606781,
+                32965.64698219299,
+                57177.35981941223,
+                29010.751724243164,
+                23668.54429244995,
+                23621.28186225891,
+                23704.99897003174,
+                23680.155515670776,
+                23693.238258361816,
+                22659.024953842163,
+                22571.983814239502,
+                22678.90954017639,
+                22742.019653320312,
+                5749.032258987427,
+                5771.661996841431,
+                23550.86374282837,
+                23523.91815185547,
+                23091.967821121216,
+                23506.96635246277,
+                22839.02621269226,
+                22848.995447158813,
+                23074.337244033813,
+                22177.806615829468,
+                22332.221269607544,
+                22550.271034240723
+            ],
+            "summarization_count": 0
+        }
+    },
+    "verifier_result": {
+        "rewards": {
+            "reward": 0.0
+        }
+    },
+    "verifier_environment_mode": "shared",
+    "exception_info": null,
+    "started_at": "2026-12-24T19:04:33.028859Z",
+    "finished_at": "2026-12-24T19:22:09.142443Z",
+    "environment_setup": {
+        "started_at": "2026-12-24T19:04:33.031146Z",
+        "finished_at": "2026-12-24T19:04:34.337282Z"
+    },
+    "agent_setup": {
+        "started_at": "2026-12-24T19:04:34.337304Z",
+        "finished_at": "2026-12-24T19:04:45.465764Z"
+    },
+    "agent_execution": {
+        "started_at": "2026-12-24T19:04:45.466002Z",
+        "finished_at": "2026-12-24T19:21:39.658794Z"
+    },
+    "verifier": {
+        "started_at": "2026-12-24T19:21:40.048224Z",
+        "finished_at": "2026-12-24T19:22:04.874585Z"
+    },
+    "step_results": null,
+    "reward_valid": true
+}
