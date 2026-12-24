@@ -192,6 +192,16 @@ It takes seconds per model, where the smoke set takes minutes. It does not repla
 a model can call the right tool with the right arguments and still fail the task. A probe with a
 failed call is not kept.
 
+### Used by /setup
+
+`/setup` reads the cache. For each local LM Studio or Ollama candidate it shows two more columns
+next to speed and context: `pass` (the smoke pass rate) and `valid` (the probe's tool-call
+validity). A candidate without a result shows `-`.
+
+- **Ranking.** Local before download, then known size, as before. Within those, a model with a
+  measured result ranks above one without, then the higher smoke pass rate, then the higher
+  validity, then the old speed and context score. With no cache, the order is the old order.
+
 ## Limits
 
 - **Local servers only.** `lmstudio` and `ollama` are wired. Hugging Face in-process models
@@ -226,4 +236,5 @@ failed call is not kept.
 | `src/eval/agent/slash.py` | `/eval agent` |
 | `src/eval/agent/results_cache.py` | Measured results per model and quant, `.sophon/agent-eval-cache.json` |
 | `src/eval/agent/probe.py` | Tool-call probe: five scripted requests, parse-valid and correct-tool rates |
+| `src/cli/setup_recommend.py` | `/setup` ranking, measured columns, cache read |
 | `data/agent_tasks/` | The task set |
