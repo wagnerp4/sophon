@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from backend.openai_compat import TRUNCATED_STOP_REASONS
-from cli.agent_runtime import content_to_text, estimate_token_count
+from cli.agent_runtime import MALFORMED_CALL_STOP, content_to_text, estimate_token_count
 from cli.completion_check import STATUS_UNVERIFIED
 
 CompleteFn = Callable[[object, list[dict[str, object]], list[dict] | None], Any]
@@ -29,6 +29,8 @@ STOP_TRUNCATED = "truncated"
 STOP_UNVERIFIED = "unverified"
 # The turn would not fit the context window even after trimming, so the loop stopped before a call.
 STOP_OVERFLOW = "overflow"
+# A tool call written in the reply text did not parse, and the retries ran out before a valid call.
+STOP_MALFORMED = "malformed-call"
 
 
 def loop_stop_reason(
@@ -40,6 +42,8 @@ def loop_stop_reason(
         return STOP_TRUNCATED
     if finish_reason == "overflow":
         return STOP_OVERFLOW
+    if finish_reason == MALFORMED_CALL_STOP:
+        return STOP_MALFORMED
     if rounds >= max_rounds:
         return STOP_MAX_ROUNDS
     if completion_status == STATUS_UNVERIFIED:

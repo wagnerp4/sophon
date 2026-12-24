@@ -166,7 +166,7 @@ Span: single event; parent is the turn. Emitted each time a tool-loop guard stop
 
 | `data` field | Meaning |
 | --- | --- |
-| `kind` | `repeat`: the same call (name and arguments) for the third time in a row, answered with a corrective tool result. `parse_error`: arguments that were not a JSON object, not run. `truncated`: the reply hit the token limit (`finish_reason` `length`, `max_tokens` or `max_new_tokens`), so its tool calls were not run. Written once per continuation (`detail` ends `continuing (n of 2)`) and once more when the turn ends still cut off (`still cut off after 2 continuations`). `round_cap`: `SOPHON_TOOL_MAX_ROUNDS` reached, final answer requested without tools. `cancelled`: Esc (or Ctrl-C) before the call ran. |
+| `kind` | `repeat`: the same call (name and arguments) for the third time in a row, answered with a corrective tool result. `parse_error`: arguments that were not a JSON object, not run; or a text tool call that did not parse (`detail` names the marker and ends `path=malformed-retry`, or says `retries used, the turn ends`). `truncated`: the reply hit the token limit (`finish_reason` `length`, `max_tokens` or `max_new_tokens`), so its tool calls were not run. Written once per continuation (`detail` ends `continuing (n of 2); path=nudge` or `path=generic`) and once more when the turn ends still cut off (`still cut off after 2 continuations`). `round_cap`: `SOPHON_TOOL_MAX_ROUNDS` reached, final answer requested without tools. `cancelled`: Esc (or Ctrl-C) before the call ran. |
 | `name` | Tool name, or an empty string for a guard that is not about one call. |
 | `detail` | `{text, truncated, chars}`: the parse error, the streak, the finish reason or the round count. |
 
