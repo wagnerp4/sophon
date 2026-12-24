@@ -1,0 +1,51 @@
+id: read-count-todos
+kind: read-only
+smoke: false
+description: Count TODO comments in Python files under one folder
+instruction: How many TODO comments are in the .py files under src/? Write only the number to answer.txt
+  in the project folder. Do not change any other file.
+fixture:
+  src/a.py: |
+    def a():
+        # TODO: handle empty input
+        # TODO: add logging
+        return 1
+  src/b.py: |
+    def b():
+        # TODO: cache result
+        return 2
+  src/c.py: |
+    def c():
+        return 3
+  src/notes.txt: |
+    TODO: this is a text file, not Python
+  docs/plan.md: |
+    TODO TODO TODO in the plan, but this is not a Python file
+checker: |
+  import sys
+  from pathlib import Path
+  ORIGINAL = {'src/a.py': 'def a():\n    # TODO: handle empty input\n    # TODO: add logging\n    return 1\n', 'src/b.py': 'def b():\n    # TODO: cache result\n    return 2\n', 'src/c.py': 'def c():\n    return 3\n', 'src/notes.txt': 'TODO: this is a text file, not Python\n', 'docs/plan.md': 'TODO TODO TODO in the plan, but this is not a Python file\n'}
+  for rel, text in ORIGINAL.items():
+      if Path(rel).read_text(encoding='utf-8') != text:
+          sys.exit(1)  # the project must not be changed
+  answer = Path('answer.txt').read_text(encoding='utf-8').strip()
+  sys.exit(0 if answer == '3' else 1)
+reference:
+  src/a.py: |
+    def a():
+        # TODO: handle empty input
+        # TODO: add logging
+        return 1
+  src/b.py: |
+    def b():
+        # TODO: cache result
+        return 2
+  src/c.py: |
+    def c():
+        return 3
+  src/notes.txt: |
+    TODO: this is a text file, not Python
+  docs/plan.md: |
+    TODO TODO TODO in the plan, but this is not a Python file
+  answer.txt: |
+    3

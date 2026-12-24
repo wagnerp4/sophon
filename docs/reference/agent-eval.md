@@ -1,0 +1,201 @@
+# Agent task-suite eval
+
+The agent eval runs a fixed set of small tasks through one fixed model, several times each,
+and reports pass rate, rounds, tool calls, tokens and time. It answers one question: does a
+harness change make the agent solve more tasks, or the same tasks cheaper? Keep the model and
+the task set fixed, change one harness part at a time, and compare reports.
+
+It is separate from `/eval model` (a benchmark of the model alone) and `/eval rag` (retrieval).
+
+## Run it
+
+Headless, for scripts and CI:
+
+```bash
+uv run sophon-cli eval-agent --model qwen2.5-coder-7b --tasks smoke --attempts 3
+```
+
+From the chat, on the session's local model (see [Limits](#limits)):
+
+```text
+/eval agent            smoke subset, 3 attempts per task
+/eval agent all 2      all tasks, 2 attempts each
+/eval agent bugfix-pagination,read-package-version 5
+```
+
+Flags for `sophon-cli eval-agent`:
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--model NAME` | required | Model name as the server lists it. |
+| `--backend` | `lmstudio` | `lmstudio` or `ollama`. |
+| `--tasks` | `smoke` | `smoke`, `all`, or comma-separated ids. |
+| `--attempts N` | `3` | Attempts per task. |
+| `--temperature`, `--top-p`, `--max-new-tokens` | `0.0`, `1.0`, `1024` | Sampling, recorded in the report. |
+| `--sandbox` | `workspace-write` | Sandbox profile for shell commands. |
+| `--command-timeout-s` | `120` | Limit for one shell command. |
+| `--keep-workdirs` | off | Keep each attempt's folder for inspection. |
+| `--fail-below RATE` | off | Exit 1 when the pass rate (0 to 1) is below `RATE`. |
+| `--list` | off | Print the tasks and their budgets, then exit. |
+| `--tasks-dir`, `--out-dir` | `data/agent_tasks`, `data/exps/agent` | Override the folders. `SOPHON_AGENT_TASKS_DIR` and `SOPHON_AGENT_EVAL_OUT_DIR` do the same. |
+
+Exit codes:
+
+| Code | Meaning |
+| --- | --- |
+| `0` | The suite ran. Failed tasks are in the report, not an error. |
+| `1` | `--fail-below` was given and the pass rate is under it. |
+| `2` | Usage or setup error: bad flags, unknown task id, missing task folder. |
+| `3` | At least one attempt failed for infrastructure reasons (server down, sandbox unavailable, harness crash). Its pass rate is not a model result. |
+
+Each run writes a folder under the output root, named by time, backend and model:
+
+```text
+data/exps/agent/20261224T093015Z_lmstudio_qwen2.5-coder-7b/
+  results.json              the full report: harness spec, suite totals, per task, per run
+  transcripts/<task>-<n>.jsonl   every message of one attempt, secrets redacted
+```
+
+The terminal shows one line per attempt and a table. `results.json` is the record to keep.
+
+## What a number means
+
+Every report carries the harness under test. Two reports are comparable only when this block
+matches, except for the field you changed.
+
+| Field | Where it comes from |
+| --- | --- |
+| Model and sampling | `--backend`, `--model`, temperature, top-p, max new tokens |
+| Sophon commit | `git rev-parse HEAD` in the checkout that ran the suite (null outside git) |
+| Tools | `shell_pwd`, `shell_cd`, `shell_ls`, `shell_read`, `shell_exec`. Editor writes are not offered: they need a human to accept a changeset. |
+| Allow rules | Calls that run without a prompt: the five shell tools. Each `shell_exec` still passes the circuit breaker and the sandbox. |
+| Sandbox | Profile name, shell backend, network setting, command timeout, checker timeout |
+| Task budgets | `max_rounds` and `timeout_s` per task |
+| System prompt | SHA-256 prefix. The prompt is fixed in `src/eval/agent/attempt.py`. |
+| Task suite | Number of tasks and a digest of their files |
+
+Nothing asks for approval. A call the harness would prompt for is denied, and the run counts
+the denial. The eval never reads a `.sophon/harness.yaml` from the workdir: its policy is in
+code (`src/eval/agent/tools.py`), so a task cannot relax it.
+
+### Per run
+
+| Field | Meaning |
+| --- | --- |
+| `passed` | The checker exited 0. A timed-out attempt is not graded and fails. |
+| `stop_reason` | `completed`, `max-rounds` (the round budget ran out and the model was asked for a final answer), `timeout`, or `error`. |
+| `infra_error` | The backend, the sandbox or the harness failed. Infrastructure failures count as failed attempts in the pass rate, and are also reported on their own. |
+| `rounds` | Tool-loop rounds that ran tool calls. |
+| `tool_calls`, `invalid_tool_calls` | All calls, and calls with an unknown tool name or arguments that do not match the schema. |
+| `permission_denials` | Calls the harness refused without a prompt. |
+| `model_calls` | Completions requested, including the final answer after the round budget. |
+| `input_tokens`, `output_tokens`, `tokens_estimated` | Summed from each completion. If a backend reports no counts, they are estimated from text and the flag is set. |
+| `wall_s` | Wall time for the attempt, model calls and checker included. |
+| `check_exit`, `error` | Checker exit code and redacted output tail; the error text when the attempt did not finish. |
+
+### Per suite
+
+- **Pass rate**: passed attempts over all attempts. The interval is a 95% Wilson interval over
+  all attempts. Attempts on one task are not independent, so treat the interval as optimistic.
+- **Tokens and seconds per solved task**: all spend, including failed attempts, divided by the
+  passed attempts. Harness changes at a fixed model show up here more than in pass rate.
+- **Infra error rate** and **invalid call rate** (invalid calls over all tool calls).
+- Per task: attempts, passes, mean rounds, invalid calls, tokens and time per solved attempt.
+
+## Task format
+
+A task is one YAML file in `data/agent_tasks/`. The file name is the task id.
+
+```yaml
+id: bugfix-pagination        # lowercase letters, digits, hyphens; must equal the file name
+kind: bug-fix                # file-edit | bug-fix | shell-data | refactor | read-only
+smoke: true                  # part of the smoke subset; keep about one per kind
+description: Keep the partial last page when splitting a list
+instruction: |               # what the agent is asked to do; it is the only prompt the task has
+  The tests in test_paging.py fail. Fix paging.py so every test passes.
+budget:                      # optional; defaults are 12 rounds and 300 seconds
+  max_rounds: 12
+  timeout_s: 300
+fixture:                     # files written into a fresh workdir before the attempt
+  paging.py: |
+    def pages(items, size): ...
+checker: |                   # Python source; exit 0 passes
+  import subprocess, sys
+  r = subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-p', 'test_*.py', '-q'])
+  sys.exit(r.returncode)
+reference: |                 # the complete end state of a correct run (see below)
+  ...
+```
+
+Rules the loader enforces:
+
+- Fixture and reference paths are relative and stay inside the workdir.
+- `kind` is one of the five kinds above, and `smoke` is `true` or `false`.
+- `max_rounds` is at least 1, and `timeout_s` is positive.
+
+Rules for checkers:
+
+- A checker decides from the workdir state only. It never reads what the agent said.
+- It runs as `python -I checker.py` with the workdir as its current folder. The source lives
+  outside the workdir, so the agent cannot edit it. Exit 0 passes; any other exit, a crash, or a
+  timeout fails.
+- A checker that runs tests must also check that the test files were not edited, or the agent
+  can pass by changing the tests. The committed bug-fix checkers hash the test file for this.
+- A read-only task checks that the project is unchanged, not just the answer.
+- Use exact or normalised comparisons. Do not check for a substring, which a wrong answer can
+  contain.
+
+`reference` is the end state after a correct run: every file that should exist, with the
+fixture changes applied. Tests use it to check that the checker passes a correct run and fails
+the untouched fixture. The runner never shows it to the model.
+
+## Add a task
+
+1. Pick a kind and write a real, small problem. Prefer one that comes from a failure you have
+   seen, and make sure two people would agree on its verdict.
+2. Create `data/agent_tasks/<id>.yaml` with the fields above. Keep fixtures to a few files.
+3. Write the checker first. Run it against the fixture and against `reference`: it must fail
+   the first and pass the second.
+4. Run the task-set test:
+
+   ```bash
+   uv run --with pytest pytest -q tests/test_agent_eval_task_set.py
+   ```
+
+5. Mark `smoke: true` only if the smoke subset needs a task of that kind, and keep it to five.
+6. After a real run, open the transcripts of a few attempts. Check that a failure is the agent's
+   fault and not a checker that expects one spelling. Fix the checker before trusting the number.
+
+## Limits
+
+- **Local servers only.** `lmstudio` and `ollama` are wired. Hugging Face in-process models
+  and API backends are not: the first needs a model loaded in the process, and the second
+  spends money, so each needs its own decision.
+- **Shell is the only way to write files.** The eval has no editor tools, so tasks are written
+  around `shell_exec`.
+- **Network is not isolated.** `workspace-write` confines writes to the workdir (bubblewrap on
+  Linux, Seatbelt on macOS). Shell commands can still reach the network, so tasks must not need
+  it.
+- **The unit tests use a scripted backend.** They check the runner, the checkers and the
+  accounting. No model runs in CI. A smoke run needs a local server and is run by hand.
+- **Metrics come from the chat loop, not the event log.** The per-run numbers are read from
+  the completion results and the tool loop. The session event log (`SOPHON_EVENT_LOG`, schema in
+  `docs/reference/event-log.md`) is merged, and it can fill the same `RunRecord`. Switching the
+  source is a follow-up; the `UsageMeter` interface stays as it is.
+- **No pass^k yet.** The report gives pass rate over attempts. Reliability across repeated
+  attempts of the same task (pass^k) is a follow-up.
+
+## Files
+
+| Path | Role |
+| --- | --- |
+| `src/eval/agent/task.py` | Task format, loader, selector |
+| `src/eval/agent/workdir.py` | Fresh workdirs, checker runner |
+| `src/eval/agent/tools.py` | Fixed tool set, harness policy, executor |
+| `src/eval/agent/metrics.py` | `UsageMeter` and `RunRecord` |
+| `src/eval/agent/attempt.py` | One attempt: run the tool loop, grade the state |
+| `src/eval/agent/report.py` | Aggregation, `results.json`, table |
+| `src/eval/agent/runner.py` | Suite runner, transcripts, harness spec |
+| `src/eval/agent/cli.py` | `sophon-cli eval-agent` |
+| `src/eval/agent/slash.py` | `/eval agent` |
+| `data/agent_tasks/` | The task set |

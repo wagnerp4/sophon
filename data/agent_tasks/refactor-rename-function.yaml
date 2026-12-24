@@ -1,0 +1,90 @@
+id: refactor-rename-function
+kind: refactor
+smoke: false
+description: Rename a function across a small project
+instruction: 'Rename the function fetch_user to load_user everywhere in this project: its definition,
+  the import and every call. Rename nothing else, and keep the tests passing.'
+budget:
+  max_rounds: 16
+  timeout_s: 420
+fixture:
+  users.py: |
+    def fetch_user(user_id):
+        users = {1: "ada", 2: "grace"}
+        return users.get(user_id)
+  app.py: |
+    from users import fetch_user
+
+
+    def greeting(user_id):
+        name = fetch_user(user_id)
+        return f"hello {name}" if name else "unknown user"
+
+
+    if __name__ == "__main__":
+        print(greeting(1))
+        print(greeting(3))
+  test_app.py: |
+    import unittest
+
+    from app import greeting
+
+
+    class GreetingTests(unittest.TestCase):
+        def test_known(self):
+            self.assertEqual(greeting(2), "hello grace")
+
+        def test_unknown(self):
+            self.assertEqual(greeting(9), "unknown user")
+
+
+    if __name__ == "__main__":
+        unittest.main()
+checker: |
+  import hashlib, subprocess, sys
+  from pathlib import Path
+  for path in Path('.').rglob('*.py'):
+      if 'fetch_user' in path.read_text(encoding='utf-8'):
+          sys.exit(1)
+  if 'def load_user' not in Path('users.py').read_text(encoding='utf-8'):
+      sys.exit(1)
+  if hashlib.sha256(Path('test_app.py').read_bytes()).hexdigest() != '5f1eb587778fb2f0e8f5e82e1a4e2ca92204146515dd1735b94dfcef320da884':
+      sys.exit(1)
+  r = subprocess.run([sys.executable, '-m', 'unittest', 'test_app', '-q'], capture_output=True)
+  if r.returncode != 0:
+      sys.exit(1)
+  out = subprocess.run([sys.executable, 'app.py'], capture_output=True, text=True).stdout
+  sys.exit(0 if out == 'hello ada\nunknown user\n' else 1)
+reference:
+  users.py: |
+    def load_user(user_id):
+        users = {1: "ada", 2: "grace"}
+        return users.get(user_id)
+  app.py: |
+    from users import load_user
+
+
+    def greeting(user_id):
+        name = load_user(user_id)
+        return f"hello {name}" if name else "unknown user"
+
+
+    if __name__ == "__main__":
+        print(greeting(1))
+        print(greeting(3))
+  test_app.py: |
+    import unittest
+
+    from app import greeting
+
+
+    class GreetingTests(unittest.TestCase):
+        def test_known(self):
+            self.assertEqual(greeting(2), "hello grace")
+
+        def test_unknown(self):
+            self.assertEqual(greeting(9), "unknown user")
+
+
+    if __name__ == "__main__":
+        unittest.main()

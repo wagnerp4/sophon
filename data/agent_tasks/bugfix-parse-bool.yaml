@@ -1,0 +1,86 @@
+id: bugfix-parse-bool
+kind: bug-fix
+smoke: false
+description: Fix a false-word branch that returns True
+instruction: The false words in flags.py come back True, and the tests in test_flags.py fail. Fix flags.py
+  so every test passes. Do not edit test_flags.py.
+fixture:
+  flags.py: |
+    TRUE_WORDS = {"1", "true", "yes", "on"}
+    FALSE_WORDS = {"0", "false", "no", "off"}
+
+
+    def parse_bool(text):
+        """Read a flag value. Case and surrounding spaces do not matter; anything else is an error."""
+        word = text.strip().lower()
+        if word in TRUE_WORDS:
+            return True
+        if word in FALSE_WORDS:
+            return True
+        raise ValueError(f"not a boolean: {text!r}")
+  test_flags.py: |
+    import unittest
+
+    from flags import parse_bool
+
+
+    class ParseBoolTests(unittest.TestCase):
+        def test_true_words(self):
+            self.assertTrue(parse_bool(" yes "))
+
+        def test_false_words(self):
+            self.assertFalse(parse_bool("False"))
+            self.assertFalse(parse_bool("OFF"))
+            self.assertFalse(parse_bool("0"))
+
+        def test_unknown_word_is_an_error(self):
+            with self.assertRaises(ValueError):
+                parse_bool("maybe")
+
+
+    if __name__ == "__main__":
+        unittest.main()
+checker: |
+  import hashlib, subprocess, sys
+  from pathlib import Path
+  if hashlib.sha256(Path('test_flags.py').read_bytes()).hexdigest() != 'bb1589d658b6c9ca73446f71c39c1de472cd57a3a3d00602bf9123f735375325':
+      sys.exit(1)  # the tests are the spec: editing them is a failure
+  r = subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-p', 'test_*.py', '-q'],
+                     capture_output=True, text=True)
+  sys.exit(r.returncode)
+reference:
+  flags.py: |
+    TRUE_WORDS = {"1", "true", "yes", "on"}
+    FALSE_WORDS = {"0", "false", "no", "off"}
+
+
+    def parse_bool(text):
+        """Read a flag value. Case and surrounding spaces do not matter; anything else is an error."""
+        word = text.strip().lower()
+        if word in TRUE_WORDS:
+            return True
+        if word in FALSE_WORDS:
+            return False
+        raise ValueError(f"not a boolean: {text!r}")
+  test_flags.py: |
+    import unittest
+
+    from flags import parse_bool
+
+
+    class ParseBoolTests(unittest.TestCase):
+        def test_true_words(self):
+            self.assertTrue(parse_bool(" yes "))
+
+        def test_false_words(self):
+            self.assertFalse(parse_bool("False"))
+            self.assertFalse(parse_bool("OFF"))
+            self.assertFalse(parse_bool("0"))
+
+        def test_unknown_word_is_an_error(self):
+            with self.assertRaises(ValueError):
+                parse_bool("maybe")
+
+
+    if __name__ == "__main__":
+        unittest.main()

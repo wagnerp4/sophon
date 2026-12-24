@@ -1,0 +1,52 @@
+id: refactor-vat-constant
+kind: refactor
+smoke: true
+description: Replace a repeated literal with one named constant
+instruction: The VAT rate 0.2 is repeated in pricing.py. Replace every copy with one module-level constant
+  named VAT_RATE that holds 0.2. The program's output must not change.
+fixture:
+  pricing.py: |
+    def net_price(gross):
+        return round(gross / (1 + 0.2), 2)
+
+
+    def tax_amount(gross):
+        return round(gross - gross / (1 + 0.2), 2)
+
+
+    def describe(gross):
+        return f"{gross} incl. {0.2 * 100:.0f}% VAT"
+
+
+    if __name__ == "__main__":
+        print(net_price(120), tax_amount(120), describe(120))
+checker: |
+  import ast, subprocess, sys
+  from pathlib import Path
+  tree = ast.parse(Path('pricing.py').read_text(encoding='utf-8'))
+  named = [n for n in tree.body if isinstance(n, ast.Assign)
+           and any(isinstance(t, ast.Name) and t.id == 'VAT_RATE' for t in n.targets)]
+  literals = sum(1 for n in ast.walk(tree) if isinstance(n, ast.Constant) and n.value == 0.2)
+  ok = (len(named) == 1 and isinstance(named[0].value, ast.Constant)
+        and named[0].value.value == 0.2 and literals == 1)
+  out = subprocess.run([sys.executable, 'pricing.py'], capture_output=True, text=True).stdout
+  sys.exit(0 if ok and out == '100.0 20.0 120 incl. 20% VAT\n' else 1)
+reference:
+  pricing.py: |
+    VAT_RATE = 0.2
+
+
+    def net_price(gross):
+        return round(gross / (1 + VAT_RATE), 2)
+
+
+    def tax_amount(gross):
+        return round(gross - gross / (1 + VAT_RATE), 2)
+
+
+    def describe(gross):
+        return f"{gross} incl. {VAT_RATE * 100:.0f}% VAT"
+
+
+    if __name__ == "__main__":
+        print(net_price(120), tax_amount(120), describe(120))

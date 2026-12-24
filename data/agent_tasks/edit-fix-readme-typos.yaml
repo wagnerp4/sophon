@@ -1,0 +1,25 @@
+id: edit-fix-readme-typos
+kind: file-edit
+smoke: false
+description: Fix three misspellings in a README without touching the rest
+instruction: 'Fix the three misspelled words in README.md: ''recieve'', ''seperate'' and ''occured''.
+  Change nothing else, including line breaks.'
+fixture:
+  README.md: |
+    # Notes tool
+
+    Run `notes add` to recieve a summary. Notes live in their own files, and the
+    index is seperate from them. If a note goes missing, the tool reports that it
+    occured during the last run.
+checker: |
+  import sys
+  from pathlib import Path
+  text = Path('README.md').read_text(encoding='utf-8')
+  sys.exit(0 if text.strip() == '# Notes tool\n\nRun `notes add` to receive a summary. Notes live in their own files, and the\nindex is separate from them. If a note goes missing, the tool reports that it\noccurred during the last run.' else 1)
+reference:
+  README.md: |
+    # Notes tool
+
+    Run `notes add` to receive a summary. Notes live in their own files, and the
+    index is separate from them. If a note goes missing, the tool reports that it
+    occurred during the last run.

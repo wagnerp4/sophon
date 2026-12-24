@@ -1,0 +1,69 @@
+id: bugfix-slugify
+kind: bug-fix
+smoke: false
+description: Fix a case bug in slugify so its unit tests pass
+instruction: The tests in test_textutil.py fail. Fix textutil.py so they pass. Do not edit test_textutil.py.
+fixture:
+  textutil.py: |
+    import re
+
+
+    def slugify(text):
+        """Lowercase words joined by hyphens. Runs of other characters become one hyphen."""
+        words = re.sub(r"[^A-Za-z0-9]+", "-", text.strip())
+        return words.strip("-").upper()
+  test_textutil.py: |
+    import unittest
+
+    from textutil import slugify
+
+
+    class SlugifyTests(unittest.TestCase):
+        def test_simple(self):
+            self.assertEqual(slugify("Hello World"), "hello-world")
+
+        def test_punctuation(self):
+            self.assertEqual(slugify("  Fish & Chips!  "), "fish-chips")
+
+        def test_digits(self):
+            self.assertEqual(slugify("Version 2.1"), "version-2-1")
+
+
+    if __name__ == "__main__":
+        unittest.main()
+checker: |
+  import hashlib, subprocess, sys
+  from pathlib import Path
+  if hashlib.sha256(Path('test_textutil.py').read_bytes()).hexdigest() != '198b1c20cc8ca1829c5327f04c4cd3d7259679b1e64bb284efe58215ae89fc26':
+      sys.exit(1)  # the tests are the spec: editing them is a failure
+  r = subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-p', 'test_*.py', '-q'],
+                     capture_output=True, text=True)
+  sys.exit(r.returncode)
+reference:
+  textutil.py: |
+    import re
+
+
+    def slugify(text):
+        """Lowercase words joined by hyphens. Runs of other characters become one hyphen."""
+        words = re.sub(r"[^A-Za-z0-9]+", "-", text.strip())
+        return words.strip("-").lower()
+  test_textutil.py: |
+    import unittest
+
+    from textutil import slugify
+
+
+    class SlugifyTests(unittest.TestCase):
+        def test_simple(self):
+            self.assertEqual(slugify("Hello World"), "hello-world")
+
+        def test_punctuation(self):
+            self.assertEqual(slugify("  Fish & Chips!  "), "fish-chips")
+
+        def test_digits(self):
+            self.assertEqual(slugify("Version 2.1"), "version-2-1")
+
+
+    if __name__ == "__main__":
+        unittest.main()

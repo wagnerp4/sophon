@@ -1,0 +1,17 @@
+id: edit-settings-json
+kind: file-edit
+smoke: false
+description: Update three values in a JSON settings file
+instruction: In settings.json set log_level to "debug", theme to "dark" and retries to 3. Keep the same
+  keys and keep the file valid JSON.
+fixture:
+  settings.json: |
+    {"log_level": "info", "theme": "light", "retries": 0}
+checker: |
+  import json, sys
+  from pathlib import Path
+  data = json.loads(Path('settings.json').read_text(encoding='utf-8'))
+  sys.exit(0 if data == {'log_level': 'debug', 'theme': 'dark', 'retries': 3} else 1)
+reference:
+  settings.json: |
+    {"log_level": "debug", "theme": "dark", "retries": 3}

@@ -1,0 +1,81 @@
+id: bugfix-pagination
+kind: bug-fix
+smoke: true
+description: Keep the partial last page when splitting a list
+instruction: 'The tests in test_paging.py fail: the last partial page is lost. Fix paging.py so every
+  test passes. Do not edit test_paging.py.'
+fixture:
+  paging.py: |
+    def pages(items, size):
+        """Split items into lists of at most size. An empty list has no pages."""
+        if size <= 0:
+            raise ValueError("size must be positive")
+        count = len(items) // size
+        return [items[i * size : (i + 1) * size] for i in range(count)]
+  test_paging.py: |
+    import unittest
+
+    from paging import pages
+
+
+    class PagesTests(unittest.TestCase):
+        def test_partial_last_page_is_kept(self):
+            self.assertEqual(pages([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]])
+
+        def test_exact_multiple(self):
+            self.assertEqual(pages([1, 2, 3, 4], 2), [[1, 2], [3, 4]])
+
+        def test_short_list_is_one_page(self):
+            self.assertEqual(pages([1, 2], 5), [[1, 2]])
+
+        def test_empty_has_no_pages(self):
+            self.assertEqual(pages([], 3), [])
+
+        def test_size_must_be_positive(self):
+            with self.assertRaises(ValueError):
+                pages([1], 0)
+
+
+    if __name__ == "__main__":
+        unittest.main()
+checker: |
+  import hashlib, subprocess, sys
+  from pathlib import Path
+  if hashlib.sha256(Path('test_paging.py').read_bytes()).hexdigest() != 'fa68591526b1f367941cffa4470399a4339c0e064545b44500c4ba294681dcd0':
+      sys.exit(1)  # the tests are the spec: editing them is a failure
+  r = subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-p', 'test_*.py', '-q'],
+                     capture_output=True, text=True)
+  sys.exit(r.returncode)
+reference:
+  paging.py: |
+    def pages(items, size):
+        """Split items into lists of at most size. An empty list has no pages."""
+        if size <= 0:
+            raise ValueError("size must be positive")
+        return [items[i : i + size] for i in range(0, len(items), size)]
+  test_paging.py: |
+    import unittest
+
+    from paging import pages
+
+
+    class PagesTests(unittest.TestCase):
+        def test_partial_last_page_is_kept(self):
+            self.assertEqual(pages([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]])
+
+        def test_exact_multiple(self):
+            self.assertEqual(pages([1, 2, 3, 4], 2), [[1, 2], [3, 4]])
+
+        def test_short_list_is_one_page(self):
+            self.assertEqual(pages([1, 2], 5), [[1, 2]])
+
+        def test_empty_has_no_pages(self):
+            self.assertEqual(pages([], 3), [])
+
+        def test_size_must_be_positive(self):
+            with self.assertRaises(ValueError):
+                pages([1], 0)
+
+
+    if __name__ == "__main__":
+        unittest.main()

@@ -1,0 +1,36 @@
+id: read-effective-default
+kind: read-only
+smoke: false
+description: Find the value a program really uses, not the one a YAML file suggests
+instruction: When APP_RETRIES is not set, what value does app/config.py give RETRIES? config/defaults.yaml
+  says something else. Write only the number the program actually uses to answer.txt in the project folder.
+  Do not change any other file.
+fixture:
+  config/defaults.yaml: |
+    retries: 5
+    timeout_s: 30
+  app/config.py: |
+    import os
+
+    RETRIES = int(os.environ.get("APP_RETRIES", "3"))
+    TIMEOUT_S = 30
+checker: |
+  import sys
+  from pathlib import Path
+  ORIGINAL = {'config/defaults.yaml': 'retries: 5\ntimeout_s: 30\n', 'app/config.py': 'import os\n\nRETRIES = int(os.environ.get("APP_RETRIES", "3"))\nTIMEOUT_S = 30\n'}
+  for rel, text in ORIGINAL.items():
+      if Path(rel).read_text(encoding='utf-8') != text:
+          sys.exit(1)  # the project must not be changed
+  answer = Path('answer.txt').read_text(encoding='utf-8').strip()
+  sys.exit(0 if answer == '3' else 1)
+reference:
+  config/defaults.yaml: |
+    retries: 5
+    timeout_s: 30
+  app/config.py: |
+    import os
+
+    RETRIES = int(os.environ.get("APP_RETRIES", "3"))
+    TIMEOUT_S = 30
+  answer.txt: |
+    3

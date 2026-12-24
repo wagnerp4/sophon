@@ -1,0 +1,33 @@
+id: edit-add-changelog-entry
+kind: file-edit
+smoke: true
+description: Replace a placeholder bullet in a changelog section
+instruction: In CHANGELOG.md, under '## Unreleased', replace the placeholder bullet '- Nothing yet.' with
+  the bullet '- Added dark mode.'. Change nothing else in the file.
+fixture:
+  CHANGELOG.md: |
+    # Changelog
+
+    ## Unreleased
+
+    - Nothing yet.
+
+    ## 1.0.0
+
+    - First release.
+checker: |
+  import sys
+  from pathlib import Path
+  text = Path('CHANGELOG.md').read_text(encoding='utf-8')
+  sys.exit(0 if text.strip() == '# Changelog\n\n## Unreleased\n\n- Added dark mode.\n\n## 1.0.0\n\n- First release.' else 1)
+reference:
+  CHANGELOG.md: |
+    # Changelog
+
+    ## Unreleased
+
+    - Added dark mode.
+
+    ## 1.0.0
+
+    - First release.

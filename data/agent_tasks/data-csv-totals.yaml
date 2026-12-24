@@ -1,0 +1,33 @@
+id: data-csv-totals
+kind: shell-data
+smoke: false
+description: Aggregate a CSV by region into a new file
+instruction: Read sales.csv and write totals.csv in the project folder. Its first line is 'region,total'.
+  Then one line per region, sorted by region name, with the sum of that region's amounts printed with
+  exactly two decimal places.
+fixture:
+  sales.csv: |
+    region,amount
+    north,120.50
+    south,80
+    north,39.5
+    west,10
+    south,5.25
+checker: |
+  import sys
+  from pathlib import Path
+  text = Path('totals.csv').read_text(encoding='utf-8')
+  sys.exit(0 if text.strip() == 'region,total\nnorth,160.00\nsouth,85.25\nwest,10.00' else 1)
+reference:
+  sales.csv: |
+    region,amount
+    north,120.50
+    south,80
+    north,39.5
+    west,10
+    south,5.25
+  totals.csv: |
+    region,total
+    north,160.00
+    south,85.25
+    west,10.00

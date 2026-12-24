@@ -1,0 +1,37 @@
+id: data-count-errors
+kind: shell-data
+smoke: true
+description: Count case-sensitive ERROR lines in a log with the shell
+instruction: Count the lines in logs/app.log that contain the word ERROR (upper case, so the lower-case
+  'error' line does not count). Write only that number and a newline to errors.txt in the project folder.
+fixture:
+  logs/app.log: |
+    2026-12-01 10:00:01 INFO  service started
+    2026-12-01 10:00:09 WARN  cache is cold
+    2026-12-01 10:02:14 ERROR payment failed for order 1182
+    2026-12-01 10:02:15 INFO  retrying order 1182
+    2026-12-01 10:03:40 error lowercase line does not count
+    2026-12-01 10:05:02 ERROR disk nearly full
+    2026-12-01 10:06:11 INFO  heartbeat
+    2026-12-01 10:09:30 ERROR payment failed for order 1190
+    2026-12-01 10:12:00 WARN  slow query 2.1s
+    2026-12-01 10:15:44 ERROR connection reset by peer
+checker: |
+  import sys
+  from pathlib import Path
+  text = Path('errors.txt').read_text(encoding='utf-8')
+  sys.exit(0 if text.strip() == '4' else 1)
+reference:
+  logs/app.log: |
+    2026-12-01 10:00:01 INFO  service started
+    2026-12-01 10:00:09 WARN  cache is cold
+    2026-12-01 10:02:14 ERROR payment failed for order 1182
+    2026-12-01 10:02:15 INFO  retrying order 1182
+    2026-12-01 10:03:40 error lowercase line does not count
+    2026-12-01 10:05:02 ERROR disk nearly full
+    2026-12-01 10:06:11 INFO  heartbeat
+    2026-12-01 10:09:30 ERROR payment failed for order 1190
+    2026-12-01 10:12:00 WARN  slow query 2.1s
+    2026-12-01 10:15:44 ERROR connection reset by peer
+  errors.txt: |
+    4
