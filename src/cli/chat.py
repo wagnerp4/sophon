@@ -556,6 +556,7 @@ class _SessionState:
     backend_id: ChatBackendId = "hf"
     server_model: str | None = None
     last_retrieval_metrics: dict | None = None
+    last_retrieval: RetrievalResult | None = None
     retrieval_probe_history: list = field(default_factory=list)
     shell_session: object | None = None
     tool_max_rounds: int | None = None
@@ -2681,15 +2682,19 @@ def _cmd_stats(state: _SessionState, arg: str) -> bool:
     return False
 
 
-@_register("tokens", "Print current context tokens vs window.")
+@_register("tokens", "Context tokens vs window, and per section. /tokens")
 def _cmd_tokens(state: _SessionState, _arg: str) -> bool:
     cur = state.stats.last_ctx_tokens
     mx = state.stats.max_position_embeddings
     if mx:
         pct = 100.0 * cur / mx if cur else 0.0
-        _emit(f"context: {cur} / {mx} tokens ({pct:.1f}%)")
+        _emit(f"context: {cur} / {mx} tokens ({pct:.1f}%) from the last reply")
     else:
-        _emit(f"context: {cur} tokens (window unknown)")
+        _emit(f"context: {cur} tokens (window unknown) from the last reply")
+    from cli.context_tokens import section_lines
+
+    for line in section_lines(state):
+        _emit(line)
     return False
 
 
@@ -5843,6 +5848,7 @@ def _run_generation(state: _SessionState) -> None:
         pass
 
     retrieval = _run_retrieval(state)
+    state.last_retrieval = retrieval
     tools, extra, runtime = _session_tool_parts(state)
     call_messages, built = _build_call_messages(state, retrieval, turn_context=runtime)
     call_messages = _inject_token_budget(call_messages, state.params.max_new_tokens)
