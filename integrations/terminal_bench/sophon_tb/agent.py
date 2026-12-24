@@ -50,7 +50,7 @@ class SophonOptions(InstalledAgentOptions):
     command_timeout_s: float = Field(
         default=120.0, gt=0, description="Per shell command."
     )
-    max_new_tokens: int = Field(default=1024, ge=1, description="Per model call.")
+    max_new_tokens: int = Field(default=2048, ge=1, description="Per model call.")
     temperature: float = Field(default=0.0, ge=0)
     top_p: float = Field(default=1.0, gt=0, le=1)
     sandbox_profile: str = Field(
