@@ -54,6 +54,39 @@ PYTHONPATH=integrations/terminal_bench $HARBOR run -d terminal-bench@2.0 \
 
 The trial should finish with the agent status `completed`. The reward is expected to be `0`.
 
+## Serve the model where the task containers can reach it
+
+Under Docker Desktop, a model server on the Windows or WSL side is not reachable from task
+containers. The run used a llama.cpp server container on a dedicated Docker network instead. The
+task containers join that network, so the model stays off the LAN and off the host ports:
+
+```bash
+docker network create sophon-model
+docker run -d --name sophon-llama --gpus all -p 127.0.0.1:18434:8080 \
+  -v "<models-dir>:/models:ro" ghcr.io/ggml-org/llama.cpp:server-cuda \
+  -m /models/<model>.gguf --host 0.0.0.0 --port 8080 -c 32768 --parallel 1 -ngl 99 --jinja
+docker network connect sophon-model sophon-llama
+```
+
+The overlay below attaches each task's `main` service to that network. Pass it with
+`--extra-docker-compose`, and set `--ae SOPHON_LM_STUDIO_HOST=http://sophon-llama:8080/v1`:
+
+```yaml
+services:
+  main:
+    networks:
+      - default
+      - sophon-model
+networks:
+  sophon-model:
+    external: true
+    name: sophon-model
+```
+
+Use `--parallel 1` with one trial at a time (`-n 1`). The server runs one slot, so concurrent
+trials queue behind each other and their timings are not comparable. Publishing port 8080 failed
+on this Docker Desktop setup, so 18434 was used on the host.
+
 ## Run Sophon with a local model
 
 ```bash
@@ -151,5 +184,6 @@ The agent tests need Harbor (Python 3.12) and skip without it:
   to PyPI for `python-dotenv` and `pyyaml`.
 - Sophon's headless run is one prompt, one session, and no resume. See
   [headless run](../../reference/headless-run.md).
-- Not yet run: a smoke or full benchmark with a real model. The oracle (2 tasks) and the scripted
-  dry run (1 task) are the only trials run so far.
+- A 10-task smoke with a real model (Nemotron 4B, Q4_K_M, local llama.cpp) has run. Its pass rate
+  and failure modes are in [the results](../../results/nemotron-4b-first-runs.md). The sample is too
+  small to compare harness changes. Use a fixed model and a larger task set for that.
