@@ -14,7 +14,11 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from backend import openai_compat
-from backend.text_tool_calls import parse_text_tool_calls, text_tool_calls_enabled
+from backend.text_tool_calls import (
+    parse_text_tool_calls,
+    text_tool_calls_enabled,
+    unread_call_marker,
+)
 from cli.chat_events import ModelCall
 
 # The reply Nemotron-3-Nano 4B gave in the financial-document-processor trial (#81 report, failure
@@ -268,6 +272,89 @@ class ChatCompletionsTests(unittest.TestCase):
         )
         self.assertEqual(result.tool_calls, [])
         self.assertEqual(result.text, NEMOTRON_MALFORMED_REPLY)
+
+
+class UnreadMarkerTests(unittest.TestCase):
+    """A reply that shows a call marker but reads no call is flagged, so the loop asks again."""
+
+    def _read(self, reply: str, *, text_tool_calls: bool = True, tools=TOOLS):
+        with mock.patch.object(
+            openai_compat,
+            "_http_json",
+            return_value={
+                "choices": [
+                    {"message": {"role": "assistant", "content": reply}, "finish_reason": "stop"}
+                ]
+            },
+        ):
+            return openai_compat.chat_completions(
+                "http://127.0.0.1:1234/v1",
+                model="nemotron-4b",
+                messages=[{"role": "user", "content": "move the files"}],
+                max_tokens=64,
+                tools=tools,
+                text_tool_calls=text_tool_calls,
+            )
+
+    def test_financial_document_reply_is_flagged_and_keeps_its_text(self) -> None:
+        result = self._read(NEMOTRON_MALFORMED_REPLY)
+        self.assertEqual(result.tool_calls, [])
+        self.assertEqual(result.malformed_call, "</tool_call>")
+        self.assertEqual(result.text, NEMOTRON_MALFORMED_REPLY)
+
+    def test_unclosed_function_block_is_flagged(self) -> None:
+        result = self._read("<function=shell_read>\n<parameter=path>\na.txt")
+        self.assertEqual(result.tool_calls, [])
+        self.assertEqual(result.malformed_call, "<function=")
+
+    def test_a_read_call_is_not_flagged(self) -> None:
+        result = self._read(
+            '<tool_call>{"name": "shell_read", "arguments": {"path": "a.txt"}}</tool_call>'
+        )
+        self.assertEqual(len(result.tool_calls), 1)
+        self.assertEqual(result.malformed_call, "")
+
+    def test_a_structured_call_is_not_flagged(self) -> None:
+        message = {
+            "role": "assistant",
+            "content": NEMOTRON_MALFORMED_REPLY,
+            "tool_calls": [
+                {
+                    "id": "c1",
+                    "type": "function",
+                    "function": {"name": "shell_read", "arguments": '{"path": "a.txt"}'},
+                }
+            ],
+        }
+        with mock.patch.object(
+            openai_compat,
+            "_http_json",
+            return_value={"choices": [{"message": message, "finish_reason": "tool_calls"}]},
+        ):
+            result = openai_compat.chat_completions(
+                "http://127.0.0.1:1234/v1",
+                model="nemotron-4b",
+                messages=[{"role": "user", "content": "go"}],
+                max_tokens=64,
+                tools=TOOLS,
+                text_tool_calls=True,
+            )
+        self.assertEqual(result.malformed_call, "")
+
+    def test_plain_prose_is_not_flagged(self) -> None:
+        self.assertEqual(self._read("The files are moved.").malformed_call, "")
+
+    def test_an_answer_that_shows_the_format_in_a_code_fence_is_not_flagged(self) -> None:
+        reply = "The parser reads this shape:\n```\n<tool_call>{...}</tool_call>\n```\nDone."
+        self.assertEqual(self._read(reply).malformed_call, "")
+
+    def test_no_flag_when_the_route_reads_no_text_calls(self) -> None:
+        result = self._read(NEMOTRON_MALFORMED_REPLY, text_tool_calls=False)
+        self.assertEqual(result.malformed_call, "")
+
+    def test_no_flag_when_no_tools_are_offered(self) -> None:
+        self.assertEqual(self._read(NEMOTRON_MALFORMED_REPLY, tools=None).malformed_call, "")
+        self.assertEqual(unread_call_marker(NEMOTRON_MALFORMED_REPLY, []), "")
 
 
 class EventPathTests(unittest.TestCase):

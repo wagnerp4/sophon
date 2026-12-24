@@ -104,6 +104,8 @@ class ChatCompletionResult:
     reasoning: str | None = None
     cached_tokens: int | None = None  # prompt tokens served from the provider's cache, when reported
     cache_write_tokens: int | None = None  # prompt tokens written to the cache (Anthropic)
+    # A call marker left in the reply text that no call was read from; the loop asks for it again.
+    malformed_call: str = ""
 
 
 def _arguments_object(raw: object) -> tuple[dict[str, Any], str]:
@@ -238,12 +240,15 @@ def chat_completions(
     tool_calls = _parse_tool_calls(message)
     finish = choice0.get("finish_reason")
     finish_reason = str(finish) if finish is not None else None
+    malformed_call = ""
     if text_tool_calls and tools and not tool_calls and text:
         # Only when the server returned no structured call: a call written as text is read here.
-        from backend.text_tool_calls import parse_text_tool_calls
+        from backend.text_tool_calls import parse_text_tool_calls, unread_call_marker
 
         read = parse_text_tool_calls(text, tools)
         tool_calls, text = read.calls, read.text
+        if not tool_calls:
+            malformed_call = unread_call_marker(text, tools)
     if not text and reasoning and not tool_calls:
         text = reasoning
     if not text and not tool_calls:
@@ -273,4 +278,5 @@ def chat_completions(
         finish_reason=finish_reason,
         reasoning=reasoning or None,
         cached_tokens=cached_tokens,
+        malformed_call=malformed_call,
     )

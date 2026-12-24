@@ -222,6 +222,32 @@ def parse_text_tool_calls(
     return TextToolCalls(calls, "".join(pieces).strip())
 
 
+# Markers that only a tool call writes. A reply that still shows one after its calls were read
+# holds a call that did not parse.
+_CALL_MARKERS = (
+    "<tool_call>",
+    "</tool_call>",
+    "<function=",
+    "</function>",
+    "<parameter=",
+    "</parameter>",
+)
+_CODE_FENCE = re.compile(r"```.*?(?:```|\Z)", re.DOTALL)
+
+
+def unread_call_marker(text: str, tools: list[dict[str, Any]] | None) -> str:
+    """The first call marker left in a reply after its calls were read, or "" when there is none.
+    Only requests that offer tools count. Fenced code is skipped: an answer that shows the call
+    format is not a broken call."""
+    if not tools or not text:
+        return ""
+    outside = _CODE_FENCE.sub("", text).lower()
+    for marker in _CALL_MARKERS:
+        if marker in outside:
+            return marker
+    return ""
+
+
 def text_tool_calls_enabled(route: str) -> bool:
     """Whether a route reads tool calls from reply text. Local routes default on, cloud routes off.
     SOPHON_<ROUTE>_TEXT_TOOL_CALLS, then SOPHON_TEXT_TOOL_CALLS, override the default with on or off."""
