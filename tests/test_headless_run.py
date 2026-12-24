@@ -15,6 +15,7 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from backend.openai_compat import ChatCompletionResult, ToolCall
+from cli.agent_runtime import TRUNCATION_CONTINUES
 from cli.headless_run import (
     EXIT_BUDGET,
     EXIT_COMPLETED,
@@ -132,6 +133,36 @@ class HeadlessRunTests(unittest.TestCase):
         self.assertEqual(report.status, "max-rounds")
         self.assertEqual(report.exit_code, EXIT_BUDGET)
         self.assertEqual(report.final_message, "summary after the cap")
+
+    def test_a_reply_cut_off_after_the_continuations_is_truncated_not_completed(
+        self,
+    ) -> None:
+        cut = ChatCompletionResult(
+            text="We need to",
+            prompt_tokens=120,
+            completion_tokens=1024,
+            finish_reason="length",
+        )
+        backend = ScriptedBackend([cut] * (TRUNCATION_CONTINUES + 1))
+        report = run_headless(self._spec(), complete_turn=backend)
+        self.assertEqual(report.status, "truncated")
+        self.assertEqual(report.exit_code, EXIT_BUDGET)
+        self.assertEqual(report.final_message, "We need to")
+        self.assertEqual(backend.calls, TRUNCATION_CONTINUES + 1)
+
+    def test_a_cut_off_reply_the_model_recovers_from_completes(self) -> None:
+        cut = ChatCompletionResult(
+            text="We need to",
+            prompt_tokens=120,
+            completion_tokens=1024,
+            finish_reason="length",
+        )
+        report = run_headless(
+            self._spec(), complete_turn=ScriptedBackend([cut, _say("finished")])
+        )
+        self.assertEqual(report.status, "completed")
+        self.assertEqual(report.exit_code, EXIT_COMPLETED)
+        self.assertEqual(report.final_message, "finished")
 
     def test_time_budget_stops_with_budget_exit_code(self) -> None:
         backend = ScriptedBackend([_say("never reached")])

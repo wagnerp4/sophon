@@ -32,7 +32,7 @@ Flags for `sophon-cli eval-agent`:
 | `--backend` | `lmstudio` | `lmstudio` or `ollama`. |
 | `--tasks` | `smoke` | `smoke`, `all`, or comma-separated ids. |
 | `--attempts N` | `3` | Attempts per task. |
-| `--temperature`, `--top-p`, `--max-new-tokens` | `0.0`, `1.0`, `1024` | Sampling, recorded in the report. |
+| `--temperature`, `--top-p`, `--max-new-tokens` | `0.0`, `1.0`, `1024` | Sampling, recorded in the report. The token limit is explained in [Output token limit](headless-run.md#output-token-limit). |
 | `--sandbox` | `workspace-write` | Sandbox profile for shell commands. |
 | `--command-timeout-s` | `120` | Limit for one shell command. |
 | `--keep-workdirs` | off | Keep each attempt's folder for inspection. |
@@ -88,7 +88,7 @@ code (`src/eval/agent/tools.py`), so a task cannot relax it.
 | Field | Meaning |
 | --- | --- |
 | `passed` | The checker exited 0. A timed-out attempt is not graded and fails. |
-| `stop_reason` | `completed`, `max-rounds` (the round budget ran out and the model was asked for a final answer), `timeout`, or `error`. |
+| `stop_reason` | `completed`, `max-rounds` (the round budget ran out and the model was asked for a final answer), `timeout`, `truncated` (the last reply was still cut off by the token limit after its continuations; the checker still grades the state), or `error`. |
 | `infra_error` | The backend, the sandbox or the harness failed. Infrastructure failures count as failed attempts in the pass rate, and are also reported on their own. |
 | `rounds` | Tool-loop rounds that ran tool calls. |
 | `tool_calls`, `invalid_tool_calls` | All calls, and calls with an unknown tool name or arguments that do not match the schema. |

@@ -259,7 +259,11 @@ def chat_complete_result(
         raise RuntimeError(f"Unexpected Ollama response shape: {data!r}")
     prompt_tokens = _optional_int(data.get("prompt_eval_count"))
     completion_tokens = _optional_int(data.get("eval_count"))
-    finish = "tool_calls" if tool_calls else "stop"
+    # Ollama reports a reply that hit num_predict as done_reason "length"; the loop must see it.
+    if str(data.get("done_reason") or "") == "length":
+        finish = "length"
+    else:
+        finish = "tool_calls" if tool_calls else "stop"
     return ChatCompletionResult(
         text=text,
         tool_calls=tool_calls,

@@ -19,7 +19,6 @@ from eval.agent.hooks import SuiteHooks, attach_suite_hooks
 from eval.agent.metrics import (
     STOP_COMPLETED,
     STOP_ERROR,
-    STOP_MAX_ROUNDS,
     STOP_TIMEOUT,
     AdvisorMeter,
     AttemptTimeout,
@@ -27,6 +26,7 @@ from eval.agent.metrics import (
     CompleteFn,
     RunRecord,
     UsageMeter,
+    loop_stop_reason,
 )
 from eval.agent.task import AgentTask
 from eval.agent.tools import (
@@ -159,8 +159,7 @@ def run_attempt(
         rounds = outcome.rounds
         tool_calls = len(outcome.tools)
         messages = outcome.working
-        if rounds >= task.budget.max_rounds:
-            stop = STOP_MAX_ROUNDS
+        stop = loop_stop_reason(outcome.stop_reason, rounds, task.budget.max_rounds)
     except AttemptTimeout as exc:
         stop = STOP_TIMEOUT
         error = str(exc)

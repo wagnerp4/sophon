@@ -4,8 +4,9 @@ Permissions come only from the --allow rules given on the command line. A call t
 for approval is denied, because nobody answers. The shell tools, the executor and the usage meter
 are the eval agent's (eval.agent.tools, eval.agent.metrics); the session event log is the chat's.
 
-Exit codes: 0 completed, 1 stopped by a budget (max rounds or timeout), 2 usage error,
-3 error (the backend or the sandbox failed). A denied call is not an error: it is counted.
+Exit codes: 0 completed, 1 stopped short (a budget: max rounds or timeout; or a reply still cut
+off by the token limit, status "truncated"), 2 usage error, 3 error (the backend or the sandbox
+failed). A denied call is not an error: it is counted.
 """
 
 from __future__ import annotations
@@ -25,12 +26,12 @@ from cli.host.event_log import redact_text
 from eval.agent.metrics import (
     STOP_COMPLETED,
     STOP_ERROR,
-    STOP_MAX_ROUNDS,
     STOP_TIMEOUT,
     AttemptTimeout,
     Clock,
     CompleteFn,
     UsageMeter,
+    loop_stop_reason,
 )
 from eval.agent.tools import (
     EVAL_TOOLS,
@@ -213,8 +214,7 @@ def run_headless(
         final = outcome.text
         rounds = outcome.rounds
         tool_calls = len(outcome.tools)
-        if rounds >= spec.max_rounds:
-            stop = STOP_MAX_ROUNDS
+        stop = loop_stop_reason(outcome.stop_reason, rounds, spec.max_rounds)
     except AttemptTimeout as exc:
         stop = STOP_TIMEOUT
         error = str(exc)

@@ -327,6 +327,15 @@ def _advisor_checkpoint(
                 )
 
 
+# A reply cut off by the token limit is continued this many times per turn, then the turn ends as
+# truncated. A continuation is one more model call, not a tool round, so the round budget skips it.
+TRUNCATION_CONTINUES = 2
+TRUNCATION_REQUEST = (
+    "Your last reply was cut off by the output token limit before it finished. Do not repeat it. "
+    "Continue briefly: make the next tool call, or give a short final answer."
+)
+
+
 def run_tool_loop(
     state: object,
     call_messages: list[dict[str, object]],
@@ -364,6 +373,7 @@ def run_tool_loop(
             if advice:
                 working.append({"role": "user", "content": advice_message(advice, TURN_START)})
     stop_active = False  # a Stop hook has continued this turn: its next Stop run says so
+    truncations = 0  # continuations spent on replies cut off by the token limit
     while True:
         if budget is not None:
             fit = fit_request(state, working, budget, overhead=overhead, say=say)
@@ -384,6 +394,33 @@ def run_tool_loop(
             if emit_think is not None and not quiet:
                 emit_think(thought)
         tool_calls = list(getattr(completion, "tool_calls", None) or [])
+        if stop_reason in TRUNCATED_STOP_REASONS:
+            # Cut off mid-reply: not a final answer. Its calls are not run either, since a cut-off
+            # call would act on half its arguments.
+            detail = f"finish_reason={stop_reason}; {len(tool_calls)} tool call(s) not run"
+            if truncations < TRUNCATION_CONTINUES:
+                truncations += 1
+                guard_event(
+                    state,
+                    kind="truncated",
+                    name="",
+                    detail=f"{detail}; continuing ({truncations} of {TRUNCATION_CONTINUES})",
+                )
+                if say is not None:
+                    say("(reply hit the token limit; asking the model to continue)")
+                said = text if text.strip() else "(no reply)"
+                working.append({"role": "assistant", "content": said})
+                working.append({"role": "user", "content": TRUNCATION_REQUEST})
+                continue
+            guard_event(
+                state,
+                kind="truncated",
+                name="",
+                detail=f"{detail}; still cut off after {TRUNCATION_CONTINUES} continuations",
+            )
+            if say is not None:
+                say("(reply still cut off by the token limit; the turn ends)")
+            break
         if not tool_calls:
             # Before declaring done: a turn that used tools gets one look from the advisor.
             if advisor is not None and advisor.turn.actions and advisor.wants(BEFORE_DONE):
@@ -400,17 +437,6 @@ def run_tool_loop(
                 round_i += 1
                 stop_active = True
                 continue
-            break
-        if stop_reason in TRUNCATED_STOP_REASONS:
-            # A cut-off reply may have a cut-off call; running it would act on half its arguments.
-            guard_event(
-                state,
-                kind="truncated",
-                name="",
-                detail=f"finish_reason={stop_reason}; {len(tool_calls)} tool call(s) not run",
-            )
-            if emit_line is not None and not quiet:
-                emit_line(f"(reply hit the token limit; {len(tool_calls)} tool call(s) not run)")
             break
         assistant_msg: dict[str, object] = {
             "role": "assistant",

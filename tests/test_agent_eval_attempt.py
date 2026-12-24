@@ -11,8 +11,15 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from backend.openai_compat import ChatCompletionResult, ToolCall
+from cli.agent_runtime import TRUNCATION_CONTINUES
 from eval.agent.attempt import AttemptResult, AttemptSpec, run_attempt
-from eval.agent.metrics import STOP_COMPLETED, STOP_ERROR, STOP_MAX_ROUNDS, STOP_TIMEOUT
+from eval.agent.metrics import (
+    STOP_COMPLETED,
+    STOP_ERROR,
+    STOP_MAX_ROUNDS,
+    STOP_TIMEOUT,
+    STOP_TRUNCATED,
+)
 from eval.agent.task import AgentTask, TaskBudget
 
 _FIX_CHECKER = (
@@ -132,6 +139,34 @@ class AttemptTests(unittest.TestCase):
         self.assertFalse(record.tokens_estimated)
         self.assertEqual(record.check_exit, 0)
         self.assertEqual(backend.calls, 2)
+
+    def test_a_reply_cut_off_after_the_continuations_ends_truncated(self) -> None:
+        cut = ChatCompletionResult(
+            text="We need to",
+            prompt_tokens=100,
+            completion_tokens=5,
+            finish_reason="length",
+        )
+        steps = [cut] * (TRUNCATION_CONTINUES + 1)
+        result, backend = self._run(_task(), steps)
+        record = result.record
+        self.assertEqual(record.stop_reason, STOP_TRUNCATED)
+        self.assertFalse(record.infra_error)
+        self.assertEqual(record.rounds, 0)
+        self.assertEqual(backend.calls, TRUNCATION_CONTINUES + 1)
+        self.assertEqual(record.check_exit, 1)  # still graded: a.txt was never changed
+
+    def test_a_cut_off_reply_the_model_recovers_from_completes(self) -> None:
+        cut = ChatCompletionResult(
+            text="We need to",
+            prompt_tokens=100,
+            completion_tokens=5,
+            finish_reason="length",
+        )
+        steps = [cut, _shell("echo two > a.txt"), _say("done")]
+        result, _backend = self._run(_task(), steps)
+        self.assertEqual(result.record.stop_reason, STOP_COMPLETED)
+        self.assertTrue(result.record.passed)
 
     def test_transcript_holds_the_tool_result(self) -> None:
         result, _ = self._run(_task(), [_shell("echo two > a.txt"), _say("done")])

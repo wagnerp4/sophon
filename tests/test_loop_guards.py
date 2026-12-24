@@ -208,15 +208,70 @@ class TruncatedReplyLoopTests(_LoopCase):
                             "half a sent",
                             [_call("shell_exec", {"command": "rm"})],
                             finish=reason,
-                        )
+                        ),
+                        _completion("short answer"),
                     ]
                 )
                 executed: list[str] = []
                 outcome = self.run_loop(script, executed)
                 self.assertEqual(executed, [])
-                self.assertEqual(outcome.stop_reason, reason)
                 self.assertEqual(outcome.rounds, 0)
-                self.assertEqual(outcome.text, "half a sent")
+                self.assertEqual(outcome.text, "short answer")
+
+    def test_a_cut_off_reply_is_continued_not_taken_as_final(self) -> None:
+        for reason in sorted(TRUNCATED_STOP_REASONS):
+            with self.subTest(reason=reason):
+                script = _Script(
+                    [
+                        _completion(
+                            "We need to build it. Not possible.", finish=reason
+                        ),
+                        _completion("", [_call("shell_ls", {"path": "."})]),
+                        _completion("built"),
+                    ]
+                )
+                executed: list[str] = []
+                outcome = self.run_loop(script, executed)
+                self.assertEqual(executed, ["shell_ls"])
+                self.assertEqual(outcome.text, "built")
+                self.assertEqual(outcome.stop_reason, "stop")
+                self.assertEqual(outcome.rounds, 1)
+                cut = [m for m in outcome.working if m["role"] == "user"]
+                self.assertEqual(cut[-1]["content"], agent_runtime.TRUNCATION_REQUEST)
+
+    def test_a_continuation_is_logged_as_a_truncated_guard(self) -> None:
+        script = _Script([_completion("cut", finish="length"), _completion("done")])
+        self.run_loop(script, [])
+        self.assertEqual(self.guard_kinds(), ["truncated"])
+
+    def test_still_cut_off_after_the_cap_ends_the_turn_truncated(self) -> None:
+        reason = "length"
+        cap = agent_runtime.TRUNCATION_CONTINUES
+        script = _Script(
+            [_completion("still thinking", finish=reason) for _ in range(cap + 1)]
+            + [_completion("never asked")]
+        )
+        executed: list[str] = []
+        outcome = self.run_loop(script, executed)
+        self.assertEqual(outcome.stop_reason, reason)
+        self.assertEqual(outcome.text, "still thinking")
+        self.assertEqual(outcome.rounds, 0)
+        self.assertEqual(len(script.tools_seen), cap + 1)
+        self.assertEqual(self.guard_kinds(), ["truncated"] * (cap + 1))
+
+    def test_a_truncated_reply_with_calls_still_runs_none_of_them(self) -> None:
+        script = _Script(
+            [
+                _completion(
+                    "", [_call("shell_exec", {"command": "rm"})], finish="length"
+                ),
+                _completion("", [_call("shell_ls", {"path": "."})]),
+                _completion("ok"),
+            ]
+        )
+        executed: list[str] = []
+        self.run_loop(script, executed)
+        self.assertEqual(executed, ["shell_ls"])
 
     def test_a_normal_stop_still_runs_its_calls(self) -> None:
         script = _Script(

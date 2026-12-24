@@ -45,7 +45,7 @@ The run takes its permissions only from the `--allow RULE` flags, and it does **
 | `--max-rounds N` | `10` | Tool rounds before the model is asked for a final answer with no tools. |
 | `--timeout-s S` | `900` | Wall-clock budget for the whole run. |
 | `--command-timeout-s S` | `120` | Per shell command. |
-| `--max-new-tokens N` | `1024` | Per model call. |
+| `--max-new-tokens N` | `1024` | Per model call. See [Output token limit](#output-token-limit). |
 | `--temperature`, `--top-p` | `0.0`, `1.0` | Sampling. |
 | `--sandbox-profile NAME` | `workspace-write` | Sandbox profile for the shell tools. An unknown name is an error (exit 3). |
 | `--workdir PATH` | `.` | Folder the shell tools start in and stay in. |
@@ -56,11 +56,21 @@ The run takes its permissions only from the `--allow RULE` flags, and it does **
 | Code | Meaning |
 | --- | --- |
 | `0` | `completed`: the model stopped calling tools. |
-| `1` | Stopped by a budget: `max-rounds` or `timeout`. The result still holds whatever the model produced. |
+| `1` | Stopped short: a budget (`max-rounds` or `timeout`), or `truncated`: the last reply was still cut off by the token limit after its continuations. The result still holds whatever the model produced. |
 | `2` | Usage error: bad flags, empty prompt, missing `--workdir`. Nothing ran. |
 | `3` | `error`: the backend failed, or the sandbox profile did not resolve. See `error` in the result. |
 
 A denied call does not change the exit code.
+
+## Output token limit
+
+Each model call sends `max_tokens` (Ollama: `num_predict`) set to `--max-new-tokens`, default
+`1024`. The default stays at 1024: the recorded Nemotron 4B runs used it, and a different default
+changes what a run measures. A reply that stops for length is not a final answer. The run asks the
+model to continue, up to two times per turn. Each continuation is one more model call and does not
+count as a round. Calls in a cut-off reply are not run. A reply still cut off after the
+continuations ends the run with status `truncated` and exit code 1. For a separate comparison,
+run with `--max-new-tokens 2048` and compare it with its own setting, not the default.
 
 ## Result object (`--output-format json`)
 
@@ -93,7 +103,7 @@ One JSON object on stdout. `schema` is the result schema version, currently `1`.
 }
 ```
 
-- `status` is one of `completed`, `max-rounds`, `timeout`, `error`.
+- `status` is one of `completed`, `max-rounds`, `timeout`, `truncated`, `error`.
 - `tokens.estimated` is `true` when the backend reported no token counts and they were estimated
   from the text.
 - `cost_usd` is always `null` for the local backends. It is kept so a paid backend can fill it in
