@@ -1,0 +1,222 @@
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+_SRC = Path(__file__).resolve().parents[1] / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+from backend.openai_compat import ChatCompletionResult, ToolCall
+from cli.headless_run import (
+    EXIT_BUDGET,
+    EXIT_COMPLETED,
+    EXIT_ERROR,
+    RunReport,
+    RunSpec,
+    run_headless,
+)
+from cli.host.event_log import read_events
+
+
+def _shell(command: str) -> ChatCompletionResult:
+    call = ToolCall(id="c1", name="shell_exec", arguments={"command": command})
+    return ChatCompletionResult(
+        text="",
+        tool_calls=[call],
+        prompt_tokens=100,
+        completion_tokens=10,
+        finish_reason="tool_calls",
+    )
+
+
+def _say(text: str) -> ChatCompletionResult:
+    return ChatCompletionResult(
+        text=text, prompt_tokens=120, completion_tokens=5, finish_reason="stop"
+    )
+
+
+class ScriptedBackend:
+    """Returns the scripted completions in order. An exception in the script is raised."""
+
+    def __init__(self, steps: list[object]) -> None:
+        self._steps = list(steps)
+        self.calls = 0
+
+    def __call__(
+        self, state: object, messages: list, tools: list | None
+    ) -> ChatCompletionResult:
+        self.calls += 1
+        if not self._steps:
+            return _say("nothing more to do")
+        step = self._steps.pop(0)
+        if isinstance(step, BaseException):
+            raise step
+        assert isinstance(step, ChatCompletionResult)
+        return step
+
+
+class FakeClock:
+    """Advances by step on every read, so a budget can run out between two model calls."""
+
+    def __init__(self, step: float) -> None:
+        self._now = 0.0
+        self._step = step
+
+    def __call__(self) -> float:
+        self._now += self._step
+        return self._now
+
+
+class HeadlessRunTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="sophon-run-test-"))
+        self.workdir = self.tmp / "project"
+        self.workdir.mkdir()
+        # Keep the session log out of the real home folder; tests that want one set their own path.
+        env = mock.patch.dict(os.environ, {"SOPHON_EVENT_LOG": "0"})
+        env.start()
+        self.addCleanup(env.stop)
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def _spec(self, **overrides: object) -> RunSpec:
+        base: dict[str, object] = {
+            "prompt": "make it so",
+            "backend_id": "lmstudio",
+            "model": "fake-model",
+            "workdir": self.workdir,
+            "max_rounds": 4,
+            "max_new_tokens": 256,
+            "temperature": 0.0,
+            "top_p": 1.0,
+            "sandbox": "full",
+            "allow": (),
+            "timeout_s": 120.0,
+            "command_timeout_s": 30.0,
+        }
+        base.update(overrides)
+        return RunSpec(**base)  # type: ignore[arg-type]
+
+    def test_completed_run_with_allowed_shell(self) -> None:
+        backend = ScriptedBackend([_shell("echo hi > out.txt"), _say("wrote out.txt")])
+        report = run_headless(self._spec(allow=("shell_exec",)), complete_turn=backend)
+        self.assertEqual(report.status, "completed")
+        self.assertEqual(report.exit_code, EXIT_COMPLETED)
+        self.assertEqual(report.final_message, "wrote out.txt")
+        self.assertEqual(report.tool_calls, 1)
+        self.assertEqual(report.rounds, 1)
+        self.assertEqual(report.permission_denials, 0)
+        self.assertTrue((self.workdir / "out.txt").is_file())
+
+    def test_shell_exec_without_allow_is_denied_not_prompted(self) -> None:
+        backend = ScriptedBackend([_shell("echo hi > out.txt"), _say("gave up")])
+        report = run_headless(self._spec(), complete_turn=backend)
+        self.assertEqual(report.status, "completed")
+        self.assertEqual(report.exit_code, EXIT_COMPLETED)
+        self.assertEqual(report.permission_denials, 1)
+        self.assertFalse((self.workdir / "out.txt").exists())
+
+    def test_round_cap_stops_with_budget_exit_code(self) -> None:
+        backend = ScriptedBackend([_shell("true"), _say("summary after the cap")])
+        report = run_headless(
+            self._spec(allow=("shell_exec",), max_rounds=1), complete_turn=backend
+        )
+        self.assertEqual(report.status, "max-rounds")
+        self.assertEqual(report.exit_code, EXIT_BUDGET)
+        self.assertEqual(report.final_message, "summary after the cap")
+
+    def test_time_budget_stops_with_budget_exit_code(self) -> None:
+        backend = ScriptedBackend([_say("never reached")])
+        report = run_headless(
+            self._spec(timeout_s=1.0), complete_turn=backend, clock=FakeClock(step=2.0)
+        )
+        self.assertEqual(report.status, "timeout")
+        self.assertEqual(report.exit_code, EXIT_BUDGET)
+        self.assertEqual(backend.calls, 0)
+
+    def test_backend_failure_is_an_error_with_exit_code_3(self) -> None:
+        backend = ScriptedBackend([RuntimeError("server down")])
+        report = run_headless(self._spec(), complete_turn=backend)
+        self.assertEqual(report.status, "error")
+        self.assertEqual(report.exit_code, EXIT_ERROR)
+        self.assertEqual(report.error, "RuntimeError: server down")
+
+    def test_unknown_sandbox_profile_is_an_error_before_any_model_call(self) -> None:
+        backend = ScriptedBackend([_say("never reached")])
+        report = run_headless(
+            self._spec(sandbox="no-such-profile"), complete_turn=backend
+        )
+        self.assertEqual(report.status, "error")
+        self.assertEqual(report.exit_code, EXIT_ERROR)
+        self.assertIsNotNone(report.error)
+        self.assertEqual(backend.calls, 0)
+
+    def test_result_json_shape(self) -> None:
+        backend = ScriptedBackend([_shell("echo hi"), _say("done")])
+        report = run_headless(self._spec(allow=("shell_exec",)), complete_turn=backend)
+        data = report.to_json()
+        self.assertEqual(
+            set(data),
+            {
+                "schema",
+                "status",
+                "exit_code",
+                "final_message",
+                "error",
+                "rounds",
+                "tool_calls",
+                "invalid_tool_calls",
+                "permission_denials",
+                "model_calls",
+                "tokens",
+                "cost_usd",
+                "wall_s",
+                "event_log",
+                "run",
+            },
+        )
+        self.assertEqual(data["schema"], 1)
+        self.assertEqual(data["model_calls"], 2)
+        self.assertEqual(data["tokens"]["input"], 220)
+        self.assertEqual(data["tokens"]["output"], 15)
+        self.assertFalse(data["tokens"]["estimated"])
+        self.assertIsNone(data["cost_usd"])
+        self.assertIsNone(data["event_log"])
+        self.assertEqual(data["run"]["sandbox"], "full")
+        self.assertEqual(data["run"]["allow"], ["shell_exec"])
+        json.dumps(data)
+
+    def test_final_message_secrets_are_redacted_in_json(self) -> None:
+        secret = "sk-" + "a" * 32
+        backend = ScriptedBackend([_say(f"the key is {secret}")])
+        report = run_headless(self._spec(), complete_turn=backend)
+        self.assertNotIn(secret, json.dumps(report.to_json()))
+
+    def test_event_log_is_written_and_named_in_the_result(self) -> None:
+        log_path = self.tmp / "events.jsonl"
+        backend = ScriptedBackend([_shell("echo hi"), _say("done")])
+        with mock.patch.dict(os.environ, {"SOPHON_EVENT_LOG": str(log_path)}):
+            report = run_headless(
+                self._spec(allow=("shell_exec",)), complete_turn=backend
+            )
+        self.assertIsInstance(report, RunReport)
+        self.assertEqual(report.event_log, str(log_path.resolve()))
+        types = [event["type"] for event in read_events(log_path)]
+        self.assertEqual(types[0], "session.start")
+        self.assertEqual(types[-1], "session.end")
+        # model.request/response come from complete_chat_turn, which the scripted backend replaces.
+        for expected in ("turn.start", "tool.call", "turn.end"):
+            self.assertIn(expected, types)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+if __name__ == "__main__":
+    unittest.main()

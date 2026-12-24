@@ -52,6 +52,8 @@ class AttemptState:
     tool_max_rounds: int
     harness: Harness | None = None
     shell_session: ShellSession | None = None
+    # The session event log, when the caller opened one (cli.chat_events); None otherwise.
+    events: object | None = None
     quiet: bool = True
     tool_images: list[str] = field(default_factory=list)
     last_permission: str = ""
