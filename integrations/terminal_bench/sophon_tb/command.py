@@ -111,7 +111,7 @@ class SophonRunSettings:
     max_rounds: int = 10
     timeout_s: float = 900.0
     command_timeout_s: float = 120.0
-    max_new_tokens: int = 1024
+    max_new_tokens: int = 2048
     temperature: float = 0.0
     top_p: float = 1.0
     # "full" means no confinement inside the container. The container is the isolation boundary,

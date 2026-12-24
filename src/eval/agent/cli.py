@@ -68,7 +68,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--top-p", type=float, default=1.0)
     parser.add_argument(
-        "--max-new-tokens", type=int, default=1024, help="per model call"
+        "--max-new-tokens", type=int, default=2048, help="per model call"
     )
     parser.add_argument(
         "--sandbox",
