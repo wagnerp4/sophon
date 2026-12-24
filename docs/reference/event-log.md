@@ -12,6 +12,14 @@ Each chat session writes an append-only JSON Lines file: one JSON object per lin
 
 The default is on, as with `SOPHON_COMPACT`. Events hold full tool arguments and capped tool results, so turn it off where that is not acceptable.
 
+## Full request capture
+
+`SOPHON_EVENT_REQUESTS` is separate from the switch above and is **off by default**. When it is `1`, `on`, `true` or `yes`, each `model.request` also names the full request sent: its messages and its tool definitions. Without it, a request records counts only.
+
+Each distinct message or tool definition is written once, as a `request.item` event (see below). A model call then lists the digests of the items it sent. A stable prefix (the same system prompt and history across turns, see the stable-prefix work) is therefore stored once, and a later call costs one short digest per message instead of the message again.
+
+Size: every string is capped at 16,000 characters, as elsewhere in the log, so a long tool result or an image payload is cut and marked `[truncated: N chars omitted]`. A rebuilt request is exact except where a string was cut or a secret was masked. Capture has no total size cap: the file grows with the distinct content of the session. Leave it off for sessions you do not need to replay.
+
 ## Line format
 
 ```json
@@ -76,9 +84,20 @@ Span: model call; parent is the turn (or the run). Both carry the same `span_id`
 
 `model.request.data`: `provider` (backend id such as `lmstudio`, `ollama`, `openai`, `anthropic`, `hf`), `model`, `purpose` (`chat`, `compact`, …), `messages` (count), `tools` (count offered), `max_new_tokens`, `temperature`.
 
+With `SOPHON_EVENT_REQUESTS` on, `model.request.data` also has `messages_ref` (list of digests, in order, one per message) and `tools_ref` (list of digests of the tool definitions offered, possibly empty). Both name `request.item` events in the same file.
+
 `model.response.data`: `latency_s`, `finish_reason` (provider stop reason, normalised by the backend), `prompt_tokens`, `completion_tokens`, `cached_tokens` (prompt tokens served from the provider cache; `null` when the provider does not report it), `tool_calls` (count), `error` (exception type, or `null`), `text` (capped response text).
 
 Token counts are `null` when the backend did not report them.
+
+### `request.item`
+
+Span: single event; parent is the model call (`model.request`) that first sent the item. Written only when `SOPHON_EVENT_REQUESTS` is on, and only once per distinct item in the file. Written before the call that names it.
+
+| `data` field | Meaning |
+| --- | --- |
+| `hash` | Digest of the redacted item: the first 32 hex characters of the sha256 of its canonical JSON (sorted keys, UTF-8). |
+| `body` | The redacted message or tool definition, as sent. |
 
 ### `tool.call`
 
@@ -170,6 +189,31 @@ Each string in `data` is capped at 16,000 characters. A cut value ends with `[tr
 - A hard kill can leave a partial last line. `read_events()` in `cli/host/event_log.py` drops a torn final line and raises on a bad line anywhere else.
 - A write error (for example a full disk) prints `(event log disabled: …)` to stderr and stops logging for the process. The chat continues.
 
+## Rebuilding a request
+
+With request capture on, `cli.host.replay` rebuilds the messages and tool definitions of one model call. List the captured calls, then print one:
+
+```sh
+PYTHONPATH=src uv run python -m cli.host.replay events-<session_id>.jsonl
+PYTHONPATH=src uv run python -m cli.host.replay events-<session_id>.jsonl <span_id>
+```
+
+The first form prints one line per captured call: span id, purpose, and message count. The second prints a JSON object with `provider`, `model`, `messages`, and `tools`. The messages list is in the order sent, so it can be fed to another chat-completions client or converted to a trajectory format.
+
+From Python:
+
+```python
+from pathlib import Path
+from cli.host.event_log import read_events
+from cli.host.replay import captured_calls, rebuild_request
+
+events = read_events(Path("events-….jsonl"))
+first = captured_calls(events)[0]["span_id"]
+request = rebuild_request(events, first)  # request.messages, request.tools
+```
+
+`rebuild_request` raises `ValueError` for a call that was not captured, and for a log whose items are missing (a truncated file). It never returns a partial request.
+
 ## Reading the log
 
 ```python
@@ -182,5 +226,6 @@ children = [e for e in events if e["parent_span_id"] == turn_span_id]
 
 ## Not covered yet
 
-- Full request messages are not logged, only counts. A replay or trace export that needs them is a follow-up.
+- No trajectory exporter (Harbor or Terminal-Bench format). `cli.host.replay` rebuilds each captured request, but does not convert a whole session.
+- Tool results inside the request are capped at 16,000 characters each, so a replayed call can differ from the one sent when a result was longer.
 - No `fsync` per event: a power loss can drop the last few lines the OS had not yet written. A process crash does not.
