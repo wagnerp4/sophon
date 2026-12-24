@@ -72,7 +72,7 @@ API energy: auto-compact off unless `/compact billed on`. Skip line must say why
 
 After a successful compact, optional: write the summary into working scratch (`memory_write` path) so `/memory compact` can later promote it. v1 does **not** auto-promote to `facts.md`. Review still owns durable facts.
 
-Do not treat compact as DSH session-log projection. v1 mutates the in-memory message list and writes a trace line. A later “model-visible means logged” pass can lift the compact event into an append-only log. TODO: persist compact generations so `/reset` does not revive the unsummarized prefix from SQLite unless we store the summary as the canonical transcript.
+Do not treat compact as DSH session-log projection. v1 mutates the in-memory message list and writes a trace line. Each compaction is now written to the session event log as a `compaction` event (see [event-log.md](../reference/event-log.md)). TODO: persist compact generations so `/reset` does not revive the unsummarized prefix from SQLite unless we store the summary as the canonical transcript.
 
 ## Implementation sketch
 

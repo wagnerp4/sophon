@@ -1,0 +1,135 @@
+# Session event log (JSONL)
+
+Each chat session writes an append-only JSON Lines file: one JSON object per line, flushed before the next event is produced. It is the machine-readable record for agent task-suite evals, session resume, and trace export. The human text log (`tui.log`, `/log`) is unchanged.
+
+## Switch and location
+
+| `SOPHON_EVENT_LOG` | Effect |
+| --- | --- |
+| unset, `1`, `on`, `true`, `yes` | On. One file per session: `events-<session_id>.jsonl` in the chat logs directory (`sophon_chat_logs_dir()`, the same place as `tui.log`). |
+| `0`, `off`, `false`, `no` | Off. No file is created. |
+| any other value | On, written to that path. Sessions append to the same file; `session_id` tells them apart. |
+
+The default is on, as with `SOPHON_COMPACT`. Events hold full tool arguments and capped tool results, so turn it off where that is not acceptable.
+
+## Line format
+
+```json
+{"schema":1,"seq":4,"ts":"2026-12-24T10:03:11.402+00:00","session_id":"9f1c…","type":"tool.call","span_id":"a1b2…","parent_span_id":"77de…","data":{…}}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `schema` | Integer schema version. Currently `1`. Bumped on rename, removal, or meaning change. Added fields keep the version. |
+| `seq` | Sequence number, starting at 1 for each session, incremented for every event in that session. |
+| `ts` | UTC timestamp with milliseconds. |
+| `session_id` | Random id, one per chat session. |
+| `type` | Event type (below). |
+| `span_id` | Id of the span this event opens or closes. Start and end events of one span share it. |
+| `parent_span_id` | Enclosing span. Following it gives the tree. |
+| `data` | Event payload. Redacted (below). |
+
+## Span tree
+
+```text
+run  (session.start … session.end; span = session)
+└── turn  (turn.start … turn.end)
+    ├── model call  (model.request … model.response)
+    ├── tool call   (tool.call; single event)
+    └── compaction  (compaction; single event, parent = turn, or run for /compact now)
+```
+
+A compaction's summary request is itself a model call under the same turn.
+
+## Event types
+
+### `session.start`
+
+Span: run. Emitted once when the session is ready.
+
+| `data` field | Meaning |
+| --- | --- |
+| `sophon_version` | Package version, or `null` when not installed as a package. |
+| `commit` | `git rev-parse HEAD` in the project root, or `null` when unavailable. |
+| `cwd` | Working directory at start. |
+| `project_root` | Sophon project root. |
+| `python`, `platform` | Interpreter version and `sys.platform`. |
+| `config` | `backend`, `model`, `max_new_tokens`, `temperature`, `top_p`, `tool_max_rounds`, `sandbox_mode`, `sandbox_profile`, and `env`: every `SOPHON_*` variable with secret values masked. |
+
+### `session.end`
+
+Span: run. `data.turns` counts turns started in the session. Emitted by the close path; a crash skips it, and readers should treat a missing `session.end` as an unclean exit.
+
+### `turn.start` / `turn.end`
+
+Span: turn. `turn.end.data`: `outcome` (`ok`, `cancelled` for Ctrl-C, or `error:<ExceptionType>`), `messages_added`, `elapsed_s`. Generation that fails inside Sophon's own handler reports `ok`; the chat transcript shows the failure.
+
+### `model.request` / `model.response`
+
+Span: model call; parent is the turn (or the run). Both carry the same `span_id`.
+
+`model.request.data`: `provider` (backend id such as `lmstudio`, `ollama`, `openai`, `anthropic`, `hf`), `model`, `purpose` (`chat`, `compact`, …), `messages` (count), `tools` (count offered), `max_new_tokens`, `temperature`.
+
+`model.response.data`: `latency_s`, `finish_reason` (provider stop reason, normalised by the backend), `prompt_tokens`, `completion_tokens`, `cached_tokens` (prompt tokens served from the provider cache; `null` when the provider does not report it), `tool_calls` (count), `error` (exception type, or `null`), `text` (capped response text).
+
+Token counts are `null` when the backend did not report them.
+
+### `tool.call`
+
+Span: single event; parent is the turn.
+
+| `data` field | Meaning |
+| --- | --- |
+| `name`, `api` | Tool name and the API label used for display. |
+| `arguments` | Full argument object, redacted. |
+| `result` | `{text, truncated, chars}`: redacted result, capped; `chars` is the original length. |
+| `ok` | `false` when the result starts with `error:`. |
+| `latency_s` | Wall time of the tool execution. |
+| `permission` | Harness decision for the call (`allow`, `ask`, `deny`, …) as recorded by the gate. |
+| `sandbox_mode`, `sandbox_profile` | Sandbox mode and profile name in force. `null` when the harness had not been loaded for the session yet. |
+
+### `compaction`
+
+Span: single event; parent is the turn, or the run for `/compact now`.
+
+| `data` field | Meaning |
+| --- | --- |
+| `tokens_before`, `tokens_after` | Estimated conversation tokens (the same estimator as the compact trigger). |
+| `dropped_messages`, `dropped_roles` | Count and role histogram of the prefix replaced by the summary. |
+| `kept_messages`, `kept_roles` | The verbatim tail that was kept. |
+| `summary` | `{text, truncated, chars}` of the new summary, or `null`. |
+| `failed` | Reason when compaction did not apply, otherwise `null`. |
+
+Message contents are not logged for dropped or kept messages; they are already in earlier `tool.call` and `model.response` events.
+
+## Redaction
+
+- A key whose name contains `api_key`, `password`, `secret`, `authorization`, `cookie`, `credential`, `private_key`, or ends in `token` is replaced with `[redacted]`. Counts such as `prompt_tokens` and `max_tokens` are kept.
+- Strings are passed through `cli.key_prompt.redact_secrets`, and `Bearer <credential>` is masked.
+- Redaction runs on every string in `data`, including tool arguments and results.
+
+## Size caps
+
+Each string in `data` is capped at 16,000 characters. A cut value ends with `[truncated: N chars omitted]`. Results carry an explicit `truncated` flag.
+
+## Crash behaviour
+
+- Each event is one `write` followed by a `flush`. The file is never rewritten.
+- A hard kill can leave a partial last line. `read_events()` in `cli/host/event_log.py` drops a torn final line and raises on a bad line anywhere else.
+- A write error (for example a full disk) prints `(event log disabled: …)` to stderr and stops logging for the process. The chat continues.
+
+## Reading the log
+
+```python
+from pathlib import Path
+from cli.host.event_log import read_events
+
+events = read_events(Path("events-….jsonl"))
+children = [e for e in events if e["parent_span_id"] == turn_span_id]
+```
+
+## Not covered yet
+
+- Subagent runs write no events of their own; their model and tool calls are not logged.
+- Full request messages are not logged, only counts. A replay or trace export that needs them is a follow-up.
+- No `fsync` per event: a power loss can drop the last few lines the OS had not yet written. A process crash does not.
