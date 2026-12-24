@@ -28,6 +28,43 @@ def _turn(arguments: object) -> list[dict[str, object]]:
     ]
 
 
+def _chat_reply(reply: dict) -> SimpleNamespace:
+    """Calls Ollama's chat endpoint with a canned reply; returns the parsed result."""
+
+    def urlopen(request, timeout):
+        return io.BytesIO(json.dumps(reply).encode())
+
+    with mock.patch("urllib.request.urlopen", urlopen):
+        return ollama.chat_complete_result("m", _turn(""), max_new_tokens=8)
+
+
+class DoneReasonTests(unittest.TestCase):
+    def test_a_reply_cut_off_at_num_predict_reports_length(self) -> None:
+        reply = {
+            "message": {"role": "assistant", "content": "We need to"},
+            "done_reason": "length",
+        }
+        self.assertEqual(_chat_reply(reply).finish_reason, "length")
+
+    def test_a_cut_off_reply_with_a_call_still_reports_length(self) -> None:
+        call = {"function": {"name": "web_search", "arguments": {"query": "x"}}}
+        reply = {
+            "message": {"role": "assistant", "content": "", "tool_calls": [call]},
+            "done_reason": "length",
+        }
+        self.assertEqual(_chat_reply(reply).finish_reason, "length")
+
+    def test_a_normal_reply_keeps_stop_or_tool_calls(self) -> None:
+        plain = {
+            "message": {"role": "assistant", "content": "ok"},
+            "done_reason": "stop",
+        }
+        self.assertEqual(_chat_reply(plain).finish_reason, "stop")
+        call = {"function": {"name": "web_search", "arguments": {"query": "x"}}}
+        tooled = {"message": {"role": "assistant", "content": "", "tool_calls": [call]}}
+        self.assertEqual(_chat_reply(tooled).finish_reason, "tool_calls")
+
+
 class ToolCallArgumentTests(unittest.TestCase):
     def test_the_tool_loops_calls_reach_ollama_as_objects(self) -> None:
         call = SimpleNamespace(id="c1", name="web_search", arguments={"query": "ä"})
