@@ -5778,6 +5778,7 @@ def _run_tool_loop(
     *,
     tools: list[dict],
 ) -> _ServerLoopOutcome:
+    from cli.advisor_call import make_advisor
     from cli.agent_runtime import run_tool_loop
     from cli.turn_compact import turn_budget_for
 
@@ -5793,6 +5794,7 @@ def _run_tool_loop(
         emit_tool=lambda name, args, result, latency: _emit_tool_heartbeat(state, name, args, result, latency),
         emit_line=_emit,
         budget=budget,
+        advisor=make_advisor(state, say=_emit),
     )
     return _ServerLoopOutcome(
         text=outcome.text,

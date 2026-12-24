@@ -1,0 +1,115 @@
+"""The advisor's real API call: the energy gate, the event-log span and the spend ledger, with the
+budget kept on the chat session. The tool loop itself stays in cli.agent_runtime."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from types import SimpleNamespace
+
+from backend.energy.gate import guard_completion, record_completion
+from backend.energy.regime import ensure_energy, is_api_backend
+from backend.providers import provider_api_key
+from cli.advisor import (
+    ADVICE_MAX_TOKENS,
+    ADVISOR_MODEL_ENV,
+    Advisor,
+    AdvisorBudget,
+    AdvisorConfig,
+    AdvisorDeclined,
+    parse_advisor_env,
+)
+from cli.chat_events import model_span
+
+ADVISOR_TEMPERATURE = 0.2
+PURPOSE = "advisor"
+
+
+def _budget_for(state: object, config: AdvisorConfig) -> AdvisorBudget:
+    """The session's budget. Caps are re-read from the config each turn; the counts are kept."""
+    budget = getattr(state, "_advisor_budget", None)
+    if not isinstance(budget, AdvisorBudget):
+        budget = AdvisorBudget(max_session=config.max_session, max_turn=config.max_turn)
+        state._advisor_budget = budget
+    budget.max_session = config.max_session
+    budget.max_turn = config.max_turn
+    return budget
+
+
+def _advisor_state(state: object, config: AdvisorConfig) -> SimpleNamespace:
+    """The state the advisor's call runs under: its own provider and model, the session's log
+    and energy session. The energy gate and the ledger read the same fields as for chat."""
+    return SimpleNamespace(
+        backend_id=config.provider,
+        server_model=config.model,
+        params=SimpleNamespace(
+            max_new_tokens=ADVICE_MAX_TOKENS, temperature=ADVISOR_TEMPERATURE
+        ),
+        project_root=getattr(state, "project_root", None),
+        memory_session=getattr(state, "memory_session", ""),
+        events=getattr(state, "events", None),
+        energy=ensure_energy(state),
+        _energy_purpose=PURPOSE,
+    )
+
+
+def advisor_complete(
+    state: object, config: AdvisorConfig, messages: list[dict[str, str]]
+) -> str:
+    """One advisor request without tools. Raises AdvisorDeclined when the energy cap stops it."""
+    view = _advisor_state(state, config)
+    blocked = guard_completion(view, ADVICE_MAX_TOKENS, purpose=PURPOSE)
+    if blocked:
+        raise AdvisorDeclined(blocked)
+    from backend.chat_resolve import server_chat_complete
+
+    with model_span(
+        view,
+        messages=len(messages),
+        tools=0,
+        max_new_tokens=ADVICE_MAX_TOKENS,
+        temperature=ADVISOR_TEMPERATURE,
+        request_messages=messages,
+    ) as call:
+        result = server_chat_complete(
+            config.provider,
+            model=config.model,
+            messages=messages,
+            max_new_tokens=ADVICE_MAX_TOKENS,
+            temperature=ADVISOR_TEMPERATURE,
+            tools=None,
+        )
+        call.record(result)
+    record_completion(view, result, purpose=PURPOSE)
+    return str(getattr(result, "text", "") or "")
+
+
+def make_advisor(
+    state: object, say: Callable[[str], None] | None = None
+) -> Advisor | None:
+    """The advisor for a turn, or None when the route is off or cannot run. A reason it cannot
+    run is said once per session through say, so a misconfigured switch is not silent."""
+    config, problem = parse_advisor_env()
+    if config is None:
+        _say_once(state, say, problem)
+        return None
+    if not is_api_backend(config.provider):
+        _say_once(
+            state,
+            say,
+            f"{ADVISOR_MODEL_ENV} names {config.provider}, which is not a hosted API",
+        )
+        return None
+    if not provider_api_key(config.provider):
+        _say_once(state, say, f"no API key for {config.provider}; the advisor is off")
+        return None
+    budget = _budget_for(state, config)
+    return Advisor(
+        config, budget, lambda messages: advisor_complete(state, config, messages)
+    )
+
+
+def _say_once(state: object, say: Callable[[str], None] | None, problem: str) -> None:
+    if not problem or say is None or getattr(state, "_advisor_said", "") == problem:
+        return
+    state._advisor_said = problem
+    say(f"(advisor off: {problem})")
