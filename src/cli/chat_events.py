@@ -346,6 +346,23 @@ class ChatEvents:
             data={"kind": kind, "name": name, "detail": capped_text(detail)},
         )
 
+    def advisor(
+        self, *, trigger: str, outcome: str, reason: str, text: str, provider: str, model: str
+    ) -> None:
+        self.log.emit(
+            "advisor.consult",
+            span_id=new_span_id(),
+            parent_span_id=self.parent_span,
+            data={
+                "trigger": trigger,
+                "outcome": outcome,
+                "provider": provider,
+                "model": model,
+                "reason": capped_text(reason),
+                "advice": capped_text(text),
+            },
+        )
+
     def compaction(
         self,
         *,
@@ -549,6 +566,30 @@ def guard_event(state: object, *, kind: str, name: str, detail: str) -> None:
     if events is None:
         return
     events.guard(kind=kind, name=name, detail=detail)
+
+
+def advisor_event(
+    state: object,
+    *,
+    trigger: str,
+    outcome: str,
+    reason: str,
+    text: str,
+    provider: str,
+    model: str,
+) -> None:
+    """One advisor checkpoint: advised, skipped (budget, energy, empty) or error."""
+    events = events_of(state)
+    if events is None:
+        return
+    events.advisor(
+        trigger=trigger,
+        outcome=outcome,
+        reason=reason,
+        text=text,
+        provider=provider,
+        model=model,
+    )
 
 
 def tool_event(
