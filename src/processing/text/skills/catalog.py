@@ -15,6 +15,7 @@ class SkillRoot:
     path: Path
     label: str
     writable: bool
+    project_local: bool = False  # repo-controlled: loaded only for a trusted repo
 
 
 @dataclass
@@ -43,7 +44,7 @@ def resolve_roots(project_root: Path) -> list[SkillRoot]:
     roots: list[SkillRoot] = []
     seen: set[str] = set()
 
-    def add(path: Path, label: str, writable: bool) -> None:
+    def add(path: Path, label: str, writable: bool, project_local: bool = False) -> None:
         try:
             resolved = path.expanduser()
         except Exception:
@@ -54,7 +55,9 @@ def resolve_roots(project_root: Path) -> list[SkillRoot]:
         if key in seen:
             return
         seen.add(key)
-        roots.append(SkillRoot(path=resolved, label=label, writable=writable))
+        roots.append(
+            SkillRoot(path=resolved, label=label, writable=writable, project_local=project_local)
+        )
 
     override = os.environ.get("SOPHON_SKILLS_DIRS", "").strip()
     if override:
@@ -65,11 +68,11 @@ def resolve_roots(project_root: Path) -> list[SkillRoot]:
         return roots
 
     home = _home()
-    add(project_root / ".sophon" / "skills", "project", True)
+    add(project_root / ".sophon" / "skills", "project", True, project_local=True)
     add(home / ".sophon" / "skills", "user", True)
-    add(project_root / ".cursor" / "skills", "cursor:project", False)
+    add(project_root / ".cursor" / "skills", "cursor:project", False, project_local=True)
     add(home / ".cursor" / "skills", "cursor:user", False)
-    add(project_root / ".claude" / "skills", "claude:project", False)
+    add(project_root / ".claude" / "skills", "claude:project", False, project_local=True)
     add(home / ".claude" / "skills", "claude:user", False)
     return roots
 
@@ -122,14 +125,24 @@ def catalog_chars_from_env() -> int:
 @dataclass
 class SkillCatalog:
     project_root: Path
+    # Same trust as the repo's AGENTS.md: project-local skills are repo text, so they load only
+    # when the repo is trusted. Default False: an untrusted repo never adds skills to the prompt.
+    project_trusted: bool = False
     entries: list[SkillEntry] = field(default_factory=list)
     shadowed: list[tuple[str, str, str]] = field(default_factory=list)
+    # Project-local skill dirs that exist but were not loaded because the repo is untrusted.
+    untrusted_dirs: list[str] = field(default_factory=list)
     _by_name: dict[str, SkillEntry] = field(default_factory=dict)
 
     def refresh(self) -> "SkillCatalog":
         by_name: dict[str, SkillEntry] = {}
         shadowed: list[tuple[str, str, str]] = []
+        untrusted: list[str] = []
         for root in resolve_roots(self.project_root):
+            if root.project_local and not self.project_trusted:
+                if root.path.is_dir():
+                    untrusted.append(str(root.path))
+                continue
             for entry in _scan_root(root):
                 existing = by_name.get(entry.name)
                 if existing is not None:
@@ -138,6 +151,7 @@ class SkillCatalog:
                 by_name[entry.name] = entry
         self.entries = sorted(by_name.values(), key=lambda e: e.name)
         self.shadowed = shadowed
+        self.untrusted_dirs = untrusted
         self._by_name = by_name
         return self
 

@@ -36,8 +36,6 @@ Product constraints and intended architecture: [VISION.md](VISION.md), [directio
         - TODO(G8): narrow default tool set for small local routes via `tools:` on a built-in profile. Defer MCP schemas behind a search tool once they pass a share of the window
         - TODO(G9): Anthropic `cache_control` breakpoints after the stable layers; ledger rows split cache reads and writes
     - Security
-        - TODO(G10): option 2 never persists a wildcard for an interpreter, shell or package runner (`python *`, `bash *`, `npm run *`, `uv run *`). `harness/match.py` `infer_persist_rules`
-        - TODO(G11): skills catalog reads `.cursor/skills` and `.claude/skills` of a project only when the root is trusted, as `processing/text/context/rules.py` does for AGENTS.md
         - TODO(G12): stdio MCP servers run inside a sandbox profile, with a pinned package version (amended in `direction/next-mcp-stdio-scrape.md`)
         - TODO(G13): after untrusted content (scrape, web, mail) enters a session, outbound and write-shaped tools switch to ask
         - Open: G14 sandbox residuals stay in `direction/sandbox.md` steps 9-10 and the D4-D5 items above

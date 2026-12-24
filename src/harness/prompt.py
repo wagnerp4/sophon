@@ -23,7 +23,7 @@ def format_permission_prompt(
     persist: str = "2",
     deny: str = "3",
 ) -> str:
-    persist_rules = ", ".join(request.persist_rules) if request.persist_rules else request.tool
+    persist_rules = ", ".join(request.persist_rules) if request.persist_rules else "nothing"
     lines = [
         f"Allow {request.tool}?",
         f"cwd: {request.cwd or '-'}",
@@ -33,11 +33,14 @@ def format_permission_prompt(
         f"{once} allow this time",
         f"{persist} add command to allow-list",
         f"{deny} decline",
-        "On Windows the command is PowerShell. Option 2 stores a prefix, not the full line.",
+        "On Windows the command is PowerShell. Option 2 stores the program as a prefix,",
+        "except shells, interpreters and runners, which store the exact command.",
         "Left and right move. Enter confirms.",
     ]
     if request.reason:
         lines.insert(1, f"reason: {request.reason}")
+    if request.persist_note:
+        lines.insert(-1, f"note: {redact_secrets(request.persist_note)}")
     return "\n".join(lines)
 
 

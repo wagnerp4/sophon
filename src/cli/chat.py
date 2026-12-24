@@ -4283,6 +4283,13 @@ def _cmd_skill(state: _SessionState, arg: str) -> bool:
 
     if sub in ("list", ""):
         catalog.refresh()
+        from cli.host.launch import escape_controls
+
+        for untrusted in catalog.untrusted_dirs:
+            _emit(
+                f"skills: not loaded from {escape_controls(untrusted)}: this repo is not "
+                "trusted (/rules trust loads its AGENTS.md and skills)"
+            )
         if not catalog.entries:
             _emit("skills: (none found)")
             return False
@@ -6008,6 +6015,7 @@ def prepare_shell_chat_session(
 
     enable_thinking = _thinking_default(params.thinking)
     root = sophon_project_root()
+    from cli.rules_commands import project_skills_trusted
     quantization = resolve_cli_quantization(qbit=params.qbit, quantization=params.quantization)
     if is_server_backend(backend_id) and server_model:
         model_path_str = f"{backend_id}:{server_model}"
@@ -6076,7 +6084,7 @@ def prepare_shell_chat_session(
         memory_recall_turns=max(int(params.memory_recall_turns), 0),
         memory_layer=memory_layer,
         memory_budget=memory_budget,
-        skill_catalog=open_skill_catalog(root),
+        skill_catalog=open_skill_catalog(root, project_trusted=project_skills_trusted(root)),
         tts_enabled=bool(tts_opts.tts_enabled),
         tts_plain_text=not bool(tts_opts.tts_raw_output),
         tts_model_id=str(tts_opts.tts_model),
@@ -6116,6 +6124,7 @@ def prepare_chat_session(
 
     enable_thinking = _thinking_default(params.thinking)
     root = sophon_project_root()
+    from cli.rules_commands import project_skills_trusted
     preset_key = params.preset
     if params.preset is not None:
         resolved_model_dir = resolve_preset_dir(params.preset, root)
@@ -6193,7 +6202,7 @@ def prepare_chat_session(
         memory_recall_turns=max(int(params.memory_recall_turns), 0),
         memory_layer=memory_layer,
         memory_budget=memory_budget,
-        skill_catalog=open_skill_catalog(root),
+        skill_catalog=open_skill_catalog(root, project_trusted=project_skills_trusted(root)),
         tts_enabled=bool(tts_opts.tts_enabled),
         tts_plain_text=not bool(tts_opts.tts_raw_output),
         tts_model_id=str(tts_opts.tts_model),

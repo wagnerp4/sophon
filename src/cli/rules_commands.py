@@ -16,6 +16,7 @@ from typing import Any
 from processing.text.context.rules import (
     RulesBlock,
     RulesLoader,
+    repo_root,
     rules_cap_from_env,
 )
 
@@ -82,6 +83,11 @@ def read_trusted_roots() -> set[str]:
 def is_trusted(root: Path) -> bool:
     """Exact (normalised, resolved) match against the trust file; never a prefix match."""
     return _key(root) in read_trusted_roots()
+
+
+def project_skills_trusted(root: Path | str) -> bool:
+    """Project-local skills (.sophon, .cursor, .claude) load under the same trust as AGENTS.md."""
+    return is_trusted(repo_root(Path(root)))
 
 
 def _write_trusted_roots(*, add: str | None = None, remove: str | None = None) -> str:
