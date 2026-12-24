@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import sys
 import unittest
 from pathlib import Path
@@ -10,7 +11,6 @@ _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from cli.eval_commands import format_eval_help
 from eval.agent import slash
 from eval.agent.report import SuiteReport
 
@@ -98,7 +98,12 @@ class SlashTests(unittest.TestCase):
 
 
 class HelpTests(unittest.TestCase):
+    @unittest.skipUnless(
+        importlib.util.find_spec("torch"), "cli.eval_commands imports torch"
+    )
     def test_eval_help_lists_the_agent_suite(self) -> None:
+        from cli.eval_commands import format_eval_help
+
         self.assertIn("/eval agent", format_eval_help())
 
 
