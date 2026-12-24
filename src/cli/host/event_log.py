@@ -1,0 +1,179 @@
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import math
+import os
+import re
+import sys
+import threading
+import uuid
+from pathlib import Path
+from typing import Any, TextIO
+
+# Bump when a field is renamed, removed or changes meaning. Adding fields keeps the version.
+SCHEMA_VERSION = 1
+# Per string value in an event. Longer text keeps its head and says how much was cut.
+MAX_TEXT_CHARS = 16_000
+REDACTED = "[redacted]"
+_MAX_DEPTH = 24
+_OFF_VALUES = frozenset({"0", "false", "no", "off"})
+_ON_VALUES = frozenset({"", "1", "true", "yes", "on"})
+_SECRET_KEY_PARTS = (
+    "api_key",
+    "apikey",
+    "password",
+    "passwd",
+    "secret",
+    "authorization",
+    "cookie",
+    "credential",
+    "private_key",
+)
+_BEARER = re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+")
+
+
+def new_span_id() -> str:
+    """A random id for one span (run, turn, model call, tool call or compaction)."""
+    return uuid.uuid4().hex[:16]
+
+
+def is_secret_key(key: str) -> bool:
+    """True for names such as api_key or access_token; token counts stay visible."""
+    lowered = key.lower()
+    if lowered.endswith("tokens"):
+        return False
+    if lowered == "token" or lowered.endswith(("_token", "-token")):
+        return True
+    return any(part in lowered for part in _SECRET_KEY_PARTS)
+
+
+def redact_text(text: str) -> str:
+    """Mask key-shaped strings and bearer credentials in free text."""
+    from cli.key_prompt import redact_secrets
+
+    return _BEARER.sub("Bearer " + REDACTED, redact_secrets(text))
+
+
+def redact_value(value: Any, *, depth: int = 0) -> Any:
+    """A JSON-ready copy of value with secrets masked and long strings capped."""
+    if depth > _MAX_DEPTH:
+        return REDACTED
+    if isinstance(value, dict):
+        out: dict[str, Any] = {}
+        for key, item in value.items():
+            name = str(key)
+            out[name] = (
+                REDACTED if is_secret_key(name) else redact_value(item, depth=depth + 1)
+            )
+        return out
+    if isinstance(value, (list, tuple, set)):
+        return [redact_value(item, depth=depth + 1) for item in value]
+    if isinstance(value, str):
+        return capped_text(value)["text"]
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    return capped_text(str(value))["text"]
+
+
+def capped_text(text: str, limit: int = MAX_TEXT_CHARS) -> dict[str, Any]:
+    """Redacted text up to limit characters, with a marker and flags when cut."""
+    raw_len = len(text)
+    clean = redact_text(text)
+    if len(clean) <= limit:
+        return {"text": clean, "truncated": False, "chars": raw_len}
+    omitted = len(clean) - limit
+    marker = f"\n[truncated: {omitted} chars omitted]"
+    return {"text": clean[:limit] + marker, "truncated": True, "chars": raw_len}
+
+
+def event_log_path_from_env(session_id: str) -> Path | None:
+    """SOPHON_EVENT_LOG: 0/off disables; 1/on or unset writes one file per session; any other value is the file."""
+    raw = os.environ.get("SOPHON_EVENT_LOG", "1").strip()
+    lowered = raw.lower()
+    if lowered in _OFF_VALUES:
+        return None
+    if lowered in _ON_VALUES:
+        from utils.device.env_bootstrap import sophon_chat_logs_dir
+
+        return sophon_chat_logs_dir() / f"events-{session_id}.jsonl"
+    return Path(raw).expanduser()
+
+
+class EventLog:
+    """Appends one JSON object per line and flushes each line before returning."""
+
+    def __init__(self, path: Path, session_id: str) -> None:
+        self.path = path.expanduser().resolve()
+        self.session_id = session_id
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        # Held open for the session; closed by close(), not by a with-block.
+        self._file: TextIO | None = open(self.path, "a", encoding="utf-8")  # noqa: SIM115
+        self._lock = threading.Lock()
+        self._seq = 0
+
+    @property
+    def closed(self) -> bool:
+        return self._file is None
+
+    def emit(
+        self,
+        event_type: str,
+        *,
+        span_id: str | None = None,
+        parent_span_id: str | None = None,
+        data: dict[str, Any] | None = None,
+    ) -> None:
+        """Write one event. A write error turns the log off and says so on stderr; the chat goes on."""
+        with self._lock:
+            if self._file is None:
+                return
+            self._seq += 1
+            record = {
+                "schema": SCHEMA_VERSION,
+                "seq": self._seq,
+                "ts": _dt.datetime.now(_dt.UTC).isoformat(timespec="milliseconds"),
+                "session_id": self.session_id,
+                "type": event_type,
+                "span_id": span_id,
+                "parent_span_id": parent_span_id,
+                "data": redact_value(data or {}),
+            }
+            line = json.dumps(
+                record, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+            )
+            try:
+                self._file.write(line + "\n")
+                self._file.flush()
+            except OSError as exc:
+                print(f"(event log disabled: {exc})", file=sys.stderr)
+                self._file.close()
+                self._file = None
+
+    def close(self) -> None:
+        with self._lock:
+            if self._file is not None:
+                self._file.close()
+                self._file = None
+
+
+def read_events(path: Path) -> list[dict[str, Any]]:
+    """Parse a log. A torn last line (crash mid-write) is dropped; a bad line elsewhere raises."""
+    raw = Path(path).read_text(encoding="utf-8")
+    lines = raw.split("\n")
+    events: list[dict[str, Any]] = []
+    for index, line in enumerate(lines):
+        if not line.strip():
+            continue
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError as exc:
+            if index == len(lines) - 1:
+                break
+            raise ValueError(f"{path}: line {index + 1} is not JSON: {exc}") from exc
+        if not isinstance(item, dict):
+            raise ValueError(f"{path}: line {index + 1} is not a JSON object")  # noqa: TRY004
+        events.append(item)
+    return events

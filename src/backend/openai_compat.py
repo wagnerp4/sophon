@@ -96,6 +96,7 @@ class ChatCompletionResult:
     completion_tokens: int | None = None
     finish_reason: str | None = None
     reasoning: str | None = None
+    cached_tokens: int | None = None  # prompt tokens served from the provider's cache, when reported
 
 
 def _parse_tool_calls(message: dict[str, Any]) -> list[ToolCall]:
@@ -226,6 +227,7 @@ def chat_completions(
         )
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    cached_tokens: int | None = None
     usage = data.get("usage") if isinstance(data, dict) else None
     if isinstance(usage, dict):
         try:
@@ -233,6 +235,9 @@ def chat_completions(
                 prompt_tokens = int(usage["prompt_tokens"])
             if usage.get("completion_tokens") is not None:
                 completion_tokens = int(usage["completion_tokens"])
+            details = usage.get("prompt_tokens_details")
+            if isinstance(details, dict) and details.get("cached_tokens") is not None:
+                cached_tokens = int(details["cached_tokens"])
         except (TypeError, ValueError):
             pass
     return ChatCompletionResult(
@@ -242,4 +247,5 @@ def chat_completions(
         completion_tokens=completion_tokens,
         finish_reason=finish_reason,
         reasoning=reasoning or None,
+        cached_tokens=cached_tokens,
     )
