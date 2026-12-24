@@ -32,6 +32,9 @@ EVAL_TOOLS: tuple[dict[str, Any], ...] = (
 )
 # Calls allowed without a prompt. Each shell_exec still passes the circuit breaker and the sandbox.
 EVAL_ALLOW_RULES = ("shell_exec", "shell_pwd", "shell_cd", "shell_ls", "shell_read")
+# Hooks the eval runs: none. Attempts measure the harness as configured, so hooks are added to a
+# suite only by a change that runs them (docs/direction/hooks.md). The spec records this set.
+EVAL_HOOKS: tuple[str, ...] = ()
 
 
 @dataclass

@@ -10,13 +10,17 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
+from cli.advisor import Advisor, AdvisorBudget, AdvisorConfig
+from cli.advisor_call import advisor_complete
 from cli.agent_runtime import complete_chat_turn, run_tool_loop
 from eval.agent.metrics import (
     STOP_COMPLETED,
     STOP_ERROR,
     STOP_MAX_ROUNDS,
     STOP_TIMEOUT,
+    AdvisorMeter,
     AttemptTimeout,
     Clock,
     CompleteFn,
@@ -58,6 +62,9 @@ class AttemptSpec:
     sandbox: str = "workspace-write"
     command_timeout_s: float = 120.0
     check_timeout_s: float = DEFAULT_CHECK_TIMEOUT_S
+    # The advisor every attempt runs with, or None for none. It is part of the suite, not the
+    # environment: SOPHON_ADVISOR does not reach an eval run.
+    advisor: AdvisorConfig | None = None
 
 
 @dataclass
@@ -75,12 +82,19 @@ def run_attempt(
     complete_turn: CompleteFn | None = None,
     keep_workdir: bool = False,
     clock: Clock = time.monotonic,
+    energy_root: Path | None = None,
 ) -> AttemptResult:
     """Run one attempt in a fresh workdir and grade the state it ends in.
 
     complete_turn defaults to the chat backend; tests pass a scripted one. Anything the model or
     the backend does wrong is recorded in the RunRecord and never raised, so a suite keeps going.
+    energy_root is the folder whose energy ledger records advisor spend. It must outlive the
+    attempt's workdir, so the suite passes the sophon checkout. Needed when spec.advisor is set.
     """
+    if spec.advisor is not None and energy_root is None:
+        raise ValueError(
+            "an advisor run needs energy_root, where its spend is recorded"
+        )
     started = clock()
     deadline = started + task.budget.timeout_s
     base = complete_turn or complete_chat_turn
@@ -108,6 +122,8 @@ def run_attempt(
         harness=harness,
         shell_session=session,
     )
+    advisor_meter = AdvisorMeter()
+    advisor = _attempt_advisor(spec.advisor, state, energy_root, advisor_meter)
     messages: list[dict[str, object]] = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": task.instruction},
@@ -123,6 +139,7 @@ def run_attempt(
             tools=list(EVAL_TOOLS),
             execute_tool=executor,
             complete_turn=meter,
+            advisor=advisor,
         )
         rounds = outcome.rounds
         tool_calls = len(outcome.tools)
@@ -165,9 +182,35 @@ def run_attempt(
         check_exit=check_exit,
         check_output=check_output,
         workdir=str(workdir) if keep_workdir else None,
+        advisor_calls=advisor_meter.calls,
+        advisor_input_tokens=advisor_meter.input_tokens,
+        advisor_output_tokens=advisor_meter.output_tokens,
     )
     _discard(workdir, keep_workdir)
     return AttemptResult(record, messages)
+
+
+def _attempt_advisor(
+    config: AdvisorConfig | None,
+    state: AttemptState,
+    energy_root: Path | None,
+    meter: AdvisorMeter,
+) -> Advisor | None:
+    """The advisor for one attempt: its own budget (an attempt is one session), and spend that is
+    ledgered under energy_root, not under the workdir that is removed after the attempt."""
+    if config is None or energy_root is None:
+        return None
+    ledger_state = SimpleNamespace(
+        project_root=energy_root, events=state.events, memory_session=""
+    )
+    budget = AdvisorBudget(max_session=config.max_session, max_turn=config.max_turn)
+    return Advisor(
+        config,
+        budget,
+        lambda messages: advisor_complete(
+            ledger_state, config, messages, on_usage=meter.add
+        ),
+    )
 
 
 def _infra_record(

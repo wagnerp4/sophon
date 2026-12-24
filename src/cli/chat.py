@@ -2932,7 +2932,7 @@ def _cmd_rag_index(state: _SessionState, arg: str) -> bool:
 @_register(
     "eval",
     "Benchmarks: /eval | /eval model [task] [N] | /eval rag [N] | "
-    "/eval agent [smoke|all|IDS] [N] | /eval train.",
+    "/eval agent [smoke|all|IDS] [N] [advisor=PROVIDER:MODEL] | /eval train.",
 )
 def _cmd_eval(state: _SessionState, arg: str) -> bool:
     from cli.eval_commands import (

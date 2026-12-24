@@ -12,6 +12,7 @@ import os
 import sys
 from pathlib import Path
 
+from cli.advisor_call import suite_advisor
 from cli.setup_recommend import server_quant_label
 from eval.agent.attempt import AttemptSpec
 from eval.agent.report import format_table
@@ -83,6 +84,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--out-dir", default=None, help="results folder (default: data/exps/agent)"
     )
     parser.add_argument(
+        "--advisor",
+        default=None,
+        metavar="PROVIDER:MODEL",
+        help="advisor model for every attempt, a hosted API (default: none)",
+    )
+    parser.add_argument(
         "--keep-workdirs",
         action="store_true",
         help="keep each attempt's folder for inspection",
@@ -139,6 +146,12 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
+    advisor = None
+    if args.advisor:
+        advisor, problem = suite_advisor(args.advisor)
+        if advisor is None:
+            print(f"sophon-cli eval-agent: --advisor {problem}", file=sys.stderr)
+            return 2
     spec = AttemptSpec(
         backend_id=args.backend,
         model=args.model,
@@ -147,6 +160,7 @@ def main(argv: list[str] | None = None) -> int:
         max_new_tokens=args.max_new_tokens,
         sandbox=args.sandbox,
         command_timeout_s=args.command_timeout_s,
+        advisor=advisor,
     )
     out_dir = (
         Path(args.out_dir).expanduser().resolve() if args.out_dir else default_out_dir()

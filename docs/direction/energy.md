@@ -122,7 +122,7 @@ If the advisor is unavailable, the turn goes on without advice and the chat says
 
 `/energy advisor` shows the route for this session (on, its model and the calls so far). `/energy advisor on` and `/energy advisor off` override `SOPHON_ADVISOR` for the session; `/energy advisor auto` returns to the environment.
 
-Not done yet: subagents and `/eval agent` do not pass an advisor, so they run as before.
+`/eval agent` and `sophon-cli eval-agent` use an advisor only when the suite names one. See the [agent eval reference](../reference/agent-eval.md#advisor).
 
 ## Non-goals
 

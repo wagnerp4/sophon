@@ -19,6 +19,7 @@ from cli.advisor import (
     AdvisorConfig,
     AdvisorDeclined,
     parse_advisor_env,
+    parse_advisor_model,
 )
 from cli.chat_events import model_span
 
@@ -57,9 +58,13 @@ def _advisor_state(state: object, config: AdvisorConfig) -> SimpleNamespace:
 
 
 def advisor_complete(
-    state: object, config: AdvisorConfig, messages: list[dict[str, str]]
+    state: object,
+    config: AdvisorConfig,
+    messages: list[dict[str, str]],
+    on_usage: Callable[[int, int], None] | None = None,
 ) -> str:
-    """One advisor request without tools. Raises AdvisorDeclined when the energy cap stops it."""
+    """One advisor request without tools. Raises AdvisorDeclined when the energy cap stops it.
+    on_usage, when given, gets the prompt and completion tokens the reply reports (0 when unknown)."""
     view = _advisor_state(state, config)
     blocked = guard_completion(view, ADVICE_MAX_TOKENS, purpose=PURPOSE)
     if blocked:
@@ -84,7 +89,27 @@ def advisor_complete(
         )
         call.record(result)
     record_completion(view, result, purpose=PURPOSE)
+    if on_usage is not None:
+        prompt = getattr(result, "prompt_tokens", None)
+        completion = getattr(result, "completion_tokens", None)
+        on_usage(
+            prompt if isinstance(prompt, int) else 0,
+            completion if isinstance(completion, int) else 0,
+        )
     return str(getattr(result, "text", "") or "")
+
+
+def suite_advisor(spec: str) -> tuple[AdvisorConfig | None, str]:
+    """The advisor a suite runs with, named on its command line as provider:model. It ignores
+    SOPHON_ADVISOR and /energy advisor, so a suite's result names the advisor it actually used."""
+    config, problem = parse_advisor_model(spec)
+    if config is None:
+        return None, problem
+    if not is_api_backend(config.provider):
+        return None, f"{config.provider} is not a hosted API"
+    if not provider_api_key(config.provider):
+        return None, f"no API key for {config.provider}"
+    return config, ""
 
 
 def advisor_config_for(state: object) -> tuple[AdvisorConfig | None, str]:

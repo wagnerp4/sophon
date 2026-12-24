@@ -74,6 +74,10 @@ class SuiteReport:
     tokens_per_solved: float | None
     seconds_per_solved: float | None
     tokens_estimated: bool
+    # The advisor's spend, kept out of the model totals above. Zero when no advisor ran.
+    advisor_calls: int = 0
+    advisor_input_tokens: int = 0
+    advisor_output_tokens: int = 0
     tasks: list[TaskSummary] = field(default_factory=list)
     runs: list[dict[str, Any]] = field(default_factory=list)
 
@@ -122,6 +126,9 @@ def summarize(
         tokens_per_solved=_ratio(input_tokens + output_tokens, passes),
         seconds_per_solved=_ratio(wall, passes),
         tokens_estimated=any(record.tokens_estimated for record in records),
+        advisor_calls=sum(record.advisor_calls for record in records),
+        advisor_input_tokens=sum(record.advisor_input_tokens for record in records),
+        advisor_output_tokens=sum(record.advisor_output_tokens for record in records),
         tasks=summaries,
         runs=[record.to_json() for record in records],
     )
@@ -190,6 +197,15 @@ def format_table(report: SuiteReport) -> str:
         f"seconds per solved {_fmt(report.seconds_per_solved, '{:,.1f}')}  "
         f"invalid calls {_fmt(report.invalid_call_rate, '{:.1%}')}"
     )
+    advisor = report.harness.get("advisor")
+    if advisor:
+        lines.append(
+            f"advisor {advisor['provider']}:{advisor['model']}  calls {report.advisor_calls}  "
+            f"tokens {report.advisor_input_tokens + report.advisor_output_tokens:,} "
+            "(not in the totals above)"
+        )
+    else:
+        lines.append("advisor off")
     return "\n".join(lines)
 
 

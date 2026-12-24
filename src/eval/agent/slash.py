@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from cli.advisor_call import suite_advisor
 from cli.setup_recommend import server_quant_label
 from eval.agent.attempt import AttemptSpec
 from eval.agent.cli import LOCAL_BACKENDS, default_out_dir, default_tasks_dir
@@ -14,7 +15,20 @@ from eval.agent.task import load_agent_tasks, select_tasks
 from utils.device.env_bootstrap import sophon_project_root
 
 DEFAULT_SLASH_ATTEMPTS = 3
+ADVISOR_TOKEN = "advisor="
 Emit = Callable[[str], None]
+
+
+def _split_advisor(args: list[str]) -> tuple[list[str], str | None]:
+    """The arguments without an advisor=PROVIDER:MODEL token, and that token's value if any."""
+    rest: list[str] = []
+    advisor: str | None = None
+    for token in args:
+        if token.lower().startswith(ADVISOR_TOKEN):
+            advisor = token[len(ADVISOR_TOKEN) :]
+        else:
+            rest.append(token)
+    return rest, advisor
 
 
 def run_agent_slash(state: object, args: list[str], emit: Emit) -> None:
@@ -26,11 +40,18 @@ def run_agent_slash(state: object, args: list[str], emit: Emit) -> None:
             "(eval agent runs on a local server model: /backend lmstudio or /backend ollama, then /model NAME)"
         )
         return
+    args, advisor_spec = _split_advisor(args)
+    advisor = None
+    if advisor_spec is not None:
+        advisor, problem = suite_advisor(advisor_spec)
+        if advisor is None:
+            emit(f"(eval agent: advisor {problem})")
+            return
     selector = args[0] if args else "smoke"
     attempts = DEFAULT_SLASH_ATTEMPTS
     if len(args) >= 2:
         if not args[1].isdigit() or int(args[1]) < 1:
-            emit("usage: /eval agent [smoke|all|IDS] [N]")
+            emit("usage: /eval agent [smoke|all|IDS] [N] [advisor=PROVIDER:MODEL]")
             return
         attempts = int(args[1])
     tasks_dir = default_tasks_dir()
@@ -42,9 +63,10 @@ def run_agent_slash(state: object, args: list[str], emit: Emit) -> None:
     if not tasks:
         emit("(eval agent: no tasks selected)")
         return
-    spec = AttemptSpec(backend_id=backend, model=model)
+    spec = AttemptSpec(backend_id=backend, model=model, advisor=advisor)
+    note = f" with advisor {advisor.provider}:{advisor.model}" if advisor else ""
     emit(
-        f"eval agent: {len(tasks)} task(s) x {attempts} attempt(s) on {backend}:{model}"
+        f"eval agent: {len(tasks)} task(s) x {attempts} attempt(s) on {backend}:{model}{note}"
     )
     try:
         report, run_dir = run_suite(
