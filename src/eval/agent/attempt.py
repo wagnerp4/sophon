@@ -87,9 +87,7 @@ def run_attempt(
     try:
         workdir = make_workdir(task, parent=scratch_root)
     except OSError as exc:
-        return AttemptResult(
-            _infra_record(task, attempt, started, clock, f"workdir: {exc}"), []
-        )
+        return AttemptResult(_infra_record(task, attempt, started, clock, f"workdir: {exc}"), [])
     harness = build_harness(workdir, spec.sandbox)
     if harness.sandbox_profile is None:
         message = harness.resolve_sandbox().error or "sandbox unavailable"
@@ -140,9 +138,7 @@ def run_attempt(
     check_output = ""
     passed = False
     if stop not in (STOP_TIMEOUT, STOP_ERROR):
-        check = run_checker(
-            task, workdir, scratch_root / "checks", timeout_s=spec.check_timeout_s
-        )
+        check = run_checker(task, workdir, scratch_root / "checks", timeout_s=spec.check_timeout_s)
         passed = check.passed
         check_exit = check.exit_code
         check_output = check.output

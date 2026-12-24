@@ -62,15 +62,11 @@ class AttemptState:
 
 def build_harness(workdir: Path, sandbox: str) -> Harness:
     """A harness rooted in the workdir, with a fixed policy and no policy file read from disk."""
-    policy = Policy(
-        workspace=".", mode="agent", sandbox=sandbox, allow=list(EVAL_ALLOW_RULES)
-    )
+    policy = Policy(workspace=".", mode="agent", sandbox=sandbox, allow=list(EVAL_ALLOW_RULES))
     return Harness(project_root=workdir, policy=policy)
 
 
-def build_session(
-    harness: Harness, workdir: Path, command_timeout_s: float
-) -> ShellSession:
+def build_session(harness: Harness, workdir: Path, command_timeout_s: float) -> ShellSession:
     """A shell session set up the way the chat sets it for a profile, rooted in the workdir."""
     profile = harness.sandbox_profile
     session = ShellSession(cwd=workdir)
@@ -108,9 +104,7 @@ class ToolExecutor:
     def __init__(self, harness: Harness, session: ShellSession) -> None:
         self._harness = harness
         self._session = session
-        self._schemas = {
-            str(tool["function"]["name"]): tool["function"] for tool in EVAL_TOOLS
-        }
+        self._schemas = {str(tool["function"]["name"]): tool["function"] for tool in EVAL_TOOLS}
         self.invalid_calls = 0
         self.denials = 0
 
@@ -121,9 +115,7 @@ class ToolExecutor:
         if problem is not None:
             self.invalid_calls += 1
             return f"error: invalid tool call {name or '(no name)'}: {problem}"
-        if not isinstance(
-            args, dict
-        ):  # argument_problem has already rejected anything else
+        if not isinstance(args, dict):  # argument_problem has already rejected anything else
             raise TypeError("validated arguments must be a mapping")
         result = self._harness.authorize(name, args, cwd=self._session.cwd, ask=None)
         state.last_permission = result.permission

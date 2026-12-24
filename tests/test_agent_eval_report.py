@@ -102,15 +102,11 @@ class SummaryTests(unittest.TestCase):
             _run("alpha", 1, True, tokens=100, wall=2.0),
             _run("alpha", 2, False, tokens=300, wall=6.0, invalid=1),
             _run("beta", 1, True, tokens=500, wall=10.0, rounds=3),
-            _run(
-                "beta", 2, False, tokens=0, wall=1.0, infra=True, rounds=0, tool_calls=0
-            ),
+            _run("beta", 2, False, tokens=0, wall=1.0, infra=True, rounds=0, tool_calls=0),
         ]
 
     def test_pass_rate_is_the_mean_over_attempts(self) -> None:
-        report = summarize(
-            "smoke", "2026-12-24T00:00:00+00:00", HARNESS, self.tasks, self.records
-        )
+        report = summarize("smoke", "2026-12-24T00:00:00+00:00", HARNESS, self.tasks, self.records)
         self.assertEqual(report.attempts, 4)
         self.assertEqual(report.passes, 2)
         self.assertEqual(report.pass_rate, 0.5)

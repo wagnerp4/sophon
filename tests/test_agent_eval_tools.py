@@ -90,13 +90,9 @@ class ExecutorTests(unittest.TestCase):
         self.assertEqual(self.executor.denials, 0)
 
     def test_allowed_command_runs_in_the_workdir(self) -> None:
-        reply = self.executor(
-            self.state, _call("shell_exec", {"command": "echo hi > out.txt"})
-        )
+        reply = self.executor(self.state, _call("shell_exec", {"command": "echo hi > out.txt"}))
         self.assertNotIn("permission denied", reply)
-        self.assertEqual(
-            (self.workdir / "out.txt").read_text(encoding="utf-8").strip(), "hi"
-        )
+        self.assertEqual((self.workdir / "out.txt").read_text(encoding="utf-8").strip(), "hi")
         self.assertEqual(self.executor.invalid_calls, 0)
         self.assertEqual(self.state.last_permission, "allow")
 
