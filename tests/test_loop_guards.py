@@ -13,6 +13,9 @@ _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
+from unittest import mock
+
+from backend import openai_compat
 from backend.openai_compat import TRUNCATED_STOP_REASONS, ToolCall
 from cli import agent_runtime
 from cli.chat_events import ChatEvents
@@ -23,6 +26,28 @@ from cli.tool_guards import (
     RepeatGuard,
     tool_max_rounds_from_text,
 )
+from eval.agent.metrics import STOP_MALFORMED, loop_stop_reason
+
+# The financial-document-processor reply (Nemotron-3-Nano 4B, failure mode 2): a closing tag with
+# no opening one. Same text as tests/test_text_tool_calls.py.
+NEMOTRON_MALFORMED_REPLY = (
+    "Now I need to move files. Let's move all PDFs to invoices and JPG to other. But need to check "
+    "if any PDF is not invoice. Let's check other PDFs.\n\nCheck dx0AWchV01ZJ.pdf\n</parameter>\n"
+    "</function>\n</tool_call>"
+)
+TEXT_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "shell_read",
+            "parameters": {
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"],
+            },
+        },
+    }
+]
 
 
 def _completion(
@@ -331,6 +356,85 @@ class TruncatedReplyLoopTests(_LoopCase):
         executed: list[str] = []
         self.run_loop(script, executed)
         self.assertEqual(executed, ["shell_ls"])
+
+
+def _parsed_reply(content: str) -> openai_compat.ChatCompletionResult:
+    """A reply as the OpenAI-compatible backend returns it, with the text-call read on."""
+    reply = {"choices": [{"message": {"role": "assistant", "content": content}, "finish_reason": "stop"}]}
+    with mock.patch.object(openai_compat, "_http_json", return_value=reply):
+        return openai_compat.chat_completions(
+            "http://127.0.0.1:1234/v1",
+            model="nemotron-4b",
+            messages=[{"role": "user", "content": "move the files"}],
+            max_tokens=64,
+            tools=TEXT_TOOLS,
+            text_tool_calls=True,
+        )
+
+
+class MalformedCallLoopTests(_LoopCase):
+    def run_text_loop(self, replies: list[object], executed: list[str]):
+        script = _Script(replies)
+
+        def execute(_state: object, call: object) -> str:
+            executed.append(str(getattr(call, "name", "")))
+            return "ran"
+
+        outcome = agent_runtime.run_tool_loop(
+            self.state,
+            [{"role": "user", "content": "go"}],
+            tools=TEXT_TOOLS,
+            execute_tool=execute,
+            complete_turn=script,
+        )
+        return outcome, script
+
+    def test_a_malformed_call_is_sent_back_and_a_valid_retry_runs(self) -> None:
+        executed: list[str] = []
+        outcome, script = self.run_text_loop(
+            [
+                _parsed_reply(NEMOTRON_MALFORMED_REPLY),
+                _parsed_reply('<tool_call>{"name": "shell_read", "arguments": {"path": "a"}}</tool_call>'),
+                _parsed_reply("moved"),
+            ],
+            executed,
+        )
+        self.assertEqual(executed, ["shell_read"])
+        self.assertEqual(outcome.text, "moved")
+        self.assertEqual(outcome.stop_reason, "stop")
+        self.assertEqual(len(script.tools_seen), 3)
+        requests = [m["content"] for m in outcome.working if m["role"] == "user"]
+        self.assertIn(agent_runtime.malformed_call_request(TEXT_TOOLS, "</tool_call>"), requests)
+        self.assertIn("Tools offered: shell_read.", requests[1])
+        self.assertTrue(self.guard_details()[0].endswith("path=malformed-retry"))
+
+    def test_the_retries_run_out_and_the_turn_ends_malformed(self) -> None:
+        executed: list[str] = []
+        limit = agent_runtime.MALFORMED_CALL_RETRIES
+        outcome, script = self.run_text_loop(
+            [_parsed_reply(NEMOTRON_MALFORMED_REPLY) for _ in range(limit + 1)]
+            + [_completion("never asked")],
+            executed,
+        )
+        self.assertEqual(executed, [])
+        self.assertEqual(outcome.stop_reason, agent_runtime.MALFORMED_CALL_STOP)
+        self.assertEqual(outcome.text, NEMOTRON_MALFORMED_REPLY)
+        self.assertEqual(len(script.tools_seen), limit + 1)
+        self.assertEqual(self.guard_kinds(), ["parse_error"] * (limit + 1))
+
+    def test_each_retry_spends_a_round_so_the_round_cap_bounds_them(self) -> None:
+        self.state.tool_max_rounds = 1
+        outcome, script = self.run_text_loop(
+            [_parsed_reply(NEMOTRON_MALFORMED_REPLY) for _ in range(5)], []
+        )
+        self.assertEqual(len(script.tools_seen), 2)
+        self.assertEqual(outcome.stop_reason, agent_runtime.MALFORMED_CALL_STOP)
+
+    def test_a_malformed_reply_is_not_a_completed_run(self) -> None:
+        self.assertEqual(
+            loop_stop_reason(agent_runtime.MALFORMED_CALL_STOP, 0, 30), STOP_MALFORMED
+        )
+        self.assertEqual(STOP_MALFORMED, "malformed-call")
 
 
 class CancelLoopTests(_LoopCase):

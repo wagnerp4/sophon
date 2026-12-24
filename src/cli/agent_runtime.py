@@ -348,6 +348,26 @@ TRUNCATION_NUDGE = (
 TRUNCATION_PATH_NUDGE = "nudge"  # the task-mode request above
 TRUNCATION_PATH_GENERIC = "generic"  # the request for every other cut-off reply
 
+# A reply with a call marker that no call was read from is sent back this many times per turn.
+# Each retry is a model call that spends a round, so the round cap bounds it too.
+MALFORMED_CALL_RETRIES = 2
+MALFORMED_CALL_STOP = "malformed_call"  # the loop's stop reason when the retries run out
+
+
+def malformed_call_request(tools: list[dict], marker: str) -> str:
+    """The request that names the call format after a reply held a call that did not parse."""
+    names: list[str] = []
+    for tool in tools or []:
+        fn = tool.get("function") if isinstance(tool, dict) else None
+        if isinstance(fn, dict) and isinstance(fn.get("name"), str):
+            names.append(fn["name"])
+    offered = f" Tools offered: {', '.join(sorted(names))}." if names else ""
+    return (
+        f"Your last reply held a tool call ({marker}) that could not be read, so it was not run. "
+        "Send the call again as one complete block, with its opening and closing tags: "
+        '<tool_call>{"name": "<tool name>", "arguments": {...}}</tool_call>.' + offered
+    )
+
 
 def run_tool_loop(
     state: object,
@@ -388,6 +408,7 @@ def run_tool_loop(
                 working.append({"role": "user", "content": advice_message(advice, TURN_START)})
     stop_active = False  # a Stop hook has continued this turn: its next Stop run says so
     truncations = 0  # continuations spent on replies cut off by the token limit
+    malformed_retries = 0  # retries spent on replies whose call did not parse
     while True:
         if budget is not None:
             fit = fit_request(state, working, budget, overhead=overhead, say=say)
@@ -442,6 +463,37 @@ def run_tool_loop(
             if say is not None:
                 say("(reply still cut off by the token limit; the turn ends)")
             break
+        malformed = str(getattr(completion, "malformed_call", "") or "")
+        if malformed and not tool_calls:
+            # A call that did not parse is not a final answer: the model gets the format back.
+            spent = malformed_retries >= MALFORMED_CALL_RETRIES
+            if spent or (max_rounds is not None and round_i >= max_rounds):
+                guard_event(
+                    state,
+                    kind="parse_error",
+                    name="",
+                    detail=f"text tool call not read ({malformed}); retries used, the turn ends",
+                )
+                if say is not None:
+                    say("(a tool call in the reply could not be read; the turn ends)")
+                stop_reason = MALFORMED_CALL_STOP
+                break
+            malformed_retries += 1
+            round_i += 1
+            guard_event(
+                state,
+                kind="parse_error",
+                name="",
+                detail=(
+                    f"text tool call not read ({malformed}); asking the model to send it again "
+                    f"({malformed_retries} of {MALFORMED_CALL_RETRIES}); path=malformed-retry"
+                ),
+            )
+            if say is not None:
+                say("(a tool call in the reply could not be read; asking the model to send it again)")
+            working.append({"role": "assistant", "content": text if text.strip() else "(no reply)"})
+            working.append({"role": "user", "content": malformed_call_request(tools, malformed)})
+            continue
         if not tool_calls:
             # Before declaring done: a turn that used tools gets one look from the advisor.
             if advisor is not None and advisor.turn.actions and advisor.wants(BEFORE_DONE):
