@@ -72,6 +72,7 @@ Not in scope: a provider's own overflow error (CMP-10's compact-and-retry). The 
 1. Split `state.messages` into `prefix` (older than keep) and `tail` (last `KEEP_TURNS` user/assistant pairs, including their tool messages).
 2. If `prefix` is empty, no-op.
 3. Summarize `prefix` with the **current** model into one assistant-visible system or `user` summary message labeled `Conversation summary (compacted):`. The summary must list decisions, file paths, and open TODOs. It must not invent tool results.
+3a. Pin the user's constraints. Every sentence in the prefix's user messages that states a constraint (a cue such as "don't", "never", "always", "must", "avoid", "make sure") is copied verbatim into a `Pinned constraints (user-stated, verbatim):` section at the end of the note, one quoted line each. The code, not the model, writes that section: constraints from earlier summary notes are carried first, in their stored bytes, and any constraints section the model wrote is dropped. The in-turn path (`turn_compact`) pins the same way. Every request also restates the pinned lines in the last user turn (`Constraints in force`), so the stable prefix stays byte-identical.
 4. Replace `prefix` with that one message. Keep `tail`.
 5. Append a compact event to the chat log / turn trace: timestamp, n_removed, n_kept, chars before/after.
 6. Print a one-line HUD note: `(compacted N turns -> summary)`.

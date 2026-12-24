@@ -1957,6 +1957,7 @@ def _run_compact(state: _SessionState, *, force: bool) -> None:
         apply_summary,
         estimate_tokens,
         keep_turns,
+        pin_summary,
         split_prefix_tail,
         should_compact,
         summary_messages,
@@ -2006,6 +2007,7 @@ def _run_compact(state: _SessionState, *, force: bool) -> None:
             )
         _emit(text or "(compact failed; auto disabled for this session)")
         return
+    text = pin_summary(text, prefix)
     state.messages = apply_summary(text, tail)
     if state.events is not None:
         state.events.compaction(
