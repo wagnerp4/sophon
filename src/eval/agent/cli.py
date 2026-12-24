@@ -47,7 +47,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="all, smoke, or comma-separated task ids (default: smoke)",
     )
     parser.add_argument("--list", action="store_true", help="list the tasks and exit")
-    parser.add_argument("--attempts", type=int, default=3, help="attempts per task (default: 3)")
+    parser.add_argument(
+        "--attempts", type=int, default=3, help="attempts per task (default: 3)"
+    )
     parser.add_argument(
         "--backend",
         choices=LOCAL_BACKENDS,
@@ -61,15 +63,23 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--top-p", type=float, default=1.0)
-    parser.add_argument("--max-new-tokens", type=int, default=1024, help="per model call")
+    parser.add_argument(
+        "--max-new-tokens", type=int, default=1024, help="per model call"
+    )
     parser.add_argument(
         "--sandbox",
         default="workspace-write",
         help="sandbox profile (default: workspace-write)",
     )
-    parser.add_argument("--command-timeout-s", type=float, default=120.0, help="per shell command")
-    parser.add_argument("--tasks-dir", default=None, help="task folder (default: data/agent_tasks)")
-    parser.add_argument("--out-dir", default=None, help="results folder (default: data/exps/agent)")
+    parser.add_argument(
+        "--command-timeout-s", type=float, default=120.0, help="per shell command"
+    )
+    parser.add_argument(
+        "--tasks-dir", default=None, help="task folder (default: data/agent_tasks)"
+    )
+    parser.add_argument(
+        "--out-dir", default=None, help="results folder (default: data/exps/agent)"
+    )
     parser.add_argument(
         "--keep-workdirs",
         action="store_true",
@@ -98,7 +108,9 @@ def main(argv: list[str] | None = None) -> int:
     load_sophon_dotenv()
     args = build_parser().parse_args(argv)
     tasks_dir = (
-        Path(args.tasks_dir).expanduser().resolve() if args.tasks_dir else default_tasks_dir()
+        Path(args.tasks_dir).expanduser().resolve()
+        if args.tasks_dir
+        else default_tasks_dir()
     )
     try:
         tasks = load_agent_tasks(tasks_dir)
@@ -134,7 +146,9 @@ def main(argv: list[str] | None = None) -> int:
         sandbox=args.sandbox,
         command_timeout_s=args.command_timeout_s,
     )
-    out_dir = Path(args.out_dir).expanduser().resolve() if args.out_dir else default_out_dir()
+    out_dir = (
+        Path(args.out_dir).expanduser().resolve() if args.out_dir else default_out_dir()
+    )
     print(
         f"sophon-cli eval-agent: {len(selected)} task(s) x {args.attempts} attempt(s), {args.backend}:{args.model}"
     )

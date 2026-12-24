@@ -27,7 +27,11 @@ def wilson_interval(passes: int, attempts: int, z: float = Z_95) -> tuple[float,
     p = passes / attempts
     denom = 1.0 + z * z / attempts
     centre = (p + z * z / (2 * attempts)) / denom
-    half = z * math.sqrt(p * (1 - p) / attempts + z * z / (4 * attempts * attempts)) / denom
+    half = (
+        z
+        * math.sqrt(p * (1 - p) / attempts + z * z / (4 * attempts * attempts))
+        / denom
+    )
     return (max(0.0, centre - half), min(1.0, centre + half))
 
 
@@ -109,7 +113,8 @@ def summarize(
         passes=passes,
         pass_rate=_ratio(passes, attempts) or 0.0,
         pass_interval_95=wilson_interval(passes, attempts),
-        infra_error_rate=_ratio(sum(1 for r in records if r.infra_error), attempts) or 0.0,
+        infra_error_rate=_ratio(sum(1 for r in records if r.infra_error), attempts)
+        or 0.0,
         invalid_call_rate=_ratio(invalid, tool_calls),
         mean_rounds=_ratio(sum(r.rounds for r in records), attempts) or 0.0,
         input_tokens=input_tokens,
@@ -149,7 +154,9 @@ def write_report(report: SuiteReport, run_dir: Path) -> Path:
     """Write results.json into run_dir and return its path."""
     run_dir.mkdir(parents=True, exist_ok=True)
     path = run_dir / "results.json"
-    path.write_text(json.dumps(report.to_json(), ensure_ascii=False, indent=2), encoding="utf-8")
+    path.write_text(
+        json.dumps(report.to_json(), ensure_ascii=False, indent=2), encoding="utf-8"
+    )
     return path
 
 
@@ -159,7 +166,9 @@ def format_table(report: SuiteReport) -> str:
     model_name = report.harness.get("model", {}).get("name", "?")
     header = f"{'task':<28} {'kind':<11} {'pass':>5} {'rate':>6} {'rounds':>6} {'tok/solved':>11} {'s/solved':>9}"
     lines = [
-        (f"agent eval: suite={report.suite} attempts={report.attempts} model={model_name}"),
+        (
+            f"agent eval: suite={report.suite} attempts={report.attempts} model={model_name}"
+        ),
         (
             f"pass rate {report.pass_rate:.1%}  95% interval {low:.1%} to {high:.1%}  "
             f"infra errors {report.infra_error_rate:.1%}"

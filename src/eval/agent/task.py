@@ -21,8 +21,12 @@ _ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
 
 @dataclass(frozen=True)
 class TaskBudget:
-    max_rounds: int = DEFAULT_MAX_ROUNDS  # tool-loop rounds before the model must answer
-    timeout_s: float = DEFAULT_TIMEOUT_S  # wall clock for one attempt, model calls included
+    max_rounds: int = (
+        DEFAULT_MAX_ROUNDS  # tool-loop rounds before the model must answer
+    )
+    timeout_s: float = (
+        DEFAULT_TIMEOUT_S  # wall clock for one attempt, model calls included
+    )
 
 
 @dataclass(frozen=True)
@@ -35,7 +39,9 @@ class AgentTask:
     budget: TaskBudget
     fixture: dict[str, str]  # relative path in the workdir -> file text
     checker: str  # Python source; exit 0 passes. Runs in the workdir with python -I.
-    reference: dict[str, str]  # files that make the checker pass; used by tests, never by runs
+    reference: dict[
+        str, str
+    ]  # files that make the checker pass; used by tests, never by runs
     path: Path
 
 
@@ -56,7 +62,9 @@ def safe_relative_path(raw: object, where: str) -> str:
     text = _require_text(raw, where)
     path = Path(text)
     if path.is_absolute() or text.startswith(("~", "\\")) or ".." in path.parts:
-        raise ValueError(f"{where}: {text!r} must be a relative path inside the workdir")
+        raise ValueError(
+            f"{where}: {text!r} must be a relative path inside the workdir"
+        )
     return path.as_posix()
 
 
@@ -74,9 +82,17 @@ def _budget(raw: object, where: str) -> TaskBudget:
     data = _require_mapping(raw if raw is not None else {}, where)
     max_rounds = data.get("max_rounds", DEFAULT_MAX_ROUNDS)
     timeout_s = data.get("timeout_s", DEFAULT_TIMEOUT_S)
-    if isinstance(max_rounds, bool) or not isinstance(max_rounds, int) or max_rounds < 1:
+    if (
+        isinstance(max_rounds, bool)
+        or not isinstance(max_rounds, int)
+        or max_rounds < 1
+    ):
         raise ValueError(f"{where}.max_rounds: expected an integer of at least 1")
-    if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)) or timeout_s <= 0:
+    if (
+        isinstance(timeout_s, bool)
+        or not isinstance(timeout_s, (int, float))
+        or timeout_s <= 0
+    ):
         raise ValueError(f"{where}.timeout_s: expected a positive number")
     return TaskBudget(max_rounds=max_rounds, timeout_s=float(timeout_s))
 
@@ -87,7 +103,9 @@ def parse_task(raw: object, path: Path) -> AgentTask:
     data = _require_mapping(raw, where)
     task_id = _require_text(data.get("id"), f"{where}: id")
     if not _ID_RE.match(task_id):
-        raise ValueError(f"{where}: id {task_id!r} must be lowercase letters, digits and hyphens")
+        raise ValueError(
+            f"{where}: id {task_id!r} must be lowercase letters, digits and hyphens"
+        )
     if task_id != path.stem:
         raise ValueError(f"{where}: id {task_id!r} must match the file name")
     kind = _require_text(data.get("kind"), f"{where}: kind")

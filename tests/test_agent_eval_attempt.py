@@ -66,7 +66,9 @@ class ScriptedBackend:
         self._steps = list(steps)
         self.calls = 0
 
-    def __call__(self, state: object, messages: list, tools: list | None) -> ChatCompletionResult:
+    def __call__(
+        self, state: object, messages: list, tools: list | None
+    ) -> ChatCompletionResult:
         self.calls += 1
         if not self._steps:
             return _say("nothing more to do")
@@ -172,13 +174,17 @@ class AttemptTests(unittest.TestCase):
 
     def test_max_rounds_ends_the_loop_and_still_grades_the_state(self) -> None:
         steps = [_shell("true"), _shell("true"), _say("final")]
-        result, backend = self._run(_task(TaskBudget(max_rounds=2, timeout_s=120)), steps)
+        result, backend = self._run(
+            _task(TaskBudget(max_rounds=2, timeout_s=120)), steps
+        )
         record = result.record
         self.assertEqual(record.stop_reason, STOP_MAX_ROUNDS)
         self.assertEqual(record.rounds, 2)
         self.assertEqual(record.model_calls, 3)
         self.assertEqual(backend.calls, 3)
-        self.assertFalse(record.passed)  # a.txt was never changed, so the checker fails it
+        self.assertFalse(
+            record.passed
+        )  # a.txt was never changed, so the checker fails it
 
     def test_time_budget_stops_before_the_next_model_call(self) -> None:
         backend = ScriptedBackend([_say("never reached")])

@@ -45,12 +45,18 @@ def _write_task(folder: Path, task_id: str, *, smoke: bool) -> None:
     (folder / f"{task_id}.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
 
 
-def _fixing_backend(state: object, messages: list, tools: list | None) -> ChatCompletionResult:
+def _fixing_backend(
+    state: object, messages: list, tools: list | None
+) -> ChatCompletionResult:
     """Writes the fix on the first call it sees, then answers. Same script for every attempt."""
     if any(message.get("role") == "tool" for message in messages):
         return ChatCompletionResult(text="done", prompt_tokens=50, completion_tokens=4)
-    call = ToolCall(id="k", name="shell_exec", arguments={"command": "echo two > a.txt"})
-    return ChatCompletionResult(text="", tool_calls=[call], prompt_tokens=40, completion_tokens=6)
+    call = ToolCall(
+        id="k", name="shell_exec", arguments={"command": "echo two > a.txt"}
+    )
+    return ChatCompletionResult(
+        text="", tool_calls=[call], prompt_tokens=40, completion_tokens=6
+    )
 
 
 class RunSuiteTests(unittest.TestCase):
@@ -62,7 +68,9 @@ class RunSuiteTests(unittest.TestCase):
         _write_task(self.tasks_dir, "write-two", smoke=True)
         _write_task(self.tasks_dir, "write-two-again", smoke=False)
         self.out_dir = self.root / "out"
-        self.spec = AttemptSpec(backend_id="lmstudio", model="fake/model:1", sandbox="full")
+        self.spec = AttemptSpec(
+            backend_id="lmstudio", model="fake/model:1", sandbox="full"
+        )
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
@@ -90,14 +98,18 @@ class RunSuiteTests(unittest.TestCase):
         self.assertEqual(report.passes, 4)
         self.assertEqual(report.pass_rate, 1.0)
         self.assertEqual(len(report.runs), 4)
-        self.assertEqual(sorted(t.task_id for t in report.tasks), ["write-two", "write-two-again"])
+        self.assertEqual(
+            sorted(t.task_id for t in report.tasks), ["write-two", "write-two-again"]
+        )
         self.assertTrue((run_dir / "results.json").is_file())
 
     def test_results_json_names_the_harness_under_test(self) -> None:
         report, run_dir = self._run(selector=["write-two"], attempts=1)
         data = json.loads((run_dir / "results.json").read_text(encoding="utf-8"))
         harness = data["harness"]
-        self.assertEqual(harness["model"], {"backend": "lmstudio", "name": "fake/model:1"})
+        self.assertEqual(
+            harness["model"], {"backend": "lmstudio", "name": "fake/model:1"}
+        )
         self.assertEqual(harness["sandbox"]["profile"], "full")
         self.assertIn("shell_exec", harness["tools"])
         self.assertEqual(harness["attempts_per_task"], 1)
@@ -107,7 +119,9 @@ class RunSuiteTests(unittest.TestCase):
 
     def test_transcripts_are_written_and_redacted(self) -> None:
         _, run_dir = self._run(selector=["write-two"], attempts=1)
-        transcript = (run_dir / "transcripts" / "write-two-1.jsonl").read_text(encoding="utf-8")
+        transcript = (run_dir / "transcripts" / "write-two-1.jsonl").read_text(
+            encoding="utf-8"
+        )
         self.assertIn("tool_calls", transcript)
         self.assertNotIn(_TOKEN, transcript)
 
@@ -200,7 +214,9 @@ class CliTests(unittest.TestCase):
         self.assertIn("unknown agent task", err)
 
     def test_missing_task_folder_is_a_usage_error(self) -> None:
-        code, _, err = self._main(["--tasks-dir", str(self.root / "absent"), "--model", "m"])
+        code, _, err = self._main(
+            ["--tasks-dir", str(self.root / "absent"), "--model", "m"]
+        )
         self.assertEqual(code, 2)
         self.assertIn("no agent task folder", err)
 
@@ -222,7 +238,9 @@ class CliTests(unittest.TestCase):
             seconds_per_solved=None,
             tokens_estimated=False,
         )
-        with mock.patch.object(agent_cli, "run_suite", return_value=(report, self.root)):
+        with mock.patch.object(
+            agent_cli, "run_suite", return_value=(report, self.root)
+        ):
             code, _, err = self._main(
                 [
                     "--tasks-dir",
@@ -237,7 +255,9 @@ class CliTests(unittest.TestCase):
             )
         self.assertEqual(code, 1)
         self.assertIn("below", err)
-        with mock.patch.object(agent_cli, "run_suite", return_value=(report, self.root)):
+        with mock.patch.object(
+            agent_cli, "run_suite", return_value=(report, self.root)
+        ):
             code, _, _ = self._main(
                 [
                     "--tasks-dir",
@@ -268,7 +288,9 @@ class CliTests(unittest.TestCase):
             seconds_per_solved=None,
             tokens_estimated=False,
         )
-        with mock.patch.object(agent_cli, "run_suite", return_value=(report, self.root)):
+        with mock.patch.object(
+            agent_cli, "run_suite", return_value=(report, self.root)
+        ):
             code, _, err = self._main(
                 [
                     "--tasks-dir",

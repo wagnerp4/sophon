@@ -133,7 +133,9 @@ class LoadAndSelectTests(unittest.TestCase):
 
     def test_select_smoke_all_and_ids(self) -> None:
         tasks = load_agent_tasks(self.folder)
-        self.assertEqual([t.id for t in select_tasks(tasks, "smoke")], ["edit-one", "read-three"])
+        self.assertEqual(
+            [t.id for t in select_tasks(tasks, "smoke")], ["edit-one", "read-three"]
+        )
         self.assertEqual(len(select_tasks(tasks, "all")), 3)
         self.assertEqual(
             [t.id for t in select_tasks(tasks, "bug-two, edit-one")],

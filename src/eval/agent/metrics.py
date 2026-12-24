@@ -101,6 +101,8 @@ class UsageMeter:
         if isinstance(completion, int) and not isinstance(completion, bool):
             self.output_tokens += completion
         else:
-            self.output_tokens += estimate_token_count(str(getattr(result, "text", "") or ""))
+            self.output_tokens += estimate_token_count(
+                str(getattr(result, "text", "") or "")
+            )
             self.estimated = True
         return result

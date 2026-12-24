@@ -84,7 +84,9 @@ def harness_spec(
     profile = build_harness(project_root, spec.sandbox).sandbox_profile
     digest = hashlib.sha256()
     for task in sorted(tasks, key=lambda item: item.id):
-        digest.update(task.path.read_bytes() if task.path.is_file() else task.id.encode("utf-8"))
+        digest.update(
+            task.path.read_bytes() if task.path.is_file() else task.id.encode("utf-8")
+        )
     return {
         "model": {"backend": spec.backend_id, "name": spec.model},
         "sampling": {
@@ -96,7 +98,9 @@ def harness_spec(
         "sophon_commit": sophon_commit(project_root),
         "tools": [str(tool["function"]["name"]) for tool in EVAL_TOOLS],
         "allow_rules": list(EVAL_ALLOW_RULES),
-        "system_prompt_sha256": hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()[:16],
+        "system_prompt_sha256": hashlib.sha256(
+            SYSTEM_PROMPT.encode("utf-8")
+        ).hexdigest()[:16],
         "sandbox": {
             "profile": spec.sandbox,
             "backend": profile.shell_backend if profile is not None else None,
@@ -127,13 +131,18 @@ def _run_id(created: datetime, spec: AttemptSpec) -> str:
     return f"{stamp}_{spec.backend_id}_{model}"
 
 
-def _write_transcript(run_dir: Path, task_id: str, attempt: int, result: AttemptResult) -> None:
+def _write_transcript(
+    run_dir: Path, task_id: str, attempt: int, result: AttemptResult
+) -> None:
     folder = run_dir / "transcripts"
     folder.mkdir(exist_ok=True)
     lines = [
-        redact_secrets(json.dumps(message, ensure_ascii=False)) for message in result.transcript
+        redact_secrets(json.dumps(message, ensure_ascii=False))
+        for message in result.transcript
     ]
-    (folder / f"{task_id}-{attempt}.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (folder / f"{task_id}-{attempt}.jsonl").write_text(
+        "\n".join(lines) + "\n", encoding="utf-8"
+    )
 
 
 def _attempt_line(task_id: str, attempt: int, result: AttemptResult) -> str:

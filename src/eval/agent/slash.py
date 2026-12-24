@@ -41,7 +41,9 @@ def run_agent_slash(state: object, args: list[str], emit: Emit) -> None:
         emit("(eval agent: no tasks selected)")
         return
     spec = AttemptSpec(backend_id=backend, model=model)
-    emit(f"eval agent: {len(tasks)} task(s) x {attempts} attempt(s) on {backend}:{model}")
+    emit(
+        f"eval agent: {len(tasks)} task(s) x {attempts} attempt(s) on {backend}:{model}"
+    )
     try:
         report, run_dir = run_suite(
             tasks,

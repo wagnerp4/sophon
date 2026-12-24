@@ -54,7 +54,9 @@ class SlashTests(unittest.TestCase):
     def test_defaults_to_the_smoke_subset_and_three_attempts(self) -> None:
         lines: list[str] = []
         state = SimpleNamespace(backend_id="lmstudio", server_model="m")
-        with mock.patch.object(slash, "run_suite", return_value=(_report(), Path("/x"))) as run:
+        with mock.patch.object(
+            slash, "run_suite", return_value=(_report(), Path("/x"))
+        ) as run:
             slash.run_agent_slash(state, [], lines.append)
         tasks, spec = run.call_args.args[0], run.call_args.args[1]
         self.assertTrue(tasks and all(task.smoke for task in tasks))
@@ -66,12 +68,15 @@ class SlashTests(unittest.TestCase):
     def test_selector_and_attempt_count_are_read(self) -> None:
         lines: list[str] = []
         state = SimpleNamespace(backend_id="ollama", server_model="q")
-        with mock.patch.object(slash, "run_suite", return_value=(_report(), Path("/x"))) as run:
+        with mock.patch.object(
+            slash, "run_suite", return_value=(_report(), Path("/x"))
+        ) as run:
             slash.run_agent_slash(
                 state, ["bugfix-pagination,read-package-version", "2"], lines.append
             )
         self.assertEqual(
-            [t.id for t in run.call_args.args[0]], ["bugfix-pagination", "read-package-version"]
+            [t.id for t in run.call_args.args[0]],
+            ["bugfix-pagination", "read-package-version"],
         )
         self.assertEqual(run.call_args.kwargs["attempts"], 2)
 

@@ -13,7 +13,9 @@ from eval.agent.metrics import AttemptTimeout, RunRecord, UsageMeter
 
 
 def _result(prompt: object, completion: object, text: str = "") -> SimpleNamespace:
-    return SimpleNamespace(prompt_tokens=prompt, completion_tokens=completion, text=text)
+    return SimpleNamespace(
+        prompt_tokens=prompt, completion_tokens=completion, text=text
+    )
 
 
 class UsageMeterTests(unittest.TestCase):

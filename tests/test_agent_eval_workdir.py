@@ -21,7 +21,9 @@ def _task(checker: str, fixture: dict[str, str] | None = None) -> AgentTask:
         instruction="unit",
         smoke=False,
         budget=TaskBudget(),
-        fixture=fixture if fixture is not None else {"a.txt": "one\n", "src/b.py": "x = 1\n"},
+        fixture=fixture
+        if fixture is not None
+        else {"a.txt": "one\n", "src/b.py": "x = 1\n"},
         checker=checker,
         reference={},
         path=Path("unit-task.yaml"),
@@ -39,7 +41,9 @@ class WorkdirTests(unittest.TestCase):
     def test_fixture_is_written_with_nested_folders(self) -> None:
         workdir = make_workdir(_task("pass"), parent=self.root)
         self.assertEqual((workdir / "a.txt").read_text(encoding="utf-8"), "one\n")
-        self.assertEqual((workdir / "src" / "b.py").read_text(encoding="utf-8"), "x = 1\n")
+        self.assertEqual(
+            (workdir / "src" / "b.py").read_text(encoding="utf-8"), "x = 1\n"
+        )
         remove_workdir(workdir)
         self.assertFalse(workdir.exists())
 

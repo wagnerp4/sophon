@@ -62,7 +62,8 @@ class CommittedTaskSetTests(unittest.TestCase):
             with self.subTest(task=task.id):
                 result = _check_state(task, task.fixture, self.scratch)
                 self.assertFalse(
-                    result.passed, f"checker passed the unsolved fixture: {result.output}"
+                    result.passed,
+                    f"checker passed the unsolved fixture: {result.output}",
                 )
 
     def test_checker_passes_the_reference_end_state(self) -> None:
@@ -71,7 +72,8 @@ class CommittedTaskSetTests(unittest.TestCase):
                 self.assertTrue(task.reference, "reference end state must not be empty")
                 result = _check_state(task, task.reference, self.scratch)
                 self.assertTrue(
-                    result.passed, f"reference does not pass the checker: {result.output}"
+                    result.passed,
+                    f"reference does not pass the checker: {result.output}",
                 )
 
     def test_budgets_are_within_the_runner_limits(self) -> None:
