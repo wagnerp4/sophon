@@ -3,6 +3,7 @@ budget kept on the chat session. The tool loop itself stays in cli.agent_runtime
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from types import SimpleNamespace
 
@@ -11,6 +12,7 @@ from backend.energy.regime import ensure_energy, is_api_backend
 from backend.providers import provider_api_key
 from cli.advisor import (
     ADVICE_MAX_TOKENS,
+    ADVISOR_ENV,
     ADVISOR_MODEL_ENV,
     Advisor,
     AdvisorBudget,
@@ -22,6 +24,8 @@ from cli.chat_events import model_span
 
 ADVISOR_TEMPERATURE = 0.2
 PURPOSE = "advisor"
+# Session attribute set by /energy advisor: "on", "off", or "" to follow SOPHON_ADVISOR.
+ADVISOR_SWITCH_ATTR = "_advisor_switch"
 
 
 def _budget_for(state: object, config: AdvisorConfig) -> AdvisorBudget:
@@ -83,24 +87,37 @@ def advisor_complete(
     return str(getattr(result, "text", "") or "")
 
 
+def advisor_config_for(state: object) -> tuple[AdvisorConfig | None, str]:
+    """The advisor this session uses, or None with the reason it cannot run ("" when it is off).
+
+    SOPHON_ADVISOR is the default; /energy advisor on or off overrides it for the session."""
+    switch = str(getattr(state, ADVISOR_SWITCH_ATTR, "") or "")
+    if switch == "off":
+        return None, ""
+    env = dict(os.environ)
+    if switch == "on":
+        env[ADVISOR_ENV] = "on"
+    config, problem = parse_advisor_env(env)
+    if config is None:
+        return None, problem
+    if not is_api_backend(config.provider):
+        return (
+            None,
+            f"{ADVISOR_MODEL_ENV} names {config.provider}, which is not a hosted API",
+        )
+    if not provider_api_key(config.provider):
+        return None, f"no API key for {config.provider}"
+    return config, ""
+
+
 def make_advisor(
     state: object, say: Callable[[str], None] | None = None
 ) -> Advisor | None:
     """The advisor for a turn, or None when the route is off or cannot run. A reason it cannot
     run is said once per session through say, so a misconfigured switch is not silent."""
-    config, problem = parse_advisor_env()
+    config, problem = advisor_config_for(state)
     if config is None:
         _say_once(state, say, problem)
-        return None
-    if not is_api_backend(config.provider):
-        _say_once(
-            state,
-            say,
-            f"{ADVISOR_MODEL_ENV} names {config.provider}, which is not a hosted API",
-        )
-        return None
-    if not provider_api_key(config.provider):
-        _say_once(state, say, f"no API key for {config.provider}; the advisor is off")
         return None
     budget = _budget_for(state, config)
     return Advisor(
