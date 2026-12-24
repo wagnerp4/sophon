@@ -258,6 +258,14 @@ class ChatEvents:
             },
         )
 
+    def guard(self, *, kind: str, name: str, detail: str) -> None:
+        self.log.emit(
+            "tool.guard",
+            span_id=new_span_id(),
+            parent_span_id=self.parent_span,
+            data={"kind": kind, "name": name, "detail": capped_text(detail)},
+        )
+
     def compaction(
         self,
         *,
@@ -360,6 +368,14 @@ def model_span(
         temperature=temperature,
     ) as call:
         yield call
+
+
+def guard_event(state: object, *, kind: str, name: str, detail: str) -> None:
+    """A tool-loop guard fired: round_cap, repeat, parse_error, truncated or cancelled."""
+    events = events_of(state)
+    if events is None:
+        return
+    events.guard(kind=kind, name=name, detail=detail)
 
 
 def tool_event(

@@ -30,6 +30,7 @@ from cli.chat_events import (
     model_span,
     turn_span,
 )
+from cli.tool_guards import DEFAULT_TOOL_MAX_ROUNDS, tool_max_rounds_from_text
 from cli.chat_trace import (
     HeartbeatStep,
     RetrievalTrace,
@@ -558,7 +559,8 @@ class _SessionState:
     last_retrieval_metrics: dict | None = None
     retrieval_probe_history: list = field(default_factory=list)
     shell_session: object | None = None
-    tool_max_rounds: int | None = None
+    tool_max_rounds: int | None = DEFAULT_TOOL_MAX_ROUNDS
+    turn_cancel: threading.Event = field(default_factory=threading.Event)  # Esc sets it; the tool loop stops
     assist: object | None = None
     editor_open_path: str | None = None
     editor_open_text: str | None = None
@@ -617,16 +619,7 @@ def _format_tool_max_rounds(value: int | None) -> str:
 
 
 def _tool_max_rounds_from_env() -> int | None:
-    raw = os.environ.get("SOPHON_TOOL_MAX_ROUNDS", "").strip().lower()
-    if raw in ("", "unlimited", "inf", "infinite", "none", "0"):
-        return None
-    try:
-        value = int(raw)
-    except ValueError:
-        return None
-    if value <= 0:
-        return None
-    return value
+    return tool_max_rounds_from_text(os.environ.get("SOPHON_TOOL_MAX_ROUNDS", ""))
 
 
 def _thinking_default(cli_flag: bool | None) -> bool:
@@ -5826,6 +5819,7 @@ def _run_generation(state: _SessionState) -> None:
 
     state.turn_touch_paths = []
     state.turn_last_error = ""
+    state.turn_cancel.clear()
 
     if _compact_auto_on(state):
         _run_compact(state, force=False)

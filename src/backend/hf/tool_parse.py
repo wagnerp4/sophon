@@ -5,7 +5,7 @@ import re
 import uuid
 from typing import Any
 
-from backend.openai_compat import ToolCall
+from backend.openai_compat import ToolCall, _arguments_object
 
 _TOOL_CALL_BLOCK = re.compile(
     r"<tool_call>\s*(.*?)\s*</tool_call>",
@@ -21,24 +21,17 @@ _TOOL_JSON = re.compile(
 )
 
 
-def _args_from_raw(raw: object) -> dict[str, Any]:
-    if isinstance(raw, dict):
-        return raw
-    if isinstance(raw, str) and raw.strip():
-        try:
-            parsed = json.loads(raw)
-        except json.JSONDecodeError:
-            return {"text": raw}
-        if isinstance(parsed, dict):
-            return parsed
-    return {}
-
-
-def _call(name: str, arguments: dict[str, Any], call_id: str | None = None) -> ToolCall:
+def _call(
+    name: str,
+    arguments: dict[str, Any],
+    call_id: str | None = None,
+    parse_error: str = "",
+) -> ToolCall:
     return ToolCall(
         id=call_id or f"call_{uuid.uuid4().hex[:8]}",
         name=name,
         arguments=arguments,
+        parse_error=parse_error,
     )
 
 
@@ -47,8 +40,8 @@ def _calls_from_mapping(item: dict[str, Any]) -> ToolCall | None:
     name = str(fn.get("name") or item.get("name") or "").strip()
     if not name:
         return None
-    args = _args_from_raw(fn.get("arguments", item.get("arguments")))
-    return _call(name, args, str(item.get("id") or "") or None)
+    args, error = _arguments_object(fn.get("arguments", item.get("arguments")))
+    return _call(name, args, str(item.get("id") or "") or None, error)
 
 
 def parse_generated_tool_calls(raw_response: str, parsed: object) -> list[ToolCall]:
@@ -66,8 +59,8 @@ def parse_generated_tool_calls(raw_response: str, parsed: object) -> list[ToolCa
                 return out
         name = str(parsed.get("name") or "").strip()
         if name and ("arguments" in parsed or "parameters" in parsed):
-            args = parsed.get("arguments", parsed.get("parameters"))
-            return [_call(name, _args_from_raw(args))]
+            args, error = _arguments_object(parsed.get("arguments", parsed.get("parameters")))
+            return [_call(name, args, None, error)]
 
     text = raw_response or ""
     if isinstance(parsed, str) and parsed.strip():
@@ -88,9 +81,9 @@ def parse_generated_tool_calls(raw_response: str, parsed: object) -> list[ToolCa
         return out
     for match in _TOOL_JSON.finditer(text):
         name = match.group(1).strip()
-        args = _args_from_raw(match.group(2))
+        args, error = _arguments_object(match.group(2))
         if name:
-            out.append(_call(name, args))
+            out.append(_call(name, args, None, error))
     return out
 
 

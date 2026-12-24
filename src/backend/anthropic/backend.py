@@ -274,6 +274,9 @@ def _parse_anthropic_response(data: dict[str, Any]) -> ChatCompletionResult:
                         id=str(block.get("id") or name),
                         name=name,
                         arguments=args if isinstance(args, dict) else {},
+                        parse_error=""
+                        if args is None or isinstance(args, dict)
+                        else f"input is {type(args).__name__}, not a JSON object",
                     )
                 )
             elif kind == "thinking":

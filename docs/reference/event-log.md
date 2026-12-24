@@ -102,6 +102,16 @@ Span: single event; parent is the turn, or the run for `/compact now`.
 
 Message contents are not logged for dropped or kept messages; they are already in earlier `tool.call` and `model.response` events.
 
+### `tool.guard`
+
+Span: single event; parent is the turn. Emitted each time a tool-loop guard stops or cuts something short. No `tool.call` is written for a call the guard stopped.
+
+| `data` field | Meaning |
+| --- | --- |
+| `kind` | `repeat`: the same call (name and arguments) for the third time in a row, answered with a corrective tool result. `parse_error`: arguments that were not a JSON object, not run. `truncated`: the reply hit the token limit (`finish_reason` `length`, `max_tokens` or `max_new_tokens`), so its tool calls were not run. `round_cap`: `SOPHON_TOOL_MAX_ROUNDS` reached, final answer requested without tools. `cancelled`: Esc (or Ctrl-C) before the call ran. |
+| `name` | Tool name, or an empty string for a guard that is not about one call. |
+| `detail` | `{text, truncated, chars}`: the parse error, the streak, the finish reason or the round count. |
+
 ## Redaction
 
 - A key whose name contains `api_key`, `password`, `secret`, `authorization`, `cookie`, `credential`, `private_key`, or ends in `token` is replaced with `[redacted]`. Counts such as `prompt_tokens` and `max_tokens` are kept.

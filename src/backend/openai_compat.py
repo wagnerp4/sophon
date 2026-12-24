@@ -81,11 +81,16 @@ def ping_openai_compat(
         return False
 
 
+# finish_reason values that mean the reply hit the token limit (OpenAI, Anthropic, HF).
+TRUNCATED_STOP_REASONS = frozenset({"length", "max_new_tokens", "max_tokens"})
+
+
 @dataclass
 class ToolCall:
     id: str
     name: str
     arguments: dict[str, Any] = field(default_factory=dict)
+    parse_error: str = ""  # set when the arguments were not a JSON object; the call must not run
 
 
 @dataclass
@@ -100,6 +105,26 @@ class ChatCompletionResult:
     cache_write_tokens: int | None = None  # prompt tokens written to the cache (Anthropic)
 
 
+def _arguments_object(raw: object) -> tuple[dict[str, Any], str]:
+    """The arguments of a tool call as an object, or the reason they are not one (returns {}).
+    Missing or empty arguments mean no arguments."""
+    if raw is None:
+        return {}, ""
+    if isinstance(raw, dict):
+        return raw, ""
+    if not isinstance(raw, str):
+        return {}, f"arguments are {type(raw).__name__}, not a JSON object"
+    if not raw.strip():
+        return {}, ""
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        return {}, f"invalid JSON: {exc.msg} at character {exc.pos}"
+    if not isinstance(parsed, dict):
+        return {}, f"arguments are {type(parsed).__name__}, not a JSON object"
+    return parsed, ""
+
+
 def _parse_tool_calls(message: dict[str, Any]) -> list[ToolCall]:
     raw = message.get("tool_calls")
     if not isinstance(raw, list):
@@ -112,22 +137,13 @@ def _parse_tool_calls(message: dict[str, Any]) -> list[ToolCall]:
         name = str(fn.get("name") or "").strip()
         if not name:
             continue
-        args_raw = fn.get("arguments")
-        args: dict[str, Any] = {}
-        if isinstance(args_raw, dict):
-            args = args_raw
-        elif isinstance(args_raw, str) and args_raw.strip():
-            try:
-                parsed = json.loads(args_raw)
-                if isinstance(parsed, dict):
-                    args = parsed
-            except json.JSONDecodeError:
-                args = {"text": args_raw}
+        args, parse_error = _arguments_object(fn.get("arguments"))
         out.append(
             ToolCall(
                 id=str(item.get("id") or name),
                 name=name,
                 arguments=args,
+                parse_error=parse_error,
             )
         )
     return out

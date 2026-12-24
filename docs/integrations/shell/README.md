@@ -38,7 +38,7 @@ Each asks first until an allow rule names it; the prompt shows the arguments as 
 
 Interactive shell typing lives in the Editor Terminal tab. Chat uses tool calls through the model.
 
-The LM Studio tool loop is unlimited by default. Cap or uncap in chat with `/tool-rounds 6` or `/unlimited`. Persist with `SOPHON_TOOL_MAX_ROUNDS` in `.env`.
+The LM Studio tool loop is capped at 25 rounds by default. Change it in chat with `/tool-rounds N` or `/unlimited`. Persist with `SOPHON_TOOL_MAX_ROUNDS` in `.env` (`unlimited` removes the cap).
 
 ## Sandbox
 
