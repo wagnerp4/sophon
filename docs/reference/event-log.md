@@ -20,7 +20,7 @@ The default is on, as with `SOPHON_COMPACT`. Events hold full tool arguments and
 
 | Field | Meaning |
 | --- | --- |
-| `schema` | Integer schema version. Currently `1`. Bumped on rename, removal, or meaning change. Added fields keep the version. |
+| `schema` | Integer schema version. Currently `2`. Bumped on rename, removal, or meaning change. Added fields and event types keep the version. |
 | `seq` | Sequence number, starting at 1 for each session, incremented for every event in that session. |
 | `ts` | UTC timestamp with milliseconds. |
 | `session_id` | Random id, one per chat session. |
@@ -38,10 +38,14 @@ run  (session.start … session.end; span = session)
     ├── tool call   (tool.call; single event)
     ├── compaction  (compaction; single event, parent = turn, or run for /compact now)
     ├── context.trim      (single event, parent = turn; older tool results elided in the turn)
-    └── context.overflow  (single event, parent = turn; the turn stopped before a model call)
+    ├── context.overflow  (single event, parent = turn; the turn stopped before a model call)
+    └── subagent  (subagent.start … subagent.end; parent = the tool call that started it)
+        └── turn  (the child's turn: model calls, tool calls, and nested subagents, as above)
 ```
 
 A compaction's summary request is itself a model call under the same turn.
+
+A `tool.call` event carries the span id that its own subagent (if any) names as parent. Because `tool.call` is written when the call returns, the child's events appear in the file before it. Read the tree by `parent_span_id`, not by file order.
 
 ## Event types
 
@@ -125,6 +129,16 @@ Span: single event; parent is the turn. Emitted when the in-turn check stopped t
 | `largest_item_tokens` | Estimated size of the largest single message. |
 | `reason` | Why the turn stopped. |
 
+### `subagent.start` / `subagent.end`
+
+Span: subagent run; parent is the `tool.call` span of the `subagent` or `subagent_fork` call that started it (or the turn, if no tool call is running). Both carry the same `span_id`.
+
+`subagent.start.data`: `run_id`, `provider` (`spawn` or `fork`), `depth` (delegation depth of the child, 1 for a first-level child), `agent_type`, `label` (the call's `description`), `prompt` (`{text, truncated, chars}`), `seed_len` (messages copied from the parent; `0` for `spawn`).
+
+`subagent.end.data`: `stop_reason` (`completed`, `aborted`, `error`, `max-tokens`, `refusal`), `diagnostic` (exception type or message, or `null`), `output` (`{text, truncated, chars}`, the text returned to the parent), `elapsed_s`.
+
+The child's turn is a normal turn span under the subagent span. Its model calls and tool calls are the child's own events, so they are not confused with the parent's. A child failure that is caught and returned to the parent as a tool result shows as `stop_reason: error` here and as `ok: false` on the parent's `tool.call`.
+
 ### `tool.guard`
 
 Span: single event; parent is the turn. Emitted each time a tool-loop guard stops or cuts something short. No `tool.call` is written for a call the guard stopped.
@@ -134,6 +148,11 @@ Span: single event; parent is the turn. Emitted each time a tool-loop guard stop
 | `kind` | `repeat`: the same call (name and arguments) for the third time in a row, answered with a corrective tool result. `parse_error`: arguments that were not a JSON object, not run. `truncated`: the reply hit the token limit (`finish_reason` `length`, `max_tokens` or `max_new_tokens`), so its tool calls were not run. `round_cap`: `SOPHON_TOOL_MAX_ROUNDS` reached, final answer requested without tools. `cancelled`: Esc (or Ctrl-C) before the call ran. |
 | `name` | Tool name, or an empty string for a guard that is not about one call. |
 | `detail` | `{text, truncated, chars}`: the parse error, the streak, the finish reason or the round count. |
+
+## Schema history
+
+- **2**: a subagent run's events hang under its own `subagent` span, not the parent's turn. The `tool.call` span id is the parent of that subagent span. Added `subagent.start` and `subagent.end`. Readers that assumed every model or tool event sits directly under a turn must follow `parent_span_id` through the subagent span.
+- **1**: first release of the log.
 
 ## Redaction
 
@@ -163,6 +182,5 @@ children = [e for e in events if e["parent_span_id"] == turn_span_id]
 
 ## Not covered yet
 
-- Subagent runs write no events of their own; their model and tool calls are not logged.
 - Full request messages are not logged, only counts. A replay or trace export that needs them is a follow-up.
 - No `fsync` per event: a power loss can drop the last few lines the OS had not yet written. A process crash does not.
