@@ -27,6 +27,7 @@ from cli.chat_events import (
 from cli.chat_trace import ToolCallTrace, args_preview, tool_api_label
 from cli.completion_check import CompletionCheck
 from cli.hook_wiring import stop_hook_block, with_post_tool_context
+from cli.request_budget import current_request_timeout_s
 from cli.tool_guards import (
     CANCELLED_MESSAGE,
     RepeatGuard,
@@ -234,6 +235,7 @@ def complete_chat_turn(state: object, messages: list[dict[str, object]], tools: 
                 temperature=temperature,
                 top_p=top_p,
                 tools=tools,
+                timeout_s=current_request_timeout_s(),
             )
         call.record(result)
     record_completion(state, result, purpose=purpose)
