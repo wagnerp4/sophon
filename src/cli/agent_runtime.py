@@ -35,6 +35,7 @@ from cli.tool_guards import (
     repeat_message,
 )
 from cli.turn_budget import TurnBudget, fit_request, tools_overhead
+from integrations.shell.refusal import RefusalGuard, refused_message, take_refusal
 
 
 def content_to_text(content: object) -> str:
@@ -266,6 +267,7 @@ def _stand_in_result(
     name: str,
     args: dict[str, Any],
     advisor: Advisor | None = None,
+    refusals: RefusalGuard | None = None,
 ) -> str | None:
     """The result that replaces a call the guards stop, or None when the call may run."""
     if cancel is not None and cancel.is_set():  # type: ignore[attr-defined]
@@ -281,6 +283,18 @@ def _stand_in_result(
         if advisor is not None:
             advisor.note_loop_guard()
         return repeat_message(name, streak)
+    session = getattr(state, "shell_session", None)
+    if refusals is not None and name == "shell_exec" and session is not None:
+        stopped = refusals.blocked(str(args.get("command") or ""), session)
+        if stopped is not None:
+            refusal, count = stopped
+            guard_event(
+                state,
+                kind="refusal",
+                name=name,
+                detail=f"{count} sandbox refusals on {refusal.target}; not run again ({refusal.rule})",
+            )
+            return refused_message(name, refusal, count)
     return None
 
 
@@ -401,6 +415,7 @@ def run_tool_loop(
     max_rounds = getattr(state, "tool_max_rounds", None)
     cancel = getattr(state, "turn_cancel", None)  # set by the TUI's Esc; the loop stops before its next tool
     repeats = RepeatGuard()
+    refusals = RefusalGuard()  # per turn: the eval's attempt is one turn
     round_i = 0
     if advisor is not None:
         advisor.begin_turn(_task_text(call_messages))
@@ -540,7 +555,9 @@ def run_tool_loop(
             args = getattr(call, "arguments", None)
             if not isinstance(args, dict):
                 args = {}
-            stand_in = _stand_in_result(state, repeats, cancel, call, name, args, advisor)
+            stand_in = _stand_in_result(
+                state, repeats, cancel, call, name, args, advisor, refusals
+            )
             if stand_in is not None:
                 working.append(
                     {
@@ -558,8 +575,14 @@ def run_tool_loop(
             tool_t0 = time.perf_counter()
             if hasattr(state, "tool_images"):
                 state.tool_images = []  # only what this call's executor leaves goes with its result
+            shell_session = getattr(state, "shell_session", None)
+            if shell_session is not None:
+                take_refusal(shell_session)  # clear a refusal left by an earlier call
             with tool_scope(state) as tool_span:
                 result = execute_tool(state, call)
+            refusal = take_refusal(shell_session) if shell_session is not None else None
+            if refusal is not None:
+                refusals.record(refusal)
             result = with_post_tool_context(state, name, args, str(result))
             latency = time.perf_counter() - tool_t0
             row = ToolCallTrace(
