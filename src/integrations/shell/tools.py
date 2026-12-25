@@ -187,10 +187,18 @@ def execute_shell_tool(
         if not command:
             return "error: command is required"
         guard = None if human else _policy_guard(session)
+        root = None if human else _root_guard(session)
         try:
             result = session.run(command)
         finally:  # a command that raises may still have written the files
-            reverted = guard.revert_changes() if guard is not None else ""
+            reverted = "\n".join(
+                part
+                for part in (
+                    guard.revert_changes() if guard is not None else "",
+                    root.revert_changes() if root is not None else "",
+                )
+                if part
+            )
         body = result.output.strip() or f"(exit {result.exit_code})"
         exit_note = f"(exit {result.exit_code})"
         if result.exit_code != 0 and not result.handled_as_cd and exit_note not in body:
@@ -208,6 +216,15 @@ def _policy_guard(session: ShellSession):
         return None  # read-only, workspace-write and vm: the OS or the VM holds the host files
     root = session.policy_root or session.cwd
     return PolicyGuard((*project_policy_paths(root), *user_policy_paths()))
+
+
+def _root_guard(session: ShellSession):
+    """The guard for protected names a workspace-write command leaves at the root. None elsewhere."""
+    from integrations.shell.root_guard import RootGuard
+
+    if str(getattr(session, "sandbox_mode", "full") or "full") != "workspace-write":
+        return None  # read-only and vm keep the root read-only; full is PR #74's guard
+    return RootGuard(Path(getattr(session, "sandbox_workspace", None) or session.cwd))
 
 
 def ensure_shell_session(cwd: Path | None = None) -> ShellSession:
