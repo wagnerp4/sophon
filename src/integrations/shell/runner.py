@@ -199,7 +199,8 @@ class ShellSession:
             code, output = popen_captured(argv, cwd=self.cwd, timeout_s=timeout_s, job=True)
         else:
             code, output = run_confined(
-                command, workspace=workspace, cwd=self.cwd, mode=mode, timeout_s=timeout_s, backend=backend
+                command, workspace=workspace, cwd=self.cwd, mode=mode, timeout_s=timeout_s, backend=backend,
+                root_create=bool(getattr(self, "sandbox_root_create", False)),
             )
         return ShellResult(exit_code=code, output=self._fit(output), cwd=self.cwd)
 
