@@ -115,6 +115,19 @@ SHELL_EXEC_TOOL: dict[str, Any] = {
     },
 }
 
+# Task mode has no editor tool, so a file is written through the shell. Both lines are in the
+# task prompts: they name the two write failures the Nemotron baseline hit most often.
+TASK_WRITE_TIP = (
+    (
+        "To write a multi-line file, use cat > path <<'EOF' and end the content with a line that "
+        "holds only EOF; echo and printf do not turn \\n into a newline."
+    ),
+    (
+        "sed -i and perl -i need a temp file, so at the project root they work only when new entries "
+        "are allowed there; otherwise overwrite the existing file in place with cat > instead."
+    ),
+)
+
 SHELL_TOOL_SYSTEM_HINT = (
     "You can navigate the workspace with shell_pwd, shell_cd, shell_ls, shell_read, and shell_exec. "
     "shell_exec runs in the project workspace and needs user approval unless the command prefix is allow-listed. "

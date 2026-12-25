@@ -46,11 +46,13 @@ from eval.agent.workdir import (
     run_checker,
 )
 from hooks.contract import HookResult
+from integrations.shell.tools import TASK_WRITE_TIP
 
 SYSTEM_PROMPT = (
     "You are working in a project folder on a shell. Use the shell_* tools to read and change "
     "files. Nobody answers questions during the task: finish the work in the folder, then reply "
-    "with a one-line summary. Only the files in the folder are checked."
+    "with a one-line summary. Only the files in the folder are checked.\n"
+    + "\n".join(TASK_WRITE_TIP)
 )
 
 
