@@ -25,6 +25,7 @@ from cli.chat_events import attach_chat_events, end_chat_events, turn_span
 from cli.completion_check import DEFAULT_MAX_CHECKS, completion_gate
 from cli.hook_wiring import apply_prompt_hook, attach_hooks
 from cli.host.event_log import redact_text
+from cli.request_budget import DEFAULT_BUDGET_MARGIN_S, DEFAULT_MIN_REQUEST_S
 from cli.turn_compact import TASK_CONTEXT_LENGTH, task_turn_budget
 from eval.agent.metrics import (
     STOP_COMPLETED,
@@ -87,6 +88,12 @@ class RunSpec:
     completion_checks: int = DEFAULT_MAX_CHECKS
     # The model's context window, for the in-turn check that trims or stops an over-full turn.
     context_length: int = TASK_CONTEXT_LENGTH
+    # The time budget's parts (cli.request_budget): the least usable time a model call may start
+    # with, the time kept back for the report, and the configured cap on one request (None keeps
+    # the backend's 600 s default). A backend's env override caps the request either way.
+    min_request_s: float = DEFAULT_MIN_REQUEST_S
+    budget_margin_s: float = DEFAULT_BUDGET_MARGIN_S
+    request_timeout_s: float | None = None
 
 
 @dataclass
@@ -140,6 +147,9 @@ class RunReport:
                 "max_rounds": self.spec.max_rounds,
                 "completion_checks_max": self.spec.completion_checks,
                 "context_length": self.spec.context_length,
+                "min_request_s": self.spec.min_request_s,
+                "budget_margin_s": self.spec.budget_margin_s,
+                "request_timeout_s": self.spec.request_timeout_s,
                 "allow": list(self.spec.allow),
                 "hooks": [str(path) for path in self.spec.hook_files],
             },
@@ -198,6 +208,9 @@ def run_headless(
         complete_turn or complete_chat_turn,
         deadline=started + spec.timeout_s,
         clock=clock,
+        margin_s=spec.budget_margin_s,
+        min_request_s=spec.min_request_s,
+        request_cap_s=spec.request_timeout_s,
     )
     messages: list[dict[str, object]] = [
         {"role": "system", "content": SYSTEM_PROMPT},
@@ -332,6 +345,35 @@ def build_parser() -> argparse.ArgumentParser:
         help="per shell command (default: 120)",
     )
     parser.add_argument(
+        "--min-request-s",
+        type=float,
+        default=DEFAULT_MIN_REQUEST_S,
+        help=(
+            "a model call is not started with less than this usable (default: "
+            f"{DEFAULT_MIN_REQUEST_S:.0f}); the run then ends as timeout"
+        ),
+    )
+    parser.add_argument(
+        "--budget-margin-s",
+        type=float,
+        default=DEFAULT_BUDGET_MARGIN_S,
+        help=(
+            "time kept back from --timeout-s for the final write and report, so no call runs "
+            f"into it (default: {DEFAULT_BUDGET_MARGIN_S:.0f})"
+        ),
+    )
+    parser.add_argument(
+        "--request-timeout-s",
+        type=float,
+        default=None,
+        metavar="S",
+        help=(
+            "cap on one model request, replacing the backend's 600 s default; a backend's env "
+            "override (SOPHON_LM_STUDIO_TIMEOUT_S and siblings) still caps it (default: the "
+            "backend's default). Each request is also shortened to the time left in --timeout-s"
+        ),
+    )
+    parser.add_argument(
         "--max-new-tokens", type=int, default=2048, help="per model call"
     )
     parser.add_argument("--temperature", type=float, default=0.0)
@@ -412,6 +454,12 @@ def main(
         parser.error("--max-rounds must be at least 1")
     if args.timeout_s <= 0 or args.command_timeout_s <= 0:
         parser.error("--timeout-s and --command-timeout-s must be positive")
+    if args.min_request_s <= 0:
+        parser.error("--min-request-s must be positive")
+    if args.budget_margin_s < 0:
+        parser.error("--budget-margin-s cannot be negative")
+    if args.request_timeout_s is not None and args.request_timeout_s <= 0:
+        parser.error("--request-timeout-s must be positive")
     if args.completion_checks < 0:
         parser.error("--completion-checks cannot be negative")
     if args.context_length < 1:
@@ -436,6 +484,9 @@ def main(
         hook_files=hook_files,
         completion_checks=args.completion_checks,
         context_length=args.context_length,
+        min_request_s=args.min_request_s,
+        budget_margin_s=args.budget_margin_s,
+        request_timeout_s=args.request_timeout_s,
     )
     mirror = out if args.output_format == "stream-json" else None
     report = run_headless(spec, complete_turn=complete_turn, event_mirror=mirror)

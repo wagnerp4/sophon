@@ -44,7 +44,10 @@ The run takes its permissions only from the `--allow RULE` flags, and it does **
 | `--output-format` | `text` | `text`: the final message on stdout. `json`: one result object on stdout. `stream-json`: the session events as JSONL, then the result object as the last line. |
 | `--max-rounds N` | `10` | Tool rounds before the model is asked for a final answer with no tools. |
 | `--completion-checks N` | `2` | Checklist turns before a final answer is accepted, and one zero-action nudge if the model answers before any tool call. `0` turns both off. See [completion checks](#completion-checks). |
-| `--timeout-s S` | `900` | Wall-clock budget for the whole run. |
+| `--timeout-s S` | `900` | Wall-clock budget for the whole run. See [per-request timeout](#per-request-timeout). |
+| `--min-request-s S` | `60` | A model call is not started with less than this usable; the run ends `timeout`. |
+| `--budget-margin-s S` | `30` | Time kept back from `--timeout-s` for the final write and report, so no call runs into it. |
+| `--request-timeout-s S` | backend default (600) | Cap on one model request. Replaces the 600 s default; a backend's env override still bounds it. |
 | `--context-length N` | `32768` | The model's context window. An over-full turn first cuts older tool results; if it still does not fit, the run stops with `overflow` before the next model call. |
 | `--command-timeout-s S` | `120` | Per shell command. |
 | `--max-new-tokens N` | `2048` | Per model call. See [Output token limit](#output-token-limit). |
@@ -63,6 +66,27 @@ The run takes its permissions only from the `--allow RULE` flags, and it does **
 | `3` | `error`: the backend failed, or the sandbox profile did not resolve. See `error` in the result. |
 
 A denied call does not change the exit code.
+
+## Per-request timeout
+
+Each model call gets a request timeout that follows the run's budget. Before a call, the run takes
+the time left in `--timeout-s`, keeps back `--budget-margin-s` for the final write and report, and
+calls the rest the usable time:
+
+- Usable time under `--min-request-s` (default 60 s): the call is not started. The run ends with
+  status `timeout`, exit `1`, and the counts already made. A `run.budget` event (`kind: stop`)
+  records it.
+- Otherwise the request timeout is the smaller of the usable time and the backend's cap. The cap
+  is the smallest of the backend's env override (`SOPHON_LM_STUDIO_TIMEOUT_S` for LM Studio,
+  `OLLAMA_CHAT_TIMEOUT_S` for Ollama, and the same pattern for OpenAI-compatible, Anthropic and
+  Gemini) and `--request-timeout-s`. With neither set, the cap is the backend's 600 s default.
+- A call that runs into the budget's own limit ends the run as `timeout`, with its counts kept, and
+  a `run.budget` event (`kind: cut`). A call that fails sooner, at the cap or from the server,
+  is an error as before.
+
+The env overrides stay upper bounds: a configured `--request-timeout-s` can lower a backend's
+override, never raise it. In-process HF has no request timeout, so only the start check applies to
+it. Interactive chat has no budget and keeps each backend's own timeout.
 
 ## Output token limit
 

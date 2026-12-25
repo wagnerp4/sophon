@@ -49,6 +49,14 @@ class RequestCapTests(unittest.TestCase):
             self.assertEqual(backend_request_cap("lmstudio"), 900.0)
             self.assertEqual(backend_request_cap("ollama"), 120.0)
 
+    def test_configured_cap_replaces_the_default_and_env_still_bounds_it(self) -> None:
+        with mock.patch.dict(os.environ, _clean_env(), clear=True):
+            self.assertEqual(backend_request_cap("lmstudio", 3600.0), 3600.0)
+        env = {**_clean_env(), "SOPHON_LM_STUDIO_TIMEOUT_S": "100"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(backend_request_cap("lmstudio", 3600.0), 100.0)
+            self.assertEqual(backend_request_cap("lmstudio", 40.0), 40.0)
+
     def test_backend_without_a_request_timeout_has_no_cap(self) -> None:
         self.assertIsNone(backend_request_cap("hf"))
         self.assertIsNone(budgeted_timeout("hf", 300.0))

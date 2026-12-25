@@ -26,6 +26,7 @@ from cli.headless_run import (
     run_headless,
 )
 from cli.host.event_log import read_events
+from cli.request_budget import current_request_timeout_s
 
 
 def _shell(command: str) -> ChatCompletionResult:
@@ -173,6 +174,96 @@ class HeadlessRunTests(unittest.TestCase):
         self.assertEqual(report.status, "timeout")
         self.assertEqual(report.exit_code, EXIT_BUDGET)
         self.assertEqual(backend.calls, 0)
+
+    def test_budget_below_the_minimum_ends_as_timeout_before_any_call(self) -> None:
+        backend = ScriptedBackend([_say("never reached")])
+        # 80 s with 30 s kept back leaves 50 s usable, under the 60 s minimum.
+        report = run_headless(self._spec(timeout_s=80.0), complete_turn=backend)
+        self.assertEqual(report.status, "timeout")
+        self.assertEqual(report.exit_code, EXIT_BUDGET)
+        self.assertEqual(report.model_calls, 0)
+        self.assertEqual(backend.calls, 0)
+        self.assertIn("minimum", report.error or "")
+
+    def test_minimum_and_margin_come_from_the_spec(self) -> None:
+        backend = ScriptedBackend([_say("done")])
+        report = run_headless(
+            self._spec(timeout_s=80.0, min_request_s=40.0), complete_turn=backend
+        )
+        self.assertEqual(report.status, "completed")
+        self.assertEqual(report.model_calls, 1)
+
+    def test_call_cut_at_the_budget_keeps_the_counts_already_made(self) -> None:
+        class ManualClock:
+            def __init__(self) -> None:
+                self.now = 0.0
+
+            def __call__(self) -> float:
+                return self.now
+
+        class CutAtBudget:
+            """The first reply calls a tool; the second request runs into the budget's limit."""
+
+            def __init__(self, clock: ManualClock) -> None:
+                self.clock = clock
+                self.calls = 0
+
+            def __call__(
+                self, state: object, messages: list, tools: list | None
+            ) -> object:
+                self.calls += 1
+                if self.calls == 1:
+                    return _shell("echo hi > out.txt")
+                self.clock.now = 270.0  # 300 s budget less the 30 s margin
+                raise TimeoutError("timed out")
+
+        clock = ManualClock()
+        with mock.patch.dict(os.environ, {"SOPHON_LM_STUDIO_TIMEOUT_S": ""}):
+            report = run_headless(
+                self._spec(allow=("shell_exec",), timeout_s=300.0),
+                complete_turn=CutAtBudget(clock),
+                clock=clock,
+            )
+        self.assertEqual(report.status, "timeout")
+        self.assertEqual(report.exit_code, EXIT_BUDGET)
+        self.assertEqual(report.model_calls, 2)
+        self.assertEqual(report.rounds, 1)
+        self.assertEqual(report.tool_calls, 1)
+        self.assertIn("cut at the run budget", report.error or "")
+        self.assertTrue((self.workdir / "out.txt").is_file())
+
+    def test_request_timeout_is_capped_by_the_budget_and_the_configured_cap(
+        self,
+    ) -> None:
+        seen: list[float | None] = []
+
+        def backend(state: object, messages: list, tools: list | None) -> object:
+            seen.append(current_request_timeout_s())
+            return _say("done")
+
+        with mock.patch.dict(os.environ, {"SOPHON_LM_STUDIO_TIMEOUT_S": ""}):
+            run_headless(
+                self._spec(timeout_s=3600.0, request_timeout_s=40.0),
+                complete_turn=backend,
+                clock=FakeClock(step=0.0),
+            )
+        self.assertEqual(seen, [40.0])
+
+    def test_budget_flags_are_validated(self) -> None:
+        for extra in (
+            ["--min-request-s", "0"],
+            ["--budget-margin-s", "-1"],
+            ["--request-timeout-s", "0"],
+        ):
+            with (
+                self.subTest(flag=extra[0]),
+                mock.patch("sys.stderr", new=io.StringIO()),
+            ):
+                with self.assertRaises(SystemExit) as raised:
+                    main(
+                        ["--prompt", "x", "--model", "m", *extra], stdout=io.StringIO()
+                    )
+                self.assertEqual(raised.exception.code, 2)
 
     def test_backend_failure_is_an_error_with_exit_code_3(self) -> None:
         backend = ScriptedBackend([RuntimeError("server down")])

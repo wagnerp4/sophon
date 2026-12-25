@@ -141,12 +141,14 @@ class UsageMeter:
         clock: Clock = time.monotonic,
         margin_s: float = DEFAULT_BUDGET_MARGIN_S,
         min_request_s: float = DEFAULT_MIN_REQUEST_S,
+        request_cap_s: float | None = None,
     ) -> None:
         self._complete = complete
         self._deadline = deadline
         self._clock = clock
         self._margin_s = margin_s
         self._min_request_s = min_request_s
+        self._request_cap_s = request_cap_s
         self.model_calls = 0
         self.input_tokens = 0
         self.output_tokens = 0
@@ -175,7 +177,7 @@ class UsageMeter:
             self._record_budget(state, "stop", None, reason=reason)
             raise AttemptTimeout(reason)
         backend_id = str(getattr(state, "backend_id", "") or "")
-        return budgeted_timeout(backend_id, usable)
+        return budgeted_timeout(backend_id, usable, self._request_cap_s)
 
     def _cut_by_budget(self, exc: BaseException, timeout_s: float | None) -> bool:
         """True when the call failed by timing out at the budget's own limit, not the backend's."""
