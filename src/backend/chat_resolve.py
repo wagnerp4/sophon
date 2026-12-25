@@ -190,7 +190,9 @@ def server_chat_complete(
     top_p: float | None = None,
     tools: list | None = None,
     tool_choice: str | dict | None = None,
+    timeout_s: float | None = None,
 ):
+    # timeout_s None keeps the backend's own resolution (env override, then its default).
     if backend_id == "ollama":
         from backend.ollama.backend import chat_complete_result
 
@@ -199,6 +201,7 @@ def server_chat_complete(
             messages,
             max_new_tokens=max_new_tokens,
             tools=tools,
+            timeout_s=timeout_s,
         )
     adapter = _load_server_adapter(backend_id)
     return adapter.chat_complete(
@@ -209,6 +212,7 @@ def server_chat_complete(
         top_p=top_p,
         tools=tools,
         tool_choice=tool_choice,
+        timeout_s=timeout_s,
     )
 
 
