@@ -127,6 +127,9 @@ class UsageMeter:
         self.output_tokens = 0
         self.estimated = False
         self.backend_failed = False
+        # Replies that carried tool calls: one tool round each. Counted here because the loop's own
+        # round count is lost when the loop raises.
+        self.tool_replies = 0
 
     def __call__(
         self, state: object, messages: list[dict[str, object]], tools: list[dict] | None
@@ -139,6 +142,8 @@ class UsageMeter:
         except Exception:
             self.backend_failed = True
             raise
+        if getattr(result, "tool_calls", None):
+            self.tool_replies += 1
         prompt = getattr(result, "prompt_tokens", None)
         completion = getattr(result, "completion_tokens", None)
         if isinstance(prompt, int) and not isinstance(prompt, bool):

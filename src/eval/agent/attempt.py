@@ -180,6 +180,10 @@ def run_attempt(
     except Exception as exc:  # noqa: BLE001 - attempt boundary: the suite goes on, the record names the error
         stop = STOP_ERROR
         error = f"{type(exc).__name__}: {exc}"
+    if error is not None:
+        # The loop never returned, so its counts are lost: take them from what actually ran.
+        rounds = meter.tool_replies
+        tool_calls = executor.calls
 
     check_exit: int | None = None
     check_output = ""

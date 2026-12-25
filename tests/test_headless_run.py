@@ -181,6 +181,20 @@ class HeadlessRunTests(unittest.TestCase):
         self.assertEqual(report.exit_code, EXIT_ERROR)
         self.assertEqual(report.error, "RuntimeError: server down")
 
+    def test_calls_that_ran_are_counted_when_a_later_model_call_times_out(self) -> None:
+        # The Gemma trial: a tool round ran, then the next model call timed out. The loop never
+        # returned, so the counts must come from what ran, not stay at 0.
+        backend = ScriptedBackend(
+            [_shell("echo hi > out.txt"), TimeoutError("timed out")]
+        )
+        report = run_headless(self._spec(allow=("shell_exec",)), complete_turn=backend)
+        self.assertEqual(report.status, "error")
+        self.assertEqual(report.exit_code, EXIT_ERROR)
+        self.assertEqual(report.tool_calls, 1)
+        self.assertEqual(report.rounds, 1)
+        self.assertEqual(report.model_calls, 2)
+        self.assertTrue((self.workdir / "out.txt").is_file())
+
     def test_unknown_sandbox_profile_is_an_error_before_any_model_call(self) -> None:
         backend = ScriptedBackend([_say("never reached")])
         report = run_headless(
