@@ -13,6 +13,7 @@ from typing import Any
 
 from harness.gate import Harness
 from harness.policy import Policy
+from harness.sandbox_profile import root_create_request
 from integrations.shell.runner import ShellSession
 from integrations.shell.tools import (
     SHELL_CD_TOOL,
@@ -71,18 +72,31 @@ def build_harness(workdir: Path, sandbox: str) -> Harness:
 
 
 def build_session(
-    harness: Harness, workdir: Path, command_timeout_s: float, *, root_create: bool = False
+    harness: Harness,
+    workdir: Path,
+    command_timeout_s: float,
+    *,
+    root_create: bool | None = None,
+    root_create_explicit: bool = False,
 ) -> ShellSession:
     """A shell session set up the way the chat sets it for a profile, rooted in the workdir.
 
-    root_create: the suite's choice to let commands create plain entries at the root. A profile
-    that allows it does too.
+    root_create: the suite's choice to let commands create plain entries at the root, or None to
+    take the profile's. An explicit choice, from the user, wins over a profile that is not explicit;
+    a profile that names the setting itself wins over a default choice of the suite.
     """
     profile = harness.sandbox_profile
     session = ShellSession(cwd=workdir)
     session.sandbox_mode = harness.sandbox
     session.sandbox_backend = profile.shell_backend if profile is not None else "auto"
-    session.sandbox_root_create = root_create or (profile is not None and profile.root_create == "allow")
+    on, explicit = root_create_request(profile)
+    # The suite's choice wins unless the profile names the setting itself. An explicit choice from
+    # the user wins over anything the profile says.
+    profile_explicit = profile is not None and profile.root_create_explicit
+    if root_create is not None and (root_create_explicit or not profile_explicit):
+        on, explicit = root_create, root_create_explicit
+    session.sandbox_root_create = on
+    session.sandbox_root_create_explicit = explicit
     session.sandbox_net = ""
     session.sandbox_vm = ""
     session.sandbox_workspace = workdir

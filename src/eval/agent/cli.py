@@ -80,8 +80,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--root-create",
         choices=("strict", "allow"),
-        default="strict",
-        help="allow: a command may create plain new entries at the workspace root (bubblewrap only)",
+        default=None,
+        help="strict or allow: whether a command may create plain new entries at the workspace root."
+        " Default allow; where the route cannot keep it, it falls back to strict with a notice unless"
+        " allow is given here",
     )
     parser.add_argument(
         "--command-timeout-s", type=float, default=120.0, help="per shell command"
@@ -197,7 +199,8 @@ def main(argv: list[str] | None = None) -> int:
         top_p=args.top_p,
         max_new_tokens=args.max_new_tokens,
         sandbox=args.sandbox,
-        root_create=args.root_create,
+        root_create=args.root_create or "allow",
+        root_create_explicit=args.root_create is not None,
         command_timeout_s=args.command_timeout_s,
         advisor=advisor,
         hooks=hooks,

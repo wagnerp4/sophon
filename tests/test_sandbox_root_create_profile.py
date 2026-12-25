@@ -35,10 +35,22 @@ FIRST_ATTEMPT_CALLS = (
 
 
 class RootCreateProfileTests(unittest.TestCase):
-    def test_strict_is_the_default(self) -> None:
-        self.assertEqual(
-            parse_profile("writer", {"workspace": "rw"}).root_create, "strict"
-        )
+    def test_allow_is_the_default_and_is_not_explicit(self) -> None:
+        profile = parse_profile("writer", {"workspace": "rw"})
+        self.assertEqual(profile.root_create, "allow")
+        self.assertFalse(profile.root_create_explicit)
+
+    def test_strict_and_allow_are_explicit_when_named(self) -> None:
+        strict = parse_profile("writer", {"workspace": "rw", "root_create": "strict"})
+        self.assertEqual((strict.root_create, strict.root_create_explicit), ("strict", True))
+        allow = parse_profile("writer", {"workspace": "rw", "root_create": "allow"})
+        self.assertTrue(allow.root_create_explicit)
+
+    def test_builtin_workspace_write_defaults_to_allow(self) -> None:
+        from harness.sandbox_profile import BUILTINS
+
+        self.assertEqual(BUILTINS["workspace-write"].root_create, "allow")
+        self.assertFalse(BUILTINS["workspace-write"].root_create_explicit)
 
     def test_allow_is_accepted_for_auto_and_bwrap_on_a_writable_workspace(self) -> None:
         for backend in ("auto", "bwrap"):
@@ -76,22 +88,37 @@ class RootCreateProfileTests(unittest.TestCase):
         allow = parse_profile(
             "a", {"backend": "bwrap", "workspace": "rw", "root_create": "allow"}
         )
-        strict = parse_profile("s", {"backend": "bwrap", "workspace": "rw"})
+        strict = parse_profile("s", {"backend": "bwrap", "workspace": "rw", "root_create": "strict"})
+        default = parse_profile("d", {"backend": "bwrap", "workspace": "rw"})
         self.assertEqual(combine(allow, allow).root_create, "allow")
         self.assertEqual(combine(allow, strict).root_create, "strict")
         self.assertEqual(combine(strict, allow).root_create, "strict")
 
+    def test_a_child_can_narrow_a_default_allow_parent_to_strict(self) -> None:
+        parent = parse_profile("p", {"backend": "bwrap", "workspace": "rw"})
+        child = parse_profile("c", {"backend": "bwrap", "workspace": "rw", "root_create": "strict"})
+        narrowed = combine(parent, child)
+        self.assertEqual(narrowed.root_create, "strict")
+        self.assertEqual(combine(child, parent).root_create, "strict")
+        self.assertEqual(combine(parent, parent).root_create, "allow")
+
 
 class RootCreateSuiteTests(unittest.TestCase):
-    def test_build_session_takes_the_suite_flag_and_the_default_stays_strict(
-        self,
-    ) -> None:
+    def test_build_session_defaults_to_the_profile_allow(self) -> None:
         workdir = Path(tempfile.mkdtemp(prefix="sophon-root-suite-"))
         harness = build_harness(workdir, "workspace-write")
-        self.assertFalse(build_session(harness, workdir, 10.0).sandbox_root_create)
-        self.assertTrue(
-            build_session(harness, workdir, 10.0, root_create=True).sandbox_root_create
+        session = build_session(harness, workdir, 10.0)
+        self.assertTrue(session.sandbox_root_create)
+        self.assertFalse(session.sandbox_root_create_explicit)
+
+    def test_an_explicit_suite_strict_is_honoured_and_explicit(self) -> None:
+        workdir = Path(tempfile.mkdtemp(prefix="sophon-root-suite-"))
+        harness = build_harness(workdir, "workspace-write")
+        session = build_session(
+            harness, workdir, 10.0, root_create=False, root_create_explicit=True
         )
+        self.assertFalse(session.sandbox_root_create)
+        self.assertTrue(session.sandbox_root_create_explicit)
 
 
 class ScriptedBackend:

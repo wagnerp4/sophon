@@ -76,9 +76,12 @@ class SandboxProfile:
     vm: str = ""  # which VM. Empty is the shared default VM, a name gets a machine of its own
     image: str = "ubuntu"  # guest image for a VM that does not exist yet
     display: bool = False  # virtual GPU and pointer, for desktop work and screenshots
-    # strict: a workspace-write command cannot leave new entries at the root (protected names
-    # are removed either way). allow: it can create plain ones; bubblewrap only. See sandbox.py.
-    root_create: str = "strict"
+    # allow (the default): a workspace-write command may create plain new entries at the root,
+    # where the route keeps the protected names out (bubblewrap with Landlock). strict: it may not.
+    # root_create_explicit: the profile names the setting. An explicit allow on a route that cannot
+    # keep it is an error; the default falls back to strict with a notice (see sandbox.py).
+    root_create: str = "allow"
+    root_create_explicit: bool = False
     # Further allow-lists that also have to match. A child held to its parent carries the parent's.
     also_tools: tuple[tuple[str, ...], ...] = ()
 
@@ -146,6 +149,7 @@ def combine(child: SandboxProfile, parent: SandboxProfile) -> SandboxProfile:
         base,
         backend=backend,
         root_create=root_create,
+        root_create_explicit=child.root_create_explicit or parent.root_create_explicit,
         tools=lists[0] if lists else (),
         also_tools=tuple(dict.fromkeys(lists[1:])),
         net="none" if offline else base.net,
@@ -158,6 +162,13 @@ def combine(child: SandboxProfile, parent: SandboxProfile) -> SandboxProfile:
         name=f"{child.name}+{parent.name}",
         description=f"{child.name} held to {parent.name}",
     )
+
+
+def root_create_request(profile: SandboxProfile | None) -> tuple[bool, bool]:
+    """(allow, explicit) for a shell session on this profile. No profile: strict, not explicit."""
+    if profile is None:
+        return False, False
+    return profile.root_create == "allow", profile.root_create_explicit
 
 
 def literal_pattern(text: str) -> str:
@@ -241,10 +252,11 @@ def parse_profile(name: str, data: object) -> SandboxProfile:
     limits = _parse_limits(key, backend, data.get("limits", {}))
     description = str(data.get("description") or "")
     machine = _parse_machine(key, backend, data)
-    root_create = _word(key, data, "root_create", "strict")
+    explicit = "root_create" in data
+    root_create = _word(key, data, "root_create", "allow")
     if root_create not in ROOT_CREATE_MODES:
         raise ProfileError(f"profile {key!r}: root_create must be strict or allow")
-    if root_create == "allow" and (workspace != "rw" or backend not in ("auto", "bwrap")):
+    if explicit and root_create == "allow" and (workspace != "rw" or backend not in ("auto", "bwrap")):
         raise ProfileError(
             f"profile {key!r}: root_create allow needs workspace rw and backend auto or bwrap"
             " (Landlock alone cannot keep the protected names out of the root)"
@@ -259,6 +271,7 @@ def parse_profile(name: str, data: object) -> SandboxProfile:
         **limits,
         **machine,
         root_create=root_create,
+        root_create_explicit=explicit,
     )
 
 

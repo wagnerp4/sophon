@@ -471,6 +471,45 @@ def choose_layers(
     return ("landlock",)
 
 
+def _linux_layers(workspace: Path, backend: str) -> tuple[str, ...] | str:
+    """The layers a Linux shell backend stacks for this workspace, or why none can be used."""
+    bwrap = trusted_bwrap() if sys.platform.startswith("linux") else None
+    problem = launcher_problem(workspace)
+    try:
+        usable = not problem and landlock_usable(workspace)
+    except SandboxRefused as exc:
+        return f"error: sandbox unavailable ({exc})"
+    if problem and (not bwrap or landlock_supported()):
+        # Not bubblewrap alone in silence: that drops the read allow-list, and ~/.ssh with it.
+        return f"error: sandbox unavailable ({problem})"
+    return choose_layers(
+        backend,
+        bwrap=bool(bwrap),
+        landlock=usable,
+        interop=wsl_interop_enabled(),
+        why_not=problem,
+    )
+
+
+def root_create_route(*, workspace: Path, backend: str, requested: bool, explicit: bool) -> str:
+    """What a workspace-write command's root_create comes to on this machine.
+
+    "layered": bubblewrap with Landlock, so allow applies. "fallback": the default allow cannot
+    apply (Landlock alone), so the command runs strict and says so. "refused": an explicit allow
+    that cannot apply, which linux_confined_argv reports as an error. "off": strict was asked for,
+    or the route does not use the flag (bubblewrap alone already allows new entries, Seatbelt and
+    Windows too).
+    """
+    if not requested or not sys.platform.startswith("linux"):
+        return "off"
+    layers = _linux_layers(workspace, backend)
+    if isinstance(layers, str) or "landlock" not in layers:
+        return "off"
+    if "bwrap" in layers:
+        return "layered"
+    return "refused" if explicit else "fallback"
+
+
 def linux_confined_argv(
     command: str,
     *,
@@ -492,21 +531,7 @@ def linux_confined_argv(
     protected names are bound read-only and the root guard removes new ones (root_guard.py).
     """
     bwrap = trusted_bwrap() if sys.platform.startswith("linux") else None
-    problem = launcher_problem(workspace)
-    try:
-        usable = not problem and landlock_usable(workspace)
-    except SandboxRefused as exc:
-        return f"error: sandbox unavailable ({exc})"
-    if problem and (not bwrap or landlock_supported()):
-        # Not bubblewrap alone in silence: that drops the read allow-list, and ~/.ssh with it.
-        return f"error: sandbox unavailable ({problem})"
-    layers = choose_layers(
-        backend,
-        bwrap=bool(bwrap),
-        landlock=usable,
-        interop=wsl_interop_enabled(),
-        why_not=problem,
-    )
+    layers = _linux_layers(workspace, backend)
     if isinstance(layers, str):
         return layers
     layered = "landlock" in layers
