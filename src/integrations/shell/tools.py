@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from integrations.shell.refusal import classify
 from integrations.shell.runner import ShellSession, shell_tools_enabled, truncate_output
 
 SHELL_PWD = "shell_pwd"
@@ -133,7 +134,31 @@ def shell_chat_tools() -> list[dict[str, Any]]:
 def execute_shell_tool(
     session: ShellSession, name: str, arguments: dict[str, Any], *, human: bool = False
 ) -> str:
-    """Run one shell tool. human: the call was typed in the human's own shell mode, not by a model."""
+    """Run one shell tool. human: the call was typed in the human's own shell mode, not by a model.
+
+    A sandbox refusal gets one harness line naming its rule and the working alternative, and the
+    refusal is left on session.last_refusal for the tool loop's refusal guard.
+    """
+    session.last_refusal = None
+    result = _execute_shell_tool(session, name, arguments, human=human)
+    if human:
+        return result
+    refusal = classify(
+        result,
+        mode=str(getattr(session, "sandbox_mode", "full") or "full"),
+        workspace=Path(getattr(session, "sandbox_workspace", None) or session.cwd),
+        cwd=session.cwd,
+        command=str(arguments.get("command") or "") if name == SHELL_EXEC else "",
+    )
+    if refusal is None:
+        return result
+    session.last_refusal = refusal
+    return f"{result}\n{refusal.line()}"
+
+
+def _execute_shell_tool(
+    session: ShellSession, name: str, arguments: dict[str, Any], *, human: bool = False
+) -> str:
     from integrations.shell import executor
 
     if executor.is_confined(session) and name in (SHELL_PWD, SHELL_CD, SHELL_LS, SHELL_READ):

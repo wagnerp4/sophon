@@ -127,6 +127,7 @@ A suite runs hooks only when it names a hooks file with `--hooks FILE`. That fil
 - **Run:** `PreToolUse` (the gate, before the rules; a block is a permission denial), `PostToolUse` (its context goes to the model after the result) and `Stop` (a block continues the turn, within the round budget).
 - **Not run:** `SessionStart` and `UserPromptSubmit`. The instruction is the task, and it is fixed.
 - **Commands** run in the sandbox that `--sandbox` names, as chat hooks run in the session's profile. `full` runs them unconfined.
+- **Sandbox refusals** end the result with one `harness: sandbox rule ...` line naming the rule and the working alternative.
 - **Compare** with and without `--hooks`, on the same model, tasks and attempts. A hook that blocks a call the task still passes is a finding about the hook. `hook_blocks` shows how often it fired.
 - `/eval agent` in the chat runs no hooks. Named hooks are a command-line suite setting, the same as `--advisor` is for the advisor route.
 
