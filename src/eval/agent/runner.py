@@ -124,6 +124,7 @@ def harness_spec(
         ),
         "sandbox": {
             "profile": spec.sandbox,
+            "root_create": spec.root_create,
             "backend": profile.shell_backend if profile is not None else None,
             "net": profile.net if profile is not None else None,
             "command_timeout_s": spec.command_timeout_s,

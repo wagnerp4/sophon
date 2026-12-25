@@ -78,6 +78,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="sandbox profile (default: workspace-write)",
     )
     parser.add_argument(
+        "--root-create",
+        choices=("strict", "allow"),
+        default="strict",
+        help="allow: a command may create plain new entries at the workspace root (bubblewrap only)",
+    )
+    parser.add_argument(
         "--command-timeout-s", type=float, default=120.0, help="per shell command"
     )
     parser.add_argument(
@@ -191,6 +197,7 @@ def main(argv: list[str] | None = None) -> int:
         top_p=args.top_p,
         max_new_tokens=args.max_new_tokens,
         sandbox=args.sandbox,
+        root_create=args.root_create,
         command_timeout_s=args.command_timeout_s,
         advisor=advisor,
         hooks=hooks,

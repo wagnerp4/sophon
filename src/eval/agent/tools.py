@@ -71,13 +71,18 @@ def build_harness(workdir: Path, sandbox: str) -> Harness:
 
 
 def build_session(
-    harness: Harness, workdir: Path, command_timeout_s: float
+    harness: Harness, workdir: Path, command_timeout_s: float, *, root_create: bool = False
 ) -> ShellSession:
-    """A shell session set up the way the chat sets it for a profile, rooted in the workdir."""
+    """A shell session set up the way the chat sets it for a profile, rooted in the workdir.
+
+    root_create: the suite's choice to let commands create plain entries at the root. A profile
+    that allows it does too.
+    """
     profile = harness.sandbox_profile
     session = ShellSession(cwd=workdir)
     session.sandbox_mode = harness.sandbox
     session.sandbox_backend = profile.shell_backend if profile is not None else "auto"
+    session.sandbox_root_create = root_create or (profile is not None and profile.root_create == "allow")
     session.sandbox_net = ""
     session.sandbox_vm = ""
     session.sandbox_workspace = workdir

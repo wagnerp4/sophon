@@ -70,6 +70,9 @@ class AttemptSpec:
     top_p: float = 1.0
     max_new_tokens: int = 2048
     sandbox: str = "workspace-write"
+    # strict or allow: whether a command may create plain entries at the workspace root (see
+    # sandbox_profile.ROOT_CREATE_MODES). The profile's own setting applies either way.
+    root_create: str = "strict"
     command_timeout_s: float = 120.0
     check_timeout_s: float = DEFAULT_CHECK_TIMEOUT_S
     # The advisor every attempt runs with, or None for none. It is part of the suite, not the
@@ -128,7 +131,7 @@ def run_attempt(
         _discard(workdir, keep_workdir)
         return AttemptResult(_infra_record(task, attempt, started, clock, message), [])
     timeout_s = min(spec.command_timeout_s, task.budget.timeout_s)
-    session = build_session(harness, workdir, timeout_s)
+    session = build_session(harness, workdir, timeout_s, root_create=spec.root_create == "allow")
     executor = ToolExecutor(harness, session)
     meter = UsageMeter(base, deadline=deadline, clock=clock)
     state = AttemptState(
