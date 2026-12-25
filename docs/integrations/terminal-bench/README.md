@@ -110,6 +110,7 @@ LM Studio. Names starting with a cloud provider (`openai/`, `anthropic/`, ...) a
 | `max_rounds` | `10` | Tool rounds before a final answer is forced. |
 | `timeout_s` | `900` | Wall-clock budget for the run inside the container. Keep it below Harbor's agent timeout. |
 | `command_timeout_s` | `120` | Per shell command. |
+| `request_timeout_s` | the trial budget (`timeout_s`) | Cap on one model request. Left at the default, a request may use all the time the trial has left, less the run's final-report margin. The backend's env override (`SOPHON_LM_STUDIO_TIMEOUT_S`, `OLLAMA_CHAT_TIMEOUT_S`) still caps it. See [per-request timeout](../../reference/headless-run.md#per-request-timeout). |
 | `context_length` | `32768` | The model's context window. An over-full turn cuts older tool results, then stops with status `overflow`. |
 | `completion_checks` | `2` | Checklist turns before a final answer is accepted; `0` turns them off. See [completion checks](../../reference/headless-run.md#completion-checks). |
 | `max_new_tokens` | `2048` | Per model call. |

@@ -41,8 +41,11 @@ _request_timeout: ContextVar[float | None] = ContextVar(
 )
 
 
-def backend_request_cap(backend_id: str) -> float | None:
-    """The upper bound on one request to backend_id: its env override, else 600 s.
+def backend_request_cap(
+    backend_id: str, configured_s: float | None = None
+) -> float | None:
+    """The upper bound on one request to backend_id: the smallest of the backend's env override
+    and the configured cap (the run's --request-timeout-s). With neither, the 600 s default.
 
     None for a backend with no request timeout (in-process HF), which a budget cannot cut.
     """
@@ -50,12 +53,19 @@ def backend_request_cap(backend_id: str) -> float | None:
     if env_name is None:
         return None
     raw = os.environ.get(env_name, "").strip()
-    return float(raw) if raw else BACKEND_DEFAULT_TIMEOUT_S
+    bounds = [
+        value
+        for value in (float(raw) if raw else None, configured_s)
+        if value is not None
+    ]
+    return min(bounds) if bounds else BACKEND_DEFAULT_TIMEOUT_S
 
 
-def budgeted_timeout(backend_id: str, usable_s: float) -> float | None:
+def budgeted_timeout(
+    backend_id: str, usable_s: float, configured_s: float | None = None
+) -> float | None:
     """The request timeout for one call: the backend's cap, shortened to the usable budget."""
-    cap = backend_request_cap(backend_id)
+    cap = backend_request_cap(backend_id, configured_s)
     return None if cap is None else min(cap, usable_s)
 
 

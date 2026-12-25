@@ -101,6 +101,8 @@ class SettingsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             _settings(timeout_s=0)
         with self.assertRaises(ValueError):
+            _settings(request_timeout_s=0)
+        with self.assertRaises(ValueError):
             _settings(completion_checks=-1)
 
 
@@ -118,6 +120,17 @@ class BuildRunCommandTests(unittest.TestCase):
         self.assertIn("--max-rounds 25", self.command)
         self.assertIn("--completion-checks 2", self.command)
         self.assertIn("--context-length 32768", self.command)
+
+    def test_request_timeout_defaults_to_the_trial_budget(self) -> None:
+        command = build_run_command(_settings(timeout_s=1800.0))
+        self.assertIn("--request-timeout-s 1800.0 ", command)
+        self.assertNotIn("--request-timeout-s 600", command)
+
+    def test_request_timeout_can_be_set_apart_from_the_budget(self) -> None:
+        command = build_run_command(
+            _settings(timeout_s=1800.0, request_timeout_s=300.0)
+        )
+        self.assertIn("--request-timeout-s 300.0 ", command)
 
     def test_completion_checks_can_be_turned_off(self) -> None:
         command = build_run_command(_settings(completion_checks=0))

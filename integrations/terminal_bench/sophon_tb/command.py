@@ -115,6 +115,9 @@ class SophonRunSettings:
     context_length: int = 32768
     timeout_s: float = 900.0
     command_timeout_s: float = 120.0
+    # The cap on one model request. None means the trial's budget (timeout_s): a request may then
+    # use all the time left, shortened by the run's margin and by a backend's env override.
+    request_timeout_s: float | None = None
     max_new_tokens: int = 2048
     temperature: float = 0.0
     top_p: float = 1.0
@@ -139,6 +142,8 @@ class SophonRunSettings:
             raise ValueError("context_length must be positive")
         if self.timeout_s <= 0 or self.command_timeout_s <= 0:
             raise ValueError("timeouts must be positive")
+        if self.request_timeout_s is not None and self.request_timeout_s <= 0:
+            raise ValueError("request_timeout_s must be positive")
 
 
 def build_run_command(settings: SophonRunSettings) -> str:
@@ -166,6 +171,13 @@ def build_run_command(settings: SophonRunSettings) -> str:
         str(settings.context_length),
         "--timeout-s",
         _number(settings.timeout_s),
+        # Passed explicitly so the run's 600 s default per request does not cap a trial's budget.
+        "--request-timeout-s",
+        _number(
+            settings.timeout_s
+            if settings.request_timeout_s is None
+            else settings.request_timeout_s
+        ),
         "--command-timeout-s",
         _number(settings.command_timeout_s),
         "--max-new-tokens",

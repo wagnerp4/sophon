@@ -193,6 +193,20 @@ Span: single event; parent is the turn. Emitted in task mode each time the model
 | `max_checks` | The cap from `--completion-checks`. |
 | `actions` | Tool calls made so far in the run. |
 
+### `run.budget`
+
+Span: single event; parent is the turn. Written in task mode (`sophon-cli run`, eval attempts, the Terminal-Bench adapter) when the run's time budget decides a model call: `stop` when a call is refused because the budget cannot fit it, `cut` when a call ran into the budget's own request limit. The run then ends with status `timeout`. See [per-request timeout](headless-run.md#per-request-timeout).
+
+| `data` field | Meaning |
+| --- | --- |
+| `kind` | `stop`: no call was started. `cut`: the call was cut at the budget's limit. |
+| `reason` | Why the budget refused or cut the call. |
+| `remaining_s` | Seconds of the run budget left when the call was planned (null when the run has no budget). |
+| `timeout_s` | The request timeout the call was given (null for `stop` and for a backend with no request timeout). |
+| `min_request_s` | The minimum usable time for a call (`--min-request-s`). |
+| `margin_s` | Time kept back for the final write and report (`--budget-margin-s`). |
+| `model_calls` | Model calls made so far in the run. |
+
 ### `hook.run`
 
 Span: single event; not nested in a span. Written once for each hook that runs, whatever its event, whether or not it blocked (see [hooks](../hooks.md)).

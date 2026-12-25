@@ -38,7 +38,8 @@ def _task() -> AgentTask:
         description="list files",
         instruction="List the files in this folder with a shell command.",
         smoke=True,
-        budget=TaskBudget(max_rounds=3, timeout_s=60),
+        # 120 s: a call needs 60 s usable after the 30 s margin (cli.request_budget).
+        budget=TaskBudget(max_rounds=3, timeout_s=120),
         fixture={"a.txt": "one\n"},
         checker="import sys\nsys.exit(0)\n",
         reference={"a.txt": "one\n"},

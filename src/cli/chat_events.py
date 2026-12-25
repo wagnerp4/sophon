@@ -447,6 +447,32 @@ class ChatEvents:
             },
         )
 
+    def budget(
+        self,
+        *,
+        kind: str,
+        reason: str,
+        remaining_s: float | None,
+        timeout_s: float | None,
+        min_request_s: float,
+        margin_s: float,
+        model_calls: int,
+    ) -> None:
+        self.log.emit(
+            "run.budget",
+            span_id=new_span_id(),
+            parent_span_id=self.parent_span,
+            data={
+                "kind": kind,
+                "reason": capped_text(reason),
+                "remaining_s": remaining_s,
+                "timeout_s": timeout_s,
+                "min_request_s": min_request_s,
+                "margin_s": margin_s,
+                "model_calls": model_calls,
+            },
+        )
+
     def close(self) -> None:
         self.session_end()
         self.log.close()
@@ -595,6 +621,14 @@ def completion_event(
     if events is None:
         return
     events.completion(outcome=outcome, checks=checks, max_checks=max_checks, actions=actions)
+
+
+def budget_event(state: object, **fields: Any) -> None:
+    """The run's time budget decided: a model call was refused, or a call ran into the budget."""
+    events = events_of(state)
+    if events is None:
+        return
+    events.budget(**fields)
 
 
 def advisor_event(

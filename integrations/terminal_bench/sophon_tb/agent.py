@@ -60,6 +60,11 @@ class SophonOptions(InstalledAgentOptions):
     command_timeout_s: float = Field(
         default=120.0, gt=0, description="Per shell command."
     )
+    request_timeout_s: float | None = Field(
+        default=None,
+        gt=0,
+        description="Cap on one model request. Default: the trial's budget (timeout_s).",
+    )
     max_new_tokens: int = Field(default=2048, ge=1, description="Per model call.")
     temperature: float = Field(default=0.0, ge=0)
     top_p: float = Field(default=1.0, gt=0, le=1)
@@ -141,6 +146,7 @@ class SophonAgent(BaseInstalledAgent):
             context_length=options.context_length,
             timeout_s=options.timeout_s,
             command_timeout_s=options.command_timeout_s,
+            request_timeout_s=options.request_timeout_s,
             max_new_tokens=options.max_new_tokens,
             temperature=options.temperature,
             top_p=options.top_p,
