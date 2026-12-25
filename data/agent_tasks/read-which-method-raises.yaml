@@ -20,6 +20,7 @@ fixture:
 
         def remove(self, key):
             return self._data.pop(key, None)
+  answer.txt: ""
 checker: |
   import sys
   from pathlib import Path

@@ -170,6 +170,10 @@ Rules for checkers:
 - A checker that runs tests must also check that the test files were not edited, or the agent
   can pass by changing the tests. The committed bug-fix checkers hash the test file for this.
 - A read-only task checks that the project is unchanged, not just the answer.
+- An answer file the instruction names at the workdir root goes in the fixture, empty if need
+  be. On Linux the workspace-write sandbox refuses a new entry at the workspace root (see
+  [sandbox-workflows.md](sandbox-workflows.md)), so the agent can only overwrite it. Without
+  the file every attempt fails on the write, and the failure reads as a model result.
 - Use exact or normalised comparisons. Do not check for a substring, which a wrong answer can
   contain.
 
