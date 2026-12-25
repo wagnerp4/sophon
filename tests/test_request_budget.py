@@ -18,6 +18,7 @@ from cli.request_budget import (
     current_request_timeout_s,
     request_timeout_scope,
 )
+from eval.agent.metrics import AttemptTimeout, UsageMeter
 
 _TIMEOUT_VARS = (
     "SOPHON_LM_STUDIO_TIMEOUT_S",
@@ -157,6 +158,166 @@ class CompleteChatTurnTests(unittest.TestCase):
                 complete_chat_turn(state, [{"role": "user", "content": "hi"}], None)
             complete_chat_turn(state, [{"role": "user", "content": "hi"}], None)
         self.assertEqual(seen, [123.0, None])
+
+
+class FakeClock:
+    def __init__(self, now: float = 0.0) -> None:
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class RecordingEvents:
+    def __init__(self) -> None:
+        self.budget_rows: list[dict[str, object]] = []
+
+    def budget(self, **fields: object) -> None:
+        self.budget_rows.append(fields)
+
+
+def _answer() -> SimpleNamespace:
+    return SimpleNamespace(
+        prompt_tokens=1, completion_tokens=1, text="ok", tool_calls=None
+    )
+
+
+class UsageMeterBudgetTests(unittest.TestCase):
+    """The meter sets each call's timeout from the run's remaining budget, with a fake clock."""
+
+    def _meter(self, complete, clock: FakeClock, deadline: float | None, **kwargs):
+        return UsageMeter(complete, deadline=deadline, clock=clock, **kwargs)
+
+    def test_request_timeout_shrinks_as_the_budget_runs_down(self) -> None:
+        seen: list[float | None] = []
+        clock = FakeClock(0.0)
+
+        def complete(state, messages, tools):
+            seen.append(current_request_timeout_s())
+            return _answer()
+
+        meter = self._meter(complete, clock, deadline=900.0)
+        state = SimpleNamespace(backend_id="lmstudio")
+        with mock.patch.dict(os.environ, {"SOPHON_LM_STUDIO_TIMEOUT_S": "2000"}):
+            meter(state, [], None)  # usable 870 s
+            clock.now = 500.0
+            meter(state, [], None)  # usable 370 s
+        self.assertEqual(seen, [870.0, 370.0])
+
+    def test_call_is_refused_below_the_minimum_and_nothing_is_sent(self) -> None:
+        calls: list[int] = []
+        events = RecordingEvents()
+        clock = FakeClock(850.0)  # 50 s left, 30 s kept back: 20 s usable, under 60 s
+
+        def complete(state, messages, tools):
+            calls.append(1)
+            return _answer()
+
+        meter = self._meter(complete, clock, deadline=900.0)
+        state = SimpleNamespace(backend_id="lmstudio", events=events)
+        with self.assertRaises(AttemptTimeout) as raised:
+            meter(state, [], None)
+        self.assertIn("minimum", str(raised.exception))
+        self.assertEqual(calls, [])
+        self.assertEqual(meter.model_calls, 0)
+        self.assertEqual(events.budget_rows[0]["kind"], "stop")
+        self.assertEqual(events.budget_rows[0]["model_calls"], 0)
+
+    def test_usable_time_exactly_at_the_minimum_is_allowed(self) -> None:
+        seen: list[float | None] = []
+        clock = FakeClock(0.0)
+
+        def complete(state, messages, tools):
+            seen.append(current_request_timeout_s())
+            return _answer()
+
+        meter = self._meter(
+            complete, clock, deadline=90.0
+        )  # 90 - 30 margin = 60 usable
+        with mock.patch.dict(os.environ, {"SOPHON_LM_STUDIO_TIMEOUT_S": "2000"}):
+            meter(SimpleNamespace(backend_id="lmstudio"), [], None)
+        self.assertEqual(seen, [60.0])
+
+    def test_env_override_still_caps_the_request_timeout(self) -> None:
+        seen: list[float | None] = []
+        clock = FakeClock(0.0)
+
+        def complete(state, messages, tools):
+            seen.append(current_request_timeout_s())
+            return _answer()
+
+        meter = self._meter(complete, clock, deadline=3000.0)
+        with mock.patch.dict(os.environ, {"SOPHON_LM_STUDIO_TIMEOUT_S": "100"}):
+            meter(SimpleNamespace(backend_id="lmstudio"), [], None)
+        self.assertEqual(seen, [100.0])
+
+    def test_no_deadline_means_no_request_timeout_and_no_refusal(self) -> None:
+        seen: list[float | None] = []
+
+        def complete(state, messages, tools):
+            seen.append(current_request_timeout_s())
+            return _answer()
+
+        meter = self._meter(complete, FakeClock(1e9), deadline=None)
+        meter(SimpleNamespace(backend_id="lmstudio"), [], None)
+        self.assertEqual(seen, [None])
+
+    def test_in_process_backend_is_refused_below_the_minimum_too(self) -> None:
+        clock = FakeClock(850.0)
+        calls: list[int] = []
+
+        def complete(state, messages, tools):
+            calls.append(1)
+            return _answer()
+
+        meter = self._meter(complete, clock, deadline=900.0)
+        with self.assertRaises(AttemptTimeout):
+            meter(SimpleNamespace(backend_id="hf"), [], None)
+        self.assertEqual(calls, [])
+
+    def test_call_cut_at_the_budget_is_a_timeout_not_a_backend_error(self) -> None:
+        clock = FakeClock(0.0)
+        events = RecordingEvents()
+
+        def complete(state, messages, tools):
+            clock.now = 870.0  # the request ran to the budget's own limit (900 - 30)
+            raise TimeoutError("timed out")
+
+        meter = self._meter(complete, clock, deadline=900.0)
+        state = SimpleNamespace(backend_id="lmstudio", events=events)
+        env = {"SOPHON_LM_STUDIO_TIMEOUT_S": "2000"}
+        with mock.patch.dict(os.environ, env), self.assertRaises(AttemptTimeout):
+            meter(state, [], None)
+        self.assertFalse(meter.backend_failed)
+        self.assertEqual(meter.model_calls, 1)
+        self.assertEqual(events.budget_rows[0]["kind"], "cut")
+        self.assertEqual(events.budget_rows[0]["timeout_s"], 870.0)
+
+    def test_timeout_at_the_backend_cap_is_still_a_backend_error(self) -> None:
+        clock = FakeClock(0.0)
+
+        def complete(state, messages, tools):
+            clock.now = 100.0  # the env cap ended it, well before the budget
+            raise TimeoutError("timed out")
+
+        meter = self._meter(complete, clock, deadline=900.0)
+        env = {"SOPHON_LM_STUDIO_TIMEOUT_S": "100"}
+        with mock.patch.dict(os.environ, env), self.assertRaises(TimeoutError):
+            meter(SimpleNamespace(backend_id="lmstudio"), [], None)
+        self.assertTrue(meter.backend_failed)
+
+    def test_other_error_at_the_budget_is_still_a_backend_error(self) -> None:
+        clock = FakeClock(0.0)
+
+        def complete(state, messages, tools):
+            clock.now = 870.0
+            raise ConnectionError("server down")
+
+        meter = self._meter(complete, clock, deadline=900.0)
+        env = {"SOPHON_LM_STUDIO_TIMEOUT_S": "2000"}
+        with mock.patch.dict(os.environ, env), self.assertRaises(ConnectionError):
+            meter(SimpleNamespace(backend_id="lmstudio"), [], None)
+        self.assertTrue(meter.backend_failed)
 
 
 if __name__ == "__main__":
