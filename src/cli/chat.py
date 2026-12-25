@@ -5687,6 +5687,7 @@ def _execute_one_tool(state: _SessionState, call) -> str:
         profile = harness.sandbox_profile
         session.sandbox_mode = harness.sandbox
         session.sandbox_backend = profile.shell_backend if profile is not None else "auto"
+        session.sandbox_root_create = profile is not None and profile.root_create == "allow"
         session.sandbox_net = profile.net if profile is not None and profile.mode == "vm" else ""
         session.sandbox_vm = profile.vm if profile is not None and profile.mode == "vm" else ""
         session.sandbox_timeout_s = profile.timeout_s if profile is not None else None

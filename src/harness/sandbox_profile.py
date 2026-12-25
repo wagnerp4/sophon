@@ -22,6 +22,7 @@ _KEYS = frozenset(
         "vm",
         "image",
         "display",
+        "root_create",
     }
 )
 _LIMIT_KEYS = {
@@ -53,6 +54,7 @@ _RANK = {"full": 0, "workspace-write": 1, "read-only": 2, "vm": 3}
 # inside where both exist) < bubblewrap required < Seatbelt, the macOS one, required. On macOS
 # every host shell backend runs on Seatbelt, which has all the Linux layers' rules.
 _SHELL_LAYERS = {"landlock": 0, "auto": 1, "bwrap": 2, "seatbelt": 3}
+ROOT_CREATE_MODES = ("strict", "allow")
 
 
 class ProfileError(ValueError):
@@ -74,6 +76,9 @@ class SandboxProfile:
     vm: str = ""  # which VM. Empty is the shared default VM, a name gets a machine of its own
     image: str = "ubuntu"  # guest image for a VM that does not exist yet
     display: bool = False  # virtual GPU and pointer, for desktop work and screenshots
+    # strict: a workspace-write command cannot leave new entries at the root (protected names
+    # are removed either way). allow: it can create plain ones; bubblewrap only. See sandbox.py.
+    root_create: str = "strict"
     # Further allow-lists that also have to match. A child held to its parent carries the parent's.
     also_tools: tuple[tuple[str, ...], ...] = ()
 
@@ -136,9 +141,11 @@ def combine(child: SandboxProfile, parent: SandboxProfile) -> SandboxProfile:
     }
     if base.backend != "vm":
         limits.update(dict.fromkeys(_VM_ONLY_LIMITS))
+    root_create = "allow" if child.root_create == parent.root_create == "allow" else "strict"
     held = replace(
         base,
         backend=backend,
+        root_create=root_create,
         tools=lists[0] if lists else (),
         also_tools=tuple(dict.fromkeys(lists[1:])),
         net="none" if offline else base.net,
@@ -234,6 +241,14 @@ def parse_profile(name: str, data: object) -> SandboxProfile:
     limits = _parse_limits(key, backend, data.get("limits", {}))
     description = str(data.get("description") or "")
     machine = _parse_machine(key, backend, data)
+    root_create = _word(key, data, "root_create", "strict")
+    if root_create not in ROOT_CREATE_MODES:
+        raise ProfileError(f"profile {key!r}: root_create must be strict or allow")
+    if root_create == "allow" and (workspace != "rw" or backend not in ("auto", "bwrap")):
+        raise ProfileError(
+            f"profile {key!r}: root_create allow needs workspace rw and backend auto or bwrap"
+            " (Landlock alone cannot keep the protected names out of the root)"
+        )
     return SandboxProfile(
         key,
         backend,
@@ -243,6 +258,7 @@ def parse_profile(name: str, data: object) -> SandboxProfile:
         net,
         **limits,
         **machine,
+        root_create=root_create,
     )
 
 

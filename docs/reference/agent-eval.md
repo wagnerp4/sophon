@@ -34,6 +34,7 @@ Flags for `sophon-cli eval-agent`:
 | `--attempts N` | `3` | Attempts per task. |
 | `--temperature`, `--top-p`, `--max-new-tokens` | `0.0`, `1.0`, `2048` | Sampling, recorded in the report. The token limit is explained in [Output token limit](headless-run.md#output-token-limit). |
 | `--sandbox` | `workspace-write` | Sandbox profile for shell commands. |
+| `--root-create` | `strict` | `allow`: a command may create plain new entries at the workspace root (bubblewrap only; see [sandbox.md](../direction/sandbox.md)). Recorded in the report as `sandbox.root_create`. |
 | `--command-timeout-s` | `120` | Limit for one shell command. |
 | `--keep-workdirs` | off | Keep each attempt's folder for inspection. |
 | `--advisor PROVIDER:MODEL` | off | Advisor for every attempt, a hosted API. See [Advisor](#advisor). |
@@ -172,9 +173,10 @@ Rules for checkers:
   can pass by changing the tests. The committed bug-fix checkers hash the test file for this.
 - A read-only task checks that the project is unchanged, not just the answer.
 - An answer file the instruction names at the workdir root goes in the fixture, empty if need
-  be. On Linux the workspace-write sandbox refuses a new entry at the workspace root (see
-  [sandbox-workflows.md](sandbox-workflows.md)), so the agent can only overwrite it. Without
-  the file every attempt fails on the write, and the failure reads as a model result.
+  be. On Linux the workspace-write sandbox refuses a new entry at the workspace root by default
+  (see [sandbox-workflows.md](sandbox-workflows.md)), so the agent can only overwrite it. Without
+  the file every attempt fails on the write, and the failure reads as a model result. `--root-create
+  allow` lets the agent create it instead; the fixture entry stays until that is measured.
 - Use exact or normalised comparisons. Do not check for a substring, which a wrong answer can
   contain.
 

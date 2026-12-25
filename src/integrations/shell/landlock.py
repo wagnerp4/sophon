@@ -4,14 +4,16 @@ Stdlib only, so a bare python3 can run it without the package on sys.path.
 A command never starts unless the ruleset is in force.
 
 usage: landlock.py --mode read-only|workspace-write --workspace DIR [--tmp DIR] [--read DIR]...
-                   [--protect PATH]...
+                   [--protect PATH]... [--root-create allow|strict]
                    [--connect PORT]... -- ARGV...
        landlock.py --abi
 
 Reads are an allow-list: system directories, tool directories, the workspace. The rest of the
 home directory is not readable. Rules attach to each top-level workspace entry, because Landlock
-cannot carve a protected path out of a granted directory. The cost: a confined command cannot
-create a new entry at the workspace root.
+cannot carve a protected path out of a granted directory. The cost: by default a confined command
+cannot create a new entry at the workspace root. --root-create allow grants the root the rights to
+create and remove plain entries there; a rule on the root is inherited by everything below it, so
+that is only safe under bubblewrap, which binds the protected names read-only (see sandbox.py).
 
 From ABI 4, TCP connect and bind are denied and --connect opens one port. UDP is not covered.
 From ABI 6, the command cannot signal processes outside, nor reach their abstract unix sockets.
@@ -41,6 +43,9 @@ NET_BIND_TCP, NET_CONNECT_TCP = 1 << 0, 1 << 1  # ABI 4
 SCOPE_ABSTRACT_UNIX_SOCKET, SCOPE_SIGNAL = 1 << 0, 1 << 1  # ABI 6
 
 READ = EXECUTE | READ_FILE | READ_DIR
+# What --root-create adds on the workspace root: new files and folders, read back and rewritten
+# (sed -i opens its temporary file read-write), and rename over one.
+ROOT_CREATE = READ_FILE | MAKE_REG | MAKE_DIR | WRITE_FILE | TRUNCATE | REMOVE_FILE
 WRITE = (
     WRITE_FILE
     | REMOVE_DIR
@@ -322,8 +327,10 @@ def plan(
     tmp: str = "",
     extra_read: tuple[str, ...] = (),
     protect: tuple[str, ...] = (),
+    root_create: bool = False,
 ) -> list[tuple[str, int]]:
-    """protect: paths in the workspace that stay read-only, such as the code sophon runs from."""
+    """protect: paths in the workspace that stay read-only, such as the code sophon runs from.
+    root_create: the workspace root also gets ROOT_CREATE (workspace-write only)."""
     workspace = os.path.realpath(workspace)
     if mode == "workspace-write" and linked_policy_folder(workspace):
         raise ValueError(linked_policy_folder(workspace))
@@ -332,7 +339,10 @@ def plan(
         rules += [(path, READ) for path in _around(root, workspace)]
     for root in (*INFO_ROOTS, *(os.path.join(_home(), rel) for rel in HOME_CONFIG)):
         rules += [(path, READ_FILE | READ_DIR) for path in _around(root, workspace)]
-    rules.append((workspace, READ_DIR))
+    root_rights = READ_DIR
+    if root_create and mode == "workspace-write":
+        root_rights |= ROOT_CREATE
+    rules.append((workspace, root_rights))
     for name in sorted(os.listdir(workspace)):
         path = os.path.join(workspace, name)
         if os.path.islink(path):
@@ -506,6 +516,9 @@ def main(argv: list[str] | None = None) -> int:
             raise OSError(f"rules do not hold on {fstype} (a Windows drive under WSL)")
         tmp = options.get("--tmp", [""])[-1]
         connect = tuple(int(port) for port in options.get("--connect", []))
+        root_create = options.get("--root-create", ["strict"])[-1]
+        if root_create not in ("allow", "strict"):
+            raise ValueError("--root-create takes allow or strict")
         restrict(
             plan(
                 mode,
@@ -513,6 +526,7 @@ def main(argv: list[str] | None = None) -> int:
                 tmp=tmp,
                 extra_read=tuple(options.get("--read", [])),
                 protect=tuple(options.get("--protect", [])),
+                root_create=root_create == "allow",
             ),
             connect=connect,
             workspace=workspace,

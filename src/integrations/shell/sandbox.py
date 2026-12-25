@@ -418,12 +418,20 @@ def _sh_quote(part: str) -> str:
     return "'" + part.replace("'", "'\"'\"'") + "'"
 
 
-def landlock_argv(command: str, *, workspace: Path, mode: str, tmp: str = "") -> list[str]:
-    """Launcher argv. It restricts itself and then execs the shell, so no preexec_fn is involved."""
+def landlock_argv(
+    command: str, *, workspace: Path, mode: str, tmp: str = "", root_create: bool = False
+) -> list[str]:
+    """Launcher argv. It restricts itself and then execs the shell, so no preexec_fn is involved.
+
+    root_create lets the command create plain entries at the workspace root. Only sound under
+    bubblewrap, which keeps the protected names read-only: see linux_confined_argv.
+    """
     shell = os.environ.get("SHELL") or shutil.which("bash") or "/bin/sh"
     argv = [_INTERPRETER, "-I", "-S", "-c", _LAUNCHER_SOURCE, "--mode", mode, "--workspace", str(workspace.resolve())]
     if tmp:
         argv += ["--tmp", tmp]
+    if root_create:
+        argv += ["--root-create", "allow"]
     for path in _protected_in(workspace):
         argv += ["--protect", path]
     if sys.prefix != sys.base_prefix:
@@ -464,12 +472,24 @@ def choose_layers(
 
 
 def linux_confined_argv(
-    command: str, *, workspace: Path, cwd: Path, mode: str, tmp: str = "", backend: str = "auto"
+    command: str,
+    *,
+    workspace: Path,
+    cwd: Path,
+    mode: str,
+    tmp: str = "",
+    backend: str = "auto",
+    root_create: bool = False,
 ) -> list[str] | str:
     """bubblewrap namespaces with Landlock inside, or what the profile's backend asks for.
 
     bubblewrap hides what Landlock cannot (pathname sockets, UDP, WSL interop). Landlock adds
     the read allow-list bubblewrap lacks.
+
+    root_create lets a workspace-write command create new entries at the workspace root. Landlock
+    cannot grant that without granting the write rights to every folder below the root, the
+    protected ones included, so it is refused when Landlock runs alone. Under bubblewrap the
+    protected names are bound read-only and the root guard removes new ones (root_guard.py).
     """
     bwrap = trusted_bwrap() if sys.platform.startswith("linux") else None
     problem = launcher_problem(workspace)
@@ -490,9 +510,15 @@ def linux_confined_argv(
     if isinstance(layers, str):
         return layers
     layered = "landlock" in layers
+    if root_create and layered and "bwrap" not in layers:
+        return "error: sandbox unavailable (root_create allow needs bubblewrap: Landlock alone would open the protected names too)"
     # bubblewrap alone has no read allow-list: it empties the home directory and /mnt instead,
     # and a login shell would read a profile that is not there.
-    inner = landlock_argv(command, workspace=workspace, mode=mode, tmp=tmp) if layered else ["bash", "-c", command]
+    inner = (
+        landlock_argv(command, workspace=workspace, mode=mode, tmp=tmp, root_create=root_create)
+        if layered
+        else ["bash", "-c", command]
+    )
     if "bwrap" not in layers:
         return inner
     home = "" if layered else os.path.realpath(os.path.expanduser("~"))
@@ -522,10 +548,21 @@ _NO_BACKEND = "needs bubblewrap, or Landlock ABI 4 with the workspace on a local
 
 
 def seatbelt_confined_argv(
-    command: str, *, workspace: Path, cwd: Path, mode: str, tmp: str = "", backend: str = "auto"
+    command: str,
+    *,
+    workspace: Path,
+    cwd: Path,
+    mode: str,
+    tmp: str = "",
+    backend: str = "auto",
+    root_create: bool = False,
 ) -> list[str] | str:
     """sandbox-exec under the Seatbelt profile. On macOS every host shell backend runs on it: it has
-    the read allow-list, the write rules and the closed network of all the Linux layers."""
+    the read allow-list, the write rules and the closed network of all the Linux layers.
+
+    root_create is not needed: Seatbelt already lets a workspace-write command create new entries
+    at the root, and denies the protected names that do not exist yet. It is accepted so the
+    callers can pass the same arguments on every platform."""
     from integrations.shell import seatbelt
     from integrations.shell.landlock import READONLY_NAMES, linked_policy_folder
 
@@ -773,13 +810,23 @@ def _looks_secret(key: str, value: str) -> bool:
 
 
 def run_confined(
-    command: str, *, workspace: Path, cwd: Path, mode: str, timeout_s: float, backend: str = "auto"
+    command: str,
+    *,
+    workspace: Path,
+    cwd: Path,
+    mode: str,
+    timeout_s: float,
+    backend: str = "auto",
+    root_create: bool = False,
 ) -> tuple[int, str]:
     """Run a shell command confined on Linux or macOS. Its scratch directory lives as long as the command."""
     darwin = sys.platform == "darwin"
     with tempfile.TemporaryDirectory(prefix="sophon-sbx-") as scratch:
         build = seatbelt_confined_argv if darwin else linux_confined_argv
-        argv = build(command, workspace=workspace, cwd=cwd, mode=mode, tmp=scratch, backend=backend)
+        argv = build(
+            command, workspace=workspace, cwd=cwd, mode=mode, tmp=scratch, backend=backend,
+            root_create=root_create,
+        )  # fmt: skip
         if isinstance(argv, str):
             return 1, argv
         env = confined_env(workspace, tmp=scratch)
