@@ -21,6 +21,7 @@ fixture:
     TODO: this is a text file, not Python
   docs/plan.md: |
     TODO TODO TODO in the plan, but this is not a Python file
+  answer.txt: ""
 checker: |
   import sys
   from pathlib import Path

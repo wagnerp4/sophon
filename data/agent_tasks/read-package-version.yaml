@@ -13,6 +13,7 @@ fixture:
     # Changes
 
     Version 2.4.0 was the previous release.
+  answer.txt: ""
 checker: |
   import sys
   from pathlib import Path
