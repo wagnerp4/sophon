@@ -237,6 +237,10 @@ def run_headless(
     except Exception as exc:  # noqa: BLE001 - run boundary: the result names the error and exit code 3
         stop = STOP_ERROR
         error = f"{type(exc).__name__}: {exc}"
+    if error is not None:
+        # The loop never returned, so its counts are lost: take them from what actually ran.
+        rounds = meter.tool_replies
+        tool_calls = executor.calls
     event_log = (
         None if events is None or events.log.path is None else str(events.log.path)
     )

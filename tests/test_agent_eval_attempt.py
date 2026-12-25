@@ -248,6 +248,16 @@ class AttemptTests(unittest.TestCase):
         self.assertIn("server down", record.error or "")
         self.assertFalse(record.passed)
 
+    def test_calls_that_ran_are_counted_when_a_later_model_call_times_out(self) -> None:
+        # A tool round ran, then the next model call timed out: the record keeps the round and call.
+        result, _ = self._run(
+            _task(), [_shell("echo hi > out.txt"), TimeoutError("timed out")]
+        )
+        record = result.record
+        self.assertEqual(record.stop_reason, STOP_ERROR)
+        self.assertEqual(record.tool_calls, 1)
+        self.assertEqual(record.rounds, 1)
+
     def test_unknown_sandbox_profile_is_an_infrastructure_error(self) -> None:
         result, backend = self._run(
             _task(), [_say("unused")], spec=_spec(sandbox="no-such-profile")

@@ -116,8 +116,11 @@ class ToolExecutor:
         }
         self.invalid_calls = 0
         self.denials = 0
+        # Every call dispatched, so a run that ends in an error still reports the calls it made.
+        self.calls = 0
 
     def __call__(self, state: AttemptState, call: object) -> str:
+        self.calls += 1
         name = str(getattr(call, "name", "") or "")
         args = getattr(call, "arguments", None)
         problem = argument_problem(self._schemas.get(name), args)
