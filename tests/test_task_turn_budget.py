@@ -84,12 +84,13 @@ class TaskTurnBudgetTests(unittest.TestCase):
         )
 
     def test_older_tool_result_is_trimmed_when_the_turn_is_over_full(self) -> None:
-        # Two results that together overflow the window, so the older one is cut: together they do not fit 1244 input tokens, and the
-        # older one is cut once the newer one is in, so the third request fits.
+        # Two results that together overflow the window, so the older one is cut: together they do not fit
+        # the 1326 input tokens left in a 1582-token window, and the older one is cut once the newer one
+        # is in, so the third request fits. 1582 is 1500 plus the 82 estimated tokens of the task write tip.
         backend = ScriptedBackend(
             [_shell("seq 1 350"), _shell("seq 1 350"), _say("done")]
         )
-        report = run_headless(self._spec(context_length=1500), complete_turn=backend)
+        report = run_headless(self._spec(context_length=1582), complete_turn=backend)
         self.assertEqual(report.status, "completed")
         self.assertEqual(report.tool_calls, 2)
         # The third request still fits: the older tool result was cut, not sent whole.

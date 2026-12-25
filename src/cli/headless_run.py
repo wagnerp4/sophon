@@ -46,6 +46,7 @@ from eval.agent.tools import (
 )
 from harness.gate import Harness
 from harness.policy import Policy
+from integrations.shell.tools import TASK_WRITE_TIP
 from utils.device.env_bootstrap import load_sophon_dotenv
 
 # Local servers only, as in eval-agent: a cloud API would spend money without a decision.
@@ -62,7 +63,7 @@ EXIT_ERROR = 3
 SYSTEM_PROMPT = (
     "You are running headless in a project folder, with a shell. Use the shell_* tools to read "
     "and change files. Nobody answers questions during the run: finish the task, then reply with "
-    "a short summary of what you did."
+    "a short summary of what you did.\n" + "\n".join(TASK_WRITE_TIP)
 )
 
 

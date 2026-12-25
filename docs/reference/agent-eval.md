@@ -129,6 +129,7 @@ A suite runs hooks only when it names a hooks file with `--hooks FILE`. That fil
 - **Not run:** `SessionStart` and `UserPromptSubmit`. The instruction is the task, and it is fixed.
 - **Commands** run in the sandbox that `--sandbox` names, as chat hooks run in the session's profile. `full` runs them unconfined.
 - **Sandbox refusals** end the result with one `harness: sandbox rule ...` line naming the rule and the working alternative. After three refusals on the same path in one attempt, a write that the sandbox would refuse again is not run: the model gets the refusal, and a `refusal` guard event is logged. An overwrite of an existing file still runs.
+- **Writing files** has no editor tool in task mode. The system prompt tells the model to write multi-line files with `cat > path <<'EOF'`, and that `sed -i` at the project root needs a temp file, so it works there only when the sandbox allows new root entries (`root_create`).
 - **Compare** with and without `--hooks`, on the same model, tasks and attempts. A hook that blocks a call the task still passes is a finding about the hook. `hook_blocks` shows how often it fired.
 - `/eval agent` in the chat runs no hooks. Named hooks are a command-line suite setting, the same as `--advisor` is for the advisor route.
 
