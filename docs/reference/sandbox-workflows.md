@@ -60,7 +60,7 @@ assign:
 | Ask: "run the tests and fix what fails" | `shell_exec` runs `python -m unittest` confined. Edits still arrive as proposals in Review |
 | `/sandbox` | Shows `builder (mode workspace-write, backend auto) [binding model=lmstudio:*]` |
 
-Expect: writes outside the workspace, into `.sophon/` and into `.git/` fail. A command is stopped after 300 s with its children. On Linux a new file at the workspace root is refused by default. With `root_create: allow` in the profile (bubblewrap with Landlock, or bubblewrap alone) a plain new file or folder works there, and a new `.git`, `.env`, `setup.py` or similar is removed when the command exits. Inside existing folders it works either way. Scratch space is `$TMPDIR`.
+Expect: writes outside the workspace, into `.sophon/` and into `.git/` fail. A command is stopped after 300 s with its children. On Linux a new file or folder at the workspace root works by default (`root_create: allow`, bubblewrap with Landlock or bubblewrap alone). A new `.git`, `.env`, `setup.py` or similar is removed when the command exits. Set `root_create: strict` in the profile to refuse new root entries again; on Landlock alone the default runs strict with a notice. Scratch space is `$TMPDIR`.
 
 ## 3. Untrusted code in an offline VM
 

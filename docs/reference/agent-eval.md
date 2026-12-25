@@ -34,7 +34,7 @@ Flags for `sophon-cli eval-agent`:
 | `--attempts N` | `3` | Attempts per task. |
 | `--temperature`, `--top-p`, `--max-new-tokens` | `0.0`, `1.0`, `2048` | Sampling, recorded in the report. The token limit is explained in [Output token limit](headless-run.md#output-token-limit). |
 | `--sandbox` | `workspace-write` | Sandbox profile for shell commands. |
-| `--root-create` | `strict` | `allow`: a command may create plain new entries at the workspace root (bubblewrap only; see [sandbox.md](../direction/sandbox.md)). Recorded in the report as `sandbox.root_create`. |
+| `--root-create` | `allow` | `strict` or `allow`: whether a command may create plain new entries at the workspace root. The default allows it; where the route cannot keep it (Landlock alone) the run goes strict with a notice, unless `allow` is typed here, which is then an error. `--root-create strict` goes back to strict. See [sandbox.md](../direction/sandbox.md). Recorded in the report as `sandbox.root_create`. |
 | `--command-timeout-s` | `120` | Limit for one shell command. |
 | `--keep-workdirs` | off | Keep each attempt's folder for inspection. |
 | `--advisor PROVIDER:MODEL` | off | Advisor for every attempt, a hosted API. See [Advisor](#advisor). |
@@ -128,7 +128,7 @@ A suite runs hooks only when it names a hooks file with `--hooks FILE`. That fil
 - **Run:** `PreToolUse` (the gate, before the rules; a block is a permission denial), `PostToolUse` (its context goes to the model after the result) and `Stop` (a block continues the turn, within the round budget).
 - **Not run:** `SessionStart` and `UserPromptSubmit`. The instruction is the task, and it is fixed.
 - **Commands** run in the sandbox that `--sandbox` names, as chat hooks run in the session's profile. `full` runs them unconfined.
-- **Sandbox refusals** end the result with one `harness: sandbox rule ...` line naming the rule and the working alternative. After three refusals on the same path in one attempt, a write that the sandbox would refuse again is not run: the model gets the refusal, and a `refusal` guard event is logged. An overwrite of an existing file still runs.
+- **Sandbox refusals** end the result with one `harness: sandbox rule ...` line naming the rule and the working alternative. The root-create line appears only when strict is in effect (`--root-create strict`, or a route that falls back to it). After three refusals on the same path in one attempt, a write that the sandbox would refuse again is not run: the model gets the refusal, and a `refusal` guard event is logged. An overwrite of an existing file still runs.
 - **Writing files** has no editor tool in task mode. The system prompt tells the model to write multi-line files with `cat > path <<'EOF'`, and that `sed -i` at the project root needs a temp file, so it works there only when the sandbox allows new root entries (`root_create`).
 - **Compare** with and without `--hooks`, on the same model, tasks and attempts. A hook that blocks a call the task still passes is a finding about the hook. `hook_blocks` shows how often it fired.
 - `/eval agent` in the chat runs no hooks. Named hooks are a command-line suite setting, the same as `--advisor` is for the advisor route.
@@ -174,10 +174,10 @@ Rules for checkers:
   can pass by changing the tests. The committed bug-fix checkers hash the test file for this.
 - A read-only task checks that the project is unchanged, not just the answer.
 - An answer file the instruction names at the workdir root goes in the fixture, empty if need
-  be. On Linux the workspace-write sandbox refuses a new entry at the workspace root by default
-  (see [sandbox-workflows.md](sandbox-workflows.md)), so the agent can only overwrite it. Without
-  the file every attempt fails on the write, and the failure reads as a model result. `--root-create
-  allow` lets the agent create it instead; the fixture entry stays until that is measured.
+  be. The fixture entries from earlier fixes stay: they are harmless. The default `--root-create
+  allow` lets the agent create a new root file on bubblewrap with Landlock, so the fixture is no
+  longer needed for that route. On Landlock alone the default runs strict and the fixture is still
+  what keeps the answer file writable (see [sandbox-workflows.md](sandbox-workflows.md)).
 - Use exact or normalised comparisons. Do not check for a substring, which a wrong answer can
   contain.
 
