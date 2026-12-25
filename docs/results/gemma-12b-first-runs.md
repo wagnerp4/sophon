@@ -51,14 +51,14 @@ Reward is binary, so every trial is 0 here. The columns that differ are the stat
 
 | Task | Reward | Sophon status | Rounds (tool calls) | Input / output tokens | Trial wall (s) |
 | --- | --- | --- | --- | --- | --- |
-| cobol-modernization | 0 | error: timeout at 3600 s, 0 rounds | 0 (0) | 56,515 / 11,342 | 3,576 |
-| largest-eigenval | 0 | error: timeout, 0 rounds | 0 (0) | 8,438 / 1,769 | 1,401 |
+| cobol-modernization | 0 | error: timeout at 3600 s | 0 reported (11 ran) | 56,515 / 11,342 | 3,576 |
+| largest-eigenval | 0 | error: timeout | 0 reported (6 ran) | 8,438 / 1,769 | 1,401 |
 | mteb-retrieve | 0 | completed | 7 (7) | 18,490 / 3,408 | 1,556 |
 | pytorch-model-cli | 0 | truncated | 12 (12) | 62,893 / 10,953 | 2,254 |
 | tune-mjcf | 0 | max rounds (30) | 30 (14) | 187,979 / 10,882 | 2,323 |
 
 Verifier tests passed and failed per trial are in the job folders, which stay on the machine that
-ran them (see the reproduce section). The two timeouts had no tool call, so their tests were not reached.
+ran them (see the reproduce section). The two timeouts ran tool calls before the timeout: 11 and 6. The result files report 0 for both, because of a counting bug that is fixed in [#93](https://github.com/wagnerp4/sophon/pull/93). The counts above are from the event logs. Their tests were not reached.
 
 ### Terminus 2
 
@@ -79,7 +79,7 @@ Terminus 2 does not write a turn count to `result.json`, so its turns are not in
 | --- | --- | --- | --- | --- |
 | [Sophon, 2048](terminal-bench-2/nemotron-4b-after-2048-10tasks/) | Nemotron 4B | 10 | 0/10 | 5 truncated, budget not hit |
 | [Terminus 2, 2048](terminal-bench-2/terminus2-nemotron-4b-2048-10tasks/) | Nemotron 4B | 10 | 0/10 | 8 hit the 30-turn cap |
-| Sophon, 3600 s | Gemma 12B | 5 | 0/5 | 2 timeouts with no tool call, 1 completed, 2 ended by truncation or max rounds |
+| Sophon, 3600 s | Gemma 12B | 5 | 0/5 | 2 timeouts (11 and 6 tool calls ran), 1 completed, 2 ended by truncation or max rounds |
 | Terminus 2, 3600 s | Gemma 12B | 4 graded + 1 cancelled | 0/4 | 3 timeouts, 1 completed |
 | Agent eval smoke | Nemotron 4B (3 attempts, 2048) | 15 attempts | 8/15 (53.3%) | |
 | Agent eval smoke | Gemma 12B (1 attempt, 1800 s) | 5 attempts | 2/5 (40.0%) | |
@@ -90,10 +90,23 @@ with any confidence. The Terminal-Bench samples are too small for any pass rate 
 ## Top failure modes
 
 1. **Time, not reasoning length.** Gemma spends most of the wall clock in long model calls. The
-   timeouts happened before any tool call: `cobol-modernization` used 14 model calls and 11,342
-   output tokens in 3,576 s with 0 tool calls. Generation at about 3 tok/s is the cause.
+   timeouts ended the run during a call: `cobol-modernization` made 14 model calls, ran 11 tool
+   calls, and its last call hit the client's 600 s request timeout. The model was still generating
+   at about 5 tok/s. The last call began with 624 s of budget left, and the 600 s limit ended it
+   first. See the investigation note below.
 2. **Max rounds in the eval.** Three of five eval attempts used all 12 rounds without a pass.
 3. **Sophon truncation.** `pytorch-model-cli` ended `truncated` after 12 tool calls.
+
+## Timeout investigation
+
+The two timeouts were checked against their event logs. Each model call is one request. The
+per-call limit in the LM Studio backend is 600 s, unless the caller passes a timeout. The headless
+run does not pass one, so a call that runs past 600 s is cut off even when the run's budget is
+larger. The trial's last call was cut at 600 s and the server cancelled its generation (1,632
+tokens generated). `largest-eigenval` ended the same way on its seventh call.
+
+Setting `SOPHON_LM_STUDIO_TIMEOUT_S` raises that limit without a code change. It was not set for
+these runs, so these results used the 600 s limit.
 
 ## Open items
 
