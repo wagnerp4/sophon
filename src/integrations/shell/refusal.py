@@ -169,3 +169,73 @@ def classify(
 
 def _refusal(rule: str, target: str) -> Refusal:
     return Refusal(rule=rule, target=target, hint=_HINTS[rule])
+
+
+# A path refused this many times in one turn stops the variants the sandbox would refuse again.
+REFUSAL_LIMIT = 3
+
+
+class RefusalGuard:
+    """Counts sandbox refusals per target path within one turn, and stops a write that would be refused again."""
+
+    def __init__(self, limit: int = REFUSAL_LIMIT) -> None:
+        self.limit = limit
+        self._counts: dict[str, int] = {}
+        self._last: dict[str, Refusal] = {}
+
+    def record(self, refusal: Refusal) -> None:
+        """Count one refused result against its path."""
+        key = norm_target(refusal.target)
+        if not key:
+            return
+        self._counts[key] = self._counts.get(key, 0) + 1
+        self._last[key] = refusal
+
+    def blocked(self, command: str, session: object) -> tuple[Refusal, int] | None:
+        """The last refusal on this command's path and its count, when the command would be refused again."""
+        form, target = write_target(command)
+        if not target or self._counts.get(target, 0) < self.limit:
+            return None
+        mode, workspace, cwd = _sandbox_of(session)
+        if not _refused_again(form, target, mode=mode, workspace=workspace, cwd=cwd):
+            return None
+        return self._last[target], self._counts[target]
+
+
+def refused_message(name: str, refusal: Refusal, count: int) -> str:
+    """The result a stopped write gets instead of running: the count and the working alternative."""
+    return (
+        f"error: {name} was refused by the sandbox {count} times on {refusal.target}, so it was "
+        f"not run again. {refusal.hint}"
+    )
+
+
+def take_refusal(session: object) -> Refusal | None:
+    """The refusal the session's last shell tool call left, cleared so it is read once."""
+    refusal = getattr(session, "last_refusal", None)
+    if session is not None and hasattr(session, "last_refusal"):
+        session.last_refusal = None
+    return refusal
+
+
+def _sandbox_of(session: object) -> tuple[str, Path, Path]:
+    cwd = Path(getattr(session, "cwd", None) or ".")
+    workspace = Path(getattr(session, "sandbox_workspace", None) or cwd)
+    return str(getattr(session, "sandbox_mode", "full") or "full"), workspace, cwd
+
+
+def _refused_again(
+    form: str, target: str, *, mode: str, workspace: Path, cwd: Path
+) -> bool:
+    """Whether the sandbox would refuse this write again: a path outside, a new root entry, or an in-place edit at the root."""
+    if mode == "read-only":
+        return True
+    path = _resolve(cwd, target)
+    if _outside(path, workspace):
+        return True
+    if not _at_root(path, workspace):
+        return False
+    if form == "in-place":
+        return True
+    # An existing root file is overwritten in place, which the sandbox allows.
+    return not (path.exists() or path.is_symlink())
