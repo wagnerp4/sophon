@@ -70,6 +70,11 @@ class EventBus:
             self._cond.notify_all()
 
     @property
+    def closed(self) -> bool:
+        with self._cond:
+            return self._closed
+
+    @property
     def last_seq(self) -> int:
         with self._cond:
             return self._last_seq
