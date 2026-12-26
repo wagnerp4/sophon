@@ -217,7 +217,8 @@ class ShellSession:
             root_create=route in ("layered", "refused"),
         )
         text = self._fit(output)
-        return ShellResult(exit_code=code, output=f"{notice}\n{text}" if notice else text, cwd=self.cwd)
+        output = f"{notice}\n{text}" if notice else text
+        return ShellResult(exit_code=code, output=output, cwd=self.cwd)
 
     def _root_create_notice(self) -> str:
         """The one notice per session that a default allow ran strict here; "" after the first."""

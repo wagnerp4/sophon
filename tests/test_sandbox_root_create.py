@@ -42,7 +42,9 @@ def _workspace() -> Path:
     return ws
 
 
-def _session(ws: Path, *, backend: str, root_create: bool, explicit: bool = True) -> ShellSession:
+def _session(
+    ws: Path, *, backend: str, root_create: bool, explicit: bool = True
+) -> ShellSession:
     session = ShellSession(cwd=ws)
     session.sandbox_mode = "workspace-write"
     session.sandbox_backend = backend

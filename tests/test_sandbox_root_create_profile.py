@@ -42,7 +42,9 @@ class RootCreateProfileTests(unittest.TestCase):
 
     def test_strict_and_allow_are_explicit_when_named(self) -> None:
         strict = parse_profile("writer", {"workspace": "rw", "root_create": "strict"})
-        self.assertEqual((strict.root_create, strict.root_create_explicit), ("strict", True))
+        self.assertEqual(
+            (strict.root_create, strict.root_create_explicit), ("strict", True)
+        )
         allow = parse_profile("writer", {"workspace": "rw", "root_create": "allow"})
         self.assertTrue(allow.root_create_explicit)
 
@@ -88,15 +90,18 @@ class RootCreateProfileTests(unittest.TestCase):
         allow = parse_profile(
             "a", {"backend": "bwrap", "workspace": "rw", "root_create": "allow"}
         )
-        strict = parse_profile("s", {"backend": "bwrap", "workspace": "rw", "root_create": "strict"})
-        default = parse_profile("d", {"backend": "bwrap", "workspace": "rw"})
+        strict = parse_profile(
+            "s", {"backend": "bwrap", "workspace": "rw", "root_create": "strict"}
+        )
         self.assertEqual(combine(allow, allow).root_create, "allow")
         self.assertEqual(combine(allow, strict).root_create, "strict")
         self.assertEqual(combine(strict, allow).root_create, "strict")
 
     def test_a_child_can_narrow_a_default_allow_parent_to_strict(self) -> None:
         parent = parse_profile("p", {"backend": "bwrap", "workspace": "rw"})
-        child = parse_profile("c", {"backend": "bwrap", "workspace": "rw", "root_create": "strict"})
+        child = parse_profile(
+            "c", {"backend": "bwrap", "workspace": "rw", "root_create": "strict"}
+        )
         narrowed = combine(parent, child)
         self.assertEqual(narrowed.root_create, "strict")
         self.assertEqual(combine(child, parent).root_create, "strict")

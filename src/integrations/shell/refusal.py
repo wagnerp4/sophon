@@ -209,7 +209,12 @@ class RefusalGuard:
             return None
         mode, workspace, cwd, root_create = _sandbox_of(session)
         if not _refused_again(
-            form, target, mode=mode, workspace=workspace, cwd=cwd, root_create=root_create
+            form,
+            target,
+            mode=mode,
+            workspace=workspace,
+            cwd=cwd,
+            root_create=root_create,
         ):
             return None
         return self._last[target], self._counts[target]

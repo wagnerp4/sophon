@@ -256,7 +256,9 @@ def parse_profile(name: str, data: object) -> SandboxProfile:
     root_create = _word(key, data, "root_create", "allow")
     if root_create not in ROOT_CREATE_MODES:
         raise ProfileError(f"profile {key!r}: root_create must be strict or allow")
-    if explicit and root_create == "allow" and (workspace != "rw" or backend not in ("auto", "bwrap")):
+    if explicit and root_create == "allow" and (
+        workspace != "rw" or backend not in ("auto", "bwrap")
+    ):
         raise ProfileError(
             f"profile {key!r}: root_create allow needs workspace rw and backend auto or bwrap"
             " (Landlock alone cannot keep the protected names out of the root)"
