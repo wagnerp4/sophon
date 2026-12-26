@@ -15,6 +15,7 @@ from cli.session_io import (
     ChatIo,
     active_io,
     bound_io,
+    bound_session,
     process_io,
     reset_process_io,
     session_io,
@@ -105,6 +106,74 @@ class SessionIoTest(unittest.TestCase):
 
         with bound_io(DEFAULT_IO):
             self.assertIs(session_io(Bare()), DEFAULT_IO)
+
+
+class AskPermissionTest(unittest.TestCase):
+    def _state_with(
+        self, io: ChatIo, timeout_s: float | None = None
+    ) -> chat._SessionState:
+        from cli.approval_registry import ApprovalRegistry
+
+        state = _state()
+        state.io = io
+        state.approvals = ApprovalRegistry(timeout_s)
+        return state
+
+    def test_a_remote_answer_by_id_decides_the_request(self) -> None:
+        state_box: dict[str, chat._SessionState] = {}
+
+        def on_approval(pending) -> None:
+            state_box["registry"].answer(pending.request_id, "once")
+
+        state = self._state_with(
+            ChatIo(
+                emit=lambda _m: None,
+                on_assistant=lambda *_a: None,
+                on_approval=on_approval,
+            )
+        )
+        state_box["registry"] = state.approvals
+        with bound_session(state):
+            self.assertEqual(chat._ask_permission(_shell_request()), "once")
+        self.assertEqual(state.approvals.pending_ids(), [])
+
+    def test_an_unanswered_remote_request_times_out_as_a_deny(self) -> None:
+        io = ChatIo(
+            emit=lambda _m: None,
+            on_assistant=lambda *_a: None,
+            on_approval=lambda _p: None,
+        )
+        state = self._state_with(io, timeout_s=0.01)
+        with bound_session(state):
+            self.assertEqual(chat._ask_permission(_shell_request()), "deny")
+        self.assertEqual(state.approvals.pending_ids(), [])
+
+    def test_a_blocking_terminal_answer_still_decides_and_is_not_timed(self) -> None:
+        io = ChatIo(
+            emit=lambda _m: None,
+            on_assistant=lambda *_a: None,
+            on_permission=lambda _request: "persist",
+        )
+        state = self._state_with(io, timeout_s=0.01)
+        with bound_session(state):
+            # Shell requests are the higher risk level, so the blocking prompt's persist is kept
+            # as it was before: it is not refused by the id rule.
+            self.assertEqual(chat._ask_permission(_shell_request()), "persist")
+
+    def test_a_request_that_is_not_a_permission_request_is_denied(self) -> None:
+        state = self._state_with(
+            ChatIo(emit=lambda _m: None, on_assistant=lambda *_a: None)
+        )
+        with bound_session(state):
+            self.assertEqual(chat._ask_permission(object()), "deny")
+
+
+def _shell_request():
+    from harness.approval import PermissionRequest
+
+    return PermissionRequest(
+        tool="shell_exec", summary="ls", persist_rules=["shell_exec(ls)"]
+    )
 
 
 if __name__ == "__main__":

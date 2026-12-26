@@ -15,6 +15,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from cli.approval_registry import ApprovalRegistry, PendingApproval, process_registry
+
 if TYPE_CHECKING:
     from cli.chat_trace import HeartbeatStep, TurnTrace
     from processing.audio.speech.session_store import SpeechClip
@@ -33,6 +35,8 @@ class ChatIo:
     on_step: Callable[[HeartbeatStep], None] | None = None
     on_heartbeat_end: Callable[[], None] | None = None
     on_permission: Callable[[object], str] | None = None
+    # Told of each new approval by id; it answers with ApprovalRegistry.answer(). Wins over on_permission.
+    on_approval: Callable[[PendingApproval], None] | None = None
     on_setup_choice: Callable[[str], str] | None = None
     on_choice: (
         Callable[[str, list[tuple[str, str, bool]], float | None], str | None] | None
@@ -89,8 +93,19 @@ DEFAULT_IO = ChatIo(
 )
 
 _process_io: ChatIo = DEFAULT_IO
-_bound_io: contextvars.ContextVar[ChatIo | None] = contextvars.ContextVar(
-    "sophon_chat_io", default=None
+
+
+@dataclass(frozen=True)
+class TurnBinding:
+    """What the module-level helpers see while one session's turn runs on this thread."""
+
+    io: ChatIo
+    state: object | None = None
+    approvals: ApprovalRegistry | None = None
+
+
+_bound: contextvars.ContextVar[TurnBinding | None] = contextvars.ContextVar(
+    "sophon_chat_turn", default=None
 )
 
 
@@ -113,8 +128,22 @@ def reset_process_io() -> None:
 
 def active_io() -> ChatIo:
     """The io of the turn running on this thread, or the process default outside a turn."""
-    bound = _bound_io.get()
-    return bound if bound is not None else _process_io
+    binding = _bound.get()
+    return binding.io if binding is not None else _process_io
+
+
+def active_state() -> object | None:
+    """The session state of the turn running on this thread, if one is bound."""
+    binding = _bound.get()
+    return binding.state if binding is not None else None
+
+
+def active_approvals() -> ApprovalRegistry:
+    """The approval registry of the turn running on this thread, else the process registry."""
+    binding = _bound.get()
+    if binding is not None and binding.approvals is not None:
+        return binding.approvals
+    return process_registry()
 
 
 def session_io(state: object) -> ChatIo:
@@ -126,8 +155,24 @@ def session_io(state: object) -> ChatIo:
 @contextmanager
 def bound_io(io: ChatIo) -> Iterator[ChatIo]:
     """Make io the active io on this thread until the block ends."""
-    token = _bound_io.set(io)
+    token = _bound.set(TurnBinding(io=io))
     try:
         yield io
     finally:
-        _bound_io.reset(token)
+        _bound.reset(token)
+
+
+@contextmanager
+def bound_session(state: object) -> Iterator[TurnBinding]:
+    """Bind a session's io, state and approval registry on this thread until the block ends."""
+    registry = getattr(state, "approvals", None)
+    binding = TurnBinding(
+        io=session_io(state),
+        state=state,
+        approvals=registry if isinstance(registry, ApprovalRegistry) else None,
+    )
+    token = _bound.set(binding)
+    try:
+        yield binding
+    finally:
+        _bound.reset(token)

@@ -13,6 +13,11 @@ VERDICT_ASK = "ask"
 
 DENIED_PREFIX = "error: permission denied"
 
+# Risk levels. A request is the lower level only when the harness knows it is a local edit inside
+# the workspace that the human can undo; everything else is the higher level (see harness.risk).
+RISK_UNDOABLE = "in-project-undoable"
+RISK_HIGH = "leaves-sandbox-or-irreversible"
+
 
 @dataclass
 class PermissionRequest:
@@ -23,6 +28,18 @@ class PermissionRequest:
     workspace: str = ""
     reason: str = ""
     persist_note: str = ""  # why option 2 saves less than the command, if it does
+    # Risk description. Unknown facts keep the conservative value: the higher level, no undo.
+    risk: str = RISK_HIGH
+    in_project: bool | None = None
+    undo: str = ""
+    network: bool | None = None
+    sandbox_mode: str = ""
+    sandbox_profile: str = ""
+
+    @property
+    def persist_offered(self) -> bool:
+        """Whether "always allow" is offered: only for the lower risk level, with a rule to store."""
+        return self.risk == RISK_UNDOABLE and bool(self.persist_rules)
 
 
 @dataclass

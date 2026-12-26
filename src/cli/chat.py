@@ -34,14 +34,15 @@ from cli.chat_events import (
 from cli.session_io import (
     DEFAULT_IO as _DEFAULT_IO,
     ChatIo,
+    active_approvals,
     active_io,
-    bound_io,
+    bound_session,
     default_on_step as _default_on_step,
     process_io,
     reset_process_io,
-    session_io,
     set_process_io,
 )
+from cli.approval_registry import DECISION_TIMEOUT, ApprovalRegistry, approval_timeout_from_env
 from cli.tool_guards import DEFAULT_TOOL_MAX_ROUNDS, tool_max_rounds_from_text
 from cli.chat_trace import (
     HeartbeatStep,
@@ -226,13 +227,21 @@ def _ask_permission(request: object) -> str:
     _emit_step(
         HeartbeatStep(kind="permission", name=str(name), preview="waiting 1/2/3", ok=True)
     )
-    cb = active_io().on_permission
-    if cb is None:
-        return DECISION_DENY
     if not isinstance(request, PermissionRequest):
         return DECISION_DENY
+    io = active_io()
+    registry = active_approvals()
+    pending = registry.open(request)
     # TODO: abort the wait when the user hits Esc / stop on the generation turn
-    return cb(request)
+    if io.on_approval is not None:
+        io.on_approval(pending)
+    elif io.on_permission is not None:
+        # The terminal and Textual prompts block until the person answers, so no timeout applies.
+        registry.resolve_local(pending, io.on_permission(request))
+    else:
+        registry.resolve_local(pending, DECISION_DENY)
+    decision, _source = registry.wait(pending)
+    return DECISION_DENY if decision == DECISION_TIMEOUT else decision
 
 
 def _stdio_line(timeout_s: float | None) -> str | None:
@@ -465,6 +474,9 @@ class _SessionState:
     memory_budget: MemoryBudget | None = None
     # The UI this session talks through; a session created now takes the process default.
     io: ChatIo = field(default_factory=process_io)
+    approvals: ApprovalRegistry = field(
+        default_factory=lambda: ApprovalRegistry(approval_timeout_from_env())
+    )
     last_memory_dropped: int = 0
     skill_catalog: SkillCatalog | None = None
     attached_skills: list[str] = field(default_factory=list)
@@ -6356,7 +6368,7 @@ def close_chat_session(state: _SessionState) -> None:
 
 dispatch_chat_line = _dispatch_command
 def run_chat_generation(state: _SessionState) -> None:
-    with bound_io(session_io(state)):
+    with bound_session(state):
         blocked = apply_prompt_hook(state, state.messages)
         if blocked:
             _emit(f"prompt blocked by hook: {blocked}")
