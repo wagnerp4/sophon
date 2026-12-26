@@ -21,6 +21,7 @@ This folder is the product map. Implementation status lives in [TODO.md](../TODO
 | [subagents.md](subagents.md) | Child spawn, control tools, VRAM/API placement |
 | [editor.md](editor.md) | Files, review, languages, completion |
 | [dashboard.md](dashboard.md) | Idle telemetry tiles vs work surfaces |
+| [chat-app.md](chat-app.md) | Chat-only app: one event stream for every view, approval ids and timeout, phased plan |
 | [orchestrator.md](orchestrator.md) | Swarms, schedule, state, isolation |
 | [memory.md](memory.md) | Five-tier memory: tiers, budget, tools, promotion |
 | [skills.md](skills.md) | Agent Skills `SKILL.md` catalog, attach, Review create/import |

@@ -29,6 +29,7 @@ from harness.policy import (
     load_policy,
     policy_file_paths,
 )
+from harness.risk import assess_risk
 from harness.sandbox_profile import VM_ACTING_TOOLS, VM_TOOL_NAMES
 from harness.toolset import (
     PROFILE,
@@ -273,6 +274,7 @@ class Harness:
         # A hook's allow only skips the prompt. Deny rules, plan mode and the circuit breaker still stand.
         if hook is not None and hook.decision == "allow" and result.request.reason != "circuit breaker":
             return AuthResult.allow("allow by hook")
+        _describe_risk(result.request, tool, target=target, workspace=workspace, profile=resolution.profile)
         decision = ask(result.request) if ask is not None else DECISION_DENY
         if decision == DECISION_PERSIST:
             self.persist_rules(result.persist_rules)
@@ -350,6 +352,19 @@ class Harness:
                 request.reason = "outside workspace"
                 return AuthResult.ask(request, reason="outside workspace")
         return AuthResult.allow("default")
+
+
+def _describe_risk(
+    request: PermissionRequest, tool: str, *, target: Path | None, workspace: Path, profile: object
+) -> None:
+    """Fill the request's risk fields from the call, its target and the sandbox profile."""
+    assessed = assess_risk(tool, target=target, workspace=workspace)
+    request.risk = assessed.risk
+    request.in_project = assessed.in_project
+    request.undo = assessed.undo
+    request.network = assessed.network
+    request.sandbox_profile = str(getattr(profile, "name", "") or "")
+    request.sandbox_mode = str(getattr(profile, "mode", "") or "")
 
 
 def load_harness(project_root: Path) -> Harness:
