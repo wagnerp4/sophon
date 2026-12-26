@@ -372,3 +372,11 @@ Span: single event; parent is the turn or the run. Written only by `sophon-cli s
 | `data` field | Meaning |
 | --- | --- |
 | `text` | The line, redacted and capped like other text. |
+
+### `message.user`
+
+Span: single event; parent is the run. Written only by `sophon-cli serve`, once per message the browser sends, before the turn starts. It is how a browser view knows what the user asked, since `turn.start` carries no text.
+
+| `data` field | Meaning |
+| --- | --- |
+| `text` | The message, redacted and capped like other text. |

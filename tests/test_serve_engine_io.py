@@ -10,7 +10,9 @@ _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from cli.serve.engine import serve_io
+import tempfile
+
+from cli.serve.engine import _git_branch, serve_io
 
 
 class ServeIoTests(unittest.TestCase):
@@ -29,6 +31,15 @@ class ServeIoTests(unittest.TestCase):
         io = serve_io(seen.append)
         io.emit("hello")
         self.assertEqual(seen, ["hello"])
+
+
+class GitBranchTests(unittest.TestCase):
+    def test_a_folder_that_is_not_a_checkout_has_no_branch(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertIsNone(_git_branch(folder))
+
+    def test_no_root_has_no_branch(self) -> None:
+        self.assertIsNone(_git_branch(""))
 
 
 if __name__ == "__main__":

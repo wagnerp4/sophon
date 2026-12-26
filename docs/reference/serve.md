@@ -75,14 +75,14 @@ Errors are `{"error": "..."}` with the status code. `401` is a missing or wrong 
 - **Gap.** The server keeps the most recent 4 000 records of each session. If a reader asks for records that were dropped, the stream first sends `event: gap` with `oldest_held`. The reader should fetch the snapshot and carry on from there.
 - **Idle.** A comment line `: ping` is sent every 15 seconds so the connection stays open.
 
-The stream stays open until the client closes it or the server stops.
+The stream stays open until the client closes it or the server stops. Each message the browser sends is recorded first as a `message.user` event, so the stream alone can rebuild the transcript.
 
 ### Snapshot
 
 `GET /api/sessions/{id}/snapshot` returns the facts a view shows without replaying events:
 
 - `session`: id, title, creation time, turns, and whether a turn is running.
-- `facts`: `backend`, `model`, `sandbox_mode`, `sandbox_profile`, `network` (`true` or `false`, or `null` when no profile is resolved), `root_create` (`{allowed, explicit}`), `energy` (`{regime}`), `hooks` (the project hook status lines, escaped as the hooks command shows them), and `project_root`.
+- `facts`: `backend`, `model`, `sandbox_mode`, `sandbox_profile`, `network` (`true` or `false`, or `null` when no profile is resolved), `root_create` (`{allowed, explicit}`), `energy` (`{regime}`), `hooks` (the project hook status lines, escaped as the hooks command shows them), `project_root`, and `branch` (the checked-out git branch, or `null`).
 - `latest`: the latest `context.sections`, `turn.usage` and `run.end` records, or `null` when none has been seen yet.
 - `last_seq`: the newest sequence number, to resume the stream from.
 

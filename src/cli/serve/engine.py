@@ -8,6 +8,7 @@ The chat modules load lazily, so importing this file stays cheap.
 
 from __future__ import annotations
 
+import subprocess
 import sys
 from collections.abc import Callable
 from typing import Any
@@ -17,6 +18,7 @@ from cli.serve.bus import EventBus
 from cli.serve.sessions import EngineFactory
 
 NOTE_EVENT = "chat.note"
+MESSAGE_EVENT = "message.user"
 
 
 def chat_engine_factory(params: object) -> EngineFactory:
@@ -79,6 +81,24 @@ def serve_io(emit: Callable[[str], None]) -> Any:
     )
 
 
+def _git_branch(root: str) -> str | None:
+    """The branch checked out in root, or None when it is not a git checkout."""
+    if not root:
+        return None
+    try:
+        proc = subprocess.run(
+            ["git", "-C", root, "rev-parse", "--abbrev-ref", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    name = proc.stdout.strip()
+    return name if proc.returncode == 0 and name else None
+
+
 class ChatSessionEngine:
     """Runs turns and reports facts for one chat session. Satisfies cli.serve.sessions.SessionEngine."""
 
@@ -87,8 +107,19 @@ class ChatSessionEngine:
 
     def run_turn(self, text: str) -> None:
         from cli.chat import run_chat_generation, user_message
+        from cli.chat_events import events_of
+        from cli.host.event_log import new_span_id
 
         state = self._state
+        events = events_of(state)
+        if events is not None:
+            # The event stream is the only record a browser has of what the user asked.
+            events.log.emit(
+                MESSAGE_EVENT,
+                span_id=new_span_id(),
+                parent_span_id=events.run_span,
+                data={"text": text},
+            )
         state.messages.append(user_message(state, text))  # type: ignore[attr-defined]
         run_chat_generation(state)  # type: ignore[arg-type]
 
@@ -103,6 +134,7 @@ class ChatSessionEngine:
         from harness.sandbox_profile import root_create_request
 
         state = self._state
+        root = str(getattr(state, "project_root", "") or "")
         config = session_config(state)
         harness = getattr(state, "harness", None)
         profile = harness.sandbox_profile if harness is not None else None
@@ -117,7 +149,8 @@ class ChatSessionEngine:
             "root_create": {"allowed": root_allowed, "explicit": root_explicit},
             "energy": {"regime": energy.regime},
             "hooks": status_lines(project_hooks_root(state)),
-            "project_root": str(getattr(state, "project_root", "")),
+            "project_root": root,
+            "branch": _git_branch(root),
         }
 
     def close(self) -> None:
