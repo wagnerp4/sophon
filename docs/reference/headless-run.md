@@ -55,6 +55,7 @@ The run takes its permissions only from the `--allow RULE` flags, and it does **
 | `--sandbox-profile NAME` | `workspace-write` | Sandbox profile for the shell tools. An unknown name is an error (exit 3). |
 | `--workdir PATH` | `.` | Folder the shell tools start in and stay in. |
 | `--allow RULE` | none | Allow a tool without asking, for example `shell_exec`. Repeatable. |
+| `--write-tool on\|off` | `SOPHON_TASK_WRITE_TOOLS`, else off | Offer and allow the `write_file` tool, which writes a whole file under the project rules. A headless run has no one to ask, so the switch is what allows the call: with it off, a `write_file` call is denied. Recorded in the result as `run.write_tool`. See [task-mode write_file](../integrations/task-write-file.md). |
 
 ## Exit codes
 

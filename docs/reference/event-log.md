@@ -108,7 +108,7 @@ Span: single event; parent is the turn.
 | `data` field | Meaning |
 | --- | --- |
 | `name`, `api` | Tool name and the API label used for display. |
-| `arguments` | Full argument object, redacted. |
+| `arguments` | Full argument object, redacted. For `write_file` the `content` is replaced by `content_bytes`, its UTF-8 size. |
 | `result` | `{text, truncated, chars}`: redacted result, capped; `chars` is the original length. |
 | `ok` | `false` when the result starts with `error:`. |
 | `latency_s` | Wall time of the tool execution. |
@@ -149,6 +149,17 @@ Span: single event; parent is the turn. Emitted when the in-turn check stopped t
 | `limit`, `context_length`, `reserve` | Window minus reserve, the model's window, and the reply reserve, in tokens. |
 | `largest_item_tokens` | Estimated size of the largest single message. |
 | `reason` | Why the turn stopped. |
+
+### `file.write`
+
+Span: single event; parent is the turn. One per `write_file` call that reaches the policy, in task mode only (see [task-mode write_file](../integrations/task-write-file.md)).
+
+| `data` field | Meaning |
+| --- | --- |
+| `path` | The path as the model wrote it. |
+| `bytes` | Bytes written; `0` when refused or failed. |
+| `outcome` | `created`, `replaced`, `refused` or `error`. |
+| `reason` | `{text, truncated, chars}`: the refusing rule, or the error text, capped. Empty for a write. The content is never logged. |
 
 ### `subagent.start` / `subagent.end`
 
