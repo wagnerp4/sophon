@@ -126,6 +126,9 @@ class SophonRunSettings:
     sandbox_profile: str = "full"
     workdir: str = "/app"
     allow: tuple[str, ...] = field(default=ALLOW_RULES)
+    # The write_file tool. Off unless the trial asks; passed as on or off either way, so the
+    # container never reads a SOPHON_TASK_WRITE_TOOLS default of its own.
+    write_tool: bool = False
 
     def __post_init__(self) -> None:
         if not self.instruction.strip():
@@ -190,6 +193,8 @@ def build_run_command(settings: SophonRunSettings) -> str:
         settings.sandbox_profile,
         "--workdir",
         settings.workdir,
+        "--write-tool",
+        "on" if settings.write_tool else "off",
     ]
     for rule in settings.allow:
         argv += ["--allow", rule]

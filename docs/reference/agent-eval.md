@@ -39,6 +39,7 @@ Flags for `sophon-cli eval-agent`:
 | `--keep-workdirs` | off | Keep each attempt's folder for inspection. |
 | `--advisor PROVIDER:MODEL` | off | Advisor for every attempt, a hosted API. See [Advisor](#advisor). |
 | `--hooks FILE` | off | A hooks file every attempt runs. The only hooks file read. See [Hooks](#hooks). |
+| `--write-tool on\|off` | `SOPHON_TASK_WRITE_TOOLS`, else off | Offer the `write_file` tool, which writes a whole file under the project rules. See [task-mode write_file](../integrations/task-write-file.md). Recorded in the report as `harness.write_tool`. |
 | `--fail-below RATE` | off | Exit 1 when the pass rate (0 to 1) is below `RATE`. |
 | `--list` | off | Print the tasks and their budgets, then exit. |
 | `--tasks-dir`, `--out-dir` | `data/agent_tasks`, `data/exps/agent` | Override the folders. `SOPHON_AGENT_TASKS_DIR` and `SOPHON_AGENT_EVAL_OUT_DIR` do the same. |
@@ -71,8 +72,9 @@ matches, except for the field you changed.
 | --- | --- |
 | Model and sampling | `--backend`, `--model`, temperature, top-p, max new tokens |
 | Sophon commit | `git rev-parse HEAD` in the checkout that ran the suite (null outside git) |
-| Tools | `shell_pwd`, `shell_cd`, `shell_ls`, `shell_read`, `shell_exec`. Editor writes are not offered: they need a human to accept a changeset. |
-| Allow rules | Calls that run without a prompt: the five shell tools. Each `shell_exec` still passes the circuit breaker and the sandbox. |
+| Tools | `shell_pwd`, `shell_cd`, `shell_ls`, `shell_read`, `shell_exec`, and `write_file` when `--write-tool on`. Editor writes are not offered: they need a human to accept a changeset. |
+| Allow rules | Calls that run without a prompt: the five shell tools, and `write_file` when its switch is on. Each `shell_exec` still passes the circuit breaker and the sandbox; each `write_file` still passes the write policy. |
+| Write tool | `enabled`, and `max_bytes` (the cap per call, `null` when off) |
 | Sandbox | Profile name, shell backend, network setting, command timeout, checker timeout |
 | Task budgets | `max_rounds` and `timeout_s` per task |
 | System prompt | SHA-256 prefix. The prompt is fixed in `src/eval/agent/attempt.py`. |
@@ -249,8 +251,8 @@ validity). A candidate without a result shows `-`.
 - **Local servers only.** `lmstudio` and `ollama` are wired. Hugging Face in-process models
   and API backends are not: the first needs a model loaded in the process, and the second
   spends money, so each needs its own decision.
-- **Shell is the only way to write files.** The eval has no editor tools, so tasks are written
-  around `shell_exec`.
+- **Shell is the default way to write files.** The eval has no editor tools. With `--write-tool on`
+  a task can write whole files with `write_file`; otherwise tasks are written around `shell_exec`.
 - **Network is not isolated.** `workspace-write` confines writes to the workdir (bubblewrap on
   Linux, Seatbelt on macOS). Shell commands can still reach the network, so tasks must not need
   it.

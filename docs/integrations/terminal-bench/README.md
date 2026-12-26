@@ -117,6 +117,7 @@ LM Studio. Names starting with a cloud provider (`openai/`, `anthropic/`, ...) a
 | `temperature`, `top_p` | `0.0`, `1.0` | Sampling. |
 | `sandbox_profile` | `full` | Sandbox for shell tools. `full` means no confinement inside the container, because the container is the boundary. |
 | `workdir` | `/app` | Folder the shell tools start in and stay in. |
+| `write_tool` | `false` | Offer the `write_file` tool (`--ak write_tool=true`). The adapter always passes `--write-tool on` or `off`, so the container never reads a default of its own. See [task-mode write_file](../task-write-file.md). |
 | `sophon_src` | this checkout's `src/` | Host path to Sophon's `src/` folder to copy into each container. |
 
 The run allows the five eval rules (`shell_exec`, `shell_pwd`, `shell_cd`, `shell_ls`,
