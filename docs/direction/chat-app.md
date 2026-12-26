@@ -25,7 +25,9 @@ Status: design, slice 1 in progress. Read [VISION.md](../VISION.md) first. The t
 
 `refused` is kept apart from `failed` so a view can say why nothing ran. The refusal line is the one from #101 (`refused_message()` in `integrations/shell/refusal.py`), which says the call was refused and will not be run again.
 
-A call that a guard stops before it runs (the refusal guard, the repeat guard, a stop request, or a call that did not parse) is still reported with one `tool.call`, so every call has exactly one terminal state. Guard stops before execution have no `tool.start`. Their status is `refused` for the refusal guard, the repeat guard and a stop request, and `failed` for a call that did not parse.
+A call that a guard stops before it runs (the refusal guard, the repeat guard, a stop request, or a call that did not parse) is still reported with one `tool.call`, so every call has exactly one terminal state. Guard stops have no `tool.start`. Their status is `refused` for the refusal guard, the repeat guard and a stop request, and `failed` for a call that did not parse.
+
+The harness check runs inside the executor. A call the harness refuses (a deny rule, a sandbox profile that does not allow the tool, a declined prompt) therefore has a `tool.start` first, then a `tool.call` with `status: "refused"`. A view that shows "running" briefly for such a call is correct: the engine only knows it was refused once the check ran.
 
 ### Approval
 

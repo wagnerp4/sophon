@@ -27,6 +27,7 @@ from cli.hook_wiring import apply_prompt_hook, attach_hooks
 from cli.host.event_log import redact_text
 from cli.request_budget import DEFAULT_BUDGET_MARGIN_S, DEFAULT_MIN_REQUEST_S
 from cli.turn_compact import TASK_CONTEXT_LENGTH, task_turn_budget
+from cli.turn_events import run_ended
 from eval.agent.metrics import (
     STOP_COMPLETED,
     STOP_ERROR,
@@ -241,6 +242,7 @@ def run_headless(
     blocked = apply_prompt_hook(state, messages)
     if blocked:
         # No one is there to answer for the prompt: the run ends as an error, with the reason.
+        run_ended(state, status=STOP_ERROR, rounds=0, tool_calls=0, error="prompt blocked by hook")
         end_chat_events(state)
         return _failed(spec, started, clock, f"prompt blocked by hook: {blocked}")
     gate = completion_gate(spec.completion_checks)
@@ -279,8 +281,9 @@ def run_headless(
     event_log = (
         None if events is None or events.log.path is None else str(events.log.path)
     )
-    end_chat_events(state)
     status, exit_code = _status_for(stop, meter.backend_failed)
+    run_ended(state, status=status, rounds=rounds, tool_calls=tool_calls, error=error)
+    end_chat_events(state)
     return RunReport(
         spec=spec,
         status=status,

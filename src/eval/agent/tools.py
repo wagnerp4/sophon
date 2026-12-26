@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from cli.chat_events import file_write_event
+from cli.turn_events import mark_refused
 from harness.gate import Harness
 from harness.policy import Policy
 from harness.sandbox_profile import root_create_request
@@ -173,6 +174,7 @@ class ToolExecutor:
         state.last_permission = result.permission
         if not result.allowed:
             self.denials += 1
+            mark_refused(state)
             return result.message or "error: permission denied"
         if name == WRITE_FILE:
             outcome = execute_write_file(self._session, args, max_bytes=self._max_bytes)

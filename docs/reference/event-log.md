@@ -30,7 +30,7 @@ Size: every string is capped at 16,000 characters, as elsewhere in the log, so a
 
 | Field | Meaning |
 | --- | --- |
-| `schema` | Integer schema version. Currently `2`. Bumped on rename, removal, or meaning change. Added fields and event types keep the version. |
+| `schema` | Integer schema version. Currently `3`. Bumped on rename, removal, or meaning change. Added fields and event types keep the version; schema 3 is the bump that adds the tool start, approval, run end and per-turn usage events and the `tool.call` `status` field, so readers can tell the new shape by it. |
 | `seq` | Sequence number, starting at 1 for each session, incremented for every event in that session. |
 | `ts` | UTC timestamp with milliseconds. |
 | `session_id` | Random id, one per chat session. |
@@ -45,10 +45,13 @@ Size: every string is capped at 16,000 characters, as elsewhere in the log, so a
 run  (session.start … session.end; span = session)
 └── turn  (turn.start … turn.end)
     ├── model call  (model.request … model.response)
-    ├── tool call   (tool.call; single event)
+    ├── tool call   (tool.start … tool.call, same span; a guard stop is a single tool.call)
+    ├── approval    (approval.request … approval.decision, same span; parent = the tool call that asked)
     ├── compaction  (compaction; single event, parent = turn, or run for /compact now)
     ├── context.trim      (single event, parent = turn; older tool results elided in the turn)
     ├── context.overflow  (single event, parent = turn; the turn stopped before a model call)
+    ├── context.sections  (single event, parent = turn; interactive only, at turn end)
+    ├── turn.usage        (single event, parent = turn; tokens, rounds, time and spend at turn end)
     └── subagent  (subagent.start … subagent.end; parent = the tool call that started it)
         └── turn  (the child's turn: model calls, tool calls, and nested subagents, as above)
 ```
@@ -56,6 +59,8 @@ run  (session.start … session.end; span = session)
 A compaction's summary request is itself a model call under the same turn.
 
 A `tool.call` event carries the span id that its own subagent (if any) names as parent. Because `tool.call` is written when the call returns, the child's events appear in the file before it. Read the tree by `parent_span_id`, not by file order.
+
+The run ends with one `run.end` event, after the last turn and before `session.end` in headless runs (see [run.end](#runend)).
 
 ## Event types
 
@@ -101,19 +106,71 @@ Span: single event; parent is the model call (`model.request`) that first sent t
 | `hash` | Digest of the redacted item: the first 32 hex characters of the sha256 of its canonical JSON (sorted keys, UTF-8). |
 | `body` | The redacted message or tool definition, as sent. |
 
+### `tool.start`
+
+Span: the tool call; parent is the turn. Written before the call executes, so a view can show a call as running. The matching `tool.call` repeats its `span_id`.
+
+| `data` field | Meaning |
+| --- | --- |
+| `name`, `api` | Tool name and the API label used for display. |
+| `arguments` | Full argument object, redacted, as in `tool.call`. |
+
+A call the harness refuses inside the executor (a deny rule, a declined prompt) has a `tool.start` too, followed by a `tool.call` with `status` `refused`. A call a guard stops before it runs has no `tool.start`.
+
 ### `tool.call`
 
-Span: single event; parent is the turn.
+Span: the tool call; parent is the turn. Single event for a call that ran; for a guard stop it is the only event of the call (see `tool.guard`).
 
 | `data` field | Meaning |
 | --- | --- |
 | `name`, `api` | Tool name and the API label used for display. |
 | `arguments` | Full argument object, redacted. For `write_file` the `content` is replaced by `content_bytes`, its UTF-8 size. |
 | `result` | `{text, truncated, chars}`: redacted result, capped; `chars` is the original length. |
-| `ok` | `false` when the result starts with `error:`. |
+| `status` | `done`: ran and returned a result that does not start with `error:`. `failed`: ran and returned an error, or a call that did not parse. `refused`: a sandbox or policy rule, a declined prompt, or a guard (refusal, repeat, stop request) stopped it before it ran. Added in schema 3. |
+| `ok` | `false` when the result starts with `error:`. `true` exactly when `status` is `done`. |
 | `latency_s` | Wall time of the tool execution. |
 | `permission` | Harness decision for the call (`allow`, `ask`, `deny`, …) as recorded by the gate. |
 | `sandbox_mode`, `sandbox_profile` | Sandbox mode and profile name in force. `null` when the harness had not been loaded for the session yet. |
+
+### `approval.request` / `approval.decision`
+
+Span: one approval; parent is the tool call that asked (or the turn). Both carry the same `span_id`. Written for an interactive permission prompt, in the terminal, the Textual app and any client that answers by id. Headless runs answer with no prompt, so they write neither (their refusal is the `tool.call` status). Added in schema 3.
+
+`approval.request.data`: `request_id` (`apr_` plus 12 hex digits, unique per process), `tool`, `summary` (the command or target, redacted), `reason` (why the rules asked, for example `shell_exec` or `outside workspace`), `risk` (`in-project-undoable`: a local edit inside the workspace that the editor or memory review can undo; `leaves-sandbox-or-irreversible`: everything else, including every shell command, and anything unknown), `in_project` (`true`, `false`, or `null` when the target is unknown), `undo` (how to undo, empty when it cannot be undone from the app), `network` (`true`, `false`, or `null` when unknown), `sandbox_mode`, `sandbox_profile`, `cwd`, `workspace`, `persist_rules` (the allow rules "always allow" would store), `persist_offered` (`false` for the higher risk level, where that choice is not offered), `timeout_s` (`null` for no timeout).
+
+`approval.decision.data`: `request_id`, `tool`, `decision` (`once`, `persist`, `deny`, or `timeout`), `source` (`ui` when a person answered, `timeout` when the wait ran out). A timeout denies the call.
+
+### `run.end`
+
+Span: single event; parent is the run (headless) or the turn (interactive). One per run: headless runs write it once before `session.end`; an interactive turn that runs the tool loop writes it when the loop ends. Added in schema 3.
+
+| `data` field | Meaning |
+| --- | --- |
+| `status` | One of the headless `status` words: `completed`, `unverified`, `truncated`, `timeout`, `max-rounds`, `cancelled` (stopped by the user, interactive only), `error`, `overflow`, `malformed-call`. The same value as the headless result's `status`. |
+| `rounds`, `tool_calls` | Tool rounds and calls made in the run. |
+| `error` | The error text when the run failed, else `null`. |
+
+### `turn.usage`
+
+Span: single event; parent is the turn (or the run, headless). Written when the tool loop ends. Added in schema 3.
+
+| `data` field | Meaning |
+| --- | --- |
+| `prompt_tokens`, `completion_tokens` | Tokens the backend reported for the last request and the sum over the turn's replies. |
+| `rounds`, `elapsed_s` | Tool rounds and wall time of the loop. |
+| `spend_usd` | Spend recorded for this turn on an API backend (the energy ledger), or `null` on a local backend, where nothing is recorded. |
+| `spend_today_usd` | Spend recorded today so far, or `null` on a local backend. |
+
+### `context.sections`
+
+Span: single event; parent is the turn. Interactive only. Written at turn end, for the next prompt: the same sections as `/tokens` (`system prompt`, `tool schemas`, `rules`, `memory pack`, `skills catalog`, `retrieval`, `editor context`, `conversation`). Added in schema 3.
+
+| `data` field | Meaning |
+| --- | --- |
+| `method` | `estimate, chars/4`, or `backend tokenizer`, with a note when the tokenizer failed. |
+| `window` | The context window used for the share, in tokens. |
+| `total` | Sum of the sections. |
+| `sections` | List of `{name, tokens}`, in the order above. |
 
 ### `compaction`
 
@@ -173,7 +230,7 @@ The child's turn is a normal turn span under the subagent span. Its model calls 
 
 ### `tool.guard`
 
-Span: single event; parent is the turn. Emitted each time a tool-loop guard stops or cuts something short. No `tool.call` is written for a call the guard stopped.
+Span: single event; parent is the turn. Emitted each time a tool-loop guard stops or cuts something short. The guard stop also has its own `tool.call`, with `status` `refused` (refusal, repeat, stop request) or `failed` (a call that did not parse).
 
 | `data` field | Meaning |
 | --- | --- |
