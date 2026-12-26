@@ -22,6 +22,7 @@ from eval.agent.report import format_table
 from eval.agent.results_cache import ModelKey, record_report
 from eval.agent.runner import run_suite
 from eval.agent.task import AgentTask, load_agent_tasks, select_tasks
+from integrations.shell.write_file import resolve_write_tool, write_max_bytes
 from utils.device.env_bootstrap import load_sophon_dotenv, sophon_project_root
 
 # Local servers only. An API backend would spend money, so it is added with its own decision.
@@ -101,6 +102,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="advisor model for every attempt, a hosted API (default: none)",
     )
     parser.add_argument(
+        "--write-tool",
+        choices=("on", "off"),
+        default=None,
+        help="offer the write_file tool to every attempt (default: SOPHON_TASK_WRITE_TOOLS, else off)",
+    )
+    parser.add_argument(
         "--completion-checks",
         type=int,
         default=DEFAULT_MAX_CHECKS,
@@ -174,6 +181,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.completion_checks < 0:
         print("sophon-cli eval-agent: --completion-checks cannot be negative", file=sys.stderr)
         return 2
+    try:
+        write_tool = resolve_write_tool(args.write_tool)
+        if write_tool:
+            write_max_bytes()  # validates SOPHON_TASK_WRITE_MAX_BYTES before any attempt starts
+    except ValueError as exc:
+        print(f"sophon-cli eval-agent: {exc}", file=sys.stderr)
+        return 2
     if args.attempts < 1 or not selected:
         print(
             "sophon-cli eval-agent: --attempts must be at least 1 and some task must be selected",
@@ -206,6 +220,7 @@ def main(argv: list[str] | None = None) -> int:
         hooks=hooks,
         completion_checks=args.completion_checks,
         context_length=args.context_length,
+        write_tool=write_tool,
     )
     out_dir = (
         Path(args.out_dir).expanduser().resolve() if args.out_dir else default_out_dir()

@@ -38,15 +38,21 @@ from eval.agent.metrics import (
     loop_stop_reason,
 )
 from eval.agent.tools import (
-    EVAL_TOOLS,
     AttemptState,
     SamplingParams,
     ToolExecutor,
     build_session,
+    task_tools,
 )
 from harness.gate import Harness
 from harness.policy import Policy
 from integrations.shell.tools import TASK_WRITE_TIP
+from integrations.shell.write_file import (
+    WRITE_FILE,
+    resolve_write_tool,
+    task_write_tip,
+    write_max_bytes,
+)
 from utils.device.env_bootstrap import load_sophon_dotenv
 
 # Local servers only, as in eval-agent: a cloud API would spend money without a decision.
@@ -60,11 +66,17 @@ EXIT_BUDGET = 1
 EXIT_USAGE = 2
 EXIT_ERROR = 3
 
-SYSTEM_PROMPT = (
+_SYSTEM_BASE = (
     "You are running headless in a project folder, with a shell. Use the shell_* tools to read "
     "and change files. Nobody answers questions during the run: finish the task, then reply with "
-    "a short summary of what you did.\n" + "\n".join(TASK_WRITE_TIP)
+    "a short summary of what you did.\n"
 )
+SYSTEM_PROMPT = _SYSTEM_BASE + "\n".join(TASK_WRITE_TIP)
+
+
+def system_prompt(write_tool: bool) -> str:
+    """The run's system prompt: the write tip for the switch."""
+    return _SYSTEM_BASE + "\n".join(task_write_tip(write_tool))
 
 
 @dataclass(frozen=True)
@@ -95,6 +107,8 @@ class RunSpec:
     min_request_s: float = DEFAULT_MIN_REQUEST_S
     budget_margin_s: float = DEFAULT_BUDGET_MARGIN_S
     request_timeout_s: float | None = None
+    # Offer write_file (integrations.shell.write_file) and allow it: a headless run has no one to ask.
+    write_tool: bool = False
 
 
 @dataclass
@@ -152,6 +166,10 @@ class RunReport:
                 "budget_margin_s": self.spec.budget_margin_s,
                 "request_timeout_s": self.spec.request_timeout_s,
                 "allow": list(self.spec.allow),
+                "write_tool": {
+                    "enabled": self.spec.write_tool,
+                    "max_bytes": write_max_bytes() if self.spec.write_tool else None,
+                },
                 "hooks": [str(path) for path in self.spec.hook_files],
             },
         }
@@ -183,7 +201,10 @@ def run_headless(
     harness = Harness(
         project_root=spec.workdir,
         policy=Policy(
-            workspace=".", mode="agent", sandbox=spec.sandbox, allow=list(spec.allow)
+            workspace=".",
+            mode="agent",
+            sandbox=spec.sandbox,
+            allow=[*spec.allow, *([WRITE_FILE] if spec.write_tool else [])],
         ),
     )
     if harness.sandbox_profile is None:
@@ -192,7 +213,7 @@ def run_headless(
     session = build_session(
         harness, spec.workdir, min(spec.command_timeout_s, spec.timeout_s)
     )
-    executor = ToolExecutor(harness, session)
+    executor = ToolExecutor(harness, session, write_tool=spec.write_tool)
     state = AttemptState(
         backend_id=spec.backend_id,
         server_model=spec.model,
@@ -214,7 +235,7 @@ def run_headless(
         request_cap_s=spec.request_timeout_s,
     )
     messages: list[dict[str, object]] = [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": system_prompt(spec.write_tool)},
         {"role": "user", "content": spec.prompt},
     ]
     blocked = apply_prompt_hook(state, messages)
@@ -233,7 +254,7 @@ def run_headless(
             outcome = run_tool_loop(
                 state,
                 messages,
-                tools=list(EVAL_TOOLS),
+                tools=list(task_tools(spec.write_tool)),
                 execute_tool=executor,
                 complete_turn=meter,
                 gate=gate,
@@ -398,6 +419,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="allow a tool without asking, e.g. shell_exec; repeat for more (default: none)",
     )
     parser.add_argument(
+        "--write-tool",
+        choices=("on", "off"),
+        default=None,
+        help=(
+            "offer and allow the write_file tool, which writes a whole file under the project "
+            "rules (default: SOPHON_TASK_WRITE_TOOLS, else off)"
+        ),
+    )
+    parser.add_argument(
         "--completion-checks",
         type=int,
         default=DEFAULT_MAX_CHECKS,
@@ -465,6 +495,12 @@ def main(
         parser.error("--completion-checks cannot be negative")
     if args.context_length < 1:
         parser.error("--context-length must be positive")
+    try:
+        write_tool = resolve_write_tool(args.write_tool)
+        if write_tool:
+            write_max_bytes()  # validates SOPHON_TASK_WRITE_MAX_BYTES before the run starts
+    except ValueError as exc:
+        parser.error(str(exc))
     hook_files = tuple(Path(raw).expanduser().resolve() for raw in args.hooks)
     for path in hook_files:
         if not path.is_file():
@@ -488,6 +524,7 @@ def main(
         min_request_s=args.min_request_s,
         budget_margin_s=args.budget_margin_s,
         request_timeout_s=args.request_timeout_s,
+        write_tool=write_tool,
     )
     mirror = out if args.output_format == "stream-json" else None
     report = run_headless(spec, complete_turn=complete_turn, event_mirror=mirror)

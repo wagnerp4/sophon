@@ -20,7 +20,8 @@ from eval.agent.hooks import hook_record
 from eval.agent.metrics import Clock, CompleteFn, RunRecord
 from eval.agent.report import SuiteReport, sophon_commit, summarize, write_report
 from eval.agent.task import AgentTask
-from eval.agent.tools import EVAL_ALLOW_RULES, EVAL_TOOLS, build_harness
+from eval.agent.tools import build_harness, task_allow_rules, task_tools
+from integrations.shell.write_file import write_max_bytes
 
 Emit = Callable[[str], None]
 
@@ -109,13 +110,18 @@ def harness_spec(
         "attempts_per_task": attempts,
         "sophon_commit": sophon_commit(project_root),
         "advisor": _advisor_spec(spec),
-        "tools": [str(tool["function"]["name"]) for tool in EVAL_TOOLS],
-        "allow_rules": list(EVAL_ALLOW_RULES),
+        "tools": [str(tool["function"]["name"]) for tool in task_tools(spec.write_tool)],
+        "allow_rules": list(task_allow_rules(spec.write_tool)),
+        # The write_file switch: max_bytes is the cap a write may carry, None when the tool is off.
+        "write_tool": {
+            "enabled": spec.write_tool,
+            "max_bytes": write_max_bytes() if spec.write_tool else None,
+        },
         "hooks": hook_record(spec.hooks),
         "completion_checks": spec.completion_checks,
         "context_length": spec.context_length,
         "system_prompt_sha256": hashlib.sha256(
-            system_prompt(system_extra).encode("utf-8")
+            system_prompt(system_extra, write_tool=spec.write_tool).encode("utf-8")
         ).hexdigest()[:16],
         "system_extra_sha256": (
             hashlib.sha256(system_extra.encode("utf-8")).hexdigest()[:16]

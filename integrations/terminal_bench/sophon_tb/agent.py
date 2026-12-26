@@ -71,6 +71,10 @@ class SophonOptions(InstalledAgentOptions):
     sandbox_profile: str = Field(
         default="full", description="Sandbox profile for the shell tools."
     )
+    write_tool: bool = Field(
+        default=False,
+        description="Offer the write_file tool (writes a whole file under the project rules). Default off.",
+    )
     workdir: str = Field(
         default="/app", description="Folder the shell tools start in and stay in."
     )
@@ -152,6 +156,7 @@ class SophonAgent(BaseInstalledAgent):
             top_p=options.top_p,
             sandbox_profile=options.sandbox_profile,
             workdir=options.workdir,
+            write_tool=options.write_tool,
         )
         await self.exec_as_agent(environment, command=build_run_command(settings))
 

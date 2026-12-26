@@ -12,10 +12,12 @@ from eval.agent.report import format_table
 from eval.agent.results_cache import ModelKey, record_report
 from eval.agent.runner import run_suite
 from eval.agent.task import load_agent_tasks, select_tasks
+from integrations.shell.write_file import resolve_write_tool, write_max_bytes
 from utils.device.env_bootstrap import sophon_project_root
 
 DEFAULT_SLASH_ATTEMPTS = 3
 ADVISOR_TOKEN = "advisor="
+WRITE_TOOL_FLAG = "--write-tool"
 Emit = Callable[[str], None]
 
 
@@ -31,6 +33,21 @@ def _split_advisor(args: list[str]) -> tuple[list[str], str | None]:
     return rest, advisor
 
 
+def _split_write_tool(args: list[str]) -> tuple[list[str], str | None]:
+    """The arguments without --write-tool VALUE or --write-tool=VALUE, and the value if one was given."""
+    rest: list[str] = []
+    value: str | None = None
+    tokens = iter(args)
+    for token in tokens:
+        if token == WRITE_TOOL_FLAG:
+            value = next(tokens, "")
+        elif token.startswith(WRITE_TOOL_FLAG + "="):
+            value = token[len(WRITE_TOOL_FLAG) + 1 :]
+        else:
+            rest.append(token)
+    return rest, value
+
+
 def run_agent_slash(state: object, args: list[str], emit: Emit) -> None:
     """Run the suite on the session's server model. Output goes through emit, like /eval model."""
     backend = str(getattr(state, "backend_id", "") or "")
@@ -41,6 +58,15 @@ def run_agent_slash(state: object, args: list[str], emit: Emit) -> None:
         )
         return
     args, advisor_spec = _split_advisor(args)
+    args, write_value = _split_write_tool(args)
+    usage = "usage: /eval agent [smoke|all|IDS] [N] [advisor=PROVIDER:MODEL] [--write-tool on|off]"
+    try:
+        write_tool = resolve_write_tool(write_value)
+        if write_tool:
+            write_max_bytes()  # validates SOPHON_TASK_WRITE_MAX_BYTES before the suite starts
+    except ValueError as exc:
+        emit(f"(eval agent: {exc})")
+        return
     advisor = None
     if advisor_spec is not None:
         advisor, problem = suite_advisor(advisor_spec)
@@ -51,7 +77,7 @@ def run_agent_slash(state: object, args: list[str], emit: Emit) -> None:
     attempts = DEFAULT_SLASH_ATTEMPTS
     if len(args) >= 2:
         if not args[1].isdigit() or int(args[1]) < 1:
-            emit("usage: /eval agent [smoke|all|IDS] [N] [advisor=PROVIDER:MODEL]")
+            emit(usage)
             return
         attempts = int(args[1])
     tasks_dir = default_tasks_dir()
@@ -63,8 +89,9 @@ def run_agent_slash(state: object, args: list[str], emit: Emit) -> None:
     if not tasks:
         emit("(eval agent: no tasks selected)")
         return
-    spec = AttemptSpec(backend_id=backend, model=model, advisor=advisor)
+    spec = AttemptSpec(backend_id=backend, model=model, advisor=advisor, write_tool=write_tool)
     note = f" with advisor {advisor.provider}:{advisor.model}" if advisor else ""
+    note += " with write_file" if write_tool else ""
     emit(
         f"eval agent: {len(tasks)} task(s) x {attempts} attempt(s) on {backend}:{model}{note}"
     )
