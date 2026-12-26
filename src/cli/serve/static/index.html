@@ -2,9 +2,78 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>sophon serve</title>
+<link rel="stylesheet" href="app.css">
+<script type="module" src="js/app.js"></script>
 </head>
 <body>
-<p>The workspace UI is not in this build yet.</p>
+<a class="skip-link" href="#message">Skip to the message box</a>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="mark">sophon</span>
+    <span class="project" id="project">project</span>
+    <span class="branch" id="branch" hidden></span>
+  </div>
+  <div class="pill" id="run-pill" role="status" aria-live="polite">Idle</div>
+  <div class="chips" aria-label="Session settings">
+    <span class="chip" id="energy-chip">Energy</span>
+    <span class="chip" id="sandbox-chip">Sandbox</span>
+  </div>
+  <div class="view-switch" role="tablist" aria-label="View">
+    <button type="button" role="tab" id="tab-workspace" aria-selected="true" aria-controls="layout" data-view="workspace">Workspace</button>
+    <button type="button" role="tab" id="tab-terminal" aria-selected="false" aria-controls="layout" data-view="terminal">Terminal</button>
+  </div>
+</header>
+
+<p class="notice" id="notice" role="alert" hidden></p>
+
+<main class="layout" id="layout" data-view="workspace">
+  <aside class="rail" aria-label="Sessions">
+    <div class="rail-head">
+      <h2>Sessions</h2>
+      <button type="button" class="btn primary" id="new-session">New chat</button>
+    </div>
+    <ul class="session-list" id="session-list"></ul>
+    <p class="muted" id="spend">Spend: local only</p>
+  </aside>
+
+  <section class="chat" aria-label="Chat">
+    <div class="banner" id="banner" hidden></div>
+    <div class="transcript" id="transcript" role="log" aria-live="polite" aria-relevant="additions"></div>
+    <div class="terminal-view" id="terminal-view" hidden></div>
+    <form class="composer" id="composer">
+      <label class="visually-hidden" for="message">Message Sophon</label>
+      <textarea id="message" rows="2" placeholder="Message Sophon"></textarea>
+      <div class="composer-row">
+        <span class="chip" id="model-chip">Model</span>
+        <span class="chip" id="composer-sandbox">Sandbox</span>
+        <span class="hint">Enter sends · Shift+Enter newline · Esc interrupts</span>
+        <button type="button" class="btn" id="interrupt" disabled>Stop</button>
+        <button type="submit" class="btn primary" id="send">Send</button>
+      </div>
+    </form>
+  </section>
+
+  <aside class="inspector" aria-label="Inspector">
+    <section class="panel" aria-labelledby="h-context">
+      <h3 id="h-context">Context</h3>
+      <div id="context"><p class="muted">No turn has finished yet.</p></div>
+    </section>
+    <section class="panel" aria-labelledby="h-checks">
+      <h3 id="h-checks">Checks before done</h3>
+      <div id="checks"><p class="muted">The browser does not run the completion check yet. Use <code>sophon-cli run --completion-checks</code> for it.</p></div>
+    </section>
+    <section class="panel" aria-labelledby="h-session">
+      <h3 id="h-session">This session</h3>
+      <dl class="facts" id="session-facts"></dl>
+    </section>
+    <section class="panel" aria-labelledby="h-changes">
+      <h3 id="h-changes">Changes</h3>
+      <ul class="changes" id="changes"><li class="muted">No files changed yet.</li></ul>
+    </section>
+  </aside>
+</main>
 </body>
 </html>

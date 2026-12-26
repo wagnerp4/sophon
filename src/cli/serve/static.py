@@ -7,8 +7,16 @@ from pathlib import Path
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 # Request path -> (file under static/, content type). Anything else is a 404, never a path join.
+_HTML = "text/html; charset=utf-8"
+_CSS = "text/css; charset=utf-8"
+_JS = "text/javascript; charset=utf-8"
 _ASSETS: dict[str, tuple[str, str]] = {
-    "/": ("index.html", "text/html; charset=utf-8"),
+    "/": ("index.html", _HTML),
+    "/app.css": ("app.css", _CSS),
+    "/js/app.js": ("js/app.js", _JS),
+    "/js/api.js": ("js/api.js", _JS),
+    "/js/model.js": ("js/model.js", _JS),
+    "/js/render.js": ("js/render.js", _JS),
 }
 
 
