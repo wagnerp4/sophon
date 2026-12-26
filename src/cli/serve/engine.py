@@ -1,0 +1,126 @@
+"""The chat engine behind a serve session: the same session the terminal runs, with its io bound
+to the browser.
+
+Nothing here decides anything. Permission answers come back by id through the session's approval
+registry, slash commands are refused by the app, and the settings shown are read from the engine.
+The chat modules load lazily, so importing this file stays cheap.
+"""
+
+from __future__ import annotations
+
+import sys
+from collections.abc import Callable
+from typing import Any
+
+from cli.approval_registry import ApprovalRegistry
+from cli.serve.bus import EventBus
+from cli.serve.sessions import EngineFactory
+
+NOTE_EVENT = "chat.note"
+
+
+def chat_engine_factory(params: object) -> EngineFactory:
+    """A factory that builds a chat session from params (a ChatCliParams) for each new session."""
+
+    def factory(bus: EventBus, approvals: ApprovalRegistry) -> ChatSessionEngine:
+        from cli.chat import prepare_chat_session_or_shell
+        from cli.chat_events import event_listeners
+
+        # The listener is attached inside the block, so the session's events reach the bus
+        # whether or not SOPHON_EVENT_LOG writes a file.
+        with event_listeners(bus.publish):
+            state = prepare_chat_session_or_shell(params)  # type: ignore[arg-type]
+        state.approvals = approvals
+        notes = _NoteSink()
+        state.io = serve_io(notes)
+        notes.state = state
+        return ChatSessionEngine(state)
+
+    return factory
+
+
+class _NoteSink:
+    """Where the engine's plain status lines go: into the session's event stream as chat.note."""
+
+    def __init__(self) -> None:
+        self.state: object | None = None
+
+    def __call__(self, text: str) -> None:
+        from cli.chat_events import events_of
+
+        events = events_of(self.state) if self.state is not None else None
+        if events is None:
+            print(text, file=sys.stderr, flush=True)
+            return
+        events.log.emit(NOTE_EVENT, data={"text": text})
+
+
+def serve_io(emit: Callable[[str], None]) -> Any:
+    """The ChatIo of a browser session. Prompts that would read the terminal are answered 'no'."""
+    from cli.session_io import ChatIo
+
+    def ignore(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    def no_choice(*_args: object) -> None:
+        return None
+
+    return ChatIo(
+        emit=emit,
+        on_assistant=ignore,
+        on_clear=ignore,
+        on_step=ignore,
+        on_heartbeat_end=ignore,
+        # The browser answers approvals by id; the engine waits on the registry for that answer.
+        on_approval=ignore,
+        on_choice=lambda _title, _options, _timeout: no_choice(),
+        on_pick_model=lambda _title: None,
+        on_setup_choice=lambda _text: "",
+    )
+
+
+class ChatSessionEngine:
+    """Runs turns and reports facts for one chat session. Satisfies cli.serve.sessions.SessionEngine."""
+
+    def __init__(self, state: object) -> None:
+        self._state = state
+
+    def run_turn(self, text: str) -> None:
+        from cli.chat import run_chat_generation, user_message
+
+        state = self._state
+        state.messages.append(user_message(state, text))  # type: ignore[attr-defined]
+        run_chat_generation(state)  # type: ignore[arg-type]
+
+    def interrupt(self) -> None:
+        self._state.turn_cancel.set()  # type: ignore[attr-defined]
+
+    def facts(self) -> dict[str, Any]:
+        from backend.energy.regime import ensure_energy
+        from cli.chat_events import session_config
+        from cli.hook_wiring import project_hooks_root
+        from cli.hooks_commands import status_lines
+        from harness.sandbox_profile import root_create_request
+
+        state = self._state
+        config = session_config(state)
+        harness = getattr(state, "harness", None)
+        profile = harness.sandbox_profile if harness is not None else None
+        root_allowed, root_explicit = root_create_request(profile)
+        energy = ensure_energy(state)
+        return {
+            "backend": config["backend"],
+            "model": config["model"],
+            "sandbox_mode": config["sandbox_mode"],
+            "sandbox_profile": config["sandbox_profile"],
+            "network": None if profile is None else profile.net != "none",
+            "root_create": {"allowed": root_allowed, "explicit": root_explicit},
+            "energy": {"regime": energy.regime},
+            "hooks": status_lines(project_hooks_root(state)),
+            "project_root": str(getattr(state, "project_root", "")),
+        }
+
+    def close(self) -> None:
+        from cli.chat import close_chat_session
+
+        close_chat_session(self._state)  # type: ignore[arg-type]

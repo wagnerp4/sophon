@@ -1,0 +1,100 @@
+# sophon serve
+
+`sophon-cli serve` runs the chat app in a browser on this machine. It is a second front end on the chat engine the terminal uses: the same sessions, the same tools, the same sandbox, and the same approvals. The terminal stays complete on its own; `serve` does not replace any of it. Design and phases: [direction/chat-app.md](../direction/chat-app.md).
+
+It is for one person on one machine. It listens on `127.0.0.1` only and has no accounts, no remote access, and no multi-user mode.
+
+## Try it on macOS
+
+These are the commands to run from the repo root. Python 3.11 and `uv` are needed; see [install.md](install.md).
+
+```bash
+uv sync --extra tui
+uv run sophon-cli serve
+```
+
+The command prints a link such as `http://127.0.0.1:52811/#token=...` and opens it in your browser. Keep the terminal open; Ctrl-C stops the server. Use `--no-open` to print the link without opening a browser, and `--port 8765` to fix the port.
+
+To use a local model on the Mac, name the backend and the model. Sessions start on that model, the same as `sophon-cli chat`:
+
+```bash
+# LM Studio: start its local server first (default http://127.0.0.1:1234/v1)
+SOPHON_CHAT_BACKEND=lmstudio uv run sophon-cli serve --model <model-id-from-LM-Studio>
+
+# Ollama: start the Ollama app or `ollama serve` first (default http://127.0.0.1:11434)
+SOPHON_CHAT_BACKEND=ollama uv run sophon-cli serve --model <model-name>
+```
+
+Set `OLLAMA_HOST` or `SOPHON_LM_STUDIO_HOST` if the server is elsewhere on the machine. Options that `serve` does not know (`--model`, `--preset`, `--system`, `--max-new-tokens`, and the rest of `sophon-cli chat --help`) are chat options and apply to every session the server starts.
+
+## Start options
+
+| Option | Effect |
+| --- | --- |
+| `--port N` | Port on `127.0.0.1`. The default `0` picks a free port and prints it. |
+| `--no-open` | Print the link and do not open a browser. |
+| `--approval-timeout S` | Seconds an approval waits for an answer before it is denied. Default `300`. The server always has a timeout. |
+| chat options | Passed to the chat parser, as in `sophon-cli chat`. |
+
+## Security rules
+
+These hold for every request and are tested in `tests/test_serve_*.py`.
+
+- **Loopback only.** The socket binds `127.0.0.1`. Every request needs a `Host` of `127.0.0.1:<port>` or `localhost:<port>`, which stops DNS rebinding.
+- **Token.** A new 32-byte token is made at each start. The link carries it in the URL fragment, which a browser does not send to the server. The page sends it in the `X-Sophon-Token` header on every API request. Anyone who can read the terminal can read the link, so treat it like a password.
+- **Posts.** A state-changing request needs this server's `Origin` and a `Content-Type` of `application/json`. A form or a fetch from another site cannot pass. There are no CORS headers.
+- **Bodies.** A body is capped at 64 KiB and needs a `Content-Length`. Bad JSON is a 400, never a crash.
+- **Static files.** Only the files named in `cli/serve/static.py` are served. Nothing is read from a path the request names. The page itself needs no token, because it holds no data; every session, event and setting is behind the token.
+- **Content policy.** Every reply sends `Content-Security-Policy: default-src 'self'; script-src 'self'; ...` with no inline script and nothing from another origin. Model and tool text is shown as text, never as HTML.
+- **The engine decides.** The client never sends rule text, a sandbox profile or a permission mode. Approvals are answered by id; an unknown, expired or already-answered id changes nothing and is refused. A `persist` answer is accepted only when the engine offers it for that request.
+- **Timeouts.** An approval that nobody answers in time is denied. A stalled client cannot hold a connection past 30 seconds.
+
+## API
+
+All paths are under `/api`. Replies are JSON unless noted. Every API request needs `X-Sophon-Token`.
+
+| Method and path | Body | Reply |
+| --- | --- | --- |
+| `GET /api/sessions` | | `{"sessions": [{id, title, running, turns}]}` |
+| `POST /api/sessions` | `{"title": "..."}` (optional, 80 characters at most) | `201 {id, title}`. `409` at the session limit (8). |
+| `GET /api/sessions/{id}` | | `{id, title}` |
+| `POST /api/sessions/{id}/messages` | `{"text": "..."}`, 16 000 characters at most | `202 {"turn": n}`. `409` while a turn runs. `400` for an empty text or a slash command, which runs in the terminal only. |
+| `GET /api/sessions/{id}/events?after=N` | | Server-Sent Events, described below. `Last-Event-ID` is used when present. |
+| `GET /api/sessions/{id}/snapshot` | | `{session, facts, latest, last_seq}`: see below. |
+| `POST /api/sessions/{id}/interrupt` | `{}` | `200 {"running": bool}`. Stops the turn before its next step; the run then ends as `cancelled`. |
+| `POST /api/approval/{request_id}` | `{"decision": "once" \| "persist" \| "deny"}` | `200 {"ok": true}`. `404` for an unknown, expired or already-answered id, or a `persist` that is not offered; nothing changes. |
+| `GET /` and the static files | | The workspace page. No token needed; no data. |
+
+Errors are `{"error": "..."}` with the status code. `401` is a missing or wrong token, `403` a foreign Host or Origin, `413` a body or message over the cap, `415` a post without JSON.
+
+### Event stream
+
+`GET /api/sessions/{id}/events` sends one Server-Sent Event per record of the session's event log (see [event-log.md](event-log.md)). The event name is the record's `type`, the `id` is its `seq`, and the `data` is the whole record as JSON. Events arrive in `seq` order.
+
+- **Resume.** Send `Last-Event-ID` (set by the browser on reconnect) or `?after=N`. The stream starts after that sequence number.
+- **Gap.** The server keeps the most recent 4 000 records of each session. If a reader asks for records that were dropped, the stream first sends `event: gap` with `oldest_held`. The reader should fetch the snapshot and carry on from there.
+- **Idle.** A comment line `: ping` is sent every 15 seconds so the connection stays open.
+
+The stream stays open until the client closes it or the server stops.
+
+### Snapshot
+
+`GET /api/sessions/{id}/snapshot` returns the facts a view shows without replaying events:
+
+- `session`: id, title, creation time, turns, and whether a turn is running.
+- `facts`: `backend`, `model`, `sandbox_mode`, `sandbox_profile`, `network` (`true` or `false`, or `null` when no profile is resolved), `root_create` (`{allowed, explicit}`), `energy` (`{regime}`), `hooks` (the project hook status lines, escaped as the hooks command shows them), and `project_root`.
+- `latest`: the latest `context.sections`, `turn.usage` and `run.end` records, or `null` when none has been seen yet.
+- `last_seq`: the newest sequence number, to resume the stream from.
+
+The snapshot does not carry the sandbox rule text, the harness file contents, or any secret. Environment variables are not included; only the chat settings named above are.
+
+## Approvals in the browser
+
+When the engine would run a call that needs a person's answer, it emits `approval.request` with a `request_id`, the tool, a summary, the reason, the risk (`in-project-undoable` or `leaves-sandbox-or-irreversible`), and the persist rules when they are offered. The browser answers with `POST /api/approval/{request_id}`. The `persist` choice is offered only where the engine offers it. Nothing is answered for the browser: if nobody answers within `--approval-timeout`, the engine records `approval.decision` with `decision: timeout` and the call is denied.
+
+## Limits in this version
+
+- Slash commands (`/model`, `/energy`, `/backend`, and the rest) run in the terminal only. The browser refuses them.
+- Sessions live in the server's memory. They are gone when the server stops.
+- The inspector's context-by-section numbers come from the last finished turn, not a live count.
+- The approval prompt and the Textual app are unchanged; the terminal still answers its own approvals.
