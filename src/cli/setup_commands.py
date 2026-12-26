@@ -23,9 +23,9 @@ def _emit(msg: str) -> None:
 
 
 def _io():
-    from cli.chat import _CURRENT_IO
+    from cli.session_io import active_io
 
-    return _CURRENT_IO
+    return active_io()
 
 
 def _pending_combo(state: Any) -> SetupCombo | None:

@@ -31,6 +31,17 @@ from cli.chat_events import (
     model_span,
     turn_span,
 )
+from cli.session_io import (
+    DEFAULT_IO as _DEFAULT_IO,
+    ChatIo,
+    active_io,
+    bound_io,
+    default_on_step as _default_on_step,
+    process_io,
+    reset_process_io,
+    session_io,
+    set_process_io,
+)
 from cli.tool_guards import DEFAULT_TOOL_MAX_ROUNDS, tool_max_rounds_from_text
 from cli.chat_trace import (
     HeartbeatStep,
@@ -39,7 +50,6 @@ from cli.chat_trace import (
     TurnTrace,
     args_preview,
     build_turn_trace,
-    format_heartbeat_step_plain,
     tool_api_label,
 )
 from backend.hf.backend import (
@@ -186,88 +196,23 @@ class ChatCliParams:
     startup_preload: bool = False
 
 
-@dataclass(frozen=True)
-class ChatIo:
-    emit: Callable[[str], None]
-    on_assistant: Callable[..., None]
-    on_dictate: Callable[[str], None] | None = None
-    on_speech_clip: Callable[[SpeechClip], None] | None = None
-    on_mic: Callable[[str], None] | None = None
-    on_clear: Callable[[], None] | None = None
-    on_step: Callable[[HeartbeatStep], None] | None = None
-    on_heartbeat_end: Callable[[], None] | None = None
-    on_permission: Callable[[object], str] | None = None
-    on_setup_choice: Callable[[str], str] | None = None
-    on_choice: Callable[[str, list[tuple[str, str, bool]], float | None], str | None] | None = None
-    on_pick_model: Callable[[str], str | None] | None = None
-    on_keybinds_reload: Callable[[], None] | None = None
-    on_keybinds_edit: Callable[[str], None] | None = None
-
-
-def _default_emit(msg: str) -> None:
-    print(msg, file=sys.stderr, flush=True)
-
-
-def _default_on_assistant(text: str, trace: TurnTrace | None = None) -> None:
-    if trace is not None:
-        from cli.chat_display import format_turn_trace_lines
-
-        for line in format_turn_trace_lines(trace, for_markup=False, reply_text=text):
-            print(line.plain, file=sys.stderr, flush=True)
-    print(text)
-    print(flush=True)
-
-
-def _default_on_clear() -> None:
-    return
-
-
-def _default_on_step(step: HeartbeatStep) -> None:
-    print(format_heartbeat_step_plain(step), file=sys.stderr, flush=True)
-
-
-def _default_on_heartbeat_end() -> None:
-    return
-
-
-def _default_on_permission(request: object) -> str:
-    from harness.approval import DECISION_DENY, PermissionRequest
-    from harness.prompt import prompt_stdio
-
-    if not isinstance(request, PermissionRequest):
-        return DECISION_DENY
-    return prompt_stdio(request)
-
-
-_DEFAULT_IO = ChatIo(
-    emit=_default_emit,
-    on_assistant=_default_on_assistant,
-    on_clear=_default_on_clear,
-    on_step=_default_on_step,
-    on_heartbeat_end=_default_on_heartbeat_end,
-    on_permission=_default_on_permission,
-)
-_CURRENT_IO = _DEFAULT_IO
-
-
 def configure_chat_io(io: ChatIo) -> None:
-    global _CURRENT_IO
-    _CURRENT_IO = io
+    """Compatibility shim: the io that sessions created from now on take (see cli.session_io)."""
+    set_process_io(io)
 
 
 def reset_chat_io() -> None:
-    global _CURRENT_IO
-    _CURRENT_IO = _DEFAULT_IO
+    reset_process_io()
 
 
 def _wipe_transcript_ui() -> None:
-    cb = _CURRENT_IO.on_clear
+    cb = active_io().on_clear
     if cb is not None:
         cb()
 
 
 def _emit_step(step: HeartbeatStep) -> None:
-    cb = _CURRENT_IO.on_step
+    cb = active_io().on_step
     if cb is not None:
         cb(step)
         return
@@ -281,7 +226,7 @@ def _ask_permission(request: object) -> str:
     _emit_step(
         HeartbeatStep(kind="permission", name=str(name), preview="waiting 1/2/3", ok=True)
     )
-    cb = _CURRENT_IO.on_permission
+    cb = active_io().on_permission
     if cb is None:
         return DECISION_DENY
     if not isinstance(request, PermissionRequest):
@@ -318,7 +263,7 @@ def prompt_choice(
     options: list[tuple[str, str, bool]],
     timeout_s: float | None = None,
 ) -> str | None:
-    cb = _CURRENT_IO.on_choice
+    cb = active_io().on_choice
     if cb is not None:
         return cb(title, options, timeout_s)
     try:
@@ -344,7 +289,7 @@ def prompt_choice(
 
 
 def prompt_model(backend: str) -> str | None:
-    cb = _CURRENT_IO.on_pick_model
+    cb = active_io().on_pick_model
     if cb is not None:
         return cb(backend)
     from backend.chat_resolve import list_server_models
@@ -370,13 +315,13 @@ def _emit_think(thought: str) -> None:
 
 
 def _emit_heartbeat_end() -> None:
-    cb = _CURRENT_IO.on_heartbeat_end
+    cb = active_io().on_heartbeat_end
     if cb is not None:
         cb()
 
 
 def _tool_progress_line(name: str, preview: object) -> None:
-    if _CURRENT_IO.on_step is not None:
+    if active_io().on_step is not None:
         return
     extra = str(preview or "").strip()
     _emit(f"({name} {extra})" if extra else f"({name})")
@@ -485,7 +430,7 @@ def _emit_context_heartbeat(state: _SessionState, built: object) -> None:
 
 
 def _emit_assistant(text: str, trace: TurnTrace | None = None) -> None:
-    cb = _CURRENT_IO.on_assistant
+    cb = active_io().on_assistant
     if trace is not None:
         try:
             cb(text, trace)
@@ -518,6 +463,8 @@ class _SessionState:
     memory_recall_turns: int = 6
     memory_layer: MemoryLayer | None = None
     memory_budget: MemoryBudget | None = None
+    # The UI this session talks through; a session created now takes the process default.
+    io: ChatIo = field(default_factory=process_io)
     last_memory_dropped: int = 0
     skill_catalog: SkillCatalog | None = None
     attached_skills: list[str] = field(default_factory=list)
@@ -790,21 +737,21 @@ def _register(
 
 
 def _emit(msg: str) -> None:
-    _CURRENT_IO.emit(msg)
+    active_io().emit(msg)
 
 
 def _dictate(text: str) -> None:
     body = text.strip()
     if not body:
         return
-    if _CURRENT_IO.on_dictate is not None:
-        _CURRENT_IO.on_dictate(body)
+    if active_io().on_dictate is not None:
+        active_io().on_dictate(body)
         return
     _emit(body)
 
 
 def _announce_speech_clip(clip: SpeechClip) -> None:
-    cb = _CURRENT_IO.on_speech_clip
+    cb = active_io().on_speech_clip
     if cb is not None:
         cb(clip)
         return
@@ -814,7 +761,7 @@ def _announce_speech_clip(clip: SpeechClip) -> None:
 
 
 def _notify_mic(phase: str) -> None:
-    cb = _CURRENT_IO.on_mic
+    cb = active_io().on_mic
     if cb is not None:
         cb(phase)
 
@@ -3687,7 +3634,7 @@ def _cmd_keybind(state: _SessionState, arg: str) -> bool:
     if head == "edit":
         path = keybinds_path(root)
         _emit(f"keybinds file: {path}")
-        edit = _CURRENT_IO.on_keybinds_edit
+        edit = active_io().on_keybinds_edit
         if callable(edit):
             edit(str(path))
         return False
@@ -3718,7 +3665,7 @@ def _cmd_keybind(state: _SessionState, arg: str) -> bool:
 
 
 def _reload_keybinds_ui() -> None:
-    callback = _CURRENT_IO.on_keybinds_reload
+    callback = active_io().on_keybinds_reload
     if callable(callback):
         callback()
 
@@ -6409,15 +6356,16 @@ def close_chat_session(state: _SessionState) -> None:
 
 dispatch_chat_line = _dispatch_command
 def run_chat_generation(state: _SessionState) -> None:
-    blocked = apply_prompt_hook(state, state.messages)
-    if blocked:
-        _emit(f"prompt blocked by hook: {blocked}")
-        return
-    before = len(state.messages)
-    with turn_span(state) as span:
-        _run_generation(state)
-        if span is not None:
-            span.messages_added = len(state.messages) - before
+    with bound_io(session_io(state)):
+        blocked = apply_prompt_hook(state, state.messages)
+        if blocked:
+            _emit(f"prompt blocked by hook: {blocked}")
+            return
+        before = len(state.messages)
+        with turn_span(state) as span:
+            _run_generation(state)
+            if span is not None:
+                span.messages_added = len(state.messages) - before
 
 
 def run_chat(params: ChatCliParams) -> None:

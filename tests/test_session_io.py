@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+_SRC = Path(__file__).resolve().parents[1] / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+from cli import chat
+from cli.session_io import (
+    DEFAULT_IO,
+    ChatIo,
+    active_io,
+    bound_io,
+    process_io,
+    reset_process_io,
+    session_io,
+)
+
+
+def _recording_io(lines: list[str]) -> ChatIo:
+    def on_assistant(text: str, trace: object | None = None) -> None:
+        lines.append(f"assistant:{text}")
+
+    return ChatIo(emit=lines.append, on_assistant=on_assistant)
+
+
+def _state() -> chat._SessionState:
+    return chat._SessionState(processor=None, model=None, meta=None)
+
+
+class SessionIoTest(unittest.TestCase):
+    def tearDown(self) -> None:
+        reset_process_io()
+
+    def test_a_new_session_takes_the_process_default(self) -> None:
+        lines: list[str] = []
+        io = _recording_io(lines)
+        chat.configure_chat_io(io)
+        self.assertIs(_state().io, io)
+        self.assertIs(process_io(), io)
+
+    def test_reset_restores_the_terminal_defaults(self) -> None:
+        chat.configure_chat_io(_recording_io([]))
+        chat.reset_chat_io()
+        self.assertIs(process_io(), DEFAULT_IO)
+        self.assertIs(_state().io, DEFAULT_IO)
+
+    def test_the_shim_routes_module_helpers_to_the_configured_io(self) -> None:
+        lines: list[str] = []
+        chat.configure_chat_io(_recording_io(lines))
+        chat._emit("hello")
+        self.assertEqual(lines, ["hello"])
+
+    def test_a_bound_session_io_wins_over_the_process_default(self) -> None:
+        process_lines: list[str] = []
+        session_lines: list[str] = []
+        chat.configure_chat_io(_recording_io(process_lines))
+        owned = _recording_io(session_lines)
+        with bound_io(owned):
+            chat._emit("inside")
+        chat._emit("outside")
+        self.assertEqual(session_lines, ["inside"])
+        self.assertEqual(process_lines, ["outside"])
+
+    def test_two_sessions_in_one_process_do_not_share_an_io(self) -> None:
+        first_lines: list[str] = []
+        second_lines: list[str] = []
+        first = _state()
+        second = _state()
+        first.io = _recording_io(first_lines)
+        second.io = _recording_io(second_lines)
+        with (
+            mock.patch.object(chat, "apply_prompt_hook", lambda *_args: None),
+            mock.patch.object(
+                chat, "_run_generation", lambda state: chat._emit("turn")
+            ),
+        ):
+            chat.run_chat_generation(second)
+            chat.run_chat_generation(first)
+        self.assertEqual(first_lines, ["turn"])
+        self.assertEqual(second_lines, ["turn"])
+        self.assertIs(session_io(first), first.io)
+
+    def test_a_turn_runs_with_its_own_session_io_bound(self) -> None:
+        state = _state()
+        state.io = _recording_io([])
+        seen: list[ChatIo] = []
+        with (
+            mock.patch.object(chat, "apply_prompt_hook", lambda *_args: None),
+            mock.patch.object(
+                chat, "_run_generation", lambda s: seen.append(active_io())
+            ),
+        ):
+            chat.run_chat_generation(state)
+        self.assertEqual(seen, [state.io])
+        self.assertIs(active_io(), process_io())
+
+    def test_a_state_without_an_io_gets_the_active_one(self) -> None:
+        class Bare:
+            pass
+
+        with bound_io(DEFAULT_IO):
+            self.assertIs(session_io(Bare()), DEFAULT_IO)
+
+
+if __name__ == "__main__":
+    unittest.main()
