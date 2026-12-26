@@ -9,13 +9,9 @@ import threading
 import time
 import warnings
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
-
-from huggingface_hub import snapshot_download
-from huggingface_hub.utils import enable_progress_bars
-from tqdm.auto import tqdm as TqdmAuto
 
 from backend.hf.registry import HF_MODEL_PRESETS, resolve_preset_dir
 
@@ -302,6 +298,12 @@ def capture_hub_download_logs(
     *,
     min_interval_s: float = 0.8,
 ) -> Iterator[None]:
+    # huggingface_hub must be imported before the handler detach below, or its import-time
+    # stderr handler would appear after the detach and print each hub line twice.
+    # Without the package there is no handler to detach.
+    with suppress(ImportError):
+        import huggingface_hub  # noqa: F401
+
     state = {"last_emit": 0.0, "seen": set()}
 
     class _HubLogHandler(logging.Handler):
@@ -412,6 +414,8 @@ def capture_hub_user_warnings(emit: Callable[[str], None]) -> Iterator[None]:
 def configure_hub_verbose(*, force_tqdm: bool = True) -> None:
     import logging
 
+    from huggingface_hub.utils import enable_progress_bars
+
     enable_progress_bars()
     if force_tqdm:
         os.environ.setdefault("TQDM_POSITION", "-1")
@@ -428,6 +432,9 @@ def configure_hub_verbose(*, force_tqdm: bool = True) -> None:
 def hub_tqdm_bridge_factory(
     on_progress: Callable[[int, int, str], None],
 ) -> type:
+    # tqdm and huggingface_hub are heavy; load them only when a download runs.
+    from tqdm.auto import tqdm as TqdmAuto
+
     class _HubTqdmBridge(TqdmAuto):
         def __init__(self, *args, **kwargs) -> None:
             kwargs.pop("name", None)
@@ -549,6 +556,8 @@ def snapshot_hf_files(
             file=sys.stderr,
             flush=True,
         )
+    from huggingface_hub import snapshot_download
+
     snapshot_download(**kwargs)
     if on_status is not None:
         on_status("snapshot_download finished")

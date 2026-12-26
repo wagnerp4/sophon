@@ -19,7 +19,11 @@ import threading
 import time
 import warnings
 from dataclasses import dataclass, field, replace
-from typing import Callable, Literal
+from typing import TYPE_CHECKING, Callable, Literal
+
+if TYPE_CHECKING:
+    # Type-only: importing backend.hf.backend pulls in torch and transformers.
+    from backend.hf.backend import ModelMeta
 
 from cli.hub_errors import download_failure_reply, take_secret_and_resume
 from cli.chat_stats import SessionStats, initial_debug_mode_from_env
@@ -61,14 +65,6 @@ from cli.chat_trace import (
     args_preview,
     build_turn_trace,
     tool_api_label,
-)
-from backend.hf.backend import (
-    GenerationResult,
-    ModelMeta,
-    generate_response,
-    load_processor_and_model,
-    parsed_to_display_text,
-    read_model_meta,
 )
 from backend.chat_resolve import (
     ChatBackendId,
@@ -1641,6 +1637,8 @@ def switch_session_model(
     *,
     on_load_progress: Callable[[int, int, str], None] | None = None,
 ) -> None:
+    from backend.hf.backend import load_processor_and_model, read_model_meta
+
     raw = target.strip()
     parsed = _parse_server_target(raw)
     if parsed is not None:
@@ -5844,6 +5842,8 @@ def _prepare_images(state: _SessionState, messages: list[dict[str, object]]) -> 
 
 
 def _run_generation(state: _SessionState) -> None:
+    from backend.hf.backend import GenerationResult, generate_response, parsed_to_display_text
+
     if not chat_session_ready(state):
         if is_server_backend(state.backend_id):
             _emit(
@@ -6169,6 +6169,8 @@ def prepare_chat_session(
     *,
     on_load_progress: Callable[[int, int, str], None] | None = None,
 ) -> _SessionState:
+    from backend.hf.backend import load_processor_and_model, read_model_meta
+
     _suppress_noisy_warnings()
 
     enable_thinking = _thinking_default(params.thinking)

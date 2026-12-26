@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Protocol
-
-import numpy as np
+from typing import TYPE_CHECKING, Protocol
 
 from processing.audio.speech.types import SttResult
+
+if TYPE_CHECKING:
+    import numpy as np
 
 
 class SpeechTtsEngine(Protocol):
