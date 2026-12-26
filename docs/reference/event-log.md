@@ -364,3 +364,11 @@ children = [e for e in events if e["parent_span_id"] == turn_span_id]
 - No trajectory exporter (Harbor or Terminal-Bench format). `cli.host.replay` rebuilds each captured request, but does not convert a whole session.
 - Tool results inside the request are capped at 16,000 characters each, so a replayed call can differ from the one sent when a result was longer.
 - No `fsync` per event: a power loss can drop the last few lines the OS had not yet written. A process crash does not.
+
+### `chat.note`
+
+Span: single event; parent is the turn or the run. Written only by `sophon-cli serve`, for a plain status line the terminal would print to stderr (for example "No model weights are loaded"). The browser shows these lines as notices.
+
+| `data` field | Meaning |
+| --- | --- |
+| `text` | The line, redacted and capped like other text. |

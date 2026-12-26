@@ -51,9 +51,12 @@ Editing in WSL and running the TUI on Windows uses two trees. See [docs/referenc
 
 ```bash
 sophon-cli chat [--windows] [--preset gemma4_12b_it] [--interface repl|toad]
+sophon-cli serve [--port N] [--no-open]   # the same chat in a browser on this machine
 sophon-cli finetune --preset llama2_7b_chat --dataset gsm8k_instructions
 sophon-cli finetune --recipe config/finetune/qa-chain.yaml
 ```
+
+**Browser.** `sophon-cli serve` runs the chat app in a browser on 127.0.0.1 with the same engine, sessions and approvals. The steps for macOS, and the API, are in [docs/reference/serve.md](docs/reference/serve.md).
 
 **Backends.** `SOPHON_CHAT_BACKEND=auto` picks Ollama (`OLLAMA_HOST`), then LM Studio (`SOPHON_LM_STUDIO_HOST`), then Hugging Face presets. `/models` (`Ctrl+M`) lists all sources and switches backend on selection.
 
