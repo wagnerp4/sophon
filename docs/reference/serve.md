@@ -49,6 +49,24 @@ These hold for every request and are tested in `tests/test_serve_*.py`.
 - **The engine decides.** The client never sends rule text, a sandbox profile or a permission mode. Approvals are answered by id; an unknown, expired or already-answered id changes nothing and is refused. A `persist` answer is accepted only when the engine offers it for that request.
 - **Timeouts.** An approval that nobody answers in time is denied. A stalled client cannot hold a connection past 30 seconds.
 
+## The workspace page
+
+The page at the top of the link has three columns: a sessions rail, the chat, and an inspector. The top bar shows the project and branch, the run status, the energy and sandbox settings, and a Workspace / Terminal switch.
+
+- **Transcript.** Your messages and Sophon's replies are text. Tool calls show as rows: queued, running (with a live timer), done (with its time), failed (with the last lines of output), refused (with the sandbox's line, which says the call will not be run again), or not run (the run ended before the call started).
+- **Approvals.** A card asks for each call that needs a person's answer. Allow once, Always this exact command (only for the in-project, undoable risk, and only when the engine offers it), and Deny. A call that leaves the sandbox or cannot be undone has no "always" choice.
+- **Run end.** The banner names how the run ended, with the same words as `sophon-cli run`: Done, Finished, not verified, Cut off, Out of time, Out of rounds, Stopped by you, and so on. Some endings offer Continue, which sends a short message asking Sophon to pick up.
+- **Inspector.** Context by section (from the last finished turn), checks before done, this session's settings, and the files a write changed.
+- **Terminal view.** The same records as monospace lines, one line each. It does not change the session; switching back shows the same transcript.
+
+Keys: Enter sends, Shift+Enter is a newline, Esc stops a running turn, and 1, 2 or 3 answer an approval card that has the keyboard focus.
+
+Limits of this version, stated plainly:
+
+- Stop ends the run before its next step. A command that is already running is not killed, and its output appears when it finishes; the engine does not stream tool output yet.
+- The checks panel says that the browser does not run the completion check. The check runs only in `sophon-cli run --completion-checks`.
+- Fonts are the system's own (Inter, Space Grotesk, JetBrains Mono when installed). Nothing is loaded from a CDN.
+
 ## API
 
 All paths are under `/api`. Replies are JSON unless noted. Every API request needs `X-Sophon-Token`.

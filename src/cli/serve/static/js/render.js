@@ -81,7 +81,8 @@ function toolRow(item, handlers) {
   }
   if (commandCard) {
     const actions = el("div", "actions");
-    const stop = el("button", "btn", "Stop");
+    // Stop ends the run before its next step; a command already running is not killed.
+    const stop = el("button", "btn", "Stop run");
     stop.type = "button";
     stop.addEventListener("click", () => handlers.stop());
     actions.appendChild(stop);
