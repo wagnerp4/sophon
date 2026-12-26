@@ -9,7 +9,10 @@ _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from cli import chat
+try:
+    from cli import chat
+except ImportError as exc:  # cli.chat imports the HF backend, which needs torch
+    raise unittest.SkipTest(f"needs the heavy stack (torch): {exc}") from exc
 from cli.session_io import (
     DEFAULT_IO,
     ChatIo,
