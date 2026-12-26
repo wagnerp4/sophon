@@ -124,9 +124,9 @@ These apply to `sophon-cli serve`. They come from the UI inventory, section 5, a
 
 1. **Slice 1 (this change): engine seam and events, no UI.** Design doc; per-session `ChatIo`; approval registry with ids, timeout and risk fields; the events above; schema 3; tests with scripted backends. The Textual look does not change, and no server is added.
 2. **Inline terminal renderer.** A renderer for the same events in the terminal mode (Rich live region, UTF-8, about 80x24). It implements the states above with plain text and no graphics. `prompt_toolkit` would be a new dependency and needs a blueprint; a plain input line comes first.
-3. **`sophon-cli serve` on 127.0.0.1.** Token, static page, the event stream over SSE from the event log mirror, and approvals by id through `on_approval`. Needs `package-data` for the static files and a page in `docs/`.
-4. **Workspace UI.** Sessions list, chat and inspector panes in the browser page, built on the phase 3 stream. The visual design (blue, metallic, black) is decided in this phase.
-5. **Native window.** An optional shell around the phase 4 page (pywebview or similar). Adds a dependency and packaging per OS, so it gets its own blueprint.
+3. **`sophon-cli serve` on 127.0.0.1, opened in the browser.** Token, static page, the event stream over SSE from the event log mirror, and approvals by id through `on_approval`. The page opens in the user's browser with `webbrowser.open`. Needs `package-data` for the static files and a page in `docs/`.
+4. **Workspace UI with the terminal-mode switch.** Sessions list, chat and inspector panes in the browser page, built on the phase 3 stream, with a switch to the phase 2 terminal mode. The visual design (blue, metallic, black) is decided in this phase.
+5. **Native window, later.** Owner decision: the browser comes first and the native window follows once the browser page works. Not Tauri, and no webview from the start. A shell around the phase 4 page (pywebview or similar) adds a dependency and packaging per OS, so it gets its own blueprint.
 
 ## Measuring agent effects
 
