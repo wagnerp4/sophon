@@ -378,6 +378,34 @@ class HeadlessEventsTest(unittest.TestCase):
         self.assertTrue(all(event["schema"] == 3 for event in _events(mirror)))
 
 
+class ContextSectionsTest(unittest.TestCase):
+    def test_turn_end_reports_each_prompt_section_with_a_total(self) -> None:
+        from cli.context_sections import SECTION_NAMES
+        from cli.turn_events import context_sections
+
+        buffer = io.StringIO()
+        state = chat._SessionState(processor=None, model=None, meta=None)
+        with tempfile.TemporaryDirectory() as directory:
+            state.project_root = Path(directory)
+            state.events = ChatEvents(
+                EventLog(None, "s", mirror=buffer), Path(directory)
+            )
+            state.messages = [
+                {"role": "system", "content": "sys"},
+                {"role": "user", "content": "hi"},
+            ]
+            context_sections(state)
+        (event,) = _events(buffer)
+        self.assertEqual(event["type"], "context.sections")
+        names = [item["name"] for item in event["data"]["sections"]]
+        self.assertEqual(tuple(names), SECTION_NAMES)
+        self.assertEqual(
+            event["data"]["total"],
+            sum(item["tokens"] for item in event["data"]["sections"]),
+        )
+        self.assertEqual(event["data"]["method"], "estimate, chars/4")
+
+
 class RunStatusTest(unittest.TestCase):
     def test_each_loop_stop_maps_to_the_headless_status_words(self) -> None:
         cases = {
