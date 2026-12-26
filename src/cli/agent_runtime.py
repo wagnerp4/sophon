@@ -35,6 +35,15 @@ from cli.tool_guards import (
     repeat_message,
 )
 from cli.turn_budget import TurnBudget, fit_request, tools_overhead
+from cli.turn_events import (
+    begin_tool_call,
+    call_refused,
+    mark_refused,
+    spend_usd_today,
+    tool_started,
+    tool_status,
+    turn_usage,
+)
 from integrations.shell.refusal import RefusalGuard, refused_message, take_refusal
 from integrations.shell.write_file import WRITE_FILE, loggable_args
 from integrations.shell.write_policy import write_refusal
@@ -417,6 +426,7 @@ def run_tool_loop(
     prompt_tokens = 0
     completion_tokens = 0
     stop_reason = "stop"
+    spend_before = spend_usd_today(state)
     reasoning_parts: list[str] = []
     tool_rows: list[ToolCallTrace] = []
     max_rounds = getattr(state, "tool_max_rounds", None)
@@ -566,6 +576,18 @@ def run_tool_loop(
                 state, repeats, cancel, call, name, args, advisor, refusals
             )
             if stand_in is not None:
+                # The guard stopped the call before it ran: it still gets its one tool.call.
+                stopped = "failed" if str(getattr(call, "parse_error", "") or "") else "refused"
+                tool_event(
+                    state,
+                    name=name or "unknown",
+                    api=tool_api_label(name),
+                    args=loggable_args(name, args),
+                    result=stand_in,
+                    ok=False,
+                    latency_s=0.0,
+                    status=stopped,
+                )
                 working.append(
                     {
                         "role": "tool",
@@ -585,13 +607,23 @@ def run_tool_loop(
             shell_session = getattr(state, "shell_session", None)
             if shell_session is not None:
                 take_refusal(shell_session)  # clear a refusal left by an earlier call
+            begin_tool_call(state)
             with tool_scope(state) as tool_span:
+                tool_started(
+                    state,
+                    name=name or "unknown",
+                    api=tool_api_label(name),
+                    args=loggable_args(name, args),
+                    span_id=tool_span,
+                )
                 result = execute_tool(state, call)
             refusal = take_refusal(shell_session) if shell_session is not None else None
             if refusal is not None:
                 refusals.record(refusal)
+                mark_refused(state)
             result = with_post_tool_context(state, name, args, str(result))
             latency = time.perf_counter() - tool_t0
+            status = tool_status(str(result), refused=call_refused(state))
             row = ToolCallTrace(
                 name=name or "unknown",
                 api=tool_api_label(name),
@@ -612,6 +644,7 @@ def run_tool_loop(
                 ok=row.ok,
                 latency_s=latency,
                 span_id=tool_span,
+                status=status,
             )
             if emit_tool is not None and not quiet:
                 emit_tool(name or "unknown", args, str(result), latency)
@@ -682,6 +715,14 @@ def run_tool_loop(
     if completion_tokens <= 0:
         completion_tokens = estimate_token_count(text)
     reasoning = "\n---\n".join(reasoning_parts) if reasoning_parts else None
+    turn_usage(
+        state,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        rounds=round_i,
+        elapsed_s=elapsed,
+        spend_before=spend_before,
+    )
     return ToolLoopOutcome(
         text=text,
         elapsed_s=elapsed,

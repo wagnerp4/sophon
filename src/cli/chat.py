@@ -36,6 +36,7 @@ from cli.session_io import (
     ChatIo,
     active_approvals,
     active_io,
+    active_state,
     bound_session,
     default_on_step as _default_on_step,
     process_io,
@@ -43,6 +44,14 @@ from cli.session_io import (
     set_process_io,
 )
 from cli.approval_registry import DECISION_TIMEOUT, ApprovalRegistry, approval_timeout_from_env
+from cli.turn_events import (
+    approval_decided,
+    approval_requested,
+    context_sections,
+    mark_refused,
+    run_ended,
+    run_status,
+)
 from cli.tool_guards import DEFAULT_TOOL_MAX_ROUNDS, tool_max_rounds_from_text
 from cli.chat_trace import (
     HeartbeatStep,
@@ -232,6 +241,8 @@ def _ask_permission(request: object) -> str:
     io = active_io()
     registry = active_approvals()
     pending = registry.open(request)
+    state = active_state()
+    span = approval_requested(state, pending)
     # TODO: abort the wait when the user hits Esc / stop on the generation turn
     if io.on_approval is not None:
         io.on_approval(pending)
@@ -240,7 +251,8 @@ def _ask_permission(request: object) -> str:
         registry.resolve_local(pending, io.on_permission(request))
     else:
         registry.resolve_local(pending, DECISION_DENY)
-    decision, _source = registry.wait(pending)
+    decision, source = registry.wait(pending)
+    approval_decided(state, span, pending, decision=decision, source=source)
     return DECISION_DENY if decision == DECISION_TIMEOUT else decision
 
 
@@ -5505,6 +5517,7 @@ def _authorize_tool(state: _SessionState, name: str, args: dict, *, human: bool 
     state.last_permission = result.permission
     if result.allowed:
         return None
+    mark_refused(state)
     return result.message or "error: permission denied"
 
 
@@ -5776,17 +5789,35 @@ def _run_tool_loop(
     budget = turn_budget_for(
         state, context_length=_context_length_for(state), auto=_compact_auto_on(state), say=_emit
     )
-    outcome = run_tool_loop(
+    try:
+        outcome = run_tool_loop(
+            state,
+            call_messages,
+            tools=tools,
+            execute_tool=_execute_one_tool,
+            emit_think=_emit_think,
+            emit_tool=lambda name, args, result, latency: _emit_tool_heartbeat(state, name, args, result, latency),
+            emit_line=_emit,
+            budget=budget,
+            advisor=make_advisor(state, say=_emit),
+        )
+    except Exception as exc:
+        # The run ends here with an error; the exception still reaches the caller.
+        run_ended(state, status="error", rounds=0, tool_calls=0, error=str(exc))
+        raise
+    tool_calls = len(outcome.tools)
+    run_ended(
         state,
-        call_messages,
-        tools=tools,
-        execute_tool=_execute_one_tool,
-        emit_think=_emit_think,
-        emit_tool=lambda name, args, result, latency: _emit_tool_heartbeat(state, name, args, result, latency),
-        emit_line=_emit,
-        budget=budget,
-        advisor=make_advisor(state, say=_emit),
+        status=run_status(
+            outcome.stop_reason,
+            rounds=outcome.rounds,
+            max_rounds=getattr(state, "tool_max_rounds", None),
+            completion_status=outcome.completion_status,
+        ),
+        rounds=outcome.rounds,
+        tool_calls=tool_calls,
     )
+    context_sections(state)
     return _ServerLoopOutcome(
         text=outcome.text,
         elapsed_s=outcome.elapsed_s,

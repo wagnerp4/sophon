@@ -326,6 +326,7 @@ class ChatEvents:
         sandbox_mode: str | None,
         sandbox_profile: str | None,
         span_id: str | None = None,
+        status: str | None = None,
     ) -> None:
         self.log.emit(
             "tool.call",
@@ -337,6 +338,7 @@ class ChatEvents:
                 "arguments": args,
                 "result": capped_text(result),
                 "ok": ok,
+                "status": status or ("done" if ok else "failed"),
                 "latency_s": round(latency_s, 3),
                 "permission": permission,
                 "sandbox_mode": sandbox_mode,
@@ -683,6 +685,7 @@ def tool_event(
     ok: bool,
     latency_s: float,
     span_id: str | None = None,
+    status: str | None = None,
 ) -> None:
     events = events_of(state)
     if events is None:
@@ -700,4 +703,5 @@ def tool_event(
         permission=str(getattr(state, "last_permission", "") or ""),
         sandbox_mode=getattr(harness, "sandbox", None) if harness is not None else None,
         sandbox_profile=getattr(profile, "name", None),
+        status=status,
     )
