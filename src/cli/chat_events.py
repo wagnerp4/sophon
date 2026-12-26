@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import contextvars
 import os
 import platform
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +21,8 @@ from cli.host.event_log import (
     request_capture_enabled,
 )
 from cli.host.request_log import RequestCapture
+
+EventListener = Callable[[dict[str, Any]], None]
 
 # Span tree: run (session) > turn > model call | tool call | compaction.
 
@@ -496,6 +499,25 @@ def _role_counts(messages: list[dict[str, Any]]) -> dict[str, int]:
     return counts
 
 
+_listeners_for_next_log: contextvars.ContextVar[tuple[EventListener, ...]] = (
+    contextvars.ContextVar("sophon_event_listeners", default=())
+)
+
+
+@contextmanager
+def event_listeners(*listeners: EventListener) -> Iterator[None]:
+    """Give every session log opened on this thread inside the block these listeners.
+
+    The browser server opens a session inside this block, so the session's events reach its
+    stream even when SOPHON_EVENT_LOG is off. Other threads and sessions are not affected.
+    """
+    token = _listeners_for_next_log.set((*_listeners_for_next_log.get(), *listeners))
+    try:
+        yield
+    finally:
+        _listeners_for_next_log.reset(token)
+
+
 def attach_chat_events(
     state: object, root: Path, *, mirror: TextIO | None = None
 ) -> ChatEvents | None:
@@ -504,11 +526,14 @@ def attach_chat_events(
     mirror, when given, also receives every event line (a headless run printing its events).
     """
     session_id = new_span_id()
+    listeners = _listeners_for_next_log.get()
     try:
         path = event_log_path_from_env(session_id)
-        if path is None and mirror is None:
+        if path is None and mirror is None and not listeners:
             return None
         log = EventLog(path, session_id, mirror=mirror)
+        for listener in listeners:
+            log.add_listener(listener)
     except OSError as exc:
         print(f"(event log disabled: {exc})", file=sys.stderr)
         return None

@@ -8,6 +8,7 @@ import re
 import sys
 import threading
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -125,12 +126,19 @@ class EventLog:
             # Held open for the session; closed by close(), not by a with-block.
             self._file = open(self.path, "a", encoding="utf-8")  # noqa: SIM115
         self._mirror: TextIO | None = mirror
+        # Each listener gets every record, in seq order, as a dict. The browser server uses one.
+        self._listeners: list[Callable[[dict[str, Any]], None]] = []
         self._lock = threading.Lock()
         self._seq = 0
 
+    def add_listener(self, listener: Callable[[dict[str, Any]], None]) -> None:
+        """Also hand each record to listener, which must be quick: it runs under the log's lock."""
+        with self._lock:
+            self._listeners.append(listener)
+
     @property
     def closed(self) -> bool:
-        return self._file is None and self._mirror is None
+        return self._file is None and self._mirror is None and not self._listeners
 
     def emit(
         self,
@@ -173,6 +181,8 @@ class EventLog:
                 except OSError as exc:
                     print(f"(event stream disabled: {exc})", file=sys.stderr)
                     self._mirror = None
+            for listener in self._listeners:
+                listener(record)
 
     def close(self) -> None:
         with self._lock:
@@ -181,6 +191,7 @@ class EventLog:
                 self._file = None
             # The mirror is the caller's stream: it is flushed, never closed here.
             self._mirror = None
+            self._listeners = []
 
 
 def read_events(path: Path) -> list[dict[str, Any]]:
