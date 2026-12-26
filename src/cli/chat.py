@@ -6357,10 +6357,10 @@ def prepare_chat_session_or_shell(
     return state
 
 
-def chat_startup_lines(state: _SessionState) -> list[str]:
+def chat_startup_lines(state: _SessionState, *, width: int | None = None) -> list[str]:
     from cli.chat_display import chat_session_header_lines
 
-    return [line.plain for line in chat_session_header_lines(state)]
+    return [line.plain for line in chat_session_header_lines(state, width=width)]
 
 
 def _episode_summary_from_messages(messages: list[dict[str, object]]) -> tuple[str, int]:
@@ -6413,8 +6413,11 @@ def run_chat_generation(state: _SessionState) -> None:
                 span.messages_added = len(state.messages) - before
 
 
-def run_chat(params: ChatCliParams) -> None:
-    configure_chat_io(_DEFAULT_IO)
+def run_chat(
+    params: ChatCliParams, *, io: ChatIo | None = None, banner_width: int | None = None
+) -> None:
+    # io and banner_width come from a front end such as the inline view (cli.backends.inline).
+    configure_chat_io(io if io is not None else _DEFAULT_IO)
     state: _SessionState | None = None
     try:
         try:
@@ -6423,7 +6426,7 @@ def run_chat(params: ChatCliParams) -> None:
             print(str(exc), file=sys.stderr)
             raise SystemExit(1) from exc
 
-        for line in chat_startup_lines(state):
+        for line in chat_startup_lines(state, width=banner_width):
             _emit(line)
 
         last_sigint_ts: float = 0.0

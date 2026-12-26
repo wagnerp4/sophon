@@ -435,10 +435,13 @@ def infer_command(
 @click.option(
     "--interface",
     "chat_interface",
-    type=click.Choice(["repl", "textual", "toad"], case_sensitive=False),
+    type=click.Choice(["repl", "textual", "toad", "inline"], case_sensitive=False),
     default="textual",
     show_default=True,
-    help="Chat UI host: textual (sophon TUI, default), repl (stdin), or toad (external Toad app).",
+    help=(
+        "Chat UI host: textual (sophon TUI, default), repl (stdin), inline (the chat in the "
+        "normal scrollback, no full screen), or toad (external Toad app)."
+    ),
 )
 @click.option(
     "--chat-first/--dashboard-first",
