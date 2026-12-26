@@ -171,6 +171,11 @@ def _refusal(rule: str, target: str) -> Refusal:
     return Refusal(rule=rule, target=target, hint=_HINTS[rule])
 
 
+def refusal_for(rule: str, target: str) -> Refusal:
+    """The refusal for one of the rules, with the same hint the shell's refusal line gets."""
+    return _refusal(rule, target)
+
+
 # A path refused this many times in one turn stops the variants the sandbox would refuse again.
 REFUSAL_LIMIT = 3
 
