@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import sys
 import unittest
 from pathlib import Path
@@ -102,7 +101,6 @@ class CountingTests(unittest.TestCase):
         self.assertTrue(all(len(line) <= 80 for line in lines))
 
 
-@unittest.skipUnless(importlib.util.find_spec("torch"), "cli.chat imports torch")
 class ChatTokensCommandTests(unittest.TestCase):
     def setUp(self) -> None:
         from cli import chat

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import re
 import sys
 import tempfile
@@ -80,7 +79,6 @@ class ToolSetStatusTests(unittest.TestCase):
         lines = toolset_status_lines(_harness(Policy(), "lmstudio:qwen"), ROWS, None)
         self.assertTrue(lines[0].startswith("tools: full set · 7 offered"))
 
-    @unittest.skipUnless(importlib.util.find_spec("torch"), "cli.chat imports torch")
     def test_the_tokens_command_prints_the_tool_set(self) -> None:
         from cli import chat
         from cli.chat_stats import SessionStats

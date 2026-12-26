@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import sys
 import tempfile
 import unittest
@@ -161,13 +160,11 @@ class HarnessToolSetTests(unittest.TestCase):
 
 
 def _chat():
-    # cli.chat imports torch at module top, so the light CI skips these tests.
     from cli import chat
 
     return chat
 
 
-@unittest.skipUnless(importlib.util.find_spec("torch"), "cli.chat imports torch")
 class ChatSchemaPathTests(unittest.TestCase):
     """_session_tool_bundle is what the chat loop and the subagent driver send to the backend."""
 
