@@ -162,6 +162,7 @@ def execute_shell_tool(
         workspace=Path(getattr(session, "sandbox_workspace", None) or session.cwd),
         cwd=session.cwd,
         command=str(arguments.get("command") or "") if name == SHELL_EXEC else "",
+        root_create=bool(getattr(session, "root_create_in_effect", False)),
     )
     if refusal is None:
         return result

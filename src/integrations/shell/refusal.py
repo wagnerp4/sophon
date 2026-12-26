@@ -131,9 +131,19 @@ def _named(output: str) -> list[str]:
 
 
 def classify(
-    output: str, *, mode: str, workspace: Path, cwd: Path, command: str = ""
+    output: str,
+    *,
+    mode: str,
+    workspace: Path,
+    cwd: Path,
+    command: str = "",
+    root_create: bool = False,
 ) -> Refusal | None:
-    """The refusal this result is, or None when it is not a sandbox refusal."""
+    """The refusal this result is, or None when it is not a sandbox refusal.
+
+    root_create: the sandbox lets commands create plain entries at the root on this route, so a
+    root refusal is not described as one. The strict hint is for a route that still refuses.
+    """
     if mode not in CONFINED_MODES or not any(mark in output for mark in _MARKS):
         return None
     form, written = write_target(command)
@@ -143,7 +153,8 @@ def classify(
     # sed -i and perl -i create their temp file beside the file, so the root rule refuses them.
     temp_refused = "Permission denied" in output or "temp" in output
     if (
-        form == "in-place"
+        not root_create
+        and form == "in-place"
         and written
         and temp_refused
         and _at_root(_resolve(cwd, written), workspace)
@@ -156,7 +167,7 @@ def classify(
         if _at_root(path, workspace):
             if path.name in READONLY_NAMES:
                 return _refusal(PROTECTED, name)
-            if not path.exists() and not path.is_symlink():
+            if not root_create and not path.exists() and not path.is_symlink():
                 return _refusal(ROOT_CREATE, name)
     if "not a directory the sandbox can enter" in output:
         return _refusal(DENIED, named[0] if named else written)
@@ -196,8 +207,15 @@ class RefusalGuard:
         form, target = write_target(command)
         if not target or self._counts.get(target, 0) < self.limit:
             return None
-        mode, workspace, cwd = _sandbox_of(session)
-        if not _refused_again(form, target, mode=mode, workspace=workspace, cwd=cwd):
+        mode, workspace, cwd, root_create = _sandbox_of(session)
+        if not _refused_again(
+            form,
+            target,
+            mode=mode,
+            workspace=workspace,
+            cwd=cwd,
+            root_create=root_create,
+        ):
             return None
         return self._last[target], self._counts[target]
 
@@ -218,14 +236,21 @@ def take_refusal(session: object) -> Refusal | None:
     return refusal
 
 
-def _sandbox_of(session: object) -> tuple[str, Path, Path]:
+def _sandbox_of(session: object) -> tuple[str, Path, Path, bool]:
     cwd = Path(getattr(session, "cwd", None) or ".")
     workspace = Path(getattr(session, "sandbox_workspace", None) or cwd)
-    return str(getattr(session, "sandbox_mode", "full") or "full"), workspace, cwd
+    mode = str(getattr(session, "sandbox_mode", "full") or "full")
+    return mode, workspace, cwd, bool(getattr(session, "root_create_in_effect", False))
 
 
 def _refused_again(
-    form: str, target: str, *, mode: str, workspace: Path, cwd: Path
+    form: str,
+    target: str,
+    *,
+    mode: str,
+    workspace: Path,
+    cwd: Path,
+    root_create: bool = False,
 ) -> bool:
     """Whether the sandbox would refuse this write again: a path outside, a new root entry, or an in-place edit at the root."""
     if mode == "read-only":
@@ -235,6 +260,8 @@ def _refused_again(
         return True
     if not _at_root(path, workspace):
         return False
+    if root_create:
+        return False  # the root takes new and in-place writes on this route
     if form == "in-place":
         return True
     # An existing root file is overwritten in place, which the sandbox allows.

@@ -186,6 +186,7 @@ class ShellSession:
     def _run_sandboxed(self, command: str, *, timeout_s: float, mode: str) -> ShellResult:
         from integrations.shell.sandbox import (
             popen_captured,
+            root_create_route,
             run_confined,
             windows_confined_argv,
         )
@@ -197,12 +198,40 @@ class ShellSession:
             if isinstance(argv, str):
                 return ShellResult(exit_code=1, output=argv, cwd=self.cwd)
             code, output = popen_captured(argv, cwd=self.cwd, timeout_s=timeout_s, job=True)
-        else:
-            code, output = run_confined(
-                command, workspace=workspace, cwd=self.cwd, mode=mode, timeout_s=timeout_s, backend=backend,
-                root_create=bool(getattr(self, "sandbox_root_create", False)),
+            return ShellResult(exit_code=code, output=self._fit(output), cwd=self.cwd)
+        route = "off"
+        if mode == "workspace-write":
+            route = root_create_route(
+                workspace=workspace,
+                backend=backend,
+                requested=bool(getattr(self, "sandbox_root_create", False)),
+                explicit=bool(getattr(self, "sandbox_root_create_explicit", False)),
             )
-        return ShellResult(exit_code=code, output=self._fit(output), cwd=self.cwd)
+        # What the sandbox refuses at the root is what the refusal hint may describe.
+        self.root_create_in_effect = route == "layered"
+        notice = ""
+        if route == "fallback":
+            notice = self._root_create_notice()
+        code, output = run_confined(
+            command, workspace=workspace, cwd=self.cwd, mode=mode, timeout_s=timeout_s, backend=backend,
+            root_create=route in ("layered", "refused"),
+        )
+        text = self._fit(output)
+        output = f"{notice}\n{text}" if notice else text
+        return ShellResult(exit_code=code, output=output, cwd=self.cwd)
+
+    def _root_create_notice(self) -> str:
+        """The one notice per session that a default allow ran strict here; "" after the first."""
+        if getattr(self, "root_create_noticed", False):
+            return ""
+        self.root_create_noticed = True
+        _log.warning("root_create allow is not kept on this route; the command runs strict")
+        return (
+            "harness: new entries at the project root are refused on this route. The profile's default"
+            " root_create allow needs bubblewrap (sudo apt install bubblewrap), and Landlock alone cannot"
+            " keep the protected names out, so this command runs strict. Set root_create: strict in the"
+            " profile to hide this notice."
+        )
 
     def _run_windows(self, command: str, *, timeout_s: float) -> ShellResult:
         shell = shutil.which("pwsh.exe") or shutil.which("powershell.exe")
