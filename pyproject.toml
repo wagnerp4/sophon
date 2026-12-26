@@ -93,6 +93,7 @@ packages = [
     "sophon.cli.backends",
     "sophon.cli.flags",
     "sophon.cli.host",
+    "sophon.cli.serve",
     "sophon.cli.tui",
     "sophon.cli.tui.screens",
     "sophon.cli.tui.tiles",
@@ -146,6 +147,7 @@ packages = [
 [tool.setuptools.package-data]
 "sophon.backend.energy" = ["*.yaml"]
 "sophon.backend.catalogs" = ["*.json"]
+"sophon.cli.serve" = ["static/*"]
 
 [[tool.uv.index]]
 name = "pytorch-cu126"
