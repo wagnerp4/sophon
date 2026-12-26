@@ -66,9 +66,7 @@ jobs:
           uv run --no-project --python "$(cat .python-version)"
           --with pytest==9.2.0 --with pyyaml==6.0.3 --with python-dotenv==1.2.4
           pytest -q -rs tests
-          --ignore=tests/test_download_display.py
           --ignore=tests/test_download_token_resume.py
-          --ignore=tests/test_hub_token.py
           --ignore=tests/test_huggingface_key.py
           --ignore=tests/test_keybinds_policy.py
           --ignore=tests/test_launch_dir.py

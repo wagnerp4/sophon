@@ -15,11 +15,8 @@ _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-try:
-    from cli import chat
-except ImportError as exc:  # cli.chat imports the HF backend, which needs torch
-    raise unittest.SkipTest(f"needs the heavy stack (torch): {exc}") from exc
 from backend.openai_compat import ChatCompletionResult, ToolCall
+from cli import chat
 from cli.agent_runtime import run_tool_loop
 from cli.approval_registry import ApprovalRegistry
 from cli.chat_events import ChatEvents
