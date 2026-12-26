@@ -9,6 +9,7 @@ renderer, the model's replies are plain text, and a permission request is answer
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import sys
 import textwrap
@@ -18,6 +19,7 @@ from collections.abc import Callable, Mapping
 from typing import Any, Self, TextIO
 
 from cli.chat_events import event_listeners
+from cli.inline_keys import CTRL_C, KeyWatcher, watch_supported
 from cli.inline_model import InlineModel
 from cli.inline_render import (
     InlineRenderer,
@@ -25,7 +27,7 @@ from cli.inline_render import (
     enable_vt_output,
     unicode_ok,
 )
-from cli.session_io import ChatIo
+from cli.session_io import ChatIo, current_turn_cancel
 from harness.approval import (
     DECISION_DENY,
     DECISION_ONCE,
@@ -74,15 +76,20 @@ class InlineView:
         clock: Callable[[], float] = time.time,
         branch_of: Callable[[str], str | None] = git_branch,
         width: int = 80,
+        key_fd: int | None = None,
     ) -> None:
         self._out = out
         self._prompt_tty = prompt_tty
+        self._key_fd = key_fd  # the terminal the keys are read from; None: no key watch
         self._ask = ask
         self._clock = clock
         self._branch_of = branch_of
         unicode = unicode_ok(encoding)
         level = detect_color_level(env, is_tty=ansi)
-        self.model = InlineModel(unicode=unicode)
+        keys_on = watch_supported(key_fd)
+        self.model = InlineModel(
+            unicode=unicode, stop_hint="esc or ctrl+c" if keys_on else "ctrl+c"
+        )
         self.renderer = InlineRenderer(
             out, level=level, unicode=unicode, width=width, live=ansi
         )
@@ -91,6 +98,12 @@ class InlineView:
         self._stop = threading.Event()
         self._ticker: threading.Thread | None = None
         self._listening: Any = None
+        self._keys: KeyWatcher | None = None
+        self._cancel: threading.Event | None = (
+            None  # the turn's stop event, while it runs
+        )
+        self._turn_open = False
+        self._stop_requested = False
 
     # -- lifecycle --------------------------------------------------------------------------
 
@@ -106,6 +119,7 @@ class InlineView:
         return self
 
     def __exit__(self, *_exc: object) -> None:
+        self._stop_keys()
         self._stop.set()
         if self._ticker is not None:
             self._ticker.join(timeout=2.0)
@@ -128,14 +142,62 @@ class InlineView:
 
     def on_event(self, record: Mapping[str, Any]) -> None:
         """The event tap: fold one record into the model and draw what it made final."""
+        kind = record.get("type")
         with self._lock:
             lines = self.model.apply(record)
-            if record.get("type") == "session.start" and not self._header_printed:
+            if kind == "session.start" and not self._header_printed:
                 self._header_printed = True
                 root = str(record.get("data", {}).get("project_root") or "")
                 branch = self._branch_of(root)
                 lines = (*self.model.header(branch=branch), *lines)
             self.renderer.write_lines(lines)
+            self._refresh_live()
+            if kind == "turn.start":
+                self._turn_open = True
+                self._cancel = current_turn_cancel()
+                self._stop_requested = False
+        # Outside the lock: the watcher's key handler takes it, so joining the watcher here would wait on it.
+        if (
+            kind == "turn.start"
+            and self._cancel is not None
+            and watch_supported(self._key_fd)
+        ):
+            self._start_keys()
+        elif kind == "turn.end":
+            self._turn_open = False
+            self._stop_keys()
+
+    # -- keys during a turn -----------------------------------------------------------------
+
+    def _start_keys(self) -> None:
+        if self._key_fd is None:
+            return
+        self._keys = KeyWatcher(self._key_fd, self._on_key)
+        try:
+            self._keys.start()
+        except OSError as exc:
+            self._keys = None
+            self.write_text(f"(esc to stop is unavailable: {exc}; ctrl+c still stops)")
+
+    def _stop_keys(self) -> None:
+        if self._keys is not None:
+            self._keys.stop()
+            self._keys = None
+
+    def _on_key(self, key: str) -> None:
+        """Runs on the watcher's thread. The first Esc or Ctrl+C asks the turn to stop; a second
+        Ctrl+C stops it now, as Ctrl+C did before this view."""
+        if self._stop_requested:
+            if key == CTRL_C:
+                os.kill(os.getpid(), signal.SIGINT)
+            return
+        cancel = self._cancel
+        if cancel is None:
+            return
+        self._stop_requested = True
+        cancel.set()
+        with self._lock:
+            self.model.request_stop()
             self._refresh_live()
 
     # -- ChatIo -----------------------------------------------------------------------------
@@ -168,6 +230,7 @@ class InlineView:
         """Ask for a choice on a line. Returns once, persist or deny. Without a terminal: deny."""
         if not isinstance(request, PermissionRequest) or not self._prompt_tty:
             return DECISION_DENY
+        self._stop_keys()  # the prompt reads a line: the terminal goes back to normal first
         with self._lock:
             self.renderer.pause_live()
         try:
@@ -175,6 +238,12 @@ class InlineView:
         finally:
             with self._lock:
                 self.renderer.resume_live()
+            if (
+                self._turn_open
+                and self._cancel is not None
+                and watch_supported(self._key_fd)
+            ):
+                self._start_keys()
 
     def _read_choice(self, request: PermissionRequest) -> str:
         persist = request.persist_offered
@@ -230,7 +299,15 @@ def stdio_view(
         ansi=ansi,
         prompt_tty=prompt_tty,
         encoding=getattr(stream, "encoding", None),
+        key_fd=_fileno(stdin) if prompt_tty else None,
     )
+
+
+def _fileno(stream: object) -> int | None:
+    try:
+        return stream.fileno()  # type: ignore[attr-defined]
+    except (AttributeError, ValueError, OSError):
+        return None
 
 
 def _isatty(stream: object) -> bool:

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextvars
 import sys
+import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -160,6 +161,13 @@ def bound_io(io: ChatIo) -> Iterator[ChatIo]:
         yield io
     finally:
         _bound.reset(token)
+
+
+def current_turn_cancel() -> threading.Event | None:
+    """The stop event of the session whose turn runs on this thread, if it has one."""
+    binding = _bound.get()
+    cancel = getattr(getattr(binding, "state", None), "turn_cancel", None)
+    return cancel if isinstance(cancel, threading.Event) else None
 
 
 @contextmanager

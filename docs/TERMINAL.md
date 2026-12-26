@@ -44,7 +44,7 @@ local nemotron-4b   sandbox workspace-write   context ████░░░░�
   ? allow    git commit -m "test: symlink escape for write_file"
     changes repository history · stays in the project · undo: git reset
     [1] once   [2] always this exact command   [3] no   [e] edit
-  ● thinking  round 5 of 30 · 01:42 · ctrl+c to stop
+  ● thinking  round 5 of 30 · 01:42 · esc or ctrl+c to stop
 ```
 
 Every tool call is in one state, shown by its glyph and its word together (not by colour alone):
@@ -72,7 +72,11 @@ Approvals use the same registry and risk levels as the Textual app. Answer on th
 
 A key pressed in the first 0.7 seconds after the prompt opens is ignored, as in the Textual prompt. Without a terminal (a pipe, or stdin that is not a TTY) the view writes plain lines with no live updates, and every approval is denied, as before.
 
-To stop a turn, press Ctrl+C. The current code raises the interrupt at once, so the run ends as `stopped` without a separate "stopping" line. Esc does not stop a turn in this view. The prompt does not take typing while a turn runs; type the next message after the status line.
+To stop a turn, press Esc or Ctrl+C once. The turn stops the way the Textual app's Esc does: the tool loop ends before its next tool call and keeps what it has. Until the run's status line the live block shows `■ stopping…`. A reply that is already being generated finishes first, so a long model wait can take a while to end. Press Ctrl+C again to stop at once; that raises the interrupt, and the run ends as `stopped`.
+
+Esc and Ctrl+C are read on a POSIX terminal only. While a turn runs, the terminal is in cbreak mode with signals off, so typed text is discarded and does not reach the next prompt. Approval prompts take the terminal back for their line. On Windows, and when stdin is not a terminal, Ctrl+C alone stops the turn at once, with no stopping line.
+
+The prompt does not take typing while a turn runs; type the next message after the status line.
 
 The view reads the same schema-3 events as the event log (see [event log](reference/event-log.md)). It does not need `SOPHON_EVENT_LOG` on: with the log off, the view still gets the events. On WSL, `--linux` keeps the view in the current terminal; the default may hand the chat to the Windows CLI.
 
