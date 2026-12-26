@@ -90,8 +90,10 @@ def parse_ts(value: object) -> float:
 class InlineModel:
     """Folds the event stream into display lines. Feed it records in file order."""
 
-    def __init__(self, *, unicode: bool = True) -> None:
+    def __init__(self, *, unicode: bool = True, stop_hint: str = "ctrl+c") -> None:
         self.unicode = unicode
+        self._stop_hint = stop_hint  # the keys the view watches while a turn runs
+        self._stopping = False  # a stop was asked for: shown until the run.end
         self._config: Mapping[str, Any] = {}
         self._cwd = ""
         self._open_calls: dict[str, _Call] = {}
@@ -100,6 +102,14 @@ class InlineModel:
         self._turn = _Turn()
         self._context: tuple[int, int] | None = None
         self._spend_today: float | None = None
+
+    def request_stop(self) -> None:
+        """A stop was asked for: the live block says so until the turn's status line."""
+        self._stopping = True
+
+    @property
+    def stopping(self) -> bool:
+        return self._stopping
 
     # -- header -----------------------------------------------------------------------------
 
@@ -180,13 +190,29 @@ class InlineModel:
                     glyph="thinking",
                     word="thinking",
                     text=f"round {max(1, self._turn.rounds)}{of} · "
-                    f"{format_elapsed(max(0.0, now - turn_started))} · ctrl+c to stop",
+                    f"{format_elapsed(max(0.0, now - turn_started))} · {self._stop_text()}",
                     tone=TONE_RUNNING,
                     live=True,
                     tree=False,
                 )
             )
+        if self._stopping:
+            out.append(
+                Line(
+                    glyph="end_stopped",
+                    word="stopping…",
+                    text="before the next tool call",
+                    tone=TONE_SECONDARY,
+                    live=True,
+                    tree=False,
+                )
+            )
         return tuple(out)
+
+    def _stop_text(self) -> str:
+        if self._stopping:
+            return "ctrl+c again to stop now"
+        return f"{self._stop_hint} to stop"
 
     # -- events -----------------------------------------------------------------------------
 
@@ -215,6 +241,7 @@ class InlineModel:
             ts
         )  # a turn that never got its run.end is closed before the next
         self._turn = _Turn(started=ts)
+        self._stopping = False
         self._queued = 0
         return closed
 
@@ -350,6 +377,7 @@ class InlineModel:
         self, _span: str, data: Mapping[str, Any], ts: float
     ) -> tuple[Line, ...]:
         self._turn.run_end = dict(data)
+        self._stopping = False  # the stop is over once the run has ended
         if self._turn.closed:
             # A headless run writes run.end after its turn has ended: the status is due now.
             return self._close_turn(ts)
@@ -404,6 +432,7 @@ class InlineModel:
         return ()
 
     def _close_turn(self, ts: float) -> tuple[Line, ...]:
+        self._stopping = False
         run_end = self._turn.run_end
         if run_end is not None:
             status = str(run_end.get("status") or "error")

@@ -4,13 +4,15 @@ from typing import Literal
 
 from cli.chat import ChatCliParams
 
-ChatInterface = Literal["repl", "textual", "toad"]
+ChatInterface = Literal["repl", "textual", "toad", "inline"]
 
 
 def resolve_interface(*, tui: bool, chat_interface: str) -> ChatInterface:
     interface = str(chat_interface).lower()
     if interface == "toad":
         return "toad"
+    if interface == "inline":
+        return "inline"
     if bool(tui) or interface == "textual":
         return "textual"
     return "repl"
@@ -27,6 +29,12 @@ def dispatch(
         from cli.backends import repl
 
         repl.run(params)
+        return
+
+    if interface == "inline":
+        from cli.backends import inline
+
+        inline.run(params)
         return
 
     if interface == "toad":
