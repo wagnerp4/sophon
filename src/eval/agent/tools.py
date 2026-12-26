@@ -2,7 +2,8 @@
 
 Calls run through the same harness gate as the chat, with no one to ask: a call that would need
 approval is denied and the denial is counted. Editor writes are not offered, because they need a
-human to accept a changeset; a headless run writes files through shell_exec.
+human to accept a changeset; a headless run writes files through shell_exec, or through write_file
+when the suite's write-tool switch is on (integrations.shell.write_file).
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from cli.chat_events import file_write_event
 from harness.gate import Harness
 from harness.policy import Policy
 from harness.sandbox_profile import root_create_request
@@ -23,6 +25,12 @@ from integrations.shell.tools import (
     SHELL_READ_TOOL,
     execute_shell_tool,
 )
+from integrations.shell.write_file import (
+    WRITE_FILE,
+    WRITE_FILE_TOOL,
+    execute_write_file,
+    write_max_bytes,
+)
 
 EVAL_TOOLS: tuple[dict[str, Any], ...] = (
     SHELL_PWD_TOOL,
@@ -33,6 +41,16 @@ EVAL_TOOLS: tuple[dict[str, Any], ...] = (
 )
 # Calls allowed without a prompt. Each shell_exec still passes the circuit breaker and the sandbox.
 EVAL_ALLOW_RULES = ("shell_exec", "shell_pwd", "shell_cd", "shell_ls", "shell_read")
+
+
+def task_tools(write_tool: bool) -> tuple[dict[str, Any], ...]:
+    """The tools a task-mode run is offered: the shell set, plus write_file when its switch is on."""
+    return (*EVAL_TOOLS, WRITE_FILE_TOOL) if write_tool else EVAL_TOOLS
+
+
+def task_allow_rules(write_tool: bool) -> tuple[str, ...]:
+    """The allow rules of a task-mode run. write_file is allowed only when its switch is on: a headless run cannot ask."""
+    return (*EVAL_ALLOW_RULES, WRITE_FILE) if write_tool else EVAL_ALLOW_RULES
 
 
 @dataclass
@@ -63,10 +81,10 @@ class AttemptState:
     memory_session: str = ""
 
 
-def build_harness(workdir: Path, sandbox: str) -> Harness:
+def build_harness(workdir: Path, sandbox: str, *, write_tool: bool = False) -> Harness:
     """A harness rooted in the workdir, with a fixed policy and no policy file read from disk."""
     policy = Policy(
-        workspace=".", mode="agent", sandbox=sandbox, allow=list(EVAL_ALLOW_RULES)
+        workspace=".", mode="agent", sandbox=sandbox, allow=list(task_allow_rules(write_tool))
     )
     return Harness(project_root=workdir, policy=policy)
 
@@ -127,11 +145,12 @@ def argument_problem(schema: dict[str, Any] | None, args: object) -> str | None:
 class ToolExecutor:
     """Runs one tool call under the harness. Counts invalid calls and denied calls."""
 
-    def __init__(self, harness: Harness, session: ShellSession) -> None:
+    def __init__(self, harness: Harness, session: ShellSession, *, write_tool: bool = False) -> None:
         self._harness = harness
         self._session = session
+        self._max_bytes = write_max_bytes() if write_tool else 0
         self._schemas = {
-            str(tool["function"]["name"]): tool["function"] for tool in EVAL_TOOLS
+            str(tool["function"]["name"]): tool["function"] for tool in task_tools(write_tool)
         }
         self.invalid_calls = 0
         self.denials = 0
@@ -155,6 +174,10 @@ class ToolExecutor:
         if not result.allowed:
             self.denials += 1
             return result.message or "error: permission denied"
+        if name == WRITE_FILE:
+            outcome = execute_write_file(self._session, args, max_bytes=self._max_bytes)
+            file_write_event(state, **outcome.event_fields())
+            return outcome.text
         try:
             return execute_shell_tool(self._session, name, args)
         except (OSError, ValueError, RuntimeError) as exc:
