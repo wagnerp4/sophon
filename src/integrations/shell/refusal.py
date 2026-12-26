@@ -207,6 +207,17 @@ class RefusalGuard:
         self._counts[key] = self._counts.get(key, 0) + 1
         self._last[key] = refusal
 
+    def blocked_write(self, path: str, refusal: Refusal | None) -> tuple[Refusal, int] | None:
+        """The last refusal on this write path and its count, when the policy still refuses the write.
+
+        refusal is the policy's answer for the path now (write_policy.write_refusal). A write that
+        is allowed now is never stopped, whatever was refused before.
+        """
+        key = norm_target(path)
+        if refusal is None or not key or self._counts.get(key, 0) < self.limit:
+            return None
+        return self._last[key], self._counts[key]
+
     def blocked(self, command: str, session: object) -> tuple[Refusal, int] | None:
         """The last refusal on this command's path and its count, when the command would be refused again."""
         form, target = write_target(command)

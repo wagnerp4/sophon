@@ -352,6 +352,14 @@ class ChatEvents:
             data={"kind": kind, "name": name, "detail": capped_text(detail)},
         )
 
+    def file_write(self, *, path: str, bytes: int, outcome: str, reason: str) -> None:
+        self.log.emit(
+            "file.write",
+            span_id=new_span_id(),
+            parent_span_id=self.parent_span,
+            data={"path": path, "bytes": bytes, "outcome": outcome, "reason": capped_text(reason)},
+        )
+
     def completion(self, *, outcome: str, checks: int, max_checks: int, actions: int) -> None:
         self.log.emit(
             "completion.check",
@@ -611,6 +619,16 @@ def guard_event(state: object, *, kind: str, name: str, detail: str) -> None:
     if events is None:
         return
     events.guard(kind=kind, name=name, detail=detail)
+
+
+def file_write_event(
+    state: object, *, path: str, bytes: int, outcome: str, reason: str
+) -> None:
+    """One task-mode write_file call: its path, size, outcome (created, replaced, refused or error) and reason."""
+    events = events_of(state)
+    if events is None:
+        return
+    events.file_write(path=path, bytes=bytes, outcome=outcome, reason=reason)
 
 
 def completion_event(

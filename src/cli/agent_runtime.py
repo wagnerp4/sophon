@@ -36,6 +36,8 @@ from cli.tool_guards import (
 )
 from cli.turn_budget import TurnBudget, fit_request, tools_overhead
 from integrations.shell.refusal import RefusalGuard, refused_message, take_refusal
+from integrations.shell.write_file import WRITE_FILE, loggable_args
+from integrations.shell.write_policy import write_refusal
 
 
 def content_to_text(content: object) -> str:
@@ -286,15 +288,20 @@ def _stand_in_result(
     session = getattr(state, "shell_session", None)
     if refusals is not None and name == "shell_exec" and session is not None:
         stopped = refusals.blocked(str(args.get("command") or ""), session)
-        if stopped is not None:
-            refusal, count = stopped
-            guard_event(
-                state,
-                kind="refusal",
-                name=name,
-                detail=f"{count} sandbox refusals on {refusal.target}; not run again ({refusal.rule})",
-            )
-            return refused_message(name, refusal, count)
+    elif refusals is not None and name == WRITE_FILE and session is not None:
+        path = str(args.get("path") or "")
+        stopped = refusals.blocked_write(path, write_refusal(session, path))
+    else:
+        return None
+    if stopped is not None:
+        refusal, count = stopped
+        guard_event(
+            state,
+            kind="refusal",
+            name=name,
+            detail=f"{count} sandbox refusals on {refusal.target}; not run again ({refusal.rule})",
+        )
+        return refused_message(name, refusal, count)
     return None
 
 
@@ -600,7 +607,7 @@ def run_tool_loop(
                 state,
                 name=row.name,
                 api=row.api,
-                args=args,
+                args=loggable_args(name, args),
                 result=str(result),
                 ok=row.ok,
                 latency_s=latency,

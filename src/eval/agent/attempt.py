@@ -32,12 +32,12 @@ from eval.agent.metrics import (
 )
 from eval.agent.task import AgentTask
 from eval.agent.tools import (
-    EVAL_TOOLS,
     AttemptState,
     SamplingParams,
     ToolExecutor,
     build_harness,
     build_session,
+    task_tools,
 )
 from eval.agent.workdir import (
     DEFAULT_CHECK_TIMEOUT_S,
@@ -46,20 +46,21 @@ from eval.agent.workdir import (
     run_checker,
 )
 from hooks.contract import HookResult
-from integrations.shell.tools import TASK_WRITE_TIP
+from integrations.shell.write_file import task_write_tip
 
-SYSTEM_PROMPT = (
+_PROMPT_BASE = (
     "You are working in a project folder on a shell. Use the shell_* tools to read and change "
     "files. Nobody answers questions during the task: finish the work in the folder, then reply "
     "with a one-line summary. Only the files in the folder are checked.\n"
-    + "\n".join(TASK_WRITE_TIP)
 )
+SYSTEM_PROMPT = _PROMPT_BASE + "\n".join(task_write_tip(False))
 
 
-def system_prompt(system_extra: str | None = None) -> str:
-    """The attempt's system prompt, with optional extra text appended after a blank line."""
+def system_prompt(system_extra: str | None = None, *, write_tool: bool = False) -> str:
+    """The attempt's system prompt: the write tip for the switch, then optional extra text after a blank line."""
+    base = _PROMPT_BASE + "\n".join(task_write_tip(write_tool))
     extra = (system_extra or "").strip()
-    return SYSTEM_PROMPT if not extra else f"{SYSTEM_PROMPT}\n\n{extra}"
+    return base if not extra else f"{base}\n\n{extra}"
 
 
 @dataclass(frozen=True)
@@ -88,6 +89,8 @@ class AttemptSpec:
     completion_checks: int = DEFAULT_MAX_CHECKS
     # The model's context window, for the in-turn trim-or-stop check (cli.turn_compact).
     context_length: int = TASK_CONTEXT_LENGTH
+    # Offer the write_file tool (integrations.shell.write_file). Off by default, as the chat's editor is.
+    write_tool: bool = False
 
 
 @dataclass
@@ -129,7 +132,7 @@ def run_attempt(
         return AttemptResult(
             _infra_record(task, attempt, started, clock, f"workdir: {exc}"), []
         )
-    harness = build_harness(workdir, spec.sandbox)
+    harness = build_harness(workdir, spec.sandbox, write_tool=spec.write_tool)
     if harness.sandbox_profile is None:
         message = harness.resolve_sandbox().error or "sandbox unavailable"
         _discard(workdir, keep_workdir)
@@ -142,7 +145,7 @@ def run_attempt(
         root_create=spec.root_create == "allow",
         root_create_explicit=spec.root_create_explicit,
     )
-    executor = ToolExecutor(harness, session)
+    executor = ToolExecutor(harness, session, write_tool=spec.write_tool)
     meter = UsageMeter(base, deadline=deadline, clock=clock)
     state = AttemptState(
         backend_id=spec.backend_id,
@@ -159,7 +162,10 @@ def run_attempt(
     if spec.hooks is not None:
         attach_suite_hooks(state, harness, workdir, spec.hooks, hook_runs)
     messages: list[dict[str, object]] = [
-        {"role": "system", "content": system_prompt(system_extra)},
+        {
+            "role": "system",
+            "content": system_prompt(system_extra, write_tool=spec.write_tool),
+        },
         {"role": "user", "content": task.instruction},
     ]
     gate = completion_gate(spec.completion_checks)
@@ -171,7 +177,7 @@ def run_attempt(
         outcome = run_tool_loop(
             state,
             messages,
-            tools=list(EVAL_TOOLS),
+            tools=list(task_tools(spec.write_tool)),
             execute_tool=executor,
             complete_turn=meter,
             advisor=advisor,
