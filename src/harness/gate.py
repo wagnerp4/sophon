@@ -40,7 +40,17 @@ from harness.toolset import (
 )
 
 GATED_TOOLS = (
-    frozenset({"shell_exec", "editor_propose_edit", "memory_propose", "subagent", "subagent_fork", "github_create"})
+    frozenset(
+        {
+            "shell_exec",
+            "editor_propose_edit",
+            "memory_propose",
+            "subagent",
+            "subagent_fork",
+            "github_create",
+            "write_file",
+        }
+    )
     | VM_ACTING_TOOLS
 )
 # vm_type takes at most TYPE_PROMPT_LIMIT characters (integrations/shell/vm.py), so its whole text,
@@ -327,6 +337,11 @@ class Harness:
         if tool == "github_create":
             request.reason = "github_create"
             return AuthResult.ask(request, reason="github_create")
+        if tool == "write_file":
+            # A task-mode file write: asks unless an allow rule covers it. Headless runs have no one
+            # to ask, so the suite allows it only when its write-tool switch is on.
+            request.reason = "write_file"
+            return AuthResult.ask(request, reason="write_file")
         if tool in VM_TOOL_NAMES:
             request.reason = _VM_REASONS.get(tool, "acts on the VM")
             return AuthResult.ask(request, reason=tool)
