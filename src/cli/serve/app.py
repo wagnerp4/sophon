@@ -1,0 +1,218 @@
+"""The route table: which request gets which answer. No sockets here, so every route is testable.
+
+Every request must name this server's Host. API requests also need the token header. Posts need
+this server's Origin and a JSON body. The client sends text, a decision and an id; rule text,
+sandbox profiles and permission modes never come from the client.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any, BinaryIO
+from urllib.parse import unquote
+
+from cli.serve.security import (
+    TOKEN_HEADER,
+    RequestRefused,
+    check_json_post,
+    host_allowed,
+    read_json_body,
+    token_matches,
+)
+from cli.serve.sessions import SessionBusy, SessionLimit, SessionStore
+from cli.serve.static import read_asset
+
+MAX_MESSAGE_CHARS = 16_000
+MAX_TITLE_CHARS = 80
+ANSWERABLE = ("once", "persist", "deny")
+_SSE_PING_S = 15.0
+
+
+@dataclass(frozen=True)
+class Reply:
+    status: int
+    body: bytes
+    content_type: str = "application/json; charset=utf-8"
+
+
+@dataclass(frozen=True)
+class EventStream:
+    """A request for the session's events after a sequence number, sent as Server-Sent Events."""
+
+    session_id: str
+    after: int
+    ping_s: float = _SSE_PING_S
+
+
+def json_reply(status: int, payload: Mapping[str, Any]) -> Reply:
+    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode(
+        "utf-8"
+    )
+    return Reply(status, body)
+
+
+class ServeApp:
+    """Routes one request. Holds the token and the sessions; the transport calls handle()."""
+
+    def __init__(self, *, token: str, port: int, store: SessionStore) -> None:
+        self.token = token
+        self.port = port
+        self.store = store
+
+    def handle(
+        self,
+        method: str,
+        path: str,
+        query: Mapping[str, list[str]],
+        headers: Mapping[str, str],
+        rfile: BinaryIO,
+    ) -> Reply | EventStream:
+        """The answer to one request. Raises RequestRefused for every refusal."""
+        if not host_allowed(headers.get("Host"), self.port):
+            raise RequestRefused(403, "host not allowed")
+        if not path.startswith("/api/"):
+            return self._static(method, path)
+        if not token_matches(self.token, headers.get(TOKEN_HEADER)):
+            raise RequestRefused(401, "token missing or wrong")
+        parts = [unquote(part) for part in path.split("/")[2:]]
+        if parts == ["sessions"]:
+            if method == "GET":
+                return self._list_sessions()
+            return self._create_session(method, headers, rfile)
+        if len(parts) >= 2 and parts[0] == "sessions":
+            session_id, action = parts[1], parts[2:]
+            return self._session_route(
+                method, session_id, action, headers, rfile, query
+            )
+        if parts[:1] == ["approval"] and len(parts) == 2:
+            return self._approval(method, parts[1], headers, rfile)
+        raise RequestRefused(404, "no such route")
+
+    def _static(self, method: str, path: str) -> Reply:
+        if method != "GET":
+            raise RequestRefused(405, "method not allowed")
+        asset = read_asset(path)
+        if asset is None:
+            raise RequestRefused(404, "not found")
+        data, content_type = asset
+        return Reply(200, data, content_type)
+
+    def _list_sessions(self) -> Reply:
+        sessions = [
+            {
+                "id": s.session_id,
+                "title": s.title,
+                "running": s.running,
+                "turns": s.turns,
+            }
+            for s in self.store.all()
+        ]
+        return json_reply(200, {"sessions": sessions})
+
+    def _create_session(
+        self, method: str, headers: Mapping[str, str], rfile: BinaryIO
+    ) -> Reply:
+        if method != "POST":
+            raise RequestRefused(405, "method not allowed")
+        check_json_post(headers, self.port)
+        body = read_json_body(rfile, headers)
+        title = body.get("title", "")
+        if not isinstance(title, str) or len(title) > MAX_TITLE_CHARS:
+            raise RequestRefused(
+                400, f"title must be text of at most {MAX_TITLE_CHARS} chars"
+            )
+        try:
+            session = self.store.create(title)
+        except SessionLimit as exc:
+            raise RequestRefused(409, str(exc)) from exc
+        return json_reply(201, {"id": session.session_id, "title": session.title})
+
+    def _session_route(
+        self,
+        method: str,
+        session_id: str,
+        action: list[str],
+        headers: Mapping[str, str],
+        rfile: BinaryIO,
+        query: Mapping[str, list[str]],
+    ) -> Reply | EventStream:
+        session = self.store.get(session_id)
+        if session is None:
+            raise RequestRefused(404, "no such session")
+        if action == []:
+            if method != "GET":
+                raise RequestRefused(405, "method not allowed")
+            return json_reply(200, {"id": session.session_id, "title": session.title})
+        if action == ["events"]:
+            if method != "GET":
+                raise RequestRefused(405, "method not allowed")
+            after = _resume_point(headers, query)
+            return EventStream(session.session_id, after)
+        if action == ["snapshot"]:
+            if method != "GET":
+                raise RequestRefused(405, "method not allowed")
+            return json_reply(200, session.snapshot())
+        if action == ["messages"]:
+            if method != "POST":
+                raise RequestRefused(405, "method not allowed")
+            check_json_post(headers, self.port)
+            text = _message_text(read_json_body(rfile, headers))
+            try:
+                turn = session.submit(text)
+            except SessionBusy as exc:
+                raise RequestRefused(
+                    409, "a turn is already running in this session"
+                ) from exc
+            return json_reply(202, {"turn": turn})
+        if action == ["interrupt"]:
+            if method != "POST":
+                raise RequestRefused(405, "method not allowed")
+            check_json_post(headers, self.port)
+            read_json_body(rfile, headers)
+            return json_reply(200, {"running": session.interrupt()})
+        raise RequestRefused(404, "no such route")
+
+    def _approval(
+        self, method: str, request_id: str, headers: Mapping[str, str], rfile: BinaryIO
+    ) -> Reply:
+        if method != "POST":
+            raise RequestRefused(405, "method not allowed")
+        check_json_post(headers, self.port)
+        body = read_json_body(rfile, headers)
+        decision = body.get("decision")
+        if decision not in ANSWERABLE:
+            raise RequestRefused(400, "decision must be once, persist or deny")
+        if not self.store.answer_approval(request_id, str(decision)):
+            # Nothing changes: the engine keeps waiting on a live request, or has already denied.
+            raise RequestRefused(
+                404, "no pending approval with that id; nothing changed"
+            )
+        return json_reply(200, {"ok": True})
+
+
+def _message_text(body: dict[str, Any]) -> str:
+    text = body.get("text")
+    if not isinstance(text, str) or not text.strip():
+        raise RequestRefused(400, "text must be a non-empty string")
+    if len(text) > MAX_MESSAGE_CHARS:
+        raise RequestRefused(
+            413, f"message is longer than {MAX_MESSAGE_CHARS} characters"
+        )
+    if text.lstrip().startswith("/"):
+        raise RequestRefused(
+            400, "slash commands run in the terminal, not in the browser"
+        )
+    return text
+
+
+def _resume_point(headers: Mapping[str, str], query: Mapping[str, list[str]]) -> int:
+    """The sequence number a stream resumes after: Last-Event-ID, else ?after=, else 0."""
+    raw = headers.get("Last-Event-ID")
+    if raw is None:
+        values = query.get("after", ["0"])
+        raw = values[0] if values else "0"
+    if not raw.isdigit():
+        raise RequestRefused(400, "the resume point must be a sequence number")
+    return int(raw)
