@@ -23,6 +23,7 @@ from cli.chat import ChatCliParams
 from cli.flags.tts import TtsBackendChoice, finalize_tts
 from cli.flags.sst import SttBackendChoice, finalize_sst
 from cli.inference import InferCliParams, run_infer
+from cli.serve.command import serve_command
 from processing.text.retrieval import rag_retriever_ids
 from training.finetune.backends.factory import finetune_backend_ids
 from training.finetune.datasets.registry import dataset_preset_keys_sorted
@@ -901,3 +902,5 @@ def rules_list_command(repo: Path, vault: Path | None, project: str | None) -> N
 from cli.hooks_cli import hooks_group  # noqa: E402 - registered after cli is defined
 
 cli.add_command(hooks_group)
+
+cli.add_command(serve_command)
