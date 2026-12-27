@@ -79,8 +79,10 @@ All paths are under `/api`. Replies are JSON unless noted. Every API request nee
 
 | Method and path | Body | Reply |
 | --- | --- | --- |
-| `GET /api/sessions` | | `{"sessions": [{id, title, running, asking, turns}]}`. `asking`: an approval waits for an answer. |
-| `POST /api/sessions` | `{"title": "..."}` (optional, 80 characters at most) | `201 {id, title}`. `409` at the session limit (8). |
+| `GET /api/sessions` | | `{"sessions": [{id, title, running, asking, turns, updated_at, open}]}`, the last used first. `asking`: an approval waits for an answer. `open`: false for a saved chat that is closed; any other request for it opens it. |
+| `POST /api/sessions` | `{"title": "..."}` (optional, 80 characters at most) | `201 {id, title}`. `409` at the session limit (8), when none of the open ones can close: see [Saved chats](#saved-chats). |
+| `POST /api/sessions/{id}/rename` | `{"title": "..."}` | `200 {ok, title}` with the title as it was cleaned. |
+| `POST /api/sessions/{id}/delete` | `{}` | `200 {ok}`. `409` while a turn runs. |
 | `GET /api/sessions/{id}` | | `{id, title}` |
 | `POST /api/sessions/{id}/messages` | `{"text": "..."}`, 16 000 characters at most | `202 {"turn": n}`. `409` while a turn runs. `400` for an empty text or a slash command, which runs in the terminal only. |
 | `GET /api/sessions/{id}/events?after=N` | | Server-Sent Events, described below. `Last-Event-ID` is used when present. |
@@ -118,9 +120,21 @@ The snapshot does not carry the sandbox rule text, the harness file contents, or
 
 When the engine would run a call that needs a person's answer, it emits `approval.request` with a `request_id`, the tool, a summary, the reason, the risk (`in-project-undoable` or `leaves-sandbox-or-irreversible`), and the persist rules when they are offered. The browser answers with `POST /api/approval/{request_id}`. The `persist` choice is offered only where the engine offers it. Nothing is answered for the browser: if nobody answers within `--approval-timeout`, the engine records `approval.decision` with `decision: timeout` and the call is denied.
 
+## Saved chats
+
+A chat is saved from its first message on, by `serve` and by the app. It is in the list again after a restart and goes on where it stopped: the transcript shows, and the model remembers what it knew. The list holds the chats of the project you are in. Point at a chat to rename or delete it.
+
+- **Where.** One folder for each chat in `data/chats/` of the Sophon checkout (on WSL with a checkout on the Windows side, `~/.cache/sophon/chats/`). Nothing leaves the machine. Secrets are masked in the files, so a key you typed is masked for the model too once the chat is reopened.
+- **Delete** removes the folder and the chat's [event logs](event-log.md) in the default log folder. The memory of past chats can still hold the short summary it made when the chat was closed before.
+- **After a crash** the transcript is complete up to that moment and the turn shows as interrupted. The model remembers the turns that ended. When you quit in the middle of a turn, it also remembers your message.
+- **At most 8 chats are open at once.** The one that was idle longest closes when another one opens. It stays in the list.
+- A reopened chat uses the model and the sandbox that Sophon runs with now. Do not work in the same chat from two servers at once.
+- `SOPHON_SAVE_CHATS=0` turns saving off. Chats that were saved before then do not show.
+
+From the terminal: `sophon-cli chats list`, `sophon-cli chats rename ID "New title"`, `sophon-cli chats delete ID`.
+
 ## Limits in this version
 
 - Slash commands (`/model`, `/energy`, `/backend`, and the rest) run in the terminal only. The browser refuses them.
-- Sessions live in the server's memory. They are gone when the server stops.
 - The inspector's context-by-section numbers come from the last finished turn, not a live count.
 - The approval prompt and the Textual app are unchanged; the terminal still answers its own approvals.

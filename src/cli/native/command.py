@@ -213,6 +213,7 @@ def _run_in_project(context: _Context, project: Path) -> int:
     from cli.native.server import start_server
     from cli.native.shell import WindowCloser, run_window
     from cli.native.state import load_geometry, lock_path_for
+    from cli.serve.saved_chats import default_chat_folder
 
     try:
         with project_lock(lock_path_for(project, context.state_dir)):
@@ -222,6 +223,7 @@ def _run_in_project(context: _Context, project: Path) -> int:
                 context.factory,
                 approval_timeout_s=context.approval_timeout_s,
                 on_quit=closer.request_close,
+                chats=default_chat_folder(),
             )
             try:
                 run_window(
@@ -262,6 +264,7 @@ def _ask_for_project(context: _Context) -> int:
     from cli.native.server import start_server
     from cli.native.shell import WindowCloser, run_window
     from cli.native.state import load_geometry, lock_path_for
+    from cli.serve.saved_chats import default_chat_folder
 
     closer = WindowCloser()
     with ExitStack() as held:
@@ -269,6 +272,7 @@ def _ask_for_project(context: _Context) -> int:
             context.factory,
             approval_timeout_s=context.approval_timeout_s,
             on_quit=closer.request_close,
+            chats=default_chat_folder(),
         )
         try:
 

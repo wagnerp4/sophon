@@ -15,12 +15,13 @@ class ScriptedEngine:
         self.bus = bus
         self.approvals = approvals
         self.seq = 0
+        self.remembered: list[dict] = []
         self.stop = threading.Event()
         self.decisions: list[tuple[str, str]] = []
 
     def _publish(self, event_type: str, **data: object) -> dict:
         self.seq += 1
-        record = {"seq": self.seq, "type": event_type, "data": data}
+        record = {"seq": self.seq, "type": event_type, "span_id": None, "data": data}
         self.bus.publish(record)
         return record
 
@@ -28,6 +29,7 @@ class ScriptedEngine:
         self.stop.clear()
 
     def run_turn(self, text: str) -> None:
+        self.remembered.append({"role": "user", "content": text})
         self._publish("turn.start")
         if text == "ask":
             pending = self.approvals.open(
@@ -49,6 +51,12 @@ class ScriptedEngine:
             return
         self._publish("model.response", text="hi")
         self._publish("run.end", status="completed")
+
+    def history(self) -> list[dict]:
+        return self.remembered
+
+    def restore(self, messages: list[dict]) -> None:
+        self.remembered = list(messages)
 
     def interrupt(self) -> None:
         self.stop.set()

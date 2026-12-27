@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Any, BinaryIO
 from urllib.parse import unquote
 
+from cli.serve.saved_chats import MAX_TITLE_CHARS, clean_title
 from cli.serve.security import (
     TOKEN_HEADER,
     RequestRefused,
@@ -25,7 +26,6 @@ from cli.serve.sessions import SessionBusy, SessionLimit, SessionStore
 from cli.serve.static import read_asset
 
 MAX_MESSAGE_CHARS = 16_000
-MAX_TITLE_CHARS = 80
 ANSWERABLE = ("once", "persist", "deny")
 _SSE_PING_S = 15.0
 
@@ -133,9 +133,24 @@ class ServeApp:
                 # A chat the page does not have open can still wait for an answer.
                 "asking": bool(s.approvals.pending_ids()),
                 "turns": s.turns,
+                "updated_at": s.updated_at,
+                "open": True,
             }
             for s in self.store.all()
         ]
+        sessions += [
+            {
+                "id": meta.id,
+                "title": meta.title,
+                "running": False,
+                "asking": False,
+                "turns": meta.turns,
+                "updated_at": meta.updated_at,
+                "open": False,
+            }
+            for meta in self.store.saved()
+        ]
+        sessions.sort(key=lambda s: str(s["updated_at"]), reverse=True)
         return json_reply(200, {"sessions": sessions})
 
     def _create_session(
@@ -165,7 +180,12 @@ class ServeApp:
         rfile: BinaryIO,
         query: Mapping[str, list[str]],
     ) -> Reply | EventStream:
-        session = self.store.get(session_id)
+        if action in (["rename"], ["delete"]):
+            return self._change_session(method, session_id, action[0], headers, rfile)
+        try:
+            session = self.store.get(session_id)
+        except SessionLimit as exc:
+            raise RequestRefused(409, str(exc)) from exc
         if session is None:
             raise RequestRefused(404, "no such session")
         if action == []:
@@ -200,6 +220,38 @@ class ServeApp:
             read_json_body(rfile, headers)
             return json_reply(200, {"running": session.interrupt()})
         raise RequestRefused(404, "no such route")
+
+    def _change_session(
+        self,
+        method: str,
+        session_id: str,
+        action: str,
+        headers: Mapping[str, str],
+        rfile: BinaryIO,
+    ) -> Reply:
+        """Rename or delete a chat. It need not be open, and does not open for it."""
+        if method != "POST":
+            raise RequestRefused(405, "method not allowed")
+        check_json_post(headers, self.port)
+        body = read_json_body(rfile, headers)
+        if action == "rename":
+            title = body.get("title")
+            title = clean_title(title) if isinstance(title, str) else ""
+            if not title:
+                raise RequestRefused(400, "title must be a non-empty text")
+            done, answer = self.store.rename(session_id, title), {"title": title}
+        else:
+            try:
+                done, answer = self.store.delete(session_id), {}
+            except SessionBusy as exc:
+                raise RequestRefused(409, "stop the chat before you delete it") from exc
+            except OSError as exc:
+                raise RequestRefused(
+                    500, f"the chat could not be removed: {exc.strerror}"
+                ) from exc
+        if not done:
+            raise RequestRefused(404, "no such session")
+        return json_reply(200, {"ok": True, **answer})
 
     def _approval(
         self, method: str, request_id: str, headers: Mapping[str, str], rfile: BinaryIO
