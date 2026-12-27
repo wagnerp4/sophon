@@ -69,9 +69,10 @@ def advisor_complete(
     blocked = guard_completion(view, ADVICE_MAX_TOKENS, purpose=PURPOSE)
     if blocked:
         raise AdvisorDeclined(blocked)
+    from backend.cancellable import cancel_scope
     from backend.chat_resolve import server_chat_complete
 
-    with model_span(
+    with cancel_scope(getattr(state, "turn_cancel", None)), model_span(
         view,
         messages=len(messages),
         tools=0,

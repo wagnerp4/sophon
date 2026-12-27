@@ -44,6 +44,8 @@ def clone_child_session(
             # The PreToolUse gate: a delegated call must pass the same hooks as the parent's.
             hooks=parent_harness.hooks,
             trusted=parent_harness.trusted,
+            install_root=parent_harness.install_root,
+            install_policy=parent_harness.install_policy,
         )
     return child
 

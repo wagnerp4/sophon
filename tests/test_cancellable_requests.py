@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import socket
 import sys
 import threading
 import time
@@ -17,6 +18,7 @@ if str(_SRC) not in sys.path:
 
 from backend.cancellable import RequestCancelled, cancel_scope, read_response
 from backend.ollama.backend import chat_complete_result
+from cli.advisor import Advisor, AdvisorBudget, AdvisorConfig
 from cli.agent_runtime import STOPPED_REPLY, run_tool_loop
 
 
@@ -103,6 +105,43 @@ class CancellableRequestTests(unittest.TestCase):
                 urllib.request.Request(self.server.url, data=b"x"), timeout_s=5
             )
         self.assertFalse(self.server.arrived.is_set())
+
+    def _seconds_to_stop(self, url: str) -> float:
+        cancel = threading.Event()
+        threading.Timer(0.2, cancel.set).start()
+        started = time.monotonic()
+        with cancel_scope(cancel), self.assertRaises(RequestCancelled):
+            read_response(urllib.request.Request(url, data=b"x"), timeout_s=20)
+        return time.monotonic() - started
+
+    def test_a_stop_ends_a_request_that_is_still_in_the_tls_handshake(self) -> None:
+        with socket.create_server(("127.0.0.1", 0)) as silent:
+            url = f"https://127.0.0.1:{silent.getsockname()[1]}/"
+            self.assertLess(self._seconds_to_stop(url), 3)
+
+    def test_a_stop_ends_the_read_of_a_stalled_error_body(self) -> None:
+        with socket.create_server(("127.0.0.1", 0)) as server:
+
+            def fail() -> None:
+                connection, _ = server.accept()
+                connection.recv(65536)
+                connection.sendall(
+                    b"HTTP/1.1 500 Oops\r\nContent-Length: 99\r\n\r\npart"
+                )
+                self.server.release.wait(10)
+                connection.close()
+
+            threading.Thread(target=fail, daemon=True).start()
+            url = f"http://127.0.0.1:{server.getsockname()[1]}/"
+            self.assertLess(self._seconds_to_stop(url), 3)
+
+    def test_a_stop_ends_an_advisor_request_without_advice(self) -> None:
+        def ask(_messages: object) -> str:
+            raise RequestCancelled
+
+        config = AdvisorConfig(provider="anthropic", model="m")
+        advisor = Advisor(config, AdvisorBudget(max_session=5, max_turn=5), ask)
+        self.assertEqual(advisor.consult("turn-start").outcome, "skipped")
 
     def test_an_unreachable_server_keeps_its_own_error(self) -> None:
         dead = _SlowServer()

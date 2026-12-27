@@ -96,6 +96,22 @@ def without_grants(policy: Policy) -> Policy:
     return replace(policy, allow=[], workspace=".")
 
 
+def held_to(policy: Policy, install: Policy) -> Policy:
+    """The policy of an opened repo, held to what the user's own policy in the sophon folder forbids.
+
+    Only restrictions carry over: deny and ask rules, a plan or chat mode, and an unusable file.
+    The sandbox is held in the gate, because it depends on the model in use.
+    """
+    problem = policy.problem or (f"sophon's own {install.problem}" if install.problem else "")
+    return replace(
+        policy,
+        ask=_unique([*install.ask, *policy.ask]),
+        deny=_unique([*install.deny, *policy.deny]),
+        mode=install.mode if policy.mode == "agent" else policy.mode,
+        problem=problem,
+    )
+
+
 def merge_policy(base: Policy, overlay: Policy, *, replace_lists: bool = False) -> Policy:
     if replace_lists:
         allow = list(overlay.allow)

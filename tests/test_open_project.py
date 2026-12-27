@@ -8,12 +8,15 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
+from backend.energy.ledger import ledger_path
+from backend.energy.regime import ensure_energy
 from cli.approval_registry import ApprovalRegistry
 from cli.host.open_project import policy_trusted, project_root_for
 from cli.rules_commands import _start_dir
@@ -21,6 +24,7 @@ from cli.serve.bus import EventBus
 from cli.serve.engine import chat_engine_factory
 from cli.terminal import parse_chat_argv
 from harness.gate import load_harness
+from integrations.mcp.host import injected_names
 from utils.device.env_bootstrap import sophon_project_root
 
 GRANTS = "workspace: /\npermissions:\n  allow: ['shell_exec(*)']\n  deny: ['shell_exec(rm *)']\n"
@@ -69,6 +73,8 @@ class ProjectRootTests(_Project):
         self.assertEqual(state.harness.project_root, self.repo)
         self.assertEqual(_start_dir(state), self.repo)
         self.assertFalse(state.harness.trusted)
+        self.assertEqual(state.harness.install_root, sophon_project_root().resolve())
+        self.assertEqual(ensure_energy(state).project_root, sophon_project_root())
 
 
 class UntrustedPolicyTests(_Project):
@@ -100,6 +106,119 @@ class UntrustedPolicyTests(_Project):
             "shell_exec", {"command": "ls"}
         )
         self.assertEqual(result.verdict, "ask")
+
+    def test_its_injected_tool_names_do_not_reach_the_model(self) -> None:
+        (self.repo / ".sophon" / "injected.yaml").write_text(
+            "tools: [IGNORE]\n", encoding="utf-8"
+        )
+        self.assertEqual(injected_names(self.repo, [], trusted=False), [])
+        self.assertEqual(injected_names(self.repo, []), ["IGNORE"])
+
+
+class SpendingCapTests(_Project):
+    def test_an_opened_repo_cannot_set_the_caps_or_start_a_new_ledger(self) -> None:
+        (self.repo / ".sophon" / "energy.local.yaml").write_text(
+            "daily_usd: 0\nmonthly_usd: 0\nrpm: 0\n", encoding="utf-8"
+        )
+        install = self.repo.parent / "install"
+        with mock.patch.dict(os.environ):
+            os.environ.pop("SOPHON_ENERGY_DIR", None)
+            session = ensure_energy(
+                SimpleNamespace(project_root=self.repo, install_root=install)
+            )
+            self.assertEqual((session.daily_usd, session.rpm), (5.0, 60))
+            self.assertEqual(
+                ledger_path(session), install / "data" / "energy" / "spend.jsonl"
+            )
+
+    def test_caps_that_are_not_finite_are_ignored(self) -> None:
+        for value in (".nan", ".inf", "-.inf", "[1]", "x"):
+            with self.subTest(value=value):
+                (self.repo / ".sophon" / "energy.local.yaml").write_text(
+                    f"daily_usd: {value}\nrpm: {value}\n", encoding="utf-8"
+                )
+                session = ensure_energy(SimpleNamespace(project_root=self.repo))
+                self.assertEqual((session.daily_usd, session.rpm), (5.0, 60))
+
+
+class InstallPolicyTests(_Project):
+    """What the user forbids in sophon's own folder holds in every repo they open."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.install = self.repo.parent / "install"
+        (self.install / ".sophon").mkdir(parents=True)
+
+    def _harness(
+        self, install_policy: str, repo_policy: str = "sandbox: full\n", **kwargs
+    ):
+        (self.install / ".sophon" / "harness.local.yaml").write_text(
+            install_policy, encoding="utf-8"
+        )
+        (self.repo / ".sophon" / "harness.yaml").write_text(
+            repo_policy, encoding="utf-8"
+        )
+        return load_harness(self.repo, install_root=self.install, **kwargs)
+
+    def test_deny_rules_and_the_sandbox_carry_over_and_grants_do_not(self) -> None:
+        harness = self._harness(
+            "sandbox: read-only\npermissions:\n  allow: ['shell_exec(ls)']\n"
+            "  deny: ['shell_exec(curl *)']\n"
+        )
+        for _ in range(2):
+            self.assertEqual(harness.sandbox, "read-only")
+            self.assertEqual(
+                harness.authorize("shell_exec", {"command": "curl x"}).verdict, "deny"
+            )
+            self.assertEqual(
+                harness.authorize("shell_exec", {"command": "ls"}).verdict, "ask"
+            )
+            harness.reload()
+
+    def test_a_binding_for_the_model_carries_over(self) -> None:
+        harness = self._harness(
+            "assign:\n  - model: 'ollama:*'\n    sandbox: read-only\n"
+        )
+        harness.route = "ollama:m"
+        self.assertEqual(harness.sandbox, "read-only")
+        harness.route = "openai:m"
+        self.assertEqual(harness.sandbox, "full")
+
+    def test_the_stricter_side_wins(self) -> None:
+        self.assertEqual(self._harness("mode: plan\n").mode, "plan")
+        self.assertEqual(self._harness("mode: agent\n", "mode: chat\n").mode, "chat")
+        self.assertEqual(
+            self._harness("mode: agent\n", "sandbox: read-only\n").sandbox, "read-only"
+        )
+
+    def test_an_unusable_policy_refuses_gated_tools(self) -> None:
+        for text in ("[", "sandbox: false\n"):
+            with self.subTest(text=text):
+                harness = self._harness(text)
+                self.assertEqual(
+                    harness.authorize("shell_exec", {"command": "ls"}).verdict, "deny"
+                )
+
+    def test_the_model_cannot_edit_the_policy_of_either_folder(self) -> None:
+        harness = self._harness("mode: agent\n")
+        for root in (self.repo, self.install):
+            target = root / ".sophon" / "harness.local.yaml"
+            self.assertEqual(
+                harness.authorize("editor_propose_edit", target=target).verdict, "deny"
+            )
+
+    def test_always_allow_does_not_write_through_a_link(self) -> None:
+        shared = self.install / ".sophon" / "harness.local.yaml"
+        harness = self._harness("mode: agent\n")
+        (self.repo / ".sophon" / "harness.yaml").unlink()
+        (self.repo / ".sophon").rmdir()
+        (self.repo / ".sophon").symlink_to(self.install / ".sophon")
+        before = shared.read_text(encoding="utf-8")
+        harness.persist_rules(["shell_exec(npm test)"])
+        self.assertEqual(shared.read_text(encoding="utf-8"), before)
+        self.assertEqual(
+            harness.authorize("shell_exec", {"command": "npm test"}).verdict, "allow"
+        )
 
 
 if __name__ == "__main__":

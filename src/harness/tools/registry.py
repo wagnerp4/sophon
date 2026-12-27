@@ -48,6 +48,7 @@ def build_inventory(
     *,
     project_root: object,
     seen_injected: list[str] | None = None,
+    trusted: bool = True,
 ) -> list[ListedTool]:
     from integrations.mcp.host import injected_names, retrace_tools
 
@@ -72,7 +73,7 @@ def build_inventory(
         )
         if not shadow:
             names.add(item.name)
-    for name in injected_names(project_root, seen_injected or []):
+    for name in injected_names(project_root, seen_injected or [], trusted=trusted):
         shadow = "nexus" if name in names else ""
         rows.append(
             ListedTool(

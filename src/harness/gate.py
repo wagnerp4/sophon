@@ -24,7 +24,9 @@ from harness.match import (
 from harness.policy import (
     Policy,
     append_allow_rules,
+    harness_dir,
     harness_local_path,
+    held_to,
     is_policy_path,
     load_policy,
     policy_file_paths,
@@ -101,6 +103,10 @@ class Harness:
     hooks: object | None = None
     # False for an opened repo the human has not trusted: its policy may restrict, never grant.
     trusted: bool = True
+    # sophon's own folder and its policy, when project_root is another repo: the user's restrictions
+    # there hold in every repo they open.
+    install_root: Path | None = None
+    install_policy: Policy | None = None
 
     @property
     def mode(self) -> str:
@@ -132,8 +138,31 @@ class Harness:
             override=self.sandbox_override,
             route=self.route,
             agent_type=self.agent_type,
-            floor=self.sandbox_floor,
+            floor=self.sandbox_floor if self.sandbox_floor is not None else self._install_floor(),
         )
+
+    def _install_floor(self) -> object | None:
+        """The profile the user's own policy gives this model, or its error; None when it sets none."""
+        from harness.sandbox_profile import parse_bindings, resolve
+
+        own = self.install_policy
+        if own is None:
+            return None
+        bindings, errors = parse_bindings(own.assign)
+        problems = [*own.sandbox_errors, *errors]
+        if problems:
+            return problems[0]
+        if not bindings and own.sandbox in ("", "full"):
+            return None
+        resolution = resolve(
+            default=own.sandbox or "full",
+            raw_profiles=own.sandboxes,
+            bindings=bindings,
+            override=None,
+            route=self.route,
+            agent_type=self.agent_type,
+        )
+        return resolution.profile if resolution.profile is not None else resolution.error
 
     @property
     def sandbox(self) -> str:
@@ -203,11 +232,18 @@ class Harness:
 
     def reload(self) -> None:
         current_mode = self.mode_override
-        self.policy = _project_policy(self.project_root, self.trusted)
+        self.policy, self.install_policy = _project_policy(
+            self.project_root, self.trusted, self.install_root
+        )
         self.mode_override = current_mode
 
     def persist_rules(self, rules: list[str]) -> list[str]:
-        added = append_allow_rules(harness_local_path(self.project_root), rules)
+        local = harness_local_path(self.project_root)
+        if harness_dir(self.project_root).is_symlink() or local.is_symlink():
+            # The link may lead to another repo's policy, which would then grant there too.
+            added = [rule for rule in rules if rule not in self.session_allow]
+        else:
+            added = append_allow_rules(local, rules)
         for rule in added:
             if rule not in self.policy.allow:
                 self.policy.allow.append(rule)
@@ -316,7 +352,8 @@ class Harness:
             persist_note=" ".join(plan.notes),
         )
         if tool in ("editor_propose_edit", "memory_propose") and target is not None:
-            if is_policy_path(target, self.project_root):
+            roots = (self.project_root, self.install_root)
+            if any(is_policy_path(target, root) for root in roots if root is not None):
                 return AuthResult.deny("harness policy files cannot be edited by the model")
         if self.policy.problem and _is_gated(tool, target, workspace):
             return AuthResult.deny(
@@ -370,14 +407,34 @@ def _describe_risk(
     request.sandbox_mode = str(getattr(profile, "mode", "") or "")
 
 
-def _project_policy(root: Path, trusted: bool) -> Policy:
+def _project_policy(
+    root: Path, trusted: bool, install_root: Path | None
+) -> tuple[Policy, Policy | None]:
+    """The repo's policy, held to the user's own one when that is another folder's; and that one."""
     policy = load_policy(root)
-    return policy if trusted else without_grants(policy)
+    if not trusted:
+        policy = without_grants(policy)
+    if install_root is None:
+        return policy, None
+    install = load_policy(install_root)
+    return held_to(policy, install), install
 
 
-def load_harness(project_root: Path, *, trusted: bool = True) -> Harness:
+def load_harness(
+    project_root: Path, *, trusted: bool = True, install_root: Path | None = None
+) -> Harness:
     root = Path(project_root).resolve()
-    return Harness(project_root=root, policy=_project_policy(root, trusted), trusted=trusted)
+    own = Path(install_root).resolve() if install_root is not None else None
+    if own == root:
+        own = None
+    policy, install = _project_policy(root, trusted, own)
+    return Harness(
+        project_root=root,
+        policy=policy,
+        trusted=trusted,
+        install_root=own,
+        install_policy=install,
+    )
 
 
 def ensure_harness(state: object) -> Harness:

@@ -7,6 +7,7 @@ import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 
+from backend.cancellable import RequestCancelled
 from cli.host.event_log import capped_text
 
 ADVISOR_ENV = "SOPHON_ADVISOR"
@@ -256,6 +257,9 @@ class Advisor:
             reply = self._ask(messages)
         except AdvisorDeclined as exc:
             return Consult(trigger, "skipped", str(exc))
+        except RequestCancelled:
+            # The tool loop sees the stop itself, before its next step.
+            return Consult(trigger, "skipped", "stopped by the user")
         except (LookupError, OSError, RuntimeError, TypeError, ValueError) as exc:
             # What the API adapters raise: RuntimeError for HTTP and connection failures, the
             # rest for timeouts and reply shapes. The loop reports it and carries on without advice.

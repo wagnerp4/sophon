@@ -112,6 +112,9 @@ class ChatSessionEngine:
     def __init__(self, state: object) -> None:
         self._state = state
 
+    def begin_turn(self) -> None:
+        self._state.turn_cancel.clear()  # type: ignore[attr-defined]
+
     def run_turn(self, text: str) -> None:
         from cli.chat import run_chat_generation, user_message
         from cli.chat_events import events_of
@@ -128,7 +131,7 @@ class ChatSessionEngine:
                 data={"text": text},
             )
         state.messages.append(user_message(state, text))  # type: ignore[attr-defined]
-        run_chat_generation(state)  # type: ignore[arg-type]
+        run_chat_generation(state, keep_stop=True)  # type: ignore[arg-type]
 
     def interrupt(self) -> None:
         self._state.turn_cancel.set()  # type: ignore[attr-defined]

@@ -39,6 +39,7 @@ from cli.session_io import (
     DEFAULT_IO as _DEFAULT_IO,
     ChatIo,
     active_approvals,
+    current_turn_cancel,
     active_io,
     active_state,
     bound_session,
@@ -242,7 +243,11 @@ def _ask_permission(request: object) -> str:
     state = active_state()
     span = approval_requested(state, pending)
     # TODO: abort the wait when the user hits Esc / stop on the generation turn
-    if io.on_approval is not None:
+    cancel = current_turn_cancel()
+    if cancel is not None and cancel.is_set():
+        # Stopped before this opened. A stop from now on finds it in the registry.
+        registry.resolve_local(pending, DECISION_DENY)
+    elif io.on_approval is not None:
         io.on_approval(pending)
     elif io.on_permission is not None:
         # The terminal and Textual prompts block until the person answers, so no timeout applies.
@@ -537,6 +542,7 @@ class _SessionState:
     editor_open_text: str | None = None
     editor_workspace: Path | None = None
     opened_root: Path | None = None  # the project the app or serve opened; rules and hooks start there
+    install_root: Path | None = None  # sophon's own folder: spending caps, the ledger, the user's policy
     assist_ui_hook: object | None = None
     speech_store: SessionSpeechStore | None = None
     harness: object | None = None
@@ -956,6 +962,7 @@ def _listed_tools(state: _SessionState):
         tools,
         project_root=state.project_root,
         seen_injected=list(state.seen_injected),
+        trusted=bool(getattr(state.harness, "trusted", True)),
     )
 
 
@@ -2025,7 +2032,12 @@ def _cmd_compact(state: _SessionState, arg: str) -> bool:
         _emit(f"(compact billed {'on' if state.compact_billed else 'off'})")
         return False
     if head == "now":
-        _run_compact(state, force=True)
+        from backend.cancellable import RequestCancelled
+
+        try:
+            _run_compact(state, force=True)
+        except RequestCancelled:
+            _emit("(compact stopped)")
         return False
     _emit("usage: /compact [on|off|now|status|billed on|off]")
     return False
@@ -5845,6 +5857,20 @@ def _prepare_images(state: _SessionState, messages: list[dict[str, object]]) -> 
     return prepare_images(state, messages)
 
 
+def _auto_compact(state: _SessionState) -> bool:
+    """Compact before a turn when it is due. False when the user stopped it, which ends the turn."""
+    from backend.cancellable import RequestCancelled
+
+    try:
+        _run_compact(state, force=False)
+    except RequestCancelled:
+        state.stats.record_exception()
+        _drop_failed_turn(state)
+        _emit("(generation cancelled)")
+        return False
+    return True
+
+
 def _run_generation(state: _SessionState) -> None:
     from backend.cancellable import RequestCancelled
     from backend.hf.backend import GenerationResult, generate_response, parsed_to_display_text
@@ -5866,10 +5892,8 @@ def _run_generation(state: _SessionState) -> None:
 
     state.turn_touch_paths = []
     state.turn_last_error = ""
-    state.turn_cancel.clear()
-
-    if _compact_auto_on(state):
-        _run_compact(state, force=False)
+    if _compact_auto_on(state) and not _auto_compact(state):
+        return
 
     cancelled = {"flag": False}
     prev_handler = signal.getsignal(signal.SIGINT)
@@ -6165,12 +6189,13 @@ def prepare_shell_chat_session(
         quantization=quantization,
         project_root=work_root,
         opened_root=params.project_root,
+        install_root=root,
         backend_id=backend_id,
         server_model=server_model,
         shell_session=ShellSession(cwd=work_root.resolve()),
         tool_max_rounds=_tool_max_rounds_from_env(),
         speech_store=_make_speech_store(memory_scope),
-        harness=load_harness(work_root, trusted=policy_trusted(work_root)),
+        harness=load_harness(work_root, trusted=policy_trusted(work_root), install_root=root),
     )
 
 
@@ -6288,12 +6313,13 @@ def prepare_chat_session(
         quantization=quantization,
         project_root=work_root,
         opened_root=params.project_root,
+        install_root=root,
         backend_id="hf",
         server_model=None,
         shell_session=ShellSession(cwd=work_root.resolve()),
         tool_max_rounds=_tool_max_rounds_from_env(),
         speech_store=_make_speech_store(memory_scope),
-        harness=load_harness(work_root, trusted=policy_trusted(work_root)),
+        harness=load_harness(work_root, trusted=policy_trusted(work_root), install_root=root),
     )
 
 
@@ -6413,7 +6439,18 @@ def close_chat_session(state: _SessionState) -> None:
 
 
 dispatch_chat_line = _dispatch_command
-def run_chat_generation(state: _SessionState) -> None:
+def run_chat_generation(state: _SessionState, *, keep_stop: bool = False) -> None:
+    """Run one turn. keep_stop: the caller cleared turn_cancel itself when it accepted the turn, so
+    a stop that is already set belongs to this turn."""
+    if not keep_stop:
+        state.turn_cancel.clear()
+    try:
+        _run_bound_turn(state)
+    finally:
+        state.turn_cancel.clear()  # a stop must not reach a prompt that opens between turns
+
+
+def _run_bound_turn(state: _SessionState) -> None:
     with bound_session(state):
         blocked = apply_prompt_hook(state, state.messages)
         if blocked:

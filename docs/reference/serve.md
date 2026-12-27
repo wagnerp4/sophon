@@ -51,7 +51,7 @@ These hold for every request and are tested in `tests/test_serve_*.py`.
 
 ## The workspace page
 
-The session works in the project `serve` or `app` was started in: the git repository that holds the current folder, or the folder itself. Its `AGENTS.md`, skills and hooks load only after `/rules trust`. Its `.sophon/harness.yaml` can always restrict (mode, sandbox, ask and deny rules), but its allow rules, a wider `workspace`, and the no-prompt VM sandbox count only for a trusted repository. Memory and local model folders stay with the Sophon installation.
+The session works in the project `serve` or `app` was started in: the git repository that holds the current folder, or the folder itself. Its `AGENTS.md`, skills and hooks load only after `/rules trust`. Its `.sophon/harness.yaml` can always restrict (mode, sandbox, ask and deny rules), but its allow rules, a wider `workspace`, and the no-prompt VM sandbox count only for a trusted repository. What you forbid in the Sophon folder's own policy (deny and ask rules, mode, sandbox) also holds in every project you open; its allow rules do not carry over. Memory, local model folders, the spending caps and the spend ledger stay with the Sophon installation.
 
 The page at the top of the link has three columns: a sessions rail, the chat, and an inspector. The top bar shows the project and branch, the run status, the energy and sandbox settings, and a Workspace / Terminal switch.
 

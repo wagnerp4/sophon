@@ -24,6 +24,9 @@ class ScriptedEngine:
         self.bus.publish(record)
         return record
 
+    def begin_turn(self) -> None:
+        self.stop.clear()
+
     def run_turn(self, text: str) -> None:
         self._publish("turn.start")
         if text == "ask":
