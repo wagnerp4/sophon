@@ -50,7 +50,7 @@ The app is used on macOS. It is written for Windows and Linux too, but has not b
 
 - **Local first.** Models run through Ollama, LM Studio, Hugging Face or MLX. Cloud models are used only if you set them up.
 - **Asks first.** When a step needs your OK, you see the whole command and its folder, then allow or deny it.
-- **Proposes edits.** The app cannot apply them yet. To have edits applied, work in the terminal interface for now and accept them there with `/assist accept`.
+- **Shows every edit first.** You see what would change in a file. Nothing is written until you choose Apply.
 - **Keeps your chats.** Close the app and carry on later, with several chats side by side.
 - **Switches quickly.** Change the model, the access level or the project from the window.
 - **Follows your rules.** It reads a project's `AGENTS.md` once you trust it.

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from cli.assist_tools import EDITOR_TOOL_SYSTEM_HINT, editor_chat_tools
+from cli.assist_tools import editor_chat_tools, editor_tool_hint
 from integrations.arxiv.tools import ARXIV_TOOL_SYSTEM_HINT, arxiv_chat_tools
 from integrations.github import GITHUB_TOOL_SYSTEM_HINT, github_chat_tools
 from integrations.google.tools import GOOGLE_TOOL_SYSTEM_HINT, google_chat_tools
@@ -100,7 +100,7 @@ def chat_tools_system_hint(
     if github_tool:
         parts.append(GITHUB_TOOL_SYSTEM_HINT)
     if editor_tool:
-        parts.append(EDITOR_TOOL_SYSTEM_HINT)
+        parts.append(editor_tool_hint())
     if memory_tool:
         parts.append(MEMORY_TOOL_SYSTEM_HINT)
     if skill_tool:

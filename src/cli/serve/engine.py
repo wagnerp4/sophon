@@ -103,6 +103,7 @@ def serve_io(emit: Callable[[str], None]) -> Any:
         on_pick_model=lambda _title: None,
         on_setup_choice=lambda _text: "",
         takes_commands=False,
+        asks_for_edits=True,
     )
 
 

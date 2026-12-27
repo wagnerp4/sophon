@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from cli.code_assist import (
@@ -15,6 +16,7 @@ from cli.code_assist import (
     truncate_text,
     unified_diff_text,
 )
+from cli.session_io import active_io
 
 EDITOR_READ = "editor_read"
 EDITOR_PROPOSE = "editor_propose_edit"
@@ -102,11 +104,35 @@ EDITOR_TOOL_SYSTEM_HINT = (
     "Prefer unique old_string/new_string replacements. Use content for new files or full rewrites."
 )
 
+# Where the user is asked about each edit at once (ChatIo.asks_for_edits).
+EDITOR_TOOL_ASK_HINT = (
+    "You change files with editor_propose_edit: the user sees the diff at once, and when they agree "
+    "the file is written before the tool returns. The result says whether it was applied. "
+    "Read a file with editor_read before you edit it, and make one small edit at a time. "
+    "Do not use shell_exec to write source files when these tools are available. "
+    "Prefer unique old_string/new_string replacements. Use content for new files or full rewrites."
+)
+
+EDITOR_PROPOSE_ASKED = (
+    "Edit a file. The user sees the diff at once, and when they agree the file is written before "
+    "this returns. Prefer unique old_string/new_string replacements. "
+    "Use content for a full-file replacement or a new file."
+)
+
+
+def editor_tool_hint() -> str:
+    """What the model is told about edits, for the view of this turn."""
+    return EDITOR_TOOL_ASK_HINT if active_io().asks_for_edits else EDITOR_TOOL_SYSTEM_HINT
+
 
 def editor_chat_tools() -> list[dict[str, Any]]:
     if not editor_tools_enabled():
         return []
-    return [EDITOR_READ_TOOL, EDITOR_PROPOSE_TOOL, EDITOR_STATUS_TOOL]
+    propose = EDITOR_PROPOSE_TOOL
+    if active_io().asks_for_edits:
+        function = {**propose["function"], "description": EDITOR_PROPOSE_ASKED}
+        propose = {**propose, "function": function}
+    return [EDITOR_READ_TOOL, propose, EDITOR_STATUS_TOOL]
 
 
 def execute_editor_tool(state: object, name: str, arguments: dict[str, Any]) -> str:
@@ -233,6 +259,10 @@ def _execute_propose(state: object, arguments: dict[str, Any]) -> str:
     label = display_path(stored.path, root)
     if stored.before == stored.after:
         return f"cleared pending edit for {label}"
+    if active_io().asks_for_edits:
+        from cli.edit_approval import settle_edit
+
+        return settle_edit(state, stored, Path(root) if root is not None else None)
     diff = truncate_text(unified_diff_text(stored.path, stored.before, stored.after, root), 4_000)
     return (
         f"pending {stored.kind} {label} {stored.stats}\n"

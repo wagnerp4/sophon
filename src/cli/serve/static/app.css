@@ -176,6 +176,10 @@ details[open] > .tool-head .chevron { transform: rotate(90deg); }
 .approval:focus-visible { outline-color: var(--amber); }
 .approval h3 { font-size: 14px; font-weight: 600; }
 .approval .command { margin: 10px 0; padding: 10px 12px; border-radius: 8px; background: var(--bg); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.approval .diff span { display: block; }
+.approval .diff .head { color: var(--muted); }
+.approval .diff .add { background: #12301f; color: #a6e3b8; }
+.approval .diff .del { background: #38191c; color: #f2b3b6; }
 .approval .warn { margin-top: 8px; color: var(--amber); }
 .link-host { color: var(--muted); }
 .approval .why code { overflow-wrap: anywhere; }

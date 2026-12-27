@@ -5,6 +5,7 @@ import { parseBlocks, parseInline } from "./markdown.js";
 import { RUN_END, pendingApprovals, persistAllowed } from "./model.js";
 
 const SHELL_TOOLS = new Set(["shell_exec", "shell"]);
+const EDIT = "apply_edit";
 const RESULT_LINES = 200;
 const TERMINAL_OUTPUT_LINES = 8;
 const QUOTE_DEPTH = 8;
@@ -192,6 +193,7 @@ export function callDetail(item) {
 
 function verb(item) {
   const known = VERBS[item.name];
+  if (item.name === "editor_propose_edit" && item.status === "done" && item.result?.startsWith("applied:")) return "Edited";
   if (known) return known[VERB_FORM[item.status] ?? 2];
   return item.name.replaceAll("_", " ");
 }
@@ -260,7 +262,9 @@ function approvalNode(item, handlers) {
   card.tabIndex = 0;
   card.dataset.state = item.state;
   card.dataset.requestId = item.requestId;
-  const title = shell ? "Run this command?" : `Allow ${item.tool.replaceAll("_", " ")}?`;
+  const edit = item.tool === EDIT;
+  const what = edit ? "change" : "command";
+  const title = edit ? "Apply this change?" : shell ? "Run this command?" : `Allow ${item.tool.replaceAll("_", " ")}?`;
   card.setAttribute("role", "group");
   card.setAttribute("aria-label", title);
   card.appendChild(el("h3", "", title));
@@ -268,9 +272,9 @@ function approvalNode(item, handlers) {
   const lines = command.split("\n").length;
   const long = lines > LONG_COMMAND_LINES || command.length > LONG_COMMAND_CHARS;
   const size = lines > LONG_COMMAND_LINES ? `${lines} lines` : `${command.length} characters`;
-  if (long && !item.cut) card.appendChild(el("p", "why", `This command is long: ${size}. Read all of it before you allow it.`));
-  card.appendChild(el("pre", "command", command));
-  if (item.cwd) {
+  if (long && !item.cut) card.appendChild(el("p", "why", `This ${what} is long: ${size}. Read all of it before you allow it.`));
+  card.appendChild(edit ? diffNode(command) : el("pre", "command", command));
+  if (item.cwd && !edit) {
     const where = el("p", "why", "In ");
     where.appendChild(el("code", "", showHidden(item.cwd)));
     if (item.sandbox) where.appendChild(document.createTextNode(item.sandbox === "full" ? ", without a sandbox" : `, sandbox: ${item.sandbox}`));
@@ -279,17 +283,29 @@ function approvalNode(item, handlers) {
   const inProject = item.risk === "in-project-undoable";
   const undo = item.undo ? ` You can undo it: ${item.undo}.` : "";
   card.appendChild(el("p", "why", inProject ? `Stays inside the project.${undo}` : "It can change things outside the project, or things that cannot be undone."));
-  if (item.reason && item.reason !== item.tool) card.appendChild(el("p", "why", `Asked because: ${item.reason}`));
+  if (item.reason && item.reason !== item.tool) card.appendChild(el("p", "why", edit ? showHidden(item.reason) : `Asked because: ${item.reason}`));
   if (item.cut) card.appendChild(el("p", "why warn", "This command is too long to show in full, so it can only be denied here. Ask for a shorter one."));
-  else if (long) card.appendChild(el("p", "why warn", `You are at the end of a long command (${size}). Its start is above.`));
+  else if (long) card.appendChild(el("p", "why warn", `You are at the end of a long ${what} (${size}). Its start is above.`));
   const actions = el("div", "actions");
-  if (!item.cut) actions.appendChild(keyButton("btn primary", "Allow once", "1", () => handlers.answer(item.requestId, "once")));
+  if (!item.cut) actions.appendChild(keyButton("btn primary", edit ? "Apply" : "Allow once", "1", () => handlers.answer(item.requestId, "once")));
   if (persistAllowed(item)) {
     actions.appendChild(keyButton("btn", "Always allow", "2", () => handlers.answer(item.requestId, "persist")));
   }
-  actions.appendChild(keyButton("btn", "Deny", "3", () => handlers.answer(item.requestId, "deny")));
+  actions.appendChild(keyButton("btn", edit ? "Discard" : "Deny", "3", () => handlers.answer(item.requestId, "deny")));
   card.appendChild(actions);
   return card;
+}
+
+// The lines of a diff, coloured by what they do. The sign stays, so colour is not needed to read it.
+function diffNode(diff) {
+  const box = el("pre", "command diff");
+  let inside = false;
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("@@")) inside = true;
+    const kind = !inside || line.startsWith("@@") ? "head" : line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "";
+    box.appendChild(el("span", kind, `${line}\n`));
+  }
+  return box;
 }
 
 function keyButton(className, label, key, onClick) {
