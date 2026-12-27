@@ -8,6 +8,7 @@ import sys
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
@@ -119,6 +120,19 @@ class ServeAppTests(unittest.TestCase):
         self.assertEqual(caught.exception.status, 409)
         self.call("POST", f"/api/sessions/{session_id}/interrupt", body={})
         self.wait_idle(session_id)
+
+    def test_the_map_is_read_or_says_why_not(self) -> None:
+        from integrations.git_diff import DiffError
+
+        reply = self.call("POST", "/api/sessions", body={})
+        path = f"/api/sessions/{json.loads(reply.body)['id']}/map"
+        self.engines[0].code_map = lambda: {"files": []}
+        self.assertEqual(json.loads(self.call("GET", path).body), {"files": []})
+        self.engines[0].code_map = mock.Mock(side_effect=DiffError("no git here"))
+        for method, status in (("GET", 400), ("POST", 405)):
+            with self.subTest(method), self.assertRaises(RequestRefused) as caught:
+                self.call(method, path, body={} if method == "POST" else None)
+            self.assertEqual(caught.exception.status, status)
 
     def test_a_review_shows_changes_and_starts_a_turn(self) -> None:
         from integrations.git_diff import DiffError

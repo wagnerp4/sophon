@@ -69,6 +69,8 @@ uv run sophon-cli map ~/path/to/your/project                  # the files to loo
 uv run sophon-cli map ~/path/to/your/project --svg city.svg   # this picture
 ```
 
+In the app, the **Map** tab shows this city for your project. Turn it, zoom in, and ask about a file.
+
 [More about the map](docs/reference/code-map.md)
 
 ## Terminal-Bench
