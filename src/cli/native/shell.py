@@ -12,6 +12,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+from cli.native.install import PNG_MACOS_1024
 from cli.native.links import LinkAction, decide_link
 from cli.native.state import MIN_SIZE, WindowGeometry, save_geometry
 
@@ -137,9 +138,14 @@ def run_window(
     # The Linux extra installs the Qt backend, so pick it rather than let pywebview probe for GTK first.
     gui = "qt" if sys.platform.startswith("linux") else None
     if on_ready is None:
-        webview.start(debug=debug, gui=gui)
+        webview.start(debug=debug, gui=gui, icon=dock_icon())
     else:
-        webview.start(on_ready, (window,), debug=debug, gui=gui)
+        webview.start(on_ready, (window,), debug=debug, gui=gui, icon=dock_icon())
+
+
+def dock_icon() -> str | None:
+    """The icon file for the running app on macOS, where the Dock would show Python's; else None."""
+    return str(PNG_MACOS_1024) if sys.platform == "darwin" else None
 
 
 def _macos() -> ModuleType:
@@ -157,7 +163,7 @@ def show_startup_error(webview: ModuleType, html: str) -> None:
         height=320,
         background_color=BACKGROUND_COLOUR,
     )
-    webview.start()
+    webview.start(icon=dock_icon())
 
 
 def _keep_links_out(window: Any, start_url: str, app_port: int) -> Callable[[], None]:

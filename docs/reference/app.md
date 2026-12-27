@@ -116,7 +116,7 @@ uv run sophon-cli app --install      # or --uninstall
 
 **When it fails.** A double-clicked app has no terminal, so a startup failure (for example a port that cannot be bound) shows a page in the window with the message and the log path. The log is `~/.sophon/native/logs/app.log`.
 
-**macOS details.** A bundle made by a command on this Mac is not quarantined, so the "unidentified developer" prompt is not expected for it. That is what macOS does for files it did not download; it was not tested on a Mac for this document. The menu bar says Sophon however the window was started. The Dock icon and name come from the bundle, and a window started from a terminal may show as Python there; not checked.
+**macOS details.** A bundle made by a command on this Mac is not quarantined, so the "unidentified developer" prompt is not expected for it. That is what macOS does for files it did not download; it was not tested on a Mac for this document. The menu bar says Sophon however the window was started. The Dock shows the Sophon icon in both cases; its name there comes from the bundle, so a window started from a terminal can still be named Python.
 
 **What is not tested:** all three entries have only been written and removed by tests on Linux (contents, idempotent install and uninstall). The Windows shortcut, the taskbar grouping (`dev.sophon.app` is set at runtime), the macOS bundle and its icon, the Linux menu entry and its icon, and the folder dialog have not been run on their own systems.
 
