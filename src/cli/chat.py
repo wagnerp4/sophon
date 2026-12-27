@@ -5944,6 +5944,7 @@ def _run_generation(state: _SessionState) -> None:
         elif is_server_backend(state.backend_id):
             from backend.cancellable import cancel_scope
             from backend.chat_resolve import server_chat_complete
+            from backend.live_text import live_text
 
             with model_span(
                 state,
@@ -5954,7 +5955,7 @@ def _run_generation(state: _SessionState) -> None:
                 request_messages=call_messages,
             ) as call:
                 t0 = time.perf_counter()
-                with cancel_scope(state.turn_cancel):
+                with cancel_scope(state.turn_cancel), live_text(call.live):
                     completion = server_chat_complete(
                         state.backend_id,
                         model=str(state.server_model or ""),

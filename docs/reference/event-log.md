@@ -93,7 +93,7 @@ Span: model call; parent is the turn (or the run). Both carry the same `span_id`
 
 With `SOPHON_EVENT_REQUESTS` on, `model.request.data` also has `messages_ref` (list of digests, in order, one per message) and `tools_ref` (list of digests of the tool definitions offered, possibly empty). Both name `request.item` events in the same file.
 
-`model.response.data`: `latency_s`, `finish_reason` (provider stop reason, normalised by the backend), `prompt_tokens`, `completion_tokens`, `cached_tokens` (prompt tokens served from the provider cache; `null` when the provider does not report it), `tool_calls` (count), `tool_call_path` (`structured` when the server returned `tool_calls`, `text` when the calls were read from the reply text, `null` when there were none), `error` (exception type, or `null`), `text` (capped response text).
+`model.response.data`: `latency_s`, `finish_reason` (provider stop reason, normalised by the backend), `prompt_tokens`, `completion_tokens`, `cached_tokens` (prompt tokens served from the provider cache; `null` when the provider does not report it), `tool_calls` (count), `tool_call_path` (`structured` when the server returned `tool_calls`, `text` when the calls were read from the reply text, `null` when there were none), `error` (exception type, or `null`), `text` (capped response text; after a stop in the browser app, the part that was shown).
 
 Token counts are `null` when the backend did not report them.
 

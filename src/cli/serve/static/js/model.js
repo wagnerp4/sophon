@@ -11,7 +11,7 @@ export const RUN_END = {
   truncated: { title: "Cut off", detail: "The reply hit the output limit. Nothing is lost on disk.", actions: ["continue"] },
   timeout: { title: "Out of time", detail: "The time budget ran out. Work so far is kept.", actions: ["continue"] },
   "max-rounds": { title: "Out of rounds", detail: "The round limit was reached with no final answer.", actions: ["continue"] },
-  cancelled: { title: "Stopped by you", detail: "Nothing half-written is left behind.", actions: ["continue"] },
+  cancelled: { title: "Stopped by you", detail: "No file is left half-written.", actions: ["continue"] },
   error: { title: "Error", detail: "The run stopped on an error.", actions: ["continue"] },
   overflow: { title: "Context full", detail: "The conversation no longer fits the model's window.", actions: [] },
   "malformed-call": { title: "Malformed tool call", detail: "The model sent a tool call that could not be read.", actions: ["continue"] },
@@ -41,6 +41,7 @@ export function emptyView() {
     files: new Map(),
     gap: false,
     seq: 0,
+    partial: null, // the reply being written: { span, text }
   };
 }
 
@@ -75,7 +76,11 @@ function applyMainRecord(view, record, data) {
       view.round += 1;
       view.stepAt = timeOf(record);
       return view;
+    case "model.partial":
+      view.partial = { span: record.span_id, text: plainText(data.text) };
+      return view;
     case "model.response": {
+      view.partial = null;
       if (view.innerCalls.delete(record.span_id)) return view;
       const text = plainText(data.text);
       if (text.trim()) view.items.push({ kind: "assistant", id: record.seq, text, round: view.round });
@@ -124,6 +129,7 @@ function applyMainRecord(view, record, data) {
       view.items.push({ kind: "note", id: record.seq, text: plainText(data.text) });
       return view;
     case "run.end":
+      view.partial = null;
       // A call the model asked for that never started did not run; the run is over.
       for (const placeholder of view.queued.splice(0)) placeholder.status = "not-run";
       view.lastRun = { status: String(data.status || "completed"), rounds: data.rounds, toolCalls: data.tool_calls, error: data.error || null, seq: record.seq, elapsed: view.usage?.elapsed_s ?? null };

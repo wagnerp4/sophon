@@ -321,6 +321,7 @@ function itemNode(item, handlers) {
     case "assistant": {
       const node = el("div", "msg assistant");
       renderText(node, item.text);
+      if (item.live) node.setAttribute("aria-busy", "true"); // read out once it is complete
       return node;
     }
     case "tool":
@@ -351,10 +352,24 @@ export function visibleItems(view) {
     items.push(item.kind === "end" ? { ...item, answer, latest: view.lastRun?.seq === item.id } : item);
   }
   const busy = view.items.some((item) => item.kind === "tool" && item.status === "running");
-  if (view.running && !view.lastRun && !busy && pendingApprovals(view).length === 0) {
+  if (view.running && view.partial?.text) {
+    items.push({ kind: "assistant", id: "live", text: view.partial.text, live: true });
+  } else if (view.running && !view.lastRun && !busy && pendingApprovals(view).length === 0) {
     items.push({ kind: "thinking", id: "live", startedAt: view.stepAt || Date.now() });
   }
   return items;
+}
+
+// Brings a reply that is being written up to date. Its leading parts that did not change stay the
+// same nodes, so text that is selected in them stays selected.
+function updateReply(shown, next, live) {
+  const parts = [...next.children];
+  let same = 0;
+  while (same < parts.length && shown.children[same]?.isEqualNode(parts[same])) same += 1;
+  while (shown.children.length > same) shown.lastElementChild.remove();
+  shown.append(...parts.slice(same));
+  if (!live) shown.removeAttribute("aria-busy");
+  return shown;
 }
 
 // Updates the transcript in place. A node is rebuilt only when its item changed, so an opened
@@ -368,7 +383,9 @@ export function renderTranscript(container, view, handlers) {
     const signature = JSON.stringify(item);
     const kept = old.get(key);
     if (kept && kept.signature === signature) return kept;
-    const node = safeItemNode(item, handlers);
+    const made = safeItemNode(item, handlers);
+    const node = kept?.live && item.kind === "assistant" ? updateReply(kept, made, item.live) : made;
+    node.live = item.live === true;
     node.dataset.key = key;
     node.signature = signature;
     return node;
@@ -404,7 +421,8 @@ const MARKS = { queued: "·", running: "●", done: "✓", failed: "✗", refuse
 // The same session as monospace lines, in the words of the inline terminal.
 export function renderTerminal(container, view) {
   const nearEnd = container.scrollHeight - container.scrollTop - container.clientHeight < 80;
-  const lines = view.items.flatMap((item) => terminalLines(item).map((line) => el("div", TERMINAL_CLASS[item.kind] || "t-muted", line)));
+  const items = view.running && view.partial?.text ? [...view.items, { kind: "assistant", text: view.partial.text }] : view.items;
+  const lines = items.flatMap((item) => terminalLines(item).map((line) => el("div", TERMINAL_CLASS[item.kind] || "t-muted", line)));
   container.replaceChildren(...lines);
   if (nearEnd) container.scrollTop = container.scrollHeight;
 }

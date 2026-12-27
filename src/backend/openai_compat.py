@@ -7,7 +7,8 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Any
 
-from backend.cancellable import read_response
+from backend.cancellable import read_lines, read_response
+from backend.live_text import OnText, OpenAiStream, StreamError, live_text_sink
 
 
 def _http_json(
@@ -17,7 +18,9 @@ def _http_json(
     body: dict[str, Any] | None = None,
     headers: dict[str, str] | None = None,
     timeout_s: float = 30.0,
+    on_text: OnText | None = None,
 ) -> Any:
+    """The JSON a request answers with. With on_text the reply is a chat stream, put together here."""
     hdrs = {"User-Agent": "sophon-chat/0.1", "Accept": "application/json"}
     if headers:
         hdrs.update(headers)
@@ -27,7 +30,13 @@ def _http_json(
         hdrs.setdefault("Content-Type", "application/json")
     req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
     try:
+        if on_text is not None:
+            stream = OpenAiStream(on_text)
+            read_lines(req, timeout_s=timeout_s, on_line=stream.feed)
+            return stream.result()
         raw = read_response(req, timeout_s=timeout_s).decode("utf-8", errors="replace")
+    except StreamError as exc:
+        raise RuntimeError(f"{url}: {exc}") from exc
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")
         raise RuntimeError(f"HTTP {exc.code} on {url}: {detail}") from exc
@@ -188,6 +197,25 @@ def _message_reasoning(message: dict[str, Any]) -> str:
     return ""
 
 
+def _chat_response(
+    url: str, body: dict[str, Any], headers: dict[str, str], timeout_s: float
+) -> Any:
+    """The response of a chat request, streamed when someone watches (see backend.live_text)."""
+    on_text = live_text_sink()
+    if on_text is not None:
+        streamed = {**body, "stream": True, "stream_options": {"include_usage": True}}
+        try:
+            return _http_json(
+                "POST", url, body=streamed, headers=headers, timeout_s=timeout_s, on_text=on_text
+            )
+        except RuntimeError as exc:
+            # Some servers and accounts refuse streaming itself. Nothing was generated yet.
+            text = str(exc).lower()
+            if not (text.startswith(("http 400", "http 422")) and "stream" in text):
+                raise
+    return _http_json("POST", url, body=body, headers=headers, timeout_s=timeout_s)
+
+
 def chat_completions(
     base_url: str,
     *,
@@ -206,7 +234,6 @@ def chat_completions(
     chat_template_kwargs: dict[str, Any] | None = None,
 ) -> ChatCompletionResult:
     url = f"{base_url.rstrip('/')}/chat/completions"
-    # TODO: stream SSE tokens into the TUI heartbeat
     token_field = max_token_field if max_token_field in ("max_tokens", "max_completion_tokens") else "max_tokens"
     body: dict[str, Any] = {
         "model": model,
@@ -230,7 +257,7 @@ def chat_completions(
         headers.update(extra_headers)
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
-    data = _http_json("POST", url, body=body, headers=headers, timeout_s=timeout_s)
+    data = _chat_response(url, body, headers, timeout_s)
     choices = data.get("choices") if isinstance(data, dict) else None
     if not isinstance(choices, list) or not choices:
         raise RuntimeError("empty chat.completions response (no choices)")
