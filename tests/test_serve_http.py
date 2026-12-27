@@ -158,7 +158,7 @@ class ServeHttpTests(unittest.TestCase):
         )
         self.assertIsNone(response.getheader("Access-Control-Allow-Origin"))
         self.assertIn("text/html", response.getheader("Content-Type"))
-        self.assertIn(b"sophon serve", data)
+        self.assertIn(b"<title>Sophon</title>", data)
 
     # --- bodies and static files ------------------------------------------------------------
 

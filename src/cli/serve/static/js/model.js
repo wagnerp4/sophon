@@ -17,6 +17,12 @@ export const RUN_END = {
   "malformed-call": { title: "Malformed tool call", detail: "The model sent a tool call that could not be read.", actions: ["continue"] },
 };
 
+// Long texts arrive as { text, truncated, chars }, short ones as a string.
+export function plainText(value) {
+  if (value && typeof value === "object") return String(value.text ?? "");
+  return value === null || value === undefined ? "" : String(value);
+}
+
 export function emptyView() {
   return {
     items: [],
@@ -24,6 +30,7 @@ export function emptyView() {
     queued: [],
     approvalById: new Map(),
     running: false,
+    stepAt: 0,
     round: 0,
     lastRun: null,
     context: null,
@@ -40,29 +47,35 @@ export function applyRecord(view, record) {
   const data = record.data || {};
   switch (record.type) {
     case "message.user":
-      view.items.push({ kind: "user", id: record.seq, text: String(data.text ?? "") });
+      view.items.push({ kind: "user", id: record.seq, text: plainText(data.text) });
       return view;
     case "turn.start":
       view.running = true;
+      view.stepAt = timeOf(record);
+      view.round = 0;
+      view.usage = null;
       view.lastRun = null;
       return view;
     case "model.request":
       view.round += 1;
+      view.stepAt = timeOf(record);
       return view;
-    case "model.response":
-      if (data.text) view.items.push({ kind: "assistant", id: record.seq, text: String(data.text), round: view.round });
+    case "model.response": {
+      const text = plainText(data.text);
+      if (text.trim()) view.items.push({ kind: "assistant", id: record.seq, text, round: view.round });
       for (let index = 0; index < Number(data.tool_calls || 0); index += 1) {
         const placeholder = { kind: "tool", id: `${record.seq}-q${index}`, name: "tool call", args: {}, status: "queued" };
         view.queued.push(placeholder);
         view.items.push(placeholder);
       }
       return view;
+    }
     case "tool.start": {
       const name = String(data.name || "tool");
       const args = data.arguments && typeof data.arguments === "object" ? data.arguments : {};
       const placeholder = view.queued.shift();
       const item = placeholder || { kind: "tool", id: record.span_id, name, args, status: "running" };
-      Object.assign(item, { id: record.span_id, name, args, status: "running", startedAt: Date.parse(record.ts) || Date.now() });
+      Object.assign(item, { id: record.span_id, name, args, status: "running", startedAt: timeOf(record) });
       if (!placeholder) view.items.push(item);
       view.toolByCall.set(record.span_id, item);
       return view;
@@ -83,6 +96,7 @@ export function applyRecord(view, record) {
         state: "pending",
         decision: null,
       };
+      for (const call of view.toolByCall.values()) call.waiting = true;
       view.items.push(item);
       view.approvalById.set(item.requestId, item);
       return view;
@@ -90,15 +104,17 @@ export function applyRecord(view, record) {
     case "approval.decision": {
       const item = view.approvalById.get(String(data.request_id));
       if (item) Object.assign(item, { state: "answered", decision: String(data.decision || "") , source: String(data.source || "") });
+      // The command starts now, not when the question was asked.
+      for (const call of view.toolByCall.values()) Object.assign(call, { waiting: false, startedAt: timeOf(record) });
       return view;
     }
     case "chat.note":
-      view.items.push({ kind: "note", id: record.seq, text: String(data.text ?? "") });
+      view.items.push({ kind: "note", id: record.seq, text: plainText(data.text) });
       return view;
     case "run.end":
       // A call the model asked for that never started did not run; the run is over.
       for (const placeholder of view.queued.splice(0)) placeholder.status = "not-run";
-      view.lastRun = { status: String(data.status || "completed"), rounds: data.rounds, toolCalls: data.tool_calls, error: data.error || null, seq: record.seq };
+      view.lastRun = { status: String(data.status || "completed"), rounds: data.rounds, toolCalls: data.tool_calls, error: data.error || null, seq: record.seq, elapsed: view.usage?.elapsed_s ?? null };
       view.items.push({ kind: "end", id: record.seq, ...view.lastRun });
       return view;
     case "turn.end":
@@ -118,6 +134,10 @@ export function applyRecord(view, record) {
   }
 }
 
+function timeOf(record) {
+  return Date.parse(record.ts) || Date.now();
+}
+
 function applyToolCall(view, record, data) {
   let item = view.toolByCall.get(record.span_id);
   if (!item) {
@@ -127,10 +147,11 @@ function applyToolCall(view, record, data) {
   const status = ["done", "failed", "refused"].includes(data.status) ? data.status : data.ok ? "done" : "failed";
   Object.assign(item, {
     status,
+    waiting: false,
     name: String(data.name || item.name),
     args: data.arguments && typeof data.arguments === "object" ? data.arguments : item.args,
     latency: typeof data.latency_s === "number" ? data.latency_s : null,
-    result: data.result && typeof data.result === "object" ? String(data.result.text ?? "") : "",
+    result: plainText(data.result),
     permission: data.permission || null,
     profile: data.sandbox_profile || null,
   });

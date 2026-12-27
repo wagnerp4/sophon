@@ -73,11 +73,11 @@ The Qt backend uses the desktop's own window frame, so the title bar and window 
 
 - **One window per project.** A second `sophon-cli app` for the same folder stops with "Sophon is already open for <folder>. Close its window first." It does not start a second server. The lock is released by the operating system when the process ends, including after a crash. The window does not raise itself to the front yet.
 - **Size and position** are remembered in `~/.sophon/native/window.json` on every OS, and used the next time. A damaged file is logged and ignored. The window never opens smaller than 900 by 600.
-- **Dark from the first frame.** The window's background is `#07090d`, so it does not flash white before the page paints.
+- **Dark from the first frame.** The window's background is `#0b0d11`, so it does not flash white before the page paints.
 - **Copy, paste and select all** use the native shortcuts. Text in the transcript and the terminal view can be selected and copied; the rail, the top bar and the buttons are not selectable, so clicks on chrome do not highlight.
 - **No bounce.** The page does not scroll or bounce past its edges.
-- **Title bar.** The native title bar is kept. Dragging the page to move the window is off: a drag area in the page is not verified on all three systems yet, so the window is moved by its title bar only.
-- **Links** to other sites open in the system browser and never inside the window. Anything that is not a web address (for example `file:`) is refused. The page itself has no outside links, and its content rules forbid loading anything from another site.
+- **Title bar.** On macOS the page runs up under a clear title bar with the traffic lights; the top 28 points move the window, and a double click there zooms it. On Windows and Linux the native title bar is kept. Dragging the rest of the page does not move the window.
+- **Links** to other sites open in the system browser and never inside the window. Anything that is not a web address (for example `file:`) is refused. Links come only from replies, and the page's content rules forbid loading anything from another site.
 - **Developer tools** are off. `--debug` turns them on for one run.
 - **Logs.** A window started from a terminal writes its log to `~/.sophon/native/logs/app.log`. Errors that happen during startup are printed to the terminal and written there too.
 
@@ -89,15 +89,16 @@ The Qt backend uses the desktop's own window frame, so the title bar and window 
 | Copy, paste, select all | Cmd+C, Cmd+V, Cmd+A | Ctrl+C, Ctrl+V, Ctrl+A |
 | Send, newline, stop a turn, answer an approval | Enter, Shift+Enter, Esc, 1 / 2 / 3 | the same |
 
-Cmd+W and Cmd+Q come from the macOS menu that pywebview builds; that menu is in pywebview's source, and it was not run on a Mac for this document. Ctrl+Q is handled by the page, which asks the server to close the window; the route is tested, and the key press itself was not sent in this session.
+Cmd+W and Cmd+Q come from the macOS menu that pywebview builds. Ctrl+Q is handled by the page, which asks the server to close the window; the route is tested, and the key press itself was not sent in this session.
 
-## What is not tested
+## What was tested
 
 Be clear about what has been run and what has not:
 
 - **Run here (Linux, WSLg, no model):** `sophon-cli app` started the server, opened one window on the Qt backend, loaded the page with no token in the address, and closed when the quit route was called. The run returned 0. A screenshot of the window was not captured: WSLg does not allow a screen grab of the root window from this session. What the window looks like has not been checked by eye on this run.
-- **Not run:** on macOS, Windows, or a Linux desktop; the model paths (LM Studio and Ollama `--model`) for `app`; a live approval; a running command; Stop during a turn; the 1/2/3 keys; the window's size and position memory across runs on each OS.
-- **Known gaps:** no focus of an existing window for a second `app` (it refuses instead); no drag by the page; tool output appears when a command finishes, the same as `serve`.
+- **Run on macOS with Ollama (gemma4:26b):** the window and its look, a reply, reading a file, an approval allowed and denied with the buttons, a running command in the opened project, Stop during a reply, Cmd+W, the refusal of a second window, and size and position across runs. That a click on the title strip reaches the strip was checked; the drag itself was not done by hand.
+- **Not run:** Windows, or a Linux desktop; LM Studio; the 1/2/3 keys and Cmd+Q in the window.
+- **Known gaps:** no focus of an existing window for a second `app` (it refuses instead); no streaming of replies; tool output appears when a command finishes, the same as `serve`.
 
 ## Double-click app
 
@@ -115,7 +116,7 @@ uv run sophon-cli app --install      # or --uninstall
 
 **When it fails.** A double-clicked app has no terminal, so a startup failure (for example a port that cannot be bound) shows a page in the window with the message and the log path. The log is `~/.sophon/native/logs/app.log`.
 
-**macOS details.** A bundle made by a command on this Mac is not quarantined, so the "unidentified developer" prompt is not expected for it. That is what macOS does for files it did not download; it was not tested on a Mac for this document. The Dock icon and menu name come from the bundle, and the Python process behind the window may still show as Python in some places; not checked.
+**macOS details.** A bundle made by a command on this Mac is not quarantined, so the "unidentified developer" prompt is not expected for it. That is what macOS does for files it did not download; it was not tested on a Mac for this document. The menu bar says Sophon however the window was started. The Dock icon and name come from the bundle, and a window started from a terminal may show as Python there; not checked.
 
 **What is not tested:** all three entries have only been written and removed by tests on Linux (contents, idempotent install and uninstall). The Windows shortcut, the taskbar grouping (`dev.sophon.app` is set at runtime), the macOS bundle and its icon, the Linux menu entry and its icon, and the folder dialog have not been run on their own systems.
 

@@ -3,77 +3,102 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>sophon serve</title>
+<title>Sophon</title>
 <link rel="stylesheet" href="app.css">
 <script type="module" src="js/app.js"></script>
 </head>
 <body>
 <a class="skip-link" href="#message">Skip to the message box</a>
 
-<header class="topbar">
-  <div class="brand">
-    <span class="mark">sophon</span>
-    <span class="project" id="project">project</span>
-    <span class="branch" id="branch" hidden></span>
-  </div>
-  <div class="pill" id="run-pill" role="status" aria-live="polite">Idle</div>
-  <div class="chips" aria-label="Session settings">
-    <span class="chip" id="energy-chip">Energy</span>
-    <span class="chip" id="sandbox-chip">Sandbox</span>
-  </div>
-  <div class="view-switch" role="tablist" aria-label="View">
-    <button type="button" role="tab" id="tab-workspace" aria-selected="true" aria-controls="layout" data-view="workspace">Workspace</button>
-    <button type="button" role="tab" id="tab-terminal" aria-selected="false" aria-controls="layout" data-view="terminal">Terminal</button>
-  </div>
-</header>
-
-<p class="notice" id="notice" role="alert" hidden></p>
-
-<main class="layout" id="layout" data-view="workspace">
-  <aside class="rail" aria-label="Sessions">
-    <div class="rail-head">
-      <h2>Sessions</h2>
-      <button type="button" class="btn primary" id="new-session">New chat</button>
+<div class="shell" id="shell">
+  <aside class="sidebar" aria-label="Chats">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 20.2 7.2v9.6L12 21.5 3.8 16.8V7.2Z"/><path class="core" d="M12 8.2 15.3 10v4L12 15.8 8.7 14v-4Z"/></svg>
+      <span>Sophon</span>
     </div>
+    <button type="button" class="new-chat" id="new-session">
+      <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
+      <span>New chat</span><kbd id="new-key">Ctrl N</kbd>
+    </button>
     <ul class="session-list" id="session-list"></ul>
-    <p class="muted" id="spend">Spend: local only</p>
+    <div class="project-card" title="The project this window works in">
+      <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5v8h12v-6.500H8L6.500 4.500Z"/></svg>
+      <div>
+        <span class="project" id="project">project</span>
+        <span class="branch" id="branch" hidden></span>
+      </div>
+    </div>
   </aside>
 
-  <section class="chat" aria-label="Chat">
-    <div class="banner" id="banner" hidden></div>
-    <div class="transcript" id="transcript" role="log" aria-live="polite" aria-relevant="additions"></div>
-    <div class="terminal-view" id="terminal-view" hidden></div>
+  <main class="main">
+    <header class="topbar">
+      <h1 id="title">New chat</h1>
+      <span class="status" id="run-status" role="status" aria-live="polite"></span>
+      <div class="view-switch" role="tablist" aria-label="View">
+        <button type="button" role="tab" id="tab-workspace" aria-selected="true" aria-controls="transcript" data-view="workspace">Chat</button>
+        <button type="button" role="tab" id="tab-terminal" aria-selected="false" aria-controls="terminal-view" data-view="terminal">Terminal</button>
+      </div>
+      <button type="button" class="icon-button" id="toggle-details" aria-expanded="false" aria-controls="details" aria-label="Details" title="Details">
+        <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12v10H2ZM10 3v10"/></svg>
+      </button>
+    </header>
+
+    <div class="notice" id="notice" role="alert" hidden>
+      <span id="notice-text"></span>
+      <button type="button" class="link-button" id="notice-close">Dismiss</button>
+    </div>
+
+    <section class="welcome" id="welcome" aria-label="Start" hidden>
+      <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 20.2 7.2v9.6L12 21.5 3.8 16.8V7.2Z"/><path class="core" d="M12 8.2 15.3 10v4L12 15.8 8.7 14v-4Z"/></svg>
+      <h2>What should we work on?</h2>
+      <div class="starters">
+        <button type="button" data-prompt="Read the README and explain in a few sentences what this project does.">Explain this project</button>
+        <button type="button" data-prompt="Look at the uncommitted changes with git and review them for bugs.">Review my changes</button>
+        <button type="button" data-prompt="Find open TODOs in the code and suggest which one to do next.">Suggest a next step</button>
+      </div>
+    </section>
+    <div class="transcript" id="transcript" role="log" aria-live="polite" aria-relevant="additions" aria-label="Chat"></div>
+    <div class="terminal-view" id="terminal-view" aria-label="Terminal view" hidden></div>
+
     <form class="composer" id="composer">
-      <label class="visually-hidden" for="message">Message Sophon</label>
-      <textarea id="message" rows="2" placeholder="Message Sophon"></textarea>
-      <div class="composer-row">
-        <span class="chip" id="model-chip">Model</span>
-        <span class="chip" id="composer-sandbox">Sandbox</span>
-        <span class="hint">Enter sends · Shift+Enter newline · Esc interrupts</span>
-        <button type="button" class="btn" id="interrupt" disabled>Stop</button>
-        <button type="submit" class="btn primary" id="send">Send</button>
+      <div class="composer-box">
+        <label class="visually-hidden" for="message">Message Sophon</label>
+        <textarea id="message" rows="1" placeholder="Message Sophon" title="Enter sends, Shift+Enter starts a new line, Esc stops"></textarea>
+        <div class="composer-row">
+          <span class="setting" id="model-chip">No model</span>
+          <span class="setting" id="access-chip"></span>
+          <button type="submit" class="send" id="send" aria-label="Send" title="Send (Enter)">
+            <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3.500M3.800 7.500 8 3.300l4.200 4.200"/></svg>
+          </button>
+          <button type="button" class="send stop" id="interrupt" aria-label="Stop" title="Stop (Esc)" hidden>
+            <svg class="icon solid" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.500 4.500h7v7h-7Z"/></svg>
+          </button>
+        </div>
       </div>
     </form>
-  </section>
+  </main>
 
-  <aside class="inspector" aria-label="Inspector">
-    <section class="panel" aria-labelledby="h-context">
-      <h3 id="h-context">Context</h3>
-      <div id="context"><p class="muted">No turn has finished yet.</p></div>
+  <aside class="details" id="details" aria-label="Details" hidden>
+    <section aria-labelledby="h-context">
+      <h2 id="h-context">Context</h2>
+      <div id="context"></div>
     </section>
-    <section class="panel" aria-labelledby="h-checks">
-      <h3 id="h-checks">Checks before done</h3>
-      <div id="checks"><p class="muted">The browser does not run the completion check yet. Use <code>sophon-cli run --completion-checks</code> for it.</p></div>
+    <section aria-labelledby="h-changes">
+      <h2 id="h-changes">Changed files</h2>
+      <ul class="changes" id="changes"></ul>
     </section>
-    <section class="panel" aria-labelledby="h-session">
-      <h3 id="h-session">This session</h3>
+    <section aria-labelledby="h-checks" id="checks-section" hidden>
+      <h2 id="h-checks">Checks</h2>
+      <p id="checks"></p>
+    </section>
+    <section aria-labelledby="h-session">
+      <h2 id="h-session">Session</h2>
+      <p class="path" id="folder"></p>
       <dl class="facts" id="session-facts"></dl>
     </section>
-    <section class="panel" aria-labelledby="h-changes">
-      <h3 id="h-changes">Changes</h3>
-      <ul class="changes" id="changes"><li class="muted">No files changed yet.</li></ul>
-    </section>
   </aside>
-</main>
+</div>
+
+<template id="icon-chevron"><svg class="icon chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg></template>
 </body>
 </html>

@@ -15,6 +15,8 @@ _ASSETS: dict[str, tuple[str, str]] = {
     "/app.css": ("app.css", _CSS),
     "/js/app.js": ("js/app.js", _JS),
     "/js/api.js": ("js/api.js", _JS),
+    "/js/details.js": ("js/details.js", _JS),
+    "/js/markdown.js": ("js/markdown.js", _JS),
     "/js/model.js": ("js/model.js", _JS),
     "/js/render.js": ("js/render.js", _JS),
 }

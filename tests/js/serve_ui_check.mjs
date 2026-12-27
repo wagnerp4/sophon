@@ -2,6 +2,8 @@
 // Run by tests/test_serve_ui_js.py when node is installed. Exits non-zero on the first failure.
 import assert from "node:assert/strict";
 import { applyRecord, emptyView, pendingApprovals, persistAllowed } from "../../src/cli/serve/static/js/model.js";
+import { parseBlocks, parseInline } from "../../src/cli/serve/static/js/markdown.js";
+import { visibleItems } from "../../src/cli/serve/static/js/render.js";
 import { parseFrame } from "../../src/cli/serve/static/js/api.js";
 
 let seq = 0;
@@ -108,6 +110,64 @@ function run(records) {
   assert.equal(view.context.total, 13200);
   assert.equal(view.usage.elapsed_s, 4.2);
   assert.equal(view.checks.outcome, "passed");
+}
+
+// The engine sends a reply as { text, truncated, chars }; the page shows its text.
+{
+  const view = run([record("model.response", { text: { text: "Hello.", truncated: false, chars: 6 }, tool_calls: 0 })]);
+  assert.equal(view.items[0].text, "Hello.");
+  const silent = run([record("model.response", { text: { text: "", truncated: false, chars: 0 }, tool_calls: 0 })]);
+  assert.equal(silent.items.length, 0, "a reply without text is not a message");
+}
+
+// A call that waits for an answer says so, and its clock starts with the answer.
+{
+  const view = run([
+    record("turn.start"),
+    record("tool.start", { name: "shell_exec", arguments: { command: "ls" } }, { span_id: "s" }),
+    record("approval.request", { request_id: "apr_9", tool: "shell_exec", summary: "ls" }),
+  ]);
+  const call = view.items[0];
+  assert.equal(call.waiting, true);
+  assert.deepEqual(visibleItems(view).map((item) => item.kind), ["approval"]);
+  assert.equal(visibleItems(view).some((item) => item.kind === "thinking"), false);
+  applyRecord(view, record("approval.decision", { request_id: "apr_9", decision: "once" }, { ts: "2026-12-26T10:05:00.000+00:00" }));
+  assert.equal(call.waiting, false);
+  assert.deepEqual(visibleItems(view).map((item) => item.kind), ["tool"]);
+  assert.equal(call.startedAt, Date.parse("2026-12-26T10:05:00.000+00:00"));
+}
+
+// The live line shows while the model works, and the end carries the answer it closes.
+{
+  const view = run([record("message.user", { text: "hi" }), record("turn.start"), record("model.request")]);
+  assert.equal(visibleItems(view).at(-1).kind, "thinking");
+  for (const item of [record("model.response", { text: "Yes." }), record("run.end", { status: "completed" })]) applyRecord(view, item);
+  const end = visibleItems(view).at(-1);
+  assert.deepEqual([end.kind, end.answer, end.latest], ["end", "Yes.", true]);
+}
+
+// Markdown: the blocks and the inline pieces, and text that only looks like markup.
+{
+  const kinds = (text) => parseBlocks(text).map((block) => block.type);
+  assert.deepEqual(kinds("# T\n\ntext\n- a\n  - b\n\n1. c\n\n> q\n\n---\n```js\n# not a heading\n```"), ["heading", "paragraph", "list", "quote", "rule", "code"]);
+  assert.deepEqual(parseBlocks("| a | b |\n|---|---|\n| 1 | 2 |")[0], { type: "table", head: ["a", "b"], rows: [["1", "2"]] });
+  assert.deepEqual(parseBlocks("- a:\n  ```py\n  x\n    y\n  ```").at(-1), { type: "code", lang: "py", text: "x\n  y" });
+  assert.equal(parseBlocks("```\nnever closed")[0].text, "never closed");
+  assert.deepEqual(parseBlocks("- a\n  - b")[0].items.map((item) => item.depth), [0, 1]);
+  assert.deepEqual(parseInline("a `x*y*` **b** *c*").map((piece) => piece.type), ["text", "code", "text", "bold", "text", "italic"]);
+  assert.deepEqual(parseInline("2 * 3 * 4, snake_case_name").map((piece) => piece.type), ["text"]);
+  assert.deepEqual(parseInline("[x](javascript:alert)").map((piece) => piece.type), ["text"]);
+  // Whatever a model writes, the parsers finish and keep the words.
+  const parts = ["#", "-", "|", "`", "```", "*", "**", ">", "\n", " ", "a", "[", "](", ")", "1.", "---", "https:"];
+  let state = 7;
+  for (let round = 0; round < 10000; round += 1) {
+    let text = "";
+    for (let index = 0; index < 24; index += 1) {
+      state = (state * 1103515245 + 12345) % 2147483648;
+      text += parts[state % parts.length];
+    }
+    for (const block of parseBlocks(text)) parseInline(block.text ?? "");
+  }
 }
 
 // SSE frames: comments and empty data are skipped; bad JSON is skipped; fields are read.

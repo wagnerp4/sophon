@@ -46,6 +46,7 @@ class _Events:
         self.resized = _Event()
         self.moved = _Event()
         self.loaded = _Event()
+        self.shown = _Event()
 
 
 class FakeWindow:
@@ -141,7 +142,7 @@ class WindowOptionTests(unittest.TestCase):
         self.assertEqual(window.title, "Sophon")
         self.assertEqual(window.kwargs["url"], START_URL)
         self.assertEqual(window.kwargs["background_color"], BACKGROUND_COLOUR)
-        self.assertEqual(BACKGROUND_COLOUR, "#07090d")
+        self.assertEqual(BACKGROUND_COLOUR, "#0b0d11")
 
     def test_the_window_keeps_the_native_selection_and_no_drag_by_body(self) -> None:
         window = self._open()
@@ -187,9 +188,26 @@ class WindowEventTests(unittest.TestCase):
         self._dir = tempfile.TemporaryDirectory()
         self.save_path = Path(self._dir.name) / "window.json"
         self.webview = FakeWebview()
+        # The fake window has no native frame to style.
+        frame = mock.patch.object(shell, "_macos")
+        self.macos = frame.start()
+        self.addCleanup(frame.stop)
 
     def tearDown(self) -> None:
         self._dir.cleanup()
+
+    def test_only_macos_gets_the_page_under_the_title_bar(self) -> None:
+        for platform, calls in (("darwin", 1), ("linux", 0), ("win32", 0)):
+            with self.subTest(platform=platform), mock.patch("sys.platform", platform):
+                self.macos.reset_mock()
+                self.webview.windows.clear()
+                window = self._open()
+                window.current_url = START_URL
+                window.events.shown.fire()
+                window.events.loaded.fire()
+                macos = self.macos.return_value
+                self.assertEqual(macos.extend_under_title_bar.call_count, calls)
+                self.assertEqual(macos.add_drag_strip.call_count, calls)
 
     def _open(self) -> FakeWindow:
         run_window(

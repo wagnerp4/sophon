@@ -228,7 +228,7 @@ class ServeAppTests(unittest.TestCase):
             "GET", "/", {}, {"Host": f"127.0.0.1:{PORT}"}, io.BytesIO()
         )
         self.assertEqual(reply.status, 200)
-        self.assertIn(b"sophon serve", reply.body)
+        self.assertIn(b"<title>Sophon</title>", reply.body)
         for path in ("/index.html", "/../secrets", "/static/index.html", "/app.js"):
             with self.subTest(path=path):
                 with self.assertRaises(RequestRefused) as caught:
