@@ -1,0 +1,104 @@
+"""The native window: pywebview on the system webview. Imported only when the app starts."""
+
+from __future__ import annotations
+
+import logging
+import webbrowser
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+from cli.native.links import LinkAction, decide_link
+from cli.native.state import MIN_SIZE, WindowGeometry, save_geometry
+
+WINDOW_TITLE = "Sophon"
+# Painted before the page loads, so the window never flashes white.
+BACKGROUND_COLOUR = "#07090d"
+MISSING_SHELL_MESSAGE = (
+    "sophon-cli app needs the native window support, which is not installed.\n"
+    "Install it with:  uv sync --extra app   (or: pip install 'sophon[app]')\n"
+    "Until then, `sophon-cli serve` opens the same page in your browser."
+)
+
+log = logging.getLogger(__name__)
+
+
+class ShellMissing(RuntimeError):
+    """The optional window dependency is not installed."""
+
+
+def load_webview() -> ModuleType:
+    """Import pywebview, or raise ShellMissing with the install command."""
+    try:
+        import webview
+    except ImportError as exc:
+        raise ShellMissing(MISSING_SHELL_MESSAGE) from exc
+    return webview
+
+
+class WindowCloser:
+    """Closes the app window on request from the page. Set once the window exists."""
+
+    def __init__(self) -> None:
+        self.window: Any = None
+
+    def request_close(self) -> None:
+        """Ask the window to close (Ctrl+Q off macOS). Safe to call from the server thread."""
+        if self.window is not None:
+            self.window.destroy()
+
+
+def run_window(
+    webview: ModuleType,
+    *,
+    start_url: str,
+    app_port: int,
+    geometry: WindowGeometry,
+    save_path: Path,
+    debug: bool,
+    closer: WindowCloser,
+) -> None:
+    """Open the window and block until it closes. Size and position are saved as they change."""
+    state = {"geometry": geometry}
+    window = webview.create_window(
+        WINDOW_TITLE,
+        url=start_url,
+        width=geometry.width,
+        height=geometry.height,
+        x=geometry.x,
+        y=geometry.y,
+        min_size=MIN_SIZE,
+        background_color=BACKGROUND_COLOUR,
+        easy_drag=False,
+        text_select=True,
+        zoomable=False,
+        confirm_close=False,
+    )
+    closer.window = window
+
+    def remember(**changes: int) -> None:
+        state["geometry"] = replace(state["geometry"], **changes)
+        save_geometry(save_path, state["geometry"])
+
+    window.events.resized += lambda width, height: remember(width=width, height=height)
+    window.events.moved += lambda x, y: remember(x=x, y=y)
+    window.events.loaded += _keep_links_out(window, start_url, app_port)
+    webview.start(debug=debug)
+
+
+def _keep_links_out(window: Any, start_url: str, app_port: int) -> Callable[[], None]:
+    """On each load: stay on the app's page; send other web links to the browser; refuse the rest."""
+
+    def on_loaded() -> None:
+        decision = decide_link(window.get_current_url() or "", app_port)
+        if decision.action is LinkAction.STAY:
+            return
+        if decision.action is LinkAction.OPEN_EXTERNAL:
+            webbrowser.open(decision.url)
+        else:
+            log.warning("refused to load a non-web address in the app window")
+        window.load_url(start_url)
+
+    return on_loaded
