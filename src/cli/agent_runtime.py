@@ -449,14 +449,18 @@ def run_tool_loop(
     truncations = 0  # continuations spent on replies cut off by the token limit
     malformed_retries = 0  # retries spent on replies whose call did not parse
     while True:
-        if budget is not None:
-            fit = fit_request(state, working, budget, overhead=overhead, say=say)
-            working = fit.messages
-            if fit.overflow is not None:
-                text = fit.overflow
-                stop_reason = "overflow"
-                break
+        if cancel is not None and cancel.is_set():
+            # An in-process backend has no request to close, so it must not be asked at all.
+            text, stop_reason = STOPPED_REPLY, "cancelled"
+            break
         try:
+            if budget is not None:
+                fit = fit_request(state, working, budget, overhead=overhead, say=say)
+                working = fit.messages
+                if fit.overflow is not None:
+                    text = fit.overflow
+                    stop_reason = "overflow"
+                    break
             completion = complete(state, working, tools)
         except RequestCancelled:
             text, stop_reason = STOPPED_REPLY, "cancelled"
@@ -699,14 +703,14 @@ def run_tool_loop(
             )
             if emit_line is not None and not quiet:
                 emit_line("(tool loop hit max rounds; requesting final answer)")
-            if budget is not None:
-                fit = fit_request(state, working, budget, say=say)
-                working = fit.messages
-                if fit.overflow is not None:
-                    text = fit.overflow
-                    stop_reason = "overflow"
-                    break
             try:
+                if budget is not None:
+                    fit = fit_request(state, working, budget, say=say)
+                    working = fit.messages
+                    if fit.overflow is not None:
+                        text = fit.overflow
+                        stop_reason = "overflow"
+                        break
                 completion = complete(state, working, None)
             except RequestCancelled:
                 text, stop_reason = STOPPED_REPLY, "cancelled"

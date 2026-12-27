@@ -11,6 +11,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
@@ -20,6 +21,7 @@ from backend.cancellable import RequestCancelled, cancel_scope, read_response
 from backend.ollama.backend import chat_complete_result
 from cli.advisor import Advisor, AdvisorBudget, AdvisorConfig
 from cli.agent_runtime import STOPPED_REPLY, run_tool_loop
+from cli.turn_budget import TurnBudget
 
 
 class _SlowServer(ThreadingHTTPServer):
@@ -152,6 +154,34 @@ class CancellableRequestTests(unittest.TestCase):
             self.assertRaisesRegex(RuntimeError, "unreachable"),
         ):
             chat_complete_result("m", [], max_new_tokens=8, base_url=url, timeout_s=5)
+
+    def test_a_model_is_not_asked_after_a_stop(self) -> None:
+        cancel = threading.Event()
+        cancel.set()
+        outcome = run_tool_loop(
+            SimpleNamespace(turn_cancel=cancel, quiet=True),
+            [{"role": "user", "content": "hi"}],
+            tools=[],
+            execute_tool=lambda *_a: "",
+            complete_turn=lambda *_a: self.fail("the model was asked"),
+        )
+        self.assertEqual(
+            (outcome.text, outcome.stop_reason), (STOPPED_REPLY, "cancelled")
+        )
+
+    def test_a_stop_during_compaction_in_the_loop_ends_it_as_cancelled(self) -> None:
+        with mock.patch("cli.agent_runtime.fit_request", side_effect=RequestCancelled):
+            outcome = run_tool_loop(
+                SimpleNamespace(turn_cancel=threading.Event(), quiet=True),
+                [{"role": "user", "content": "hi"}],
+                tools=[],
+                execute_tool=lambda *_a: "",
+                complete_turn=lambda *_a: self.fail("the model was asked"),
+                budget=TurnBudget(context_length=1000, reserve=100),
+            )
+        self.assertEqual(
+            (outcome.text, outcome.stop_reason), (STOPPED_REPLY, "cancelled")
+        )
 
     def test_the_tool_loop_ends_as_cancelled(self) -> None:
         def complete(*_args: object) -> object:

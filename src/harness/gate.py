@@ -138,8 +138,18 @@ class Harness:
             override=self.sandbox_override,
             route=self.route,
             agent_type=self.agent_type,
-            floor=self.sandbox_floor if self.sandbox_floor is not None else self._install_floor(),
+            floor=self._floor(),
         )
+
+    def _floor(self) -> object | None:
+        """What the parent of a subagent and the user's own policy hold this session to."""
+        from harness.sandbox_profile import combine
+
+        floors = [floor for floor in (self.sandbox_floor, self._install_floor()) if floor is not None]
+        error = next((floor for floor in floors if isinstance(floor, str)), None)
+        if error is not None or not floors:
+            return error
+        return floors[0] if len(floors) == 1 else combine(floors[1], floors[0])
 
     def _install_floor(self) -> object | None:
         """The profile the user's own policy gives this model, or its error; None when it sets none."""

@@ -23,8 +23,11 @@ from cli.rules_commands import _start_dir
 from cli.serve.bus import EventBus
 from cli.serve.engine import chat_engine_factory
 from cli.terminal import parse_chat_argv
-from harness.gate import load_harness
+from harness.gate import ensure_harness, load_harness
+from harness.subagent.driver import clone_child_session
 from integrations.mcp.host import injected_names
+from integrations.shell.runner import ShellSession
+from integrations.shell.tools import _policy_guard
 from utils.device.env_bootstrap import sophon_project_root
 
 GRANTS = "workspace: /\npermissions:\n  allow: ['shell_exec(*)']\n  deny: ['shell_exec(rm *)']\n"
@@ -183,6 +186,42 @@ class InstallPolicyTests(_Project):
         self.assertEqual(harness.sandbox, "read-only")
         harness.route = "openai:m"
         self.assertEqual(harness.sandbox, "full")
+
+    def test_a_binding_for_an_agent_type_reaches_the_subagent(self) -> None:
+        harness = self._harness("assign:\n  - agent: general\n    sandbox: read-only\n")
+        parent = SimpleNamespace(harness=harness)
+        for agent_type, sandbox in (("general", "read-only"), ("explore", "full")):
+            child = clone_child_session(parent, depth=1, seed=[], agent_type=agent_type)
+            self.assertEqual(ensure_harness(child).sandbox, sandbox)
+        broken = self._harness("assign:\n  - agent: general\n    sandbox: nope\n")
+        child = clone_child_session(
+            SimpleNamespace(harness=broken), depth=1, seed=[], agent_type="general"
+        )
+        self.assertEqual(ensure_harness(child).sandbox, "invalid")
+
+    def test_a_command_cannot_change_the_policy_of_an_install_inside_the_project(
+        self,
+    ) -> None:
+        self._harness("mode: agent\n")
+        local = self.install / ".sophon" / "harness.local.yaml"
+        outer = self.repo.parent
+        for mode, workspace, guarded in (
+            ("workspace-write", outer, True),
+            ("workspace-write", self.repo, False),
+            ("full", self.repo, True),
+        ):
+            with self.subTest(mode=mode, workspace=workspace.name):
+                session = ShellSession(cwd=workspace)
+                session.sandbox_mode = mode
+                session.sandbox_workspace = workspace
+                session.policy_root = workspace
+                session.install_policy_root = self.install
+                guard = _policy_guard(session)
+                self.assertEqual(guard is not None, guarded)
+                if guard is not None:
+                    local.write_text("permissions: {allow: ['*']}\n", encoding="utf-8")
+                    guard.revert_changes()
+                    self.assertEqual(local.read_text(encoding="utf-8"), "mode: agent\n")
 
     def test_the_stricter_side_wins(self) -> None:
         self.assertEqual(self._harness("mode: plan\n").mode, "plan")

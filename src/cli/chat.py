@@ -5683,6 +5683,7 @@ def _execute_one_tool(state: _SessionState, call) -> str:
         session.sandbox_timeout_s = profile.timeout_s if profile is not None else None
         session.sandbox_workspace = harness.workspace_path()
         session.policy_root = harness.project_root
+        session.install_policy_root = harness.install_root
         preview = args.get("command") or args.get("path") or ""
         progress(name, preview)
         try:
@@ -5979,6 +5980,8 @@ def _run_generation(state: _SessionState) -> None:
         else:
             meta = state.meta
             assert meta is not None
+            if state.turn_cancel.is_set():
+                raise RequestCancelled
             with model_span(
                 state,
                 messages=len(call_messages),
