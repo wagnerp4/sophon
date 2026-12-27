@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -210,8 +211,7 @@ def _chat_response(
             )
         except RuntimeError as exc:
             # Some servers and accounts refuse streaming itself. Nothing was generated yet.
-            text = str(exc).lower()
-            if not (text.startswith(("http 400", "http 422")) and "stream" in text):
+            if not re.match(r"HTTP (400|422) on \S+: .*\bstream", str(exc), re.DOTALL | re.IGNORECASE):
                 raise
     return _http_json("POST", url, body=body, headers=headers, timeout_s=timeout_s)
 

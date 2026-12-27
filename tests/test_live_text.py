@@ -239,6 +239,96 @@ class OpenAiStreamTests(_ServerCase):
         )
         self.assertEqual(server.bodies[0]["stream_options"], {"include_usage": True})
 
+    def test_calls_are_never_mixed_up_however_the_server_marks_them(self) -> None:
+        def piece(**fields: object) -> dict:
+            function = {k: fields.pop(k) for k in ("name", "arguments") if k in fields}
+            return {**fields, "function": function}
+
+        first = {"name": "shell_exec", "arguments": ""}
+        second = {"name": "write_file", "arguments": '{"path":'}
+        rest = {"arguments": '"p"}'}
+        want = [("shell_exec", {}), ("write_file", {"path": "p"})]
+        for label, calls in {
+            "same index": [
+                piece(index=0, id="a", **first),
+                piece(index=0, id="b", **second),
+                piece(index=0, **rest),
+            ],
+            "no index": [
+                piece(id="a", **first),
+                piece(id="b", **second),
+                piece(**rest),
+            ],
+            "no index or id": [piece(**first), piece(**second), piece(**rest)],
+            "a new id with each piece": [
+                piece(index=0, id="a", **first),
+                piece(index=1, id="b", **second),
+                piece(index=1, id="c", **rest),
+            ],
+            "id each time": [
+                piece(index=0, id="a", **first),
+                piece(index=1, id="b", **second),
+                piece(index=1, id="b", **rest),
+            ],
+        }.items():
+            for grouped in (False, True):
+                with self.subTest(label, grouped=grouped):
+                    deltas = [calls] if grouped else [[call] for call in calls]
+                    chunks = _sse(
+                        *[_delta(tool_calls=group) for group in deltas],
+                        _delta("tool_calls"),
+                        "[DONE]",
+                    )
+                    result = self.ask(self.serve(chunks)[1], [])
+                    self.assertEqual(
+                        [(c.name, c.arguments) for c in result.tool_calls], want
+                    )
+                    self.assertEqual(
+                        [c.parse_error for c in result.tool_calls], ["", ""]
+                    )
+
+    def test_arguments_of_a_wrong_type_stay_an_error(self) -> None:
+        call = {
+            "index": 0,
+            "id": "a",
+            "function": {"name": "shell_exec", "arguments": ["ls"]},
+        }
+        chunks = _sse(_delta(tool_calls=[call]), _delta("tool_calls"))
+        self.assertIn(
+            "not a JSON object",
+            self.ask(self.serve(chunks)[1], []).tool_calls[0].parse_error,
+        )
+
+    def test_other_shapes_of_text_are_read(self) -> None:
+        for choice in (
+            {"delta": {"content": [{"type": "text", "text": "hi"}]}},
+            {"message": {"content": "hi"}},
+            {"text": "hi"},
+        ):
+            with self.subTest(choice=choice):
+                chunks = _sse({"choices": [{**choice, "finish_reason": "stop"}]})
+                self.assertEqual(self.ask(self.serve(chunks)[1], []).text, "hi")
+
+    def test_a_character_cut_in_two_is_put_together(self) -> None:
+        chunks = _sse(
+            _delta(content="ok \ud83d"), _delta(content="\ude00 \ud83d"), _delta("stop")
+        )
+        seen: list[str] = []
+        self.assertEqual(
+            self.ask(self.serve(chunks)[1], seen).text, "ok \U0001f600 \ufffd"
+        )
+        self.assertEqual(showable("ok \ud83d"), "ok")
+        self.assertEqual(showable("".join(seen) + " "), "ok \U0001f600 \ufffd")
+
+    def test_a_complete_reply_does_not_wait_for_the_connection_to_close(self) -> None:
+        started = time.monotonic()
+        server, url = self.serve(
+            _sse(_delta("stop", content="hi"), "[DONE]"), hold=True
+        )
+        self.assertEqual(self.ask(url, []).text, "hi")
+        self.assertTrue(server.client_left.wait(2))
+        self.assertLess(time.monotonic() - started, 3)
+
     def test_a_server_that_answers_in_one_piece_is_read_too(self) -> None:
         whole = {"choices": [{"message": {"content": "hi"}, "finish_reason": "stop"}]}
         _server, url = self.serve([json.dumps(whole, indent=1).encode()])
@@ -352,15 +442,15 @@ class ModelPartialTests(unittest.TestCase):
         self.log.set_live_listener(self.bus.publish_live)
         with self.span() as call:
             call.live("Hello there ")
-            count, update = self.bus.read_live(0)
+            count, update = self.bus.read_live(0, 99)
             self.assertEqual(
                 (update["type"], update["data"]),
                 ("model.partial", {"text": "Hello there"}),
             )
             self.assertNotIn("seq", update)
-            self.assertEqual(self.bus.read_live(count), (count, None))
+            self.assertEqual(self.bus.read_live(count, 99), (count, None))
             call.record(SimpleNamespace(text="Hello there you"))
-        self.assertIsNone(self.bus.read_live(0)[1])
+        self.assertIsNone(self.bus.read_live(0, 99)[1])
         self.assertNotIn("model.partial", self.file.getvalue())
         records, _lost = self.bus.read_after(0)
         self.assertEqual(records[-1]["data"]["text"]["text"], "Hello there you")
@@ -375,6 +465,12 @@ class ModelPartialTests(unittest.TestCase):
         self.assertEqual(
             (data["error"], data["text"]["text"]), ("RequestCancelled", "Hello there")
         )
+
+    def test_an_update_waits_until_the_reader_has_the_records_before_it(self) -> None:
+        self.bus.publish({"seq": 1, "type": "subagent.start"})
+        self.bus.publish_live({"type": "model.partial"})
+        self.assertEqual(self.bus.read_live(0, 0), (0, None))
+        self.assertEqual(self.bus.read_live(0, 1)[1], {"type": "model.partial"})
 
     def test_an_update_wakes_a_waiting_reader(self) -> None:
         threading.Timer(

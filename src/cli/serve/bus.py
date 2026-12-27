@@ -28,6 +28,7 @@ class EventBus:
         # The newest update of a reply in progress, and how many there were. Not a record.
         self._live: dict[str, Any] | None = None
         self._live_count = 0
+        self._live_after = 0  # the newest record when it came: a reader gets that one first
         self._closed = False
         self._cond = threading.Condition()
 
@@ -39,9 +40,9 @@ class EventBus:
             self._records.append(record)
             self._last_seq = max(self._last_seq, int(record["seq"]))
             event_type = str(record.get("type", ""))
-            if self._live is not None and event_type == "model.response":
-                if record.get("span_id") == self._live.get("span_id"):
-                    self._live = None  # the record replaces it
+            ends = event_type == "model.response" and self._live is not None
+            if ends and record.get("span_id") == self._live.get("span_id"):
+                self._live = None  # the record replaces it
             if event_type in LATEST_TYPES:
                 self._latest[event_type] = record
             self._cond.notify_all()
@@ -53,14 +54,18 @@ class EventBus:
                 return
             self._live = update
             self._live_count += 1
+            self._live_after = self._last_seq
             self._cond.notify_all()
 
-    def read_live(self, seen: int) -> tuple[int, dict[str, Any] | None]:
+    def read_live(self, seen: int, after: int) -> tuple[int, dict[str, Any] | None]:
         """The newest update and its number, or None for it when it is gone or its number is seen.
 
-        Read the records first: an update still held then belongs to a reply they do not end.
+        after is the last record the reader has. An update that came after a later one is held
+        back until then: that record may say which reply, or whose, the update belongs to.
         """
         with self._cond:
+            if self._live is not None and self._live_after > after:
+                return seen, None
             return self._live_count, self._live if self._live_count != seen else None
 
     def read_after(self, after: int) -> tuple[list[dict[str, Any]], int | None]:

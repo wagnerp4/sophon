@@ -11,6 +11,7 @@ import re
 import time
 from collections.abc import Callable
 
+from backend.live_text import whole_characters
 from cli.host.event_log import MAX_TEXT_CHARS, redact_text
 
 # An update every 0.1 s, and slower for a long text, which costs more to send and to draw.
@@ -19,12 +20,17 @@ CHARS_PER_EXTRA_S = 40_000
 # Text from here on may be a tool call the model writes as text. It is not part of the answer.
 _CALL_START = re.compile(r"<tool_call>|<function=|<parameter=", re.IGNORECASE)
 # The last word may not be complete: it could be the start of a key, or of a call marker.
+_HALVES = "".join(
+    chr(code) for code in range(0xD800, 0xDC00)
+)  # a character still cut in two
 _WORD = "".join(chr(code) for code in range(0x21, 0x7F))
 
 
 def showable(text: str) -> str:
     """The part of an unfinished reply that can be shown: no half words, tool calls or secrets."""
-    text = text.lstrip()[:MAX_TEXT_CHARS].rstrip(_WORD)
+    text = (
+        whole_characters(text.rstrip(_HALVES)).lstrip()[:MAX_TEXT_CHARS].rstrip(_WORD)
+    )
     if text.startswith("```"):
         opening, _, inside = text.partition("\n")
         if opening.strip("` \t").lower() in ("", "json") and inside.lstrip()[:1] in (

@@ -120,7 +120,7 @@ class _Handler(BaseHTTPRequestHandler):
                 for record in records:
                     self._frame(str(record["type"]), record, int(record["seq"]))
                     after = int(record["seq"])
-                live_seen, update = bus.read_live(live_seen)
+                live_seen, update = bus.read_live(live_seen, after)
                 if update is not None:
                     # No id: a client that reconnects resumes after the last record.
                     self._frame(str(update["type"]), update, None)

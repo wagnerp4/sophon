@@ -65,9 +65,10 @@ def read_response(request: urllib.request.Request, *, timeout_s: float) -> bytes
 
 
 def read_lines(
-    request: urllib.request.Request, *, timeout_s: float, on_line: Callable[[bytes], None]
+    request: urllib.request.Request, *, timeout_s: float, on_line: Callable[[bytes], bool]
 ) -> None:
-    """Hand each line of the response to on_line, on this thread, as it arrives.
+    """Hand each line of the response to on_line, on this thread, as it arrives, until the
+    response ends or on_line returns True. A server may keep the connection open after that.
 
     Raises what urlopen raises, RequestCancelled after a stop, what on_line raises, and
     TimeoutError when the whole reply took longer than timeout_s: a server that keeps sending
@@ -91,8 +92,8 @@ def read_lines(
                 break
             if time.monotonic() > deadline:
                 raise TimeoutError(f"the reply took longer than {timeout_s:g}s")
-            if line:
-                on_line(line)
+            if line and on_line(line):
+                return
     finally:
         if not running.done.is_set():
             running.abandon()

@@ -57,6 +57,24 @@ def _error_text(error: object) -> str:
     return str(message or error)
 
 
+def _text(content: object) -> str:
+    """The text of a piece: a string, or a list of parts that hold some."""
+    if isinstance(content, list):
+        parts = [
+            part.get("text") if isinstance(part, dict) else part for part in content
+        ]
+        return "".join(part for part in parts if isinstance(part, str))
+    return content if isinstance(content, str) else ""
+
+
+def whole_characters(text: str) -> str:
+    """Text whose pieces may have cut a character in half (as UTF-16 surrogates), with the halves
+    joined. A half without the other one becomes the replacement character."""
+    if text.isascii():
+        return text
+    return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+
+
 class OllamaStream:
     """Puts Ollama's NDJSON chunks together into the object it sends without streaming."""
 
@@ -68,10 +86,11 @@ class OllamaStream:
         self._role = ""
         self._last: dict[str, Any] | None = None
 
-    def feed(self, raw: bytes) -> None:
+    def feed(self, raw: bytes) -> bool:
+        """Take one line. True when the reply is complete and nothing more is worth waiting for."""
         line = raw.decode("utf-8", errors="replace").strip()
         if not line:
-            return
+            return False
         item = _object(line)
         if item.get("error"):
             raise StreamError(_error_text(item["error"]))
@@ -88,16 +107,17 @@ class OllamaStream:
                 self._on_text(text)
         if item.get("done"):
             self._last = item
+        return self._last is not None
 
     def result(self) -> dict[str, Any]:
         if self._last is None:
             raise StreamError("the reply ended before it was complete")
         message: dict[str, Any] = {
             "role": self._role,
-            "content": "".join(self._content),
+            "content": whole_characters("".join(self._content)),
         }
         if self._thinking:
-            message["thinking"] = "".join(self._thinking)
+            message["thinking"] = whole_characters("".join(self._thinking))
         if self._calls:
             message["tool_calls"] = self._calls
         return {**self._last, "message": message}
@@ -114,26 +134,27 @@ class OpenAiStream:
     def __init__(self, on_text: OnText) -> None:
         self._on_text = on_text
         self._parts: dict[str, list[str]] = {key: [] for key in self._TEXT_KEYS}
-        self._calls: dict[int, dict[str, Any]] = {}
+        self._calls: list[dict[str, Any]] = []
         self._finish: object = None
         self._usage: object = None
         self._done = False
         self._events = 0
         self._plain: list[str] = []
 
-    def feed(self, raw: bytes) -> None:
+    def feed(self, raw: bytes) -> bool:
+        """Take one line. True when the reply is complete and nothing more is worth waiting for."""
         line = raw.decode("utf-8", errors="replace").strip()
         if not line.startswith("data:"):
             if self._events == 0:
                 self._plain.append(line)
-            return
+            return False
         self._events += 1
         body = line[len("data:") :].strip()
         if body == "[DONE]":
             self._done = True
-            return
+            return True
         if not body:
-            return
+            return False
         item = _object(body)
         if item.get("error"):
             raise StreamError(_error_text(item["error"]))
@@ -142,48 +163,69 @@ class OpenAiStream:
         choices = item.get("choices")
         if isinstance(choices, list) and choices and isinstance(choices[0], dict):
             self._choice(choices[0])
+        return False
 
     def _choice(self, choice: dict[str, Any]) -> None:
         if choice.get("finish_reason") is not None:
             self._finish = choice["finish_reason"]
         delta = choice.get("delta")
         if not isinstance(delta, dict):
-            return
+            # Some servers put a whole message, or plain text, where the pieces belong.
+            delta = choice.get("message")
+        if not isinstance(delta, dict):
+            delta = {"content": choice.get("text")}
         for key, parts in self._parts.items():
-            text = delta.get(key)
-            if isinstance(text, str) and text:
+            text = _text(delta.get(key))
+            if text:
                 parts.append(text)
                 if key == "content":
                     self._on_text(text)
         calls = delta.get("tool_calls")
-        for position, call in enumerate(calls if isinstance(calls, list) else []):
+        for call in calls if isinstance(calls, list) else []:
             if isinstance(call, dict):
-                self._call(position, call)
+                self._call(call)
 
-    def _call(self, position: int, call: dict[str, Any]) -> None:
+    def _call(self, call: dict[str, Any]) -> None:
         """One piece of a tool call: the name comes first, the arguments in pieces after it."""
-        index = call.get("index")
-        if not isinstance(index, int):
-            # No index (some servers send whole calls): a new id starts a new call.
-            known = [
-                i
-                for i, held in self._calls.items()
-                if held["id"] and held["id"] == call.get("id")
-            ]
-            index = (
-                known[0] if known else len(self._calls) if call.get("id") else position
-            )
-        held = self._calls.setdefault(index, {"id": "", "name": "", "arguments": []})
-        held["id"] = held["id"] or str(call.get("id") or "")
         function = call.get("function")
-        if not isinstance(function, dict):
-            return
-        held["name"] = held["name"] or str(function.get("name") or "")
+        function = function if isinstance(function, dict) else {}
+        call_id, name = str(call.get("id") or ""), str(function.get("name") or "")
+        index = call.get("index") if isinstance(call.get("index"), int) else None
+        held = self._continued(index, call_id, name)
+        if held is None:
+            held = {
+                "index": index,
+                "id": call_id,
+                "name": "",
+                "arguments": [],
+                "other": None,
+            }
+            self._calls.append(held)
+        if name and name != held["name"]:
+            held["name"] += name
         arguments = function.get("arguments")
-        if isinstance(arguments, dict):
-            arguments = json.dumps(arguments, ensure_ascii=False)
         if isinstance(arguments, str):
             held["arguments"].append(arguments)
+        elif arguments is not None:
+            held["other"] = (
+                arguments  # an object, or a type the reader reports as an error
+            )
+
+    def _continued(
+        self, index: int | None, call_id: str, name: str
+    ) -> dict[str, Any] | None:
+        """The call this piece goes on with, or None for a new one. In doubt it is a new one: two
+        calls taken for one would run a tool with the arguments of another."""
+        known = [held for held in self._calls if call_id and held["id"] == call_id]
+        if known or (call_id and name):
+            return known[0] if known else None
+        same = [held for held in self._calls if index is None or held["index"] == index]
+        if not same:
+            return None
+        begun = bool(same[-1]["arguments"]) or same[-1]["other"] is not None
+        if name and (index is None or (begun and name != same[-1]["name"])):
+            return None
+        return same[-1]
 
     def result(self) -> dict[str, Any]:
         if self._events == 0:
@@ -191,7 +233,9 @@ class OpenAiStream:
         if self._finish is None and not self._done:
             raise StreamError("the reply ended before it was complete")
         message: dict[str, Any] = {
-            key: "".join(parts) for key, parts in self._parts.items() if parts
+            key: whole_characters("".join(parts))
+            for key, parts in self._parts.items()
+            if parts
         }
         if self._calls:
             message["tool_calls"] = [
@@ -200,10 +244,12 @@ class OpenAiStream:
                     "type": "function",
                     "function": {
                         "name": held["name"],
-                        "arguments": "".join(held["arguments"]),
+                        "arguments": held["other"]
+                        if held["other"] is not None
+                        else "".join(held["arguments"]),
                     },
                 }
-                for _index, held in sorted(self._calls.items())
+                for held in self._calls
             ]
         response: dict[str, Any] = {
             "choices": [{"message": message, "finish_reason": self._finish}]
