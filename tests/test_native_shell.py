@@ -94,6 +94,7 @@ class FakeWebview(ModuleType):
         self.start_debug: list[bool] = []
         self.started_with: list[tuple[object, tuple]] = []
         self.started_gui: list[object] = []
+        self.started_icon: list[str | None] = []
 
     def create_window(self, title: str, **kwargs: object) -> FakeWindow:
         window = FakeWindow(title=title, **kwargs)
@@ -106,7 +107,9 @@ class FakeWebview(ModuleType):
         args: tuple = (),
         debug: bool = False,
         gui: object = None,
+        icon: str | None = None,
     ) -> None:
+        self.started_icon.append(icon)
         self.start_debug.append(debug)
         self.started_gui.append(gui)
         if func is not None:
@@ -173,6 +176,22 @@ class WindowOptionTests(unittest.TestCase):
         with mock.patch.object(shell.sys, "platform", "darwin"):
             self._open()
         self.assertEqual(self.webview.started_gui, [None])
+
+    def test_macos_shows_the_sophon_icon_in_the_dock(self) -> None:
+        for platform, name in (("darwin", "sophon-macos-1024.png"), ("linux", None)):
+            with (
+                self.subTest(platform=platform),
+                mock.patch.object(shell.sys, "platform", platform),
+            ):
+                self.webview.started_icon.clear()
+                self._open()
+                shell.show_startup_error(self.webview, "<p>no</p>")
+                self.assertEqual(
+                    [icon and Path(icon).name for icon in self.webview.started_icon],
+                    [name, name],
+                )
+                for icon in filter(None, self.webview.started_icon):
+                    self.assertTrue(Path(icon).is_file())
 
     def test_the_dev_tools_stay_off_unless_the_debug_flag_is_set(self) -> None:
         self._open()
