@@ -18,7 +18,7 @@ if str(_SRC) not in sys.path:
 from cli.approval_registry import ApprovalRegistry
 from cli.rules_commands import read_trusted_roots
 from cli.serve.bus import EventBus
-from cli.serve.controls import ChangeRefused, Choices
+from cli.serve.controls import ChangeRefused, Choices, start_with
 from cli.serve.engine import chat_engine_factory
 from cli.serve.saved_chats import settings_path
 from cli.serve.sessions import SessionBusy, SessionStore
@@ -177,6 +177,7 @@ class ControlsTests(unittest.TestCase):
         choices = Choices()
         choices.access = "read-only"
         engine = self.engine(choices)
+        engine.change("model", {"name": "ollama:small:1b"})
         self.policy(assign + "sandboxes:\n  read-only: {mode: full}\n")
         for chat in (engine, self.engine(choices)):
             chat._state.harness.reload()
@@ -192,10 +193,10 @@ class ControlsTests(unittest.TestCase):
         engine = self.engine()
 
         def switch(state, target: str) -> None:
-            state.server_model = {"ollama:foo": "Foo"}.get(target, "small:1b")
+            state.server_model = {"ollama:foo": "other"}.get(target, "small:1b")
 
         with (
-            mock.patch.dict(MODELS, {"ollama": ["small:1b", "Foo", "foo"]}),
+            mock.patch.dict(MODELS, {"ollama": ["small:1b", "foo"]}),
             mock.patch("cli.chat.switch_session_model", switch),
             self.assertRaises(ChangeRefused),
         ):
@@ -205,13 +206,37 @@ class ControlsTests(unittest.TestCase):
             (facts["model"], facts["sandbox_profile"]), ("small:1b", "read-only")
         )
 
-    def test_a_wider_choice_does_not_reach_older_chats(self) -> None:
-        self.policy("sandbox: read-only\n")
-        choices = Choices()
-        old = self.engine(choices)
-        choices.access = "full"
-        old.change("model", {"name": "ollama:big:26b"})
-        self.assertEqual(old.facts()["sandbox_profile"], "read-only")
+    def test_a_choice_does_not_reach_older_chats(self) -> None:
+        for sandbox, expected in (("read-only", "read-only"), ("missing", None)):
+            self.policy(f"sandbox: {sandbox}\n")
+            for choice in ("full", "gone"):
+                choices = Choices()
+                old = self.engine(choices)
+                choices.access = choice
+                old.change("model", {"name": "ollama:big:26b"})
+                with self.subTest(sandbox=sandbox, choice=choice):
+                    self.assertEqual(old.facts()["sandbox_profile"], expected)
+
+    def test_names_that_differ_only_in_case_do_not_switch(self) -> None:
+        engine = self.engine()
+        with (
+            mock.patch.dict(MODELS, {"ollama": ["small:1b", "Foo", "foo"]}),
+            mock.patch("cli.chat.switch_session_model") as switch,
+            self.assertRaises(ChangeRefused),
+        ):
+            engine.change("model", {"name": "ollama:foo"})
+        switch.assert_not_called()
+
+    def test_a_workspace_that_cannot_be_does_not_stop_a_chat(self) -> None:
+        path = self.root / "settings.json"
+        path.write_text('{"model": "ollama:big:26b"}', encoding="utf-8")
+        for error in (RuntimeError, ValueError):
+            with mock.patch(
+                "harness.gate.Harness.workspace_path", side_effect=error("x")
+            ):
+                choices = Choices(path)
+                self.assertIsNone(choices.model_for(self.project, None))
+                start_with(self.engine()._state, choices)
 
     def test_a_named_model_that_is_missing_is_said(self) -> None:
         engine = self.engine(None, "--model", "nope")
