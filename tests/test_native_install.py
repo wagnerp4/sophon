@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import plistlib
 import shlex
 import struct
@@ -90,10 +91,10 @@ class MacOSAppTests(unittest.TestCase):
             launcher.read_text(encoding="utf-8"), posix_launcher_text(SPEC)
         )
         self.assertTrue(launcher.stat().st_mode & 0o111)
-        self.assertEqual(
-            self.icns_calls,
-            [(PNG_MACOS_1024, self.app / "Contents" / "Resources" / "Sophon.icns")],
-        )
+        ((source, target),) = self.icns_calls
+        self.assertEqual(source, PNG_MACOS_1024)
+        self.assertEqual(target.name, "Sophon.icns")
+        self.assertTrue((self.app / "Contents" / "Resources" / "Sophon.icns").is_file())
 
     def test_installing_twice_gives_the_same_bundle(self) -> None:
         write_macos_app(SPEC, self.app, make_icns=self._fake_icns)
@@ -108,6 +109,10 @@ class MacOSAppTests(unittest.TestCase):
             plistlib.dumps({"CFBundleIdentifier": "local.other"}),
             b"junk",
             b"<plist>",
+            b"<plist><date>zz</date></plist>",
+            b'<?xml version="1.0" encoding="foo"?><plist/>',
+            b"<plist>" + b"<array>" * 5000 + b"</array>" * 5000 + b"</plist>",
+            b" " * 1_000_001,
             None,
         ):
             with self.subTest(plist=plist):
@@ -125,6 +130,46 @@ class MacOSAppTests(unittest.TestCase):
                         home=self.app.parents[1], state_dir=self.app.parents[1]
                     )
                 self.assertTrue(contents.is_dir())
+
+    def test_a_link_named_sophon_is_left_alone(self) -> None:
+        real = self.app.parent / "Elsewhere.app"
+        write_macos_app(SPEC, real, make_icns=self._fake_icns)
+        for target in (real, self.app.parent / "missing.app"):
+            with self.subTest(target=target.name):
+                self.app.unlink(missing_ok=True)
+                self.app.symlink_to(target)
+                with self.assertRaises(ForeignApp):
+                    write_macos_app(SPEC, self.app, make_icns=self._fake_icns)
+                with (
+                    mock.patch("sys.platform", "darwin"),
+                    self.assertRaises(ForeignApp),
+                ):
+                    entries.uninstall(
+                        home=self.app.parents[1], state_dir=self.app.parents[1]
+                    )
+                self.assertTrue(self.app.is_symlink())
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs named pipes")
+    def test_a_pipe_in_place_of_the_plist_does_not_block(self) -> None:
+        (self.app / "Contents").mkdir(parents=True)
+        os.mkfifo(self.app / "Contents" / "Info.plist")
+        with self.assertRaises(ForeignApp):
+            write_macos_app(SPEC, self.app, make_icns=self._fake_icns)
+
+    def test_a_failed_install_keeps_the_earlier_app_and_leaves_no_partial_one(
+        self,
+    ) -> None:
+        def fail(_png: Path, _icns: Path) -> None:
+            raise OSError("disk full")
+
+        with self.assertRaises(OSError):
+            write_macos_app(SPEC, self.app, make_icns=fail)
+        self.assertEqual(list(self.app.parent.iterdir()), [])
+        write_macos_app(SPEC, self.app, make_icns=self._fake_icns)
+        with self.assertRaises(OSError):
+            write_macos_app(SPEC, self.app, make_icns=fail)
+        self.assertEqual(list(self.app.parent.iterdir()), [self.app])
+        self.assertTrue((self.app / "Contents" / "Info.plist").is_file())
 
     def test_a_different_environment_replaces_the_launcher(self) -> None:
         write_macos_app(SPEC, self.app, make_icns=self._fake_icns)

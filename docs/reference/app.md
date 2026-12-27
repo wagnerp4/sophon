@@ -101,7 +101,7 @@ Be clear about what has been run and what has not:
 
 ## Double-click app
 
-`sophon-cli app --install` adds a double-click Sophon for this installation. It starts the same window, from the same environment that ran `--install`, so it uses the installed code and needs no bundled Python. It is not an installer: nothing is signed, and the entry is removed with `--uninstall`. On macOS, a `Sophon.app` that `--install` did not write is never replaced or removed; the command says so and stops.
+`sophon-cli app --install` adds a double-click Sophon for this installation. It starts the same window, from the same environment that ran `--install`, so it uses the installed code and needs no bundled Python. It is not an installer: nothing is signed, and the entry is removed with `--uninstall`. On macOS, a `Sophon.app` that `--install` did not write (or a link with that name) is never replaced or removed; the command says so and stops. A failed `--install` keeps the earlier app.
 
 ```bash
 uv run sophon-cli app --install      # or --uninstall

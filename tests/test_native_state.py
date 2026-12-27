@@ -55,6 +55,22 @@ class GeometryTests(unittest.TestCase):
         )
         self.assertEqual(load_geometry(self.path), WindowGeometry(1100, 700))
 
+    def test_fractions_from_an_earlier_version_are_rounded(self) -> None:
+        self.path.write_text(
+            '{"width": 1100.0, "height": 720.4, "x": 224.0, "y": 129.7}',
+            encoding="utf-8",
+        )
+        self.assertEqual(load_geometry(self.path), WindowGeometry(1100, 720, 224, 130))
+
+    def test_infinite_and_deeply_nested_values_fall_back_to_the_default(self) -> None:
+        for text in (
+            '{"width": Infinity, "height": NaN, "x": 1, "y": 1}',
+            "[" * 100_000,
+        ):
+            with self.subTest(text=text[:20]):
+                self.path.write_text(text, encoding="utf-8")
+                self.assertEqual(load_geometry(self.path), WindowGeometry())
+
     def test_a_damaged_file_falls_back_to_the_default(self) -> None:
         self.path.write_text("{not json")
         with self.assertLogs("cli.native.state", level="WARNING"):

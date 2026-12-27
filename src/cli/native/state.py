@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import os
 import threading
 from dataclasses import dataclass
@@ -46,7 +47,7 @@ def load_geometry(path: Path) -> WindowGeometry:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return WindowGeometry()
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         log.warning("ignoring window state in %s: %s", path, exc)
         return WindowGeometry()
     geometry = _geometry_from_json(raw)
@@ -59,8 +60,11 @@ def load_geometry(path: Path) -> WindowGeometry:
 def _geometry_from_json(raw: object) -> WindowGeometry | None:
     if not isinstance(raw, dict):
         return None
-    width, height = raw.get("width"), raw.get("height")
-    x, y = raw.get("x"), raw.get("y")
+    # Earlier versions saved the fractional points that macOS reports.
+    width, height, x, y = (
+        round(value) if isinstance(value, float) and math.isfinite(value) else value
+        for value in (raw.get(name) for name in ("width", "height", "x", "y"))
+    )
     if not _is_int_in(width, MIN_SIZE[0], _MAX_SIZE) or not _is_int_in(
         height, MIN_SIZE[1], _MAX_SIZE
     ):
@@ -84,7 +88,8 @@ def _is_int_in(value: object, low: int, high: int) -> bool:
 def save_geometry(path: Path, geometry: WindowGeometry) -> None:
     """Write the geometry atomically, so a crash never leaves a half-written file."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".json.tmp")
+    # Two windows are two processes, so each needs a temporary file of its own.
+    temporary = path.with_suffix(f".{os.getpid()}.tmp")
     with _save_lock:
         temporary.write_text(json.dumps(geometry.to_json()), encoding="utf-8")
         os.replace(temporary, path)

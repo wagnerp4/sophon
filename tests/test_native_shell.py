@@ -276,6 +276,7 @@ class QuitAndMissingShellTests(unittest.TestCase):
 
     def test_a_missing_webview_names_the_install_command(self) -> None:
         with (
+            mock.patch.object(shell, "name_macos_app"),
             mock.patch.dict(sys.modules, {"webview": None}),
             self.assertRaises(ShellMissing) as caught,
         ):
@@ -286,7 +287,11 @@ class QuitAndMissingShellTests(unittest.TestCase):
 
     def test_the_webview_module_is_returned_when_installed(self) -> None:
         fake = FakeWebview()
-        with mock.patch.dict(sys.modules, {"webview": fake}):
+        # A first PyObjC import inside patch.dict would be undone, and objc cannot load twice.
+        with (
+            mock.patch.object(shell, "name_macos_app"),
+            mock.patch.dict(sys.modules, {"webview": fake}),
+        ):
             self.assertIs(load_webview(), fake)
 
 
