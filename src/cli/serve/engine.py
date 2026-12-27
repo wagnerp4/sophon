@@ -85,6 +85,7 @@ def serve_io(emit: Callable[[str], None]) -> Any:
         on_choice=lambda _title, _options, _timeout: no_choice(),
         on_pick_model=lambda _title: None,
         on_setup_choice=lambda _text: "",
+        takes_commands=False,
     )
 
 
