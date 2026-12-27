@@ -35,9 +35,11 @@ const review = createReview({
   get: (path) => api("GET", `/api/sessions/${encodeURIComponent(state.currentId)}/${path}`),
   ask: async (source) => {
     const id = state.currentId;
-    await api("POST", `/api/sessions/${encodeURIComponent(id)}/review`, { source, focus: $("message").value.trim() });
-    $("message").value = "";
+    const focus = $("message").value.trim();
+    await api("POST", `/api/sessions/${encodeURIComponent(id)}/review`, { source, focus });
+    if ($("message").value.trim() === focus) $("message").value = "";
     fitMessage();
+    if (id !== state.currentId) return;
     setMode("workspace");
   },
   report: (error) => report(error),
@@ -486,7 +488,7 @@ function renderSettings(facts) {
 
 function focusApproval(requestId) {
   const card = document.querySelector(`.approval[data-request-id="${CSS.escape(requestId)}"]`);
-  if (!card) return;
+  if (!card || $("transcript").hidden) return; // it gets the focus once the chat shows
   state.focusRequest = null;
   // Someone who is typing keeps the message box; the card is still there to click.
   if ($("message").value === "" && document.activeElement !== card) {

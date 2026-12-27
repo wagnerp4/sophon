@@ -123,7 +123,8 @@ class ServeAppTests(unittest.TestCase):
     def test_a_review_shows_changes_and_starts_a_turn(self) -> None:
         from integrations.git_diff import DiffError
 
-        session_id = self.new_session()
+        reply = self.call("POST", "/api/sessions", body={})  # it takes its name from the first message
+        session_id = json.loads(reply.body)["id"]
         engine, path = self.engines[0], f"/api/sessions/{session_id}/review"
         engine.review = lambda source: {"source": source}
         engine.pulls = lambda: [{"number": 1}]
@@ -138,6 +139,8 @@ class ServeAppTests(unittest.TestCase):
         self.assertEqual(reply.status, 202)
         self.wait_idle(session_id)
         self.assertEqual(ran, [("long branch locks", "Review it")])
+        listed = json.loads(self.call("GET", "/api/sessions").body)["sessions"]
+        self.assertEqual([chat["title"] for chat in listed if chat["id"] == session_id], ["Review it"])
 
         def refuse(*_args: object) -> None:
             raise DiffError("there are no changes to review")

@@ -132,6 +132,7 @@ export function createReview({ get, ask, report }) {
   let split = false;
   let project = null;
   let loading = 0;
+  let said = "";
 
   async function load(next = source) {
     const turn = (loading += 1);
@@ -149,7 +150,8 @@ export function createReview({ get, ask, report }) {
     }
   }
 
-  function render(message) {
+  function render(message = said) {
+    said = message;
     const name = data ? data.title : LOCAL.find((row) => row.value === source)?.label || source.replace("pr:", "#");
     $("review-source").textContent = showHidden(name);
     $("review-ask").disabled = !data?.files.length;
@@ -208,16 +210,18 @@ export function createReview({ get, ask, report }) {
       });
       $("review-split").addEventListener("click", () => {
         split = !split;
-        render("");
+        render();
       });
       $("review-reload").addEventListener("click", () => load());
       $("review-ask").addEventListener("click", askNow);
     },
     // Reads local changes anew each time the view opens; a pull request stays until Refresh.
     show(root) {
-      if (root !== project) source = "changes";
-      if (root !== project || !data || !source.startsWith("pr:")) load();
-      project = root;
+      // The facts of a chat can come later than the click, and then the project is not known yet.
+      const moved = Boolean(root && project && root !== project);
+      if (moved) source = "changes";
+      if (moved || !data || !source.startsWith("pr:")) load();
+      if (root) project = root;
     },
     ask: askNow,
   };

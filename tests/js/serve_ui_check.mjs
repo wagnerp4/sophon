@@ -1,7 +1,7 @@
 // Checks the workspace page's pure modules: the event reducer and the SSE frame parser.
 // Run by tests/test_serve_ui_js.py when node is installed. Exits non-zero on the first failure.
 import assert from "node:assert/strict";
-import { pullRows, sideBySide, sourceRows, summary } from "../../src/cli/serve/static/js/review.js";
+import { createReview, pullRows, sideBySide, sourceRows, summary } from "../../src/cli/serve/static/js/review.js";
 import { accessLabel, accessRows, contextLabel, contextRows, keyNote, modelRows, projectRows, reasoningLabel, reasoningRows } from "../../src/cli/serve/static/js/controls.js";
 import { RUN_END, applyRecord, emptyView, pendingApprovals, persistAllowed } from "../../src/cli/serve/static/js/model.js";
 import { parseBlocks, parseInline } from "../../src/cli/serve/static/js/markdown.js";
@@ -466,6 +466,39 @@ function run(records) {
   view.items.shift();
   renderTerminal(terminal, view);
   assert.match(terminal.textContent, /Switch to Chat/);
+
+  // The Review view keeps what it says while it loads, and a chosen pull request when facts come late.
+  const page = {};
+  const clicks = {};
+  document.getElementById = (id) => {
+    page[id] ||= Object.assign(new Node("div"), { addEventListener: (_type, run) => { clicks[id] = run; } });
+    return page[id];
+  };
+  const asked = [];
+  const answers = [];
+  const review = createReview({ get: (path) => { asked.push(path); return new Promise((resolve, reject) => answers.push({ resolve, reject })); }, ask: async () => {}, report: () => {} });
+  review.start();
+  review.show(undefined);
+  assert.match(page["review-diff"].textContent, /Reading the changes/);
+  clicks["review-split"]();
+  assert.match(page["review-diff"].textContent, /Reading the changes/);
+  answers[0].reject(new Error("no git"));
+  await new Promise((resolve) => setTimeout(resolve));
+  clicks["review-split"]();
+  assert.match(page["review-diff"].textContent, /no git/);
+  clicks["review-reload"]();
+  const hidden = "a\u202eb";
+  answers[1].resolve({ source: "changes", title: "T", note: "", cut: false, files: [{ path: hidden, old_path: "", status: "changed", note: "", added: 1, removed: 0, hunks: [{ header: hidden, lines: [["+", null, 1, hidden]] }] }] });
+  await new Promise((resolve) => setTimeout(resolve));
+  for (const split of [false, true]) {
+    assert.equal(page["review-diff"].textContent.includes("\u202e"), false, `split ${split}`);
+    assert.equal(page["review-diff"].textContent.split("a\\u202eb").length, 4);
+    clicks["review-split"]();
+  }
+  review.show("/work/demo");
+  review.show("/work/demo");
+  review.show("/work/other");
+  assert.equal(asked.every((path) => path === "review?source=changes"), true);
 }
 
 console.log("serve ui checks passed");

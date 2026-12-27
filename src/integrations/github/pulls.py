@@ -82,7 +82,10 @@ def _pull(item: Any) -> Pull | None:
 
     def text(value: Any, key: str) -> str:
         found = value.get(key) if isinstance(value, dict) else None
-        return found if isinstance(found, str) else ""
+        # JSON can hold half a character, which no reply could carry.
+        return (
+            found.encode("utf-8", "replace").decode() if isinstance(found, str) else ""
+        )
 
     return Pull(
         item["number"], text(item, "title"), text(item.get("user"), "login"),

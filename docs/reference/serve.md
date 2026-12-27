@@ -88,10 +88,15 @@ All paths are under `/api`. Replies are JSON unless noted. Every API request nee
 | `POST /api/sessions/{id}/messages` | `{"text": "..."}`, 16 000 characters at most | `202 {"turn": n}`. `409` while a turn runs. `400` for an empty text or a slash command, which runs in the terminal only. |
 | `GET /api/sessions/{id}/events?after=N` | | Server-Sent Events, described below. `Last-Event-ID` is used when present. |
 | `GET /api/sessions/{id}/snapshot` | | `{session, facts, latest, last_seq}`: see below. |
-| `GET /api/sessions/{id}/options` | | `{models, access, rules}`: what can be chosen, what is chosen now, and the text of `AGENTS.md`. |
-| `POST /api/sessions/{id}/model` | `{"name": "ollama:..."}` | `200 {facts}`. `400` for a name that `options` does not offer, `409` while a turn runs. |
+| `GET /api/sessions/{id}/options` | | `{models, context, reasoning, access, rules, ...}`: what can be chosen, what is chosen now, and the text of `AGENTS.md`. A model with `asks: true` runs in the cloud. |
+| `POST /api/sessions/{id}/model` | `{"name": "ollama:..."}`, and `"cloud": true` for a model with `asks` | `200 {facts}`. `400` for a name that `options` does not offer, `409` while a turn runs. |
+| `POST /api/sessions/{id}/context` | `{"name": "16384"}` or `default` | The same. |
+| `POST /api/sessions/{id}/reasoning` | `{"name": "high"}` or `default` | The same. |
 | `POST /api/sessions/{id}/access` | `{"name": "read-only"}` | The same. |
 | `POST /api/sessions/{id}/rules` | `{"root": "...", "trusted": bool}` | The same. `root` must be the project that `options` named. |
+| `GET /api/sessions/{id}/review?source=S` | | `{source, title, note, cut, files}`: what changed. `S` is `changes`, `branch` or `pr:NUMBER`. Only `pr:NUMBER` asks GitHub. `400` with the reason when it cannot be read. |
+| `GET /api/sessions/{id}/pulls` | | `{"pulls": [{number, title, author, branch, base, draft, body}]}`, the open ones on GitHub, at most 50. `body` is always empty here. |
+| `POST /api/sessions/{id}/review` | `{"source": "changes", "focus": "..."}` (`focus` is optional) | `202 {"turn": n}`: the model reviews the change. `409` while a turn runs. |
 | `POST /api/sessions/{id}/interrupt` | `{}` | `200 {"running": bool}`. Ends a running model request, denies waiting approvals, and stops the turn before its next step; the run then ends as `cancelled`. |
 | `POST /api/approval/{request_id}` | `{"decision": "once" \| "persist" \| "deny"}` | `200 {"ok": true}`. `404` for an unknown, expired or already-answered id, a `persist` that is not offered, or a `once` or `persist` for a request that was cut (`summary_cut`); nothing changes. |
 | `GET /` and the static files | | The workspace page. No token needed; no data. |
@@ -141,9 +146,9 @@ While a turn runs, nothing can be changed. Thinking and context belong to one mo
 
 The Review tab shows what changed, in one column or side by side, and asks the model to review it.
 
-- **What is shown.** Uncommitted changes (with new files that git does not ignore), this branch against the main branch, or an open pull request of the project's repo on GitHub. The name at the top left is the menu. GitHub is asked only when you choose pull requests there. Sophon uses `SOPHON_GITHUB_TOKEN` or `GH_TOKEN` from `.env`, else the login of the GitHub CLI (`gh auth login`).
+- **What is shown.** At most 5 MB, 500 files and 30 000 lines; the page says when there is more. Uncommitted changes (with new files that git does not ignore), this branch against the main branch, or an open pull request of the project's repo on GitHub. The name at the top left is the menu. GitHub is asked only when you choose pull requests there. Sophon uses `SOPHON_GITHUB_TOKEN` or `GH_TOKEN` from `.env`, else the login of the GitHub CLI (`gh auth login`).
 - **Review with Sophon** sends the change to this chat's model and goes to the chat. What you type in the message box first tells it what to look at in particular. The change takes at most half of the model's context: code goes in first, then tests, then documents, and the chat says how many files did not fit. A larger context or a smaller change helps.
-- Nothing is written: no file changes, no comment on GitHub. Text that looks like a key is masked. A pull request can come from a stranger, so the model is told to treat it as data; with **Read only** access its commands cannot write files either.
+- Nothing is written: no file changes, no comment on GitHub. Private keys, bearer tokens and keys that start like those of GitHub, OpenAI, Anthropic or Hugging Face are masked; other secrets are not recognized. A pull request can come from a stranger, so the model is told to treat it as data, and an `@name` in it attaches no file; with **Read only** access its commands cannot write files either.
 
 In the terminal: `/review`, `/review branch` and `/review pr 12` ask the model. `sophon-cli review [changes | branch | pr 12] [--patch]` only shows what changed.
 

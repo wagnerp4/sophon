@@ -8,8 +8,11 @@ from __future__ import annotations
 
 import os
 import re
+import signal
 import stat
 import subprocess
+import tempfile
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -75,6 +78,7 @@ class Diff:
 def parse_diff(text: str) -> Diff:
     """The files of a unified diff in git's format."""
     diff, file, hunk = Diff(), None, None
+    seen: set[tuple[str, str, bool]] = set()  # changed lines, and if a \r ends them
     old = new = old_left = new_left = total = 0
     for raw in text.split("\n"):
         if hunk is not None and (old_left > 0 or new_left > 0):
@@ -85,7 +89,12 @@ def parse_diff(text: str) -> Diff:
                     diff.cut = True
                     file.note = "The rest of this file is not shown."
                     return diff
-                line = Line(kind, _short(raw[1:]))
+                line = Line(kind, raw[1:].removesuffix("\r"))
+                if kind != " ":
+                    ends = raw.endswith("\r")
+                    if ("-" if kind == "+" else "+", line.text, not ends) in seen:
+                        file.note = "Some line endings changed."
+                    seen.add((kind, line.text, ends))
                 if kind != "+":
                     line.old, old, old_left = old, old + 1, old_left - 1
                 if kind != "-":
@@ -101,6 +110,7 @@ def parse_diff(text: str) -> Diff:
                 return diff
             file, hunk = FileDiff(_path_of_header(raw[len("diff --git ") :])), None
             diff.files.append(file)
+            seen.clear()
         elif file is None:
             continue
         elif match := _HUNK.fullmatch(raw):
@@ -108,7 +118,7 @@ def parse_diff(text: str) -> Diff:
                 min(int(match[at]) if match[at] else 1, _MAX_NUMBER)
                 for at in range(1, 5)
             )
-            hunk = Hunk(_short(match[5]))
+            hunk = Hunk(match[5])
             file.hunks.append(hunk)
         elif not file.hunks:
             _header_line(file, raw)
@@ -159,48 +169,136 @@ def _unquoted(name: str) -> str:
     return _ESCAPE.sub(plain, raw).decode("utf-8", "replace")
 
 
-def _short(text: str) -> str:
-    text = text.removesuffix("\r")
+def short(text: str) -> str:
+    """A line short enough to show. Mask secrets first: half a key is hard to recognize."""
     return text if len(text) <= MAX_LINE_CHARS else text[:MAX_LINE_CHARS] + " …"
 
 
 def git(root: Path, *args: str) -> str:
     """The output of a git command that only reads. Raises DiffError."""
-    command = [
-        "git",
-        "-c",
-        "core.fsmonitor=false",
-        "-c",
-        "core.quotePath=false",
-        "-C",
-        str(root),
-    ]
-    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"}
-    try:
-        done = subprocess.run(
-            [*command, *args],
-            capture_output=True,
-            timeout=GIT_TIMEOUT_S,
-            check=False,
-            env=env,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise DiffError("git took too long") from exc
-    except OSError as exc:
-        raise DiffError(f"git could not start: {exc.strerror}") from exc
-    if done.returncode != 0:
-        said = done.stderr.decode("utf-8", "replace").strip().splitlines()
+    return _run(root, args)[1]
+
+
+def _run(
+    root: Path,
+    args: tuple[str, ...],
+    settings: dict[str, str] | None = None,
+    odd_bytes: str = "replace",
+) -> tuple[int, str, bool]:
+    """git's exit code, its output, and if that was cut at MAX_DIFF_BYTES. Exit code 1 without a
+    message is an answer ("there is none"); anything else that failed raises DiffError."""
+    env = {
+        **os.environ,
+        "GIT_OPTIONAL_LOCKS": "0",
+        "GIT_TERMINAL_PROMPT": "0",
+        # A partial clone would fetch what is missing, with a program that the repo's settings name.
+        "GIT_NO_LAZY_FETCH": "1",
+        "GIT_ALLOW_PROTOCOL": "",
+    }
+    given = env.get("GIT_CONFIG_COUNT", "")
+    count = int(given) if given.isdecimal() else 0
+    fixed = {"core.fsmonitor": "false", "core.quotePath": "false", **(settings or {})}
+    for at, (key, value) in enumerate(fixed.items(), count):
+        env[f"GIT_CONFIG_KEY_{at}"], env[f"GIT_CONFIG_VALUE_{at}"] = key, value
+    env["GIT_CONFIG_COUNT"] = str(count + len(fixed))
+    late = threading.Event()
+    with tempfile.TemporaryFile() as errors:
+        try:
+            process = subprocess.Popen(
+                ["git", "-C", str(root), *args],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors,
+                env=env, start_new_session=os.name != "nt",
+            )  # fmt: skip
+        except (OSError, ValueError) as exc:
+            raise DiffError("git could not start") from exc
+
+        def stop() -> None:
+            late.set()
+            _kill(process)
+
+        timer = threading.Timer(GIT_TIMEOUT_S, stop)
+        timer.start()
+        try:
+            with process:
+                try:
+                    data = process.stdout.read(MAX_DIFF_BYTES + 1)
+                except BaseException:
+                    _kill(process)  # Ctrl+C does not reach git, which has its own group
+                    raise
+                if len(data) > MAX_DIFF_BYTES:  # more than anyone will look at
+                    _kill(process)
+        finally:
+            timer.cancel()
+        errors.seek(0)
+        said = errors.read(10_000).decode("utf-8", "replace").strip().splitlines()
+    cut = len(data) > MAX_DIFF_BYTES
+    if late.is_set():
+        raise DiffError("git took too long")
+    if not cut and process.returncode != 0 and (process.returncode != 1 or said):
         raise DiffError(said[-1] if said else "git failed")
-    return done.stdout.decode("utf-8", "replace")
+    return process.returncode, data[:MAX_DIFF_BYTES].decode("utf-8", odd_bytes), cut
 
 
-def _diff(root: Path, *args: str) -> Diff:
-    # A diff or text converter that the repo's settings name would run a program.
-    text = git(
-        root, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--find-renames",
-        "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/", *args, "--",
+def _kill(process: subprocess.Popen[bytes]) -> None:
+    """End git and what it started, such as a filter that would keep the pipe open."""
+    if process.returncode is not None:
+        return
+    try:
+        if os.name == "nt":
+            process.kill()
+        else:
+            os.killpg(process.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass  # everything in the group ended by itself in the meantime
+
+
+def _exists(root: Path, commit: str) -> bool:
+    code, _, _ = _run(
+        root, ("rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}")
+    )
+    return code == 0
+
+
+def _filters_off(root: Path) -> dict[str, str]:
+    """Settings that turn off the filters which the repo itself names: git diff would run them.
+    Those in the user's own settings, such as git-lfs, stay on."""
+    # Not --get-regexp: on macOS its pattern misses names that are not valid UTF-8.
+    _, listed, cut = _run(
+        root,
+        ("config", "--list", "--show-scope", "--includes", "--name-only", "-z"),
+        odd_bytes="surrogateescape",  # a name must come back as it was, or its filter stays on
     )  # fmt: skip
-    return parse_limited(text)
+    if cut:
+        raise DiffError("this repo has too many settings")
+    words = listed.split("\0")
+    names = {
+        key[len("filter.") :].rpartition(".")[0]
+        for scope, key in zip(words[::2], words[1::2])
+        if scope in ("local", "worktree") and key.startswith("filter.")
+    }
+    return {
+        f"filter.{name}.{key}": value
+        for name in names
+        if name
+        for key, value in (("clean", ""), ("process", ""), ("required", "false"))
+    }
+
+
+def _diff(root: Path, revision: str) -> Diff:
+    # A diff or text converter that the repo's settings name would run a program; so would a filter
+    # in a submodule. A revision can be named like an option.
+    _, text, cut = _run(
+        root,
+        (
+            "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--find-renames",
+            "--submodule=short", "--ignore-submodules=dirty", "--src-prefix=a/", "--dst-prefix=b/",
+            "-O/dev/null", "--end-of-options", revision, "--",
+        ),
+        _filters_off(root),
+    )  # fmt: skip
+    diff = parse_diff(text.rpartition("\n")[0] if cut else text)
+    diff.cut = diff.cut or cut
+    return diff
 
 
 def parse_limited(text: str) -> Diff:
@@ -215,18 +313,16 @@ def parse_limited(text: str) -> Diff:
 def uncommitted(root: Path) -> Diff:
     """What differs from the last commit: staged, not staged, and files git does not know yet."""
     top = Path(git(root, "rev-parse", "--show-toplevel").rstrip("\n"))
-    try:
-        git(top, "rev-parse", "--verify", "--quiet", "HEAD")
-    except DiffError:
-        diff = _diff(top, "--cached")  # there is no commit yet
-    else:
-        diff = _diff(top, "HEAD")
+    start = "HEAD"
+    if not _exists(top, "HEAD"):  # there is no commit yet, so everything is new
+        start = git(top, "hash-object", "-t", "tree", "--stdin").strip()
+    diff = _diff(top, start)
     room = MAX_LINES - sum(
         len(hunk.lines) for file in diff.files for hunk in file.hunks
     )
-    for name in git(top, "ls-files", "--others", "--exclude-standard", "-z").split(
-        "\0"
-    ):
+    _, listed, cut = _run(top, ("ls-files", "--others", "--exclude-standard", "-z"))
+    diff.cut = diff.cut or cut
+    for name in listed.split("\0")[:-1]:
         if not name:
             continue
         if len(diff.files) >= MAX_FILES or room <= 0:
@@ -246,10 +342,18 @@ def _untracked(top: Path, name: str, room: int) -> FileDiff:
         if not stat.S_ISREG(found.st_mode):
             file.note = "Not a regular file."
             return file
-        if found.st_size > _MAX_UNTRACKED_BYTES:
+        # The file can be swapped for a link or a pipe by now.
+        flags = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        with open(
+            path, "rb", opener=lambda name, mode: os.open(name, mode | flags)
+        ) as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                file.note = "Not a regular file."
+                return file
+            data = handle.read(_MAX_UNTRACKED_BYTES + 1)
+        if len(data) > _MAX_UNTRACKED_BYTES:
             file.note = "Too large to show."
             return file
-        data = path.read_bytes()
     except (OSError, ValueError):
         file.note = "Could not be read."
         return file
@@ -262,7 +366,8 @@ def _untracked(top: Path, name: str, room: int) -> FileDiff:
     if len(lines) > room:
         file.note = "The rest of this file is not shown."
     shown = [
-        Line("+", _short(text), None, at) for at, text in enumerate(lines[:room], 1)
+        Line("+", text.removesuffix("\r"), None, at)
+        for at, text in enumerate(lines[:room], 1)
     ]
     if shown:
         file.hunks = [Hunk("", shown)]
@@ -271,18 +376,15 @@ def _untracked(top: Path, name: str, room: int) -> FileDiff:
 
 def base_branch(root: Path) -> str:
     """The branch that this one will be merged into: the remote's default one, else main or master."""
-    try:
-        return git(
-            root, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"
-        ).strip()
-    except DiffError:
-        pass
-    for name in ("origin/main", "origin/master", "main", "master"):
-        try:
-            git(root, "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}")
-        except DiffError:
-            continue
-        return name
+    _, named, _ = _run(
+        root, ("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
+    )
+    names = ["origin/main", "origin/master", "main", "master"]
+    if named.startswith("origin/"):
+        names.insert(0, named.strip())
+    for name in names:
+        if _exists(root, name):
+            return name
     raise DiffError("there is no main branch to compare with")
 
 

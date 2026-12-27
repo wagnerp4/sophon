@@ -171,10 +171,12 @@ class ChatSessionEngine:
         return Path(self._state.project_root)  # type: ignore[attr-defined]
 
     def run_turn(self, text: str, shown: str = "") -> None:
-        """shown: what the chat shows for the message, when that is not the message itself."""
-        from cli.chat import run_chat_generation, user_message
+        """shown: what the chat shows for a message that Sophon wrote. No @name in such a message
+        attaches a file, because it can hold a stranger's text."""
+        from cli.chat import prepare_user_message_text, run_chat_generation
         from cli.chat_events import events_of
         from cli.host.event_log import new_span_id
+        from cli.vision_commands import user_message
 
         self._ran = True
         state = self._state
@@ -187,7 +189,8 @@ class ChatSessionEngine:
                 parent_span_id=events.run_span,
                 data={"text": shown or text},
             )
-        state.messages.append(user_message(state, text))  # type: ignore[attr-defined]
+        content = text if shown else prepare_user_message_text(state, text)  # type: ignore[arg-type]
+        state.messages.append(user_message(state, content))  # type: ignore[attr-defined]
         run_chat_generation(state, keep_stop=True)  # type: ignore[arg-type]
 
     def pending_edit(self) -> Any:
