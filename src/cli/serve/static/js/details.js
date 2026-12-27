@@ -1,5 +1,6 @@
 // The details panel: context use, changed files, checks and the settings the session runs with.
 
+import { shortTokens } from "./controls.js";
 import { plainText } from "./model.js";
 import { el } from "./render.js";
 
@@ -23,10 +24,10 @@ function renderContext(box, context, filled) {
   meter.appendChild(fill);
   const list = el("dl", "facts");
   for (const section of context.sections || []) {
-    if (Number(section.tokens) > 0) list.append(el("dt", "", section.name), el("dd", "", kTokens(section.tokens)));
+    if (Number(section.tokens) > 0) list.append(el("dt", "", section.name), el("dd", "", shortTokens(section.tokens, span)));
   }
   const counted = filled ? [el("p", "muted", `The parts are estimates. The model counted ${filled.toLocaleString("en")} tokens for its last reply.`)] : [];
-  box.replaceChildren(el("p", "", `About ${kTokens(total)} of ${kTokens(span)} tokens`), meter, list, ...counted);
+  box.replaceChildren(el("p", "", `About ${shortTokens(total, span)} of ${shortTokens(span, span)} tokens`), meter, list, ...counted);
 }
 
 function renderChanges(list, files) {
@@ -66,8 +67,4 @@ function hookSummary(lines) {
   const waiting = lines.filter((line) => /^\s*NOT approved:/.test(line)).length;
   if (approved === 0 && waiting === 0) return "none";
   return `${approved} approved${waiting ? `, ${waiting} not approved` : ""}`;
-}
-
-function kTokens(count) {
-  return count < 1024 ? String(count) : `${(count / 1024).toFixed(1).replace(".0", "")}k`; // as the meter counts
 }

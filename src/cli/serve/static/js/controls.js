@@ -48,16 +48,25 @@ export function contextLabel(context) {
   return context.tokens ? `${tokenCount(context.tokens)} context` : "Default context";
 }
 
-// How full the model's context is: { text, share in percent, level, title }.
+// 262144 tokens are 256k and 128000 are 128k: sizes come in both units, and use is shown in the unit of its size.
+export function shortTokens(tokens, size) {
+  const unit = size % 1000 === 0 ? 1000 : 1024;
+  const short = (value, letter) => `${value < 10 ? value.toFixed(1).replace(".0", "") : Math.round(value)}${letter}`;
+  if (tokens < unit) return String(tokens);
+  return tokens < unit * unit ? short(tokens / unit, "k") : short(tokens / unit / unit, "M");
+}
+
+// How full the model's context is: { text, share in percent, level, title }. No alarm at a guessed size.
 export function contextUse(filled, context) {
   const size = Math.max(1, Number(context.window) || 1);
+  const known = Boolean(context.window_known);
   const share = Math.min(100, (filled / size) * 100);
-  const count = (tokens) => (tokens < 1024 ? String(tokens) : `${Math.round(tokens / 1024)}k`);
-  const about = context.window_known ? "" : "about ";
+  const words = `${known ? "" : "about "}${size.toLocaleString("en")} tokens`;
   const title = filled
-    ? `The model's last reply used ${filled.toLocaleString("en")} of ${about}${size.toLocaleString("en")} tokens (${Math.round(share)}%). Click for details.`
-    : `The model can see ${about}${size.toLocaleString("en")} tokens at once. Its use shows after the first reply.`;
-  return { text: `${count(filled)}/${count(size)}`, share, level: share >= 90 ? "full" : share >= 70 ? "high" : "", title };
+    ? `The model's last reply used ${filled.toLocaleString("en")} of ${words}${known ? ` (${Math.round(share)}%)` : ""}. Click for details.`
+    : `The model can see ${words} at once. Its use shows after the first reply.`;
+  const level = !known || share < 70 ? "" : share < 90 ? "high" : "full";
+  return { text: `${shortTokens(filled, size)}/${known ? "" : "~"}${shortTokens(size, size)}`, share, level, title };
 }
 
 export function reasoningLabel(reasoning) {

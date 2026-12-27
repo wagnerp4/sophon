@@ -2,7 +2,7 @@
 // Run by tests/test_serve_ui_js.py when node is installed. Exits non-zero on the first failure.
 import assert from "node:assert/strict";
 import { createReview, pullRows, sideBySide, sourceRows, summary } from "../../src/cli/serve/static/js/review.js";
-import { accessLabel, accessRows, contextLabel, contextRows, contextUse, keyNote, modelRows, projectRows, reasoningLabel, reasoningRows } from "../../src/cli/serve/static/js/controls.js";
+import { accessLabel, accessRows, contextLabel, contextRows, contextUse, keyNote, modelRows, projectRows, reasoningLabel, reasoningRows, shortTokens } from "../../src/cli/serve/static/js/controls.js";
 import { RUN_END, applyRecord, emptyView, pendingApprovals, persistAllowed } from "../../src/cli/serve/static/js/model.js";
 import { parseBlocks, parseInline } from "../../src/cli/serve/static/js/markdown.js";
 import { commandText, otherHost, renderTerminal, renderTranscript, showHidden, visibleItems } from "../../src/cli/serve/static/js/render.js";
@@ -331,8 +331,11 @@ function run(records) {
   const use = contextUse(125952, { window: 262144, window_known: true });
   assert.deepEqual([use.text, Math.round(use.share), use.level], ["123k/256k", 48, ""]);
   assert.match(use.title, /125,952 of 262,144 tokens \(48%\)/);
-  assert.deepEqual([contextUse(0, { window: 32768 }).text, contextUse(24000, { window: 32768 }).level, contextUse(40000, { window: 32768 }).share], ["0/32k", "high", 100]);
+  assert.deepEqual([contextUse(0, { window: 32768 }).text, contextUse(24000, { window: 32768, window_known: true }).level, contextUse(29500, { window: 32768, window_known: true }).level, contextUse(40000, { window: 32768 }).share], ["0/~32k", "high", "full", 100]);
   assert.match(contextUse(0, { window: 32768, window_known: false }).title, /about 32,768/);
+  const guess = contextUse(200000, { window: 128000, window_known: false });
+  assert.deepEqual([guess.text, guess.level], ["200k/~128k", ""]);
+  assert.deepEqual([[1048576, 1048576], [1434, 32768], [843, 32768]].map(([tokens, size]) => shortTokens(tokens, size)), ["1M", "1.4k", "843"]);
   // The meter counts the chat's own replies, not a summary written on the side.
   const talk = run([record("model.request", {}, { span_id: "m" }), record("model.response", { text: "a", prompt_tokens: 100, completion_tokens: 20 }, { span_id: "m" }), record("model.request", { purpose: "compact" }, { span_id: "n" }), record("model.response", { text: "b", prompt_tokens: 9000 }, { span_id: "n" }), record("model.response", { text: "", error: "x" }, { span_id: "o" })]);
   assert.equal(talk.filled, 120);

@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from http.client import BadStatusLine
 from pathlib import Path
@@ -106,6 +107,43 @@ class ControlsTests(unittest.TestCase):
                 context = engine.facts()["context"]
                 self.assertEqual((context["window"], context["window_known"]), (window, known))
                 self.assertIn(f"window {window}{'' if known else ' assumed'})", section_lines(engine._state)[0])
+
+    def test_a_server_that_settles_on_another_size_or_hangs(self) -> None:
+        from backend.ollama import context_size
+        from backend.ollama.backend import ollama_base_url
+        from cli.context_window import context_window
+
+        engine = self.engine()
+        state = engine._state
+        with mock.patch("backend.model_tuning._ollama_show", return_value={"model_info": {"x.context_length": 131_072}}):
+            engine.facts()
+            engine.change("context", {"name": "65536"})
+        self.assertEqual(context_window(state), (65_536, True))
+        key = (ollama_base_url(), "small:1b")
+        with mock.patch.dict(context_size._settled, {key: (65_536, 8192, 1)}):
+            self.assertEqual(context_window(state), (8192, True))
+        state.tuning = {}
+        with (
+            mock.patch.object(context_size, "_SHOW_WAIT_S", 0.05),
+            mock.patch.object(context_size, "_loaded_context", lambda *_args: time.sleep(1)),
+        ):
+            start = time.monotonic()
+            self.assertEqual(context_window(state), (32_768, False))
+            self.assertLess(time.monotonic() - start, 0.8)
+
+    def test_only_a_local_ollama_is_asked_for_its_size(self) -> None:
+        from cli.context_window import context_window
+
+        state = self.engine()._state
+        with mock.patch("backend.ollama.context_size._loaded_context", return_value=8192) as asked:
+            state.stats.max_position_embeddings = 4096  # local weights say it themselves
+            self.assertEqual(context_window(state), (4096, True))
+            state.stats.max_position_embeddings = None
+            state.backend_id = "lmstudio"
+            self.assertEqual(context_window(state), (32_768, False))
+            state.backend_id = "openai"
+            self.assertEqual(context_window(state), (128_000, False))
+            asked.assert_not_called()
 
     def test_a_cloud_model_needs_a_yes_and_stays_in_its_chat(self) -> None:
         listed = {**MODELS, "openai": ["gpt-5"]}

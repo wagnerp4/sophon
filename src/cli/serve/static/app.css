@@ -206,7 +206,7 @@ details[open] > .tool-head .chevron { transform: rotate(90deg); }
 .context-meter .used { stroke: var(--blue-text); stroke-dasharray: var(--share, 0) 100; }
 .context-meter.high .used { stroke: var(--amber); }
 .context-meter.full .used { stroke: var(--red); }
-.context-meter:not([hidden]) + .send { margin-left: 0; }
+.context-meter:not([hidden]) ~ .send { margin-left: 0; }
 .send { display: grid; place-items: center; flex: none; width: 30px; height: 30px; margin-left: auto; border: 0; border-radius: 50%; background: var(--blue); color: #fff; }
 .send:hover { background: var(--blue-hover); }
 .send:disabled { background: var(--line-strong); color: var(--muted); cursor: default; }

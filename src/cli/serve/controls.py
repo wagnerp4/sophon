@@ -419,7 +419,7 @@ def _kept(note: str, keep: Callable[[], None]) -> str:
 
 def tuning_facts(state: Any, known: dict[str, Any]) -> dict[str, Any]:
     """What the page shows about the model's context and thinking without a menu open. known: what
-    the models offer, as far as it was asked; the facts are read often, the server is asked once."""
+    the models offer, as far as it was asked; that is asked once, because the facts are read often."""
     from cli.context_window import context_window
     from cli.tuning_commands import keep_offered
 
