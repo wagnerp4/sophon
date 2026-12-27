@@ -1,8 +1,8 @@
 """The route table: which request gets which answer. No sockets here, so every route is testable.
 
 Every request must name this server's Host. API requests also need the token header. Posts need
-this server's Origin and a JSON body. The client sends text, a decision and an id; rule text,
-sandbox profiles and permission modes never come from the client.
+this server's Origin and a JSON body. The client sends text, a decision, an id, or a name from a
+list the engine offered; rule text, sandbox definitions and permission modes never come from it.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Any, BinaryIO
 from urllib.parse import unquote
 
+from cli.serve.controls import ChangeRefused
 from cli.serve.saved_chats import MAX_TITLE_CHARS, clean_title
 from cli.serve.security import (
     TOKEN_HEADER,
@@ -213,6 +214,22 @@ class ServeApp:
                     409, "a turn is already running in this session"
                 ) from exc
             return json_reply(202, {"turn": turn})
+        if action == ["options"]:
+            if method != "GET":
+                raise RequestRefused(405, "method not allowed")
+            return json_reply(200, session.engine.options())
+        if action in (["model"], ["access"], ["rules"]):
+            if method != "POST":
+                raise RequestRefused(405, "method not allowed")
+            check_json_post(headers, self.port)
+            body = read_json_body(rfile, headers)
+            try:
+                session.change(action[0], body)
+            except SessionBusy as exc:
+                raise RequestRefused(409, "wait for the reply, or stop it first") from exc
+            except ChangeRefused as exc:
+                raise RequestRefused(400, str(exc)) from exc
+            return json_reply(200, {"facts": session.engine.facts()})
         if action == ["interrupt"]:
             if method != "POST":
                 raise RequestRefused(405, "method not allowed")

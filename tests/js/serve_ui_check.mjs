@@ -1,6 +1,7 @@
 // Checks the workspace page's pure modules: the event reducer and the SSE frame parser.
 // Run by tests/test_serve_ui_js.py when node is installed. Exits non-zero on the first failure.
 import assert from "node:assert/strict";
+import { accessLabel, accessRows, modelRows } from "../../src/cli/serve/static/js/controls.js";
 import { RUN_END, applyRecord, emptyView, pendingApprovals, persistAllowed } from "../../src/cli/serve/static/js/model.js";
 import { parseBlocks, parseInline } from "../../src/cli/serve/static/js/markdown.js";
 import { commandText, otherHost, renderTerminal, renderTranscript, showHidden, visibleItems } from "../../src/cli/serve/static/js/render.js";
@@ -305,6 +306,20 @@ function run(records) {
   const view = emptyView();
   applyRecord(view, { seq: 1, type: "model.response", span_id: "a", data: { text: { text: { toString: 1 } }, tool_calls: 1e7 } });
   assert.equal(view.items.length, 100);
+}
+
+// The menus show the engine's list, and say what an access level means.
+{
+  const models = [
+    { id: "ollama:a", name: "a", backend: "ollama", current: true },
+    { id: "lmstudio:b", name: "b", backend: "lmstudio", current: false },
+  ];
+  assert.deepEqual(modelRows({ models }).map((row) => [row.value, row.detail, row.current]), [["ollama:a", "Ollama", true], ["lmstudio:b", "LM Studio", false]]);
+  assert.equal(modelRows({ models: models.slice(0, 1) })[0].detail, "");
+  const profiles = [{ name: "read-only", mode: "read-only", network: false, current: false }, { name: "mine", mode: "workspace-write", network: true, current: true }];
+  assert.deepEqual(accessRows({ access: { profiles } }).map((row) => [row.value, row.label]), [["read-only", "Read only"], ["mine", "mine"]]);
+  assert.match(accessRows({ access: { profiles } })[0].detail, /No network/);
+  assert.equal(accessLabel("full"), "Full access");
 }
 
 // A turn that a crash cut off is over, and can be continued.

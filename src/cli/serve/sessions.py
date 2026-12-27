@@ -51,6 +51,12 @@ class SessionEngine(Protocol):
     def facts(self) -> dict[str, Any]:
         """Settings the session runs with: model, sandbox, network, hooks. Already redacted."""
 
+    def options(self) -> dict[str, Any]:
+        """What the user can choose for this chat: models, sandboxes, and trust in AGENTS.md."""
+
+    def change(self, kind: str, value: dict[str, Any]) -> None:
+        """Make such a choice: kind is model, access or rules. Raises ChangeRefused."""
+
     def history(self) -> list[dict[str, Any]]:
         """What the model remembers of the chat, as role and content."""
 
@@ -117,6 +123,15 @@ class Session:
             if self._running:
                 raise SessionBusy(self.session_id)
             self._running = True
+
+    def change(self, kind: str, value: dict[str, Any]) -> None:
+        """Change a setting between turns. Raises SessionBusy during one, or ChangeRefused."""
+        self.retire()
+        try:
+            self.engine.change(kind, value)
+        finally:
+            with self._lock:
+                self._running = False
 
     def rename(self, title: str) -> None:
         with self._lock:

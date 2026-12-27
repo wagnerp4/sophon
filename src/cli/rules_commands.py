@@ -150,14 +150,26 @@ def _build(state: Any) -> RulesBlock:
     return block
 
 
+def rules_block(state: Any) -> RulesBlock:
+    """The rules of the project the session works in, as they are now, followed or not."""
+    return _build(state)
+
+
+def set_root_trust(root: Path, trusted: bool) -> str:
+    """Trust a repo's AGENTS.md, or stop to. Only for a person's own answer. "" or an error."""
+    if trusted and _has_control_chars(str(root)):
+        return "a path with control characters cannot be trusted"
+    key = _key(root)
+    return _write_trusted_roots(add=key) if trusted else _write_trusted_roots(remove=key)
+
+
 def _untrusted_note() -> str:
     from cli.session_io import active_io
 
     if active_io().takes_commands:
         return "rules: this repo has an AGENTS.md that is not trusted. /rules shows it; /rules trust loads it."
     return (
-        "This project has an AGENTS.md that Sophon does not follow yet, because you have not trusted it. "
-        "To trust it, run sophon-cli chat in the project folder and type /rules trust."
+        "This project has an AGENTS.md that Sophon does not follow yet, because you have not trusted it."
     )
 
 

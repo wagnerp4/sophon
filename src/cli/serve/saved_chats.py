@@ -340,6 +340,13 @@ class ChatFolder:
                 yield found[1]
 
 
+def settings_path() -> Path:
+    """The file that keeps the model chosen in the app."""
+    from utils.device.env_bootstrap import sophon_chat_logs_dir
+
+    return sophon_chat_logs_dir().with_name("app-settings.json")
+
+
 def forget_chat(chat_id: str, memory_db: str | None = None) -> None:
     """Remove the turns, summaries, notes and sound clips kept under a chat's id. Raises OSError."""
     import sqlite3

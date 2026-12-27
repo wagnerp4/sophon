@@ -59,9 +59,10 @@ def run_serve(
 ) -> int:
     """Run the server until Ctrl-C. Returns the exit code."""
     from cli.serve.app import ServeApp
+    from cli.serve.controls import Choices
     from cli.serve.engine import chat_engine_factory
     from cli.serve.http import ServeHTTPServer
-    from cli.serve.saved_chats import default_chat_folder
+    from cli.serve.saved_chats import default_chat_folder, settings_path
     from cli.serve.sessions import SessionStore
     from cli.terminal import parse_chat_argv
 
@@ -69,7 +70,7 @@ def run_serve(
     token = new_token()
     server = ServeHTTPServer(port)
     store = SessionStore(
-        chat_engine_factory(params),
+        chat_engine_factory(params, Choices(settings_path())),
         approval_timeout_s=approval_timeout_s,
         chats=default_chat_folder(params.memory_db),
     )
