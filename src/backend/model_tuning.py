@@ -45,6 +45,17 @@ class Abilities:
     max_context: int | None = None
     reasoning: tuple[str, ...] = ()
     default_reasoning: str = ""
+    answered: bool = True  # False: the server could not be asked, so this says nothing
+
+    def allowed(self, chosen: Tuning) -> Tuning:
+        """The choice without what this model does not offer (any more)."""
+        if not self.answered:
+            return chosen
+        size, limit = chosen.context_tokens, self.max_context
+        return Tuning(
+            size if size and limit and MIN_CONTEXT <= size <= limit else None,
+            chosen.reasoning if chosen.reasoning in self.reasoning else "",
+        )
 
     def context_choices(self) -> tuple[int, ...]:
         if self.max_context is None:
@@ -82,11 +93,14 @@ def abilities(backend: str, model: str) -> Abilities:
         try:
             return _ollama_abilities(_ollama_show(model))
         except (OSError, HTTPException, ValueError, RecursionError):
-            return Abilities()
+            return Abilities(answered=False)
     if backend == "openai":
         from backend.openai.backend import uses_max_completion_tokens
 
-        if uses_max_completion_tokens(model):  # the reasoning models
+        fixed = ("-chat", "-pro")  # they take no level, or only one
+        if uses_max_completion_tokens(model) and not any(
+            part in model for part in fixed
+        ):
             return Abilities(
                 reasoning=("low", "medium", "high"), default_reasoning="medium"
             )

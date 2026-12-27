@@ -71,6 +71,7 @@ class AbilitiesTests(unittest.TestCase):
 
     def test_only_reasoning_models_of_openai_have_levels(self) -> None:
         self.assertEqual(abilities("openai", "gpt-4o").reasoning, ())
+        self.assertEqual(abilities("openai", "gpt-5-chat-latest").reasoning, ())
         self.assertEqual(abilities("openai", "gpt-5").default_reasoning, "medium")
         self.assertEqual(abilities("lmstudio", "a"), Abilities())
 
@@ -84,7 +85,7 @@ class AbilitiesTests(unittest.TestCase):
             with self.subTest(shown=shown), _shows(shown):
                 self.assertEqual(abilities("ollama", "a"), Abilities())
         with mock.patch.object(model_tuning, "_ollama_show", side_effect=OSError):
-            self.assertEqual(abilities("ollama", "a"), Abilities())
+            self.assertEqual(abilities("ollama", "a"), Abilities(answered=False))
 
     def test_random_values_in_the_settings_file_never_raise(self) -> None:
         rng = random.Random(7)
@@ -131,10 +132,25 @@ class ChoiceTests(unittest.TestCase):
                 with self.subTest(text=text), self.assertRaises(ValueError):
                     change(state, text)
         with _shows({}):
-            for change in (set_context, set_reasoning):
+            for change, text in ((set_context, "8k"), (set_reasoning, "on")):
                 with self.assertRaises(ValueError):
-                    change(state, "default")
+                    change(state, text)
         self.assertEqual(state.tuning, {})
+
+    def test_a_choice_that_is_gone_can_be_cleared_and_is_not_kept(self) -> None:
+        state = _state()
+        state.tuning = {"ollama:a": Tuning(200_000, "high")}
+        with _shows(SWITCH):
+            tuning_options(state)
+        self.assertEqual(tuning_of(state), Tuning())
+        state.tuning = {"ollama:a": Tuning(8192, "on")}
+        with mock.patch.object(model_tuning, "_ollama_show", side_effect=OSError):
+            tuning_options(state)
+            self.assertEqual(tuning_of(state), Tuning(8192, "on"))  # nobody knows
+        with _shows({}):
+            set_reasoning(state, "default")
+            set_context(state, "default")
+        self.assertEqual(tuning_of(state), Tuning())
 
     def test_the_commands_show_and_change(self) -> None:
         state = _state()
@@ -170,7 +186,9 @@ class RequestTests(unittest.TestCase):
 
         with (
             mock.patch("backend.ollama.backend.read_response", reply),
-            mock.patch("backend.ollama.context_size.ensure_context") as ensure,
+            mock.patch(
+                "backend.ollama.context_size.ensure_context", return_value=False
+            ) as ensure,
         ):
             server_chat_complete(
                 "ollama", model="a", messages=[], max_new_tokens=9, **chosen
@@ -213,35 +231,60 @@ class ContextSizeTests(unittest.TestCase):
     """The daemon keeps the size a model was loaded with, so another one needs a new load."""
 
     def setUp(self) -> None:
-        context_size._unloaded_for.clear()
-        self.loaded: object = {"models": [{"name": "a", "context_length": 32_768}]}
+        context_size._settled.clear()
+        self.loaded: object = 32_768
+        self.limit = 2**30  # the daemon loads no larger size than this
         self.unloads = 0
+        self.lag = 0  # how often the daemon still shows a model that it unloads
         patch = mock.patch.object(context_size, "_call", self._call)
         patch.start()
         self.addCleanup(patch.stop)
 
-    def _call(self, url: str, body: object = None) -> object:
-        if body is None:
-            if isinstance(self.loaded, Exception):
-                raise self.loaded
-            return self.loaded
-        self.assertEqual(body, {"model": "a", "keep_alive": 0})
-        self.unloads += 1
-        return {}
+    def _call(self, _url: str, body: object = None) -> object:
+        if isinstance(self.loaded, Exception):
+            raise self.loaded
+        if body is not None:
+            self.assertEqual(body, {"model": "a", "keep_alive": 0})
+            self.unloads, self.leaving = self.unloads + 1, self.lag
+            return {}
+        if getattr(self, "leaving", None) is not None:
+            if self.leaving == 0:
+                self.loaded = self.leaving = None
+            else:
+                self.leaving -= 1
+        size = self.loaded
+        return (
+            size
+            if not isinstance(size, int)
+            else {"models": [{"name": "a", "context_length": size}]}
+        )
 
-    def _ensure(self, tokens: int) -> int:
-        context_size.ensure_context("http://x", "a", tokens)
-        return self.unloads
+    def _message(self, tokens: int) -> object:
+        """One request, as the backend makes it. Returns the size it ran with."""
+        reloads = context_size.ensure_context("http://x", "a", tokens)
+        if self.loaded is None:
+            self.loaded = min(tokens, self.limit)
+        ran = self.loaded
+        if reloads:
+            context_size.note_loaded("http://x", "a", tokens)
+        return ran
 
-    def test_another_size_unloads_once(self) -> None:
-        self.assertEqual(self._ensure(32_768), 0)
-        self.assertEqual(self._ensure(8192), 1)
-        self.assertEqual(self._ensure(8192), 1)  # the server settled on its own size
-        self.assertEqual(self._ensure(16_384), 2)
-        self.loaded = {"models": [{"name": "a", "context_length": 16_384}]}
-        self._ensure(16_384)
-        self.loaded = {"models": [{"name": "a", "context_length": 32_768}]}
-        self.assertEqual(self._ensure(16_384), 3)  # another program loaded it again
+    def test_another_size_loads_the_model_again(self) -> None:
+        self.lag = 3
+        for tokens, unloads in ((32_768, 0), (8192, 1), (8192, 1), (16_384, 2)):
+            self.assertEqual(self._message(tokens), tokens)
+            self.assertEqual(self.unloads, unloads)
+
+    def test_another_program_that_loads_it_does_not_win(self) -> None:
+        self.assertEqual(self._message(131_072), 131_072)
+        self.loaded = 32_768  # it idled out, and another program loaded it
+        self.assertEqual(self._message(131_072), 131_072)
+
+    def test_a_server_with_its_own_limit_does_not_load_for_every_message(self) -> None:
+        self.limit = 65_536
+        for _ in range(4):
+            self.assertEqual(self._message(131_072), 65_536)
+        self.assertEqual(self.unloads, 1)
 
     def test_a_server_that_is_off_or_odd_changes_nothing(self) -> None:
         for loaded in (
@@ -253,7 +296,9 @@ class ContextSizeTests(unittest.TestCase):
             {"models": [1, {}]},
         ):
             self.loaded = loaded
-            self.assertEqual(self._ensure(8192), 0)
+            self.assertFalse(context_size.ensure_context("http://x", "a", 8192))
+            context_size.note_loaded("http://x", "a", 8192)
+        self.assertEqual(self.unloads, 0)
 
 
 if __name__ == "__main__":

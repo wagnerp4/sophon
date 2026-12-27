@@ -7,6 +7,7 @@ the terminal's /model, /sandbox and /rules use. A name that is not in the list c
 from __future__ import annotations
 
 import json
+import math
 import os
 import threading
 from collections.abc import Callable
@@ -19,8 +20,9 @@ from backend.model_tuning import Tuning, abilities, parse_tuning, tuning_of
 from cli.host.event_log import redact_text
 
 LOCAL_BACKENDS = ("ollama", "lmstudio")
-_MAX_FILE_CHARS = 100_000
+_MAX_FILE_CHARS = 200_000
 _MAX_TUNED = 50
+_MAX_NAME_CHARS = 200
 # What asking a model server can raise when it is off, or when another program answers there.
 _NO_MODELS = (
     OSError,
@@ -74,8 +76,10 @@ class Choices:
             name: parse_tuning(item)
             for name, item in (tuning.items() if isinstance(tuning, dict) else ())
         }
-        return model if isinstance(model, str) else None, {
-            name: item for name, item in chosen.items() if item != Tuning()
+        return model if isinstance(model, str) and len(model) <= _MAX_NAME_CHARS else None, {
+            name: item
+            for name, item in chosen.items()
+            if item != Tuning() and len(name) <= _MAX_NAME_CHARS
         }
 
     def model_for(self, *writable: Path | None) -> str | None:
@@ -102,31 +106,39 @@ class Choices:
         if not self._keep:
             return
         self.model, self._kept = model, False
-        self._write()
+        self._write(model=model)
 
     def choose_tuning(self, model: str, tuning: Tuning) -> None:
         if not self._keep:
             return
-        others = {name: item for name, item in self.tuning.items() if name != model}
-        # The newest last, and the oldest ones go, so the file stays one that _read takes whole.
-        self.tuning = dict([*others.items(), (model, tuning)][-_MAX_TUNED:])
-        self._write()
+        self.tuning = _with(self.tuning, model, tuning)
+        self._write(tuned=(model, tuning))
 
-    def _write(self) -> None:
+    def _write(
+        self, *, model: str | None = None, tuned: tuple[str, Tuning] | None = None
+    ) -> None:
+        """Change one choice in the file. The others stay as they are there: this run can use
+        another model than the kept one, and a second Sophon can have chosen something since."""
         if self._path is None:
             return
-        value: dict[str, Any] = {
-            "tuning": {
-                name: asdict(item) for name, item in self.tuning.items() if item != Tuning()
-            }
-        }
-        if self.model is not None:
-            value["model"] = self.model
         with self._lock:
+            kept_model, kept = self._read()
+            if tuned is not None:
+                kept = _with(kept, *tuned)
+            value: dict[str, Any] = {"tuning": {name: asdict(item) for name, item in kept.items()}}
+            if model or kept_model:
+                value["model"] = model or kept_model
             self._path.parent.mkdir(parents=True, exist_ok=True)
             beside = self._path.with_name(f".{self._path.name}.{os.getpid()}.tmp")
             beside.write_text(json.dumps(value), encoding="utf-8")
             os.replace(beside, self._path)
+
+
+def _with(kept: dict[str, Tuning], model: str, tuning: Tuning) -> dict[str, Tuning]:
+    """The choices with this one as the newest. The oldest go, so the file stays short enough."""
+    others = [(name, item) for name, item in kept.items() if name != model]
+    chosen = [(model, tuning)] if tuning != Tuning() and len(model) <= _MAX_NAME_CHARS else []
+    return dict([*others, *chosen][-_MAX_TUNED:])
 
 
 def _offered(backend: str, name: str) -> bool:
@@ -224,10 +236,11 @@ def options(state: Any) -> dict[str, Any]:
     from backend.energy.regime import API_BACKENDS, ensure_energy
     from cli.tuning_commands import tuning_options
 
+    daily = ensure_energy(state).daily_usd
     return {
         "models": _models(state),
         "no_key": [name for name in API_BACKENDS if not provider_api_key(name)],
-        "daily_usd": ensure_energy(state).daily_usd,
+        "daily_usd": daily if math.isfinite(daily) else 0,
         **tuning_options(state),
         "access": _access(state),
         "rules": rules_state(state, texts=True),
@@ -272,11 +285,23 @@ def _model_of(state: Any) -> str:
 def _switch_model(state: Any, model: str) -> str:
     """The switch of /model. To and from the cloud it is the one of /energy, which keeps count."""
     from backend.energy.regime import is_api_backend
-    from cli.chat import apply_energy_backend, switch_session_model
+    from cli.chat import (
+        SessionStats,
+        _unload_model_weights,
+        apply_energy_backend,
+        switch_session_model,
+    )
 
     backend, _, name = model.partition(":")
     if is_api_backend(backend) or is_api_backend(state.backend_id):
-        return _said(state, lambda: apply_energy_backend(state, backend, name))
+        from_hf = state.backend_id == "hf"
+        said = _said(state, lambda: apply_energy_backend(state, backend, name))
+        if from_hf and state.backend_id != "hf":
+            # No menu leads back to those weights, and their window is not the new model's.
+            _unload_model_weights(state)
+            state.meta = state.preset_key = None
+            state.stats = SessionStats(max_position_embeddings=None)
+        return said
     return _said(state, lambda: switch_session_model(state, model))
 
 
@@ -395,10 +420,16 @@ def _kept(note: str, keep: Callable[[], None]) -> str:
 def tuning_facts(state: Any, known: dict[str, Any]) -> dict[str, Any]:
     """What the page shows about the model's context and thinking without a menu open. known: what
     the models offer, as far as it was asked; the facts are read often, the server is asked once."""
-    model, chosen = _model_of(state), tuning_of(state)
-    if model not in known:
-        known[model] = abilities(str(state.backend_id), str(state.server_model or ""))
-    offered = known[model]
+    from cli.tuning_commands import keep_offered
+
+    model = _model_of(state)
+    offered = known.get(model)
+    if offered is None:
+        offered = abilities(str(state.backend_id), str(state.server_model or ""))
+        if offered.answered:
+            known[model] = offered
+    keep_offered(state, offered)
+    chosen = tuning_of(state)
     return {
         "context": {"offered": offered.max_context is not None, "tokens": chosen.context_tokens},
         "reasoning": {

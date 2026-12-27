@@ -17,7 +17,9 @@ DEFAULT = "default"
 
 def tuning_options(state: Any) -> dict[str, Any]:
     """What can be chosen for the model of now, with what is chosen."""
-    offered, chosen = _offered(state), tuning_of(state)
+    offered = _offered(state)
+    keep_offered(state, offered)
+    chosen = tuning_of(state)
     reasoning = [DEFAULT, *offered.reasoning] if offered.reasoning else []
     sizes = offered.context_choices()
     return {
@@ -42,10 +44,10 @@ def set_context(state: Any, text: str) -> str:
     Raises ValueError, and changes nothing, for a size the model does not take."""
     from backend.model_tuning import MIN_CONTEXT
 
-    limit = _offered(state).max_context
-    if limit is None:
-        raise ValueError("the context size of this model cannot be set from Sophon")
     size = None if text.strip().lower() == DEFAULT else _tokens(text)
+    limit = _offered(state).max_context
+    if size is not None and limit is None:
+        raise ValueError("the context size of this model cannot be set from Sophon")
     if size is not None and not MIN_CONTEXT <= size <= limit:
         raise ValueError(
             f"this model takes {short_tokens(MIN_CONTEXT)} to {short_tokens(limit)} tokens"
@@ -58,14 +60,20 @@ def set_context(state: Any, text: str) -> str:
 
 def set_reasoning(state: Any, text: str) -> str:
     """Set how hard the model thinks from the next message on. As set_context."""
-    levels = _offered(state).reasoning
-    if not levels:
+    levels, name = _offered(state).reasoning, text.strip().lower()
+    if name != DEFAULT and not levels:
         raise ValueError("this model has no thinking levels to choose from")
-    name = text.strip().lower()
     if name != DEFAULT and name not in levels:
         raise ValueError(f"this model offers: {', '.join((DEFAULT, *levels))}")
     _keep(state, replace(tuning_of(state), reasoning="" if name == DEFAULT else name))
     return f"Thinking is now: {name}."
+
+
+def keep_offered(state: Any, offered: Abilities) -> None:
+    """Drop a choice that the model does not offer any more, such as one from an old file."""
+    chosen = tuning_of(state)
+    if offered.allowed(chosen) != chosen:
+        _keep(state, offered.allowed(chosen))
 
 
 def short_tokens(count: int) -> str:

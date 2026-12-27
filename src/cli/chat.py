@@ -5962,32 +5962,11 @@ def _run_generation(state: _SessionState) -> None:
             loop_tools = outcome.tools
             loop_rounds = outcome.rounds
         elif is_server_backend(state.backend_id):
-            from backend.cancellable import cancel_scope
-            from backend.chat_resolve import server_chat_complete
-            from backend.live_text import live_text
-            from backend.model_tuning import tuning_of
+            from cli.agent_runtime import complete_chat_turn
 
-            with model_span(
-                state,
-                messages=len(call_messages),
-                tools=0,
-                max_new_tokens=state.params.max_new_tokens,
-                temperature=state.params.temperature,
-                request_messages=call_messages,
-            ) as call:
-                t0 = time.perf_counter()
-                with cancel_scope(state.turn_cancel), live_text(call.live, call.live_thinking):
-                    completion = server_chat_complete(
-                        state.backend_id,
-                        model=str(state.server_model or ""),
-                        messages=_messages_for_server(call_messages),
-                        max_new_tokens=state.params.max_new_tokens,
-                        temperature=state.params.temperature,
-                        top_p=state.params.top_p,
-                        tools=None,
-                        **tuning_of(state).request_args(),
-                    )
-                call.record(completion)
+            # The same path as with tools: the spending caps, the ledger, and what was chosen.
+            t0 = time.perf_counter()
+            completion = complete_chat_turn(state, call_messages, None)
             text = getattr(completion, "text", None)
             if text is None:
                 text = str(completion)

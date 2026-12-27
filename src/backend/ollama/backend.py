@@ -227,10 +227,11 @@ def chat_complete_result(
         "stream": on_text is not None,
         "options": {"num_predict": max_new_tokens},
     }
+    reloads = False
     if context_tokens:
-        from backend.ollama.context_size import ensure_context
+        from backend.ollama.context_size import ensure_context, note_loaded
 
-        ensure_context(base, model, context_tokens)
+        reloads = ensure_context(base, model, context_tokens)
         body_obj["options"] = {"num_predict": max_new_tokens, "num_ctx": context_tokens}
     if reasoning:
         from backend.model_tuning import ollama_think
@@ -270,6 +271,8 @@ def chat_complete_result(
             f"Ollama chat timed out after {deadline}s. "
             "Increase OLLAMA_CHAT_TIMEOUT_S if cloud models need longer."
         ) from exc
+    if reloads:
+        note_loaded(base, model, context_tokens)
     msg = data.get("message") or {}
     text = _content_from_ollama_message(msg)
     reasoning = _thinking_from_ollama_message(msg)
