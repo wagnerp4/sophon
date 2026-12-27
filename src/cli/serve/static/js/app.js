@@ -10,6 +10,7 @@ const $ = (id) => document.getElementById(id);
 const REFRESH_LIST_MS = 5000;
 const RENDER_BATCH_MS = 16;
 const TITLE_CHARS = 120;
+const STRAY_KEY_MS = 600;
 const ON_MAC = /Mac/.test(navigator.platform);
 
 const state = {
@@ -18,10 +19,12 @@ const state = {
   views: new Map(),
   facts: new Map(),
   stream: null,
+  selection: 0,
   streamState: "closed",
   mode: "workspace",
   renderQueued: false,
   focusRequest: null,
+  cardFocusedAt: 0,
 };
 
 const handlers = {
@@ -92,24 +95,32 @@ async function createSession() {
 
 // An empty chat is reused, so New chat does not pile up empty ones.
 function newChat() {
-  const empty = state.sessions.find((session) => session.turns === 0 && !session.running);
+  const empty = state.sessions.find((session) => {
+    const view = state.views.get(session.id); // newer than the list, which is up to 5 s old
+    return session.turns === 0 && !session.running && !(view && (view.running || view.items.length > 0));
+  });
   (empty ? select(empty.id) : createSession()).then(() => $("message").focus()).catch(report);
 }
 
 async function select(id) {
   if (state.currentId === id) return;
   if (state.stream) state.stream.close();
+  state.stream = null;
+  state.streamState = "closed";
+  state.selection += 1;
+  const selection = state.selection;
   state.currentId = id;
   if (!state.views.has(id)) state.views.set(id, Object.assign(emptyView(), { id }));
   renderAll();
   $("message").focus();
   await refreshFacts(id);
-  if (state.currentId !== id) return;
+  if (state.selection !== selection) return; // another chat was chosen meanwhile, or this one again
   state.stream = openEventStream(
     id,
     state.views.get(id).seq,
     (frame) => onFrame(id, frame),
     (streamState) => {
+      if (state.selection !== selection) return;
       state.streamState = streamState;
       renderStatus();
     },
@@ -121,7 +132,7 @@ function onFrame(id, frame) {
   if (!view) return;
   if (frame.event === "gap") {
     view.gap = true;
-    notice("The start of this chat is no longer in memory. What you see may be incomplete.");
+    if (id === state.currentId) scheduleRender();
     return;
   }
   const record = frame.data;
@@ -215,6 +226,14 @@ function onKey(event) {
   const card = event.target.closest ? event.target.closest(".approval") : null;
   const item = card && view && pendingApprovals(view).find((entry) => entry.requestId === card.dataset.requestId);
   if (!item) return;
+  // The card takes the focus by itself. Keys of a sentence already under way are not an answer.
+  if (Date.now() - state.cardFocusedAt < STRAY_KEY_MS) {
+    if (event.key.length === 1) {
+      state.cardFocusedAt = Date.now();
+      event.preventDefault();
+    }
+    return;
+  }
   const decision = { 1: "once", 2: persistAllowed(item) ? "persist" : null, 3: "deny" }[event.key];
   if (!decision) return;
   event.preventDefault();
@@ -279,11 +298,15 @@ function chatTitle(session) {
 function renderList() {
   const rows = state.sessions.map((session) => {
     const view = state.views.get(session.id);
-    const asking = Boolean(view && pendingApprovals(view).length > 0);
+    // Only the open chat has a live stream; for the others the server's list is the truth.
+    const live = Boolean(view && view.seq > 0 && session.id === state.currentId && state.streamState === "live");
+    const asking = live ? pendingApprovals(view).length > 0 : session.asking;
+    const running = live ? view.running : session.running;
     const button = el("button", "", chatTitle(session));
     button.type = "button";
     button.title = button.textContent;
-    button.dataset.state = asking ? "attention" : session.running || view?.running ? "running" : "idle";
+    button.dataset.state = asking ? "attention" : running ? "running" : "idle";
+    if (asking || running) button.appendChild(el("span", "visually-hidden", asking ? " (needs your answer)" : " (working)"));
     if (session.id === state.currentId) button.setAttribute("aria-current", "true");
     button.addEventListener("click", () => select(session.id).catch(report));
     const item = el("li");
@@ -314,7 +337,10 @@ function focusApproval(requestId) {
   if (!card) return;
   state.focusRequest = null;
   // Someone who is typing keeps the message box; the card is still there to click.
-  if ($("message").value === "") card.focus();
+  if ($("message").value === "" && document.activeElement !== card) {
+    card.focus();
+    state.cardFocusedAt = Date.now();
+  }
 }
 
 function fitMessage() {

@@ -6,6 +6,11 @@ import { RUN_END, pendingApprovals, persistAllowed } from "./model.js";
 
 const SHELL_TOOLS = new Set(["shell_exec", "shell"]);
 const RESULT_LINES = 200;
+const QUOTE_DEPTH = 8;
+const LONG_COMMAND_LINES = 12;
+const GAP_TEXT = "Earlier parts of this chat are no longer in memory. What you see may be incomplete.";
+// Control, bidirectional and zero-width characters: they can make a command read as another one.
+const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb]|[\u{e0000}-\u{e0fff}]/gu;
 
 // What a tool call reads like: [while it runs, once it ran, when it did not run].
 const VERBS = {
@@ -28,6 +33,11 @@ export function el(tag, className, text) {
 
 function icon(name) {
   return document.getElementById(`icon-${name}`).content.cloneNode(true);
+}
+
+// The text with every hidden character written out, as in \u202e.
+export function showHidden(text) {
+  return String(text).replace(HIDDEN, (character) => `\\u${character.codePointAt(0).toString(16).padStart(4, "0")}`);
 }
 
 function button(className, label, onClick) {
@@ -53,6 +63,8 @@ function renderInline(parent, text) {
       link.target = "_blank";
       link.rel = "noopener noreferrer";
       parent.appendChild(link);
+      const host = otherHost(piece.text, piece.href);
+      if (host) parent.appendChild(el("span", "link-host", ` (${host})`));
     } else {
       const node = el(piece.type === "bold" ? "strong" : "em");
       renderInline(node, piece.text);
@@ -61,11 +73,24 @@ function renderInline(parent, text) {
   }
 }
 
-export function renderText(parent, text) {
-  for (const block of parseBlocks(text)) parent.appendChild(blockNode(block));
+// The host a link goes to, when its text reads like an address of another one; else "".
+export function otherHost(text, href) {
+  if (!/\S\.\S|:\/\//.test(text)) return "";
+  let host;
+  try {
+    host = new URL(href).host;
+  } catch {
+    return href;
+  }
+  const named = /^\s*(?:https?:\/\/)?([^\s/?#]+)/i.exec(text);
+  return named && named[1].toLowerCase() === host ? "" : host;
 }
 
-function blockNode(block) {
+export function renderText(parent, text, depth = 0) {
+  for (const block of parseBlocks(text)) parent.appendChild(blockNode(block, depth));
+}
+
+function blockNode(block, depth) {
   switch (block.type) {
     case "code":
       return codeNode(block);
@@ -75,7 +100,8 @@ function blockNode(block) {
       return inlineNode(`h${Math.min(6, block.level + 2)}`, block.text);
     case "quote": {
       const quote = el("blockquote");
-      renderText(quote, block.text);
+      if (depth < QUOTE_DEPTH) renderText(quote, block.text, depth + 1);
+      else quote.appendChild(el("p", "", block.text));
       return quote;
     }
     case "list": {
@@ -186,7 +212,7 @@ function toolNode(item) {
   const head = el(output ? "summary" : "div", "tool-head");
   head.appendChild(icon("chevron"));
   head.appendChild(el("span", "verb", verb(item)));
-  head.appendChild(el("code", "detail", callDetail(item)));
+  head.appendChild(el("code", "detail", showHidden(callDetail(item))));
   head.appendChild(toolState(item));
   node.appendChild(head);
   if (output) node.appendChild(el("pre", "result", tail(output, RESULT_LINES)));
@@ -196,6 +222,12 @@ function toolNode(item) {
 function tail(text, lines) {
   const parts = String(text).split("\n");
   return parts.length <= lines ? String(text) : `… ${parts.length - lines} earlier lines\n${parts.slice(-lines).join("\n")}`;
+}
+
+// The command as the question shows it: nothing hidden, and no blank stretch that pushes a part of
+// it out of sight.
+export function commandText(summary) {
+  return showHidden(summary).replace(/\n(?:[^\S\n]*\n){3,}/g, (gap) => `\n⋮ ${gap.split("\n").length - 2} blank lines\n`);
 }
 
 const ANSWERS = { persist: "Always allowed", timeout: "Denied: nobody answered in time" };
@@ -213,7 +245,16 @@ function approvalNode(item, handlers) {
   card.setAttribute("role", "group");
   card.setAttribute("aria-label", title);
   card.appendChild(el("h3", "", title));
-  card.appendChild(el("pre", "command", item.summary));
+  const command = commandText(item.summary);
+  const lines = command.split("\n").length;
+  if (lines > LONG_COMMAND_LINES) card.appendChild(el("p", "why", `${lines} lines. Read all of them before you allow it.`));
+  card.appendChild(el("pre", "command", command));
+  if (item.cwd) {
+    const where = el("p", "why", "In ");
+    where.appendChild(el("code", "", showHidden(item.cwd)));
+    if (item.sandbox) where.appendChild(document.createTextNode(item.sandbox === "full" ? ", without a sandbox" : `, sandbox: ${item.sandbox}`));
+    card.appendChild(where);
+  }
   const inProject = item.risk === "in-project-undoable";
   const undo = item.undo ? ` You can undo it: ${item.undo}.` : "";
   card.appendChild(el("p", "why", inProject ? `Stays inside the project.${undo}` : "It can change things outside the project, or things that cannot be undone."));
@@ -252,6 +293,16 @@ function endNode(item, handlers, text) {
   return box;
 }
 
+// One item that cannot be drawn must not hide the others, least of all a question.
+function safeItemNode(item, handlers) {
+  try {
+    return itemNode(item, handlers);
+  } catch (error) {
+    console.error(error);
+    return el("p", "aside", item.text || `This ${item.kind} could not be shown.`);
+  }
+}
+
 function itemNode(item, handlers) {
   switch (item.kind) {
     case "user":
@@ -279,7 +330,7 @@ function itemNode(item, handlers) {
 
 // The view's items plus what follows from them: the answer an end belongs to, and the live line.
 export function visibleItems(view) {
-  const items = [];
+  const items = view.gap ? [{ kind: "note", id: "gap", text: GAP_TEXT }] : [];
   let answer = "";
   for (const item of view.items) {
     // An open question shows the command itself; once answered, the command's own line says the rest.
@@ -305,7 +356,7 @@ export function renderTranscript(container, view, handlers) {
     const signature = JSON.stringify(item);
     const kept = old.get(key);
     if (kept && kept.signature === signature) return kept;
-    const node = itemNode(item, handlers);
+    const node = safeItemNode(item, handlers);
     node.dataset.key = key;
     node.signature = signature;
     return node;
@@ -340,14 +391,14 @@ function terminalLines(item) {
     case "assistant":
       return item.text.split("\n").map((line) => `  ${line}`);
     case "tool": {
-      const lines = [`${MARKS[item.status] || "·"} ${item.name}  ${callDetail(item)}  ${item.status}`.trimEnd()];
+      const lines = [`${MARKS[item.status] || "·"} ${item.name}  ${showHidden(callDetail(item))}  ${item.status}`.trimEnd()];
       if (item.status === "refused" && item.refusal) lines.push(`  ${item.refusal}`);
       return lines;
     }
     case "approval": {
-      const head = `? allow ${item.tool}  ${item.summary}`;
+      const head = `? allow ${item.tool}  ${showHidden(item.summary)}`;
       if (item.state === "answered") return [`${head}  → ${item.decision}`];
-      return [head, persistAllowed(item) ? "  [1] once  [2] always  [3] no" : "  [1] once  [3] no"];
+      return [head, "  Switch to Chat to answer."];
     }
     case "end": {
       const word = RUN_END[item.status];

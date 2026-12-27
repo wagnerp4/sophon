@@ -56,12 +56,12 @@ The session works in the project `serve` or `app` was started in: the git reposi
 The page has a sidebar and the chat. The sidebar lists the chats, each named after its first message (a blue dot means it is working, an amber dot that it needs an answer), and shows the project and branch. The header has the Chat / Terminal switch and a button for the details panel. The model and the access level (full, or the sandbox profile) stand under the message box.
 
 - **Transcript.** Replies show as markdown: headings, lists, tables, quotes, code blocks with a Copy button, and links, which open in the system browser and show their address on hover. A tool call is one line with its state and time; a click opens its output (the last 200 lines). A refused call holds the sandbox's line, which says the call will not be run again.
-- **Approvals.** A card asks for each call that needs a person's answer. Allow once, Always allow (this exact command; only for the in-project, undoable risk, and only when the engine offers it), and Deny. A call that leaves the sandbox or cannot be undone has no "always" choice.
+- **Approvals.** A card asks for each call that needs a person's answer. It shows the whole command, the folder it runs in and the sandbox; characters that could disguise a command are written out (`\u202e`). Allow once, Always allow (this exact command; only for the in-project, undoable risk, and only when the engine offers it), and Deny. A call that leaves the sandbox or cannot be undone has no "always" choice.
 - **Run end.** A run that did not complete says how it ended, with the same words as `sophon-cli run`: Finished, not verified, Cut off, Out of time, Out of rounds, Stopped by you, and so on. Some endings offer Continue, which sends a short message asking Sophon to pick up.
 - **Details.** Context by section (from the last finished turn), the files a write changed, the completion check when one ran, and this session's settings.
-- **Terminal view.** The same records as monospace lines. It does not change the session; switching back shows the same transcript.
+- **Terminal view.** The same records as monospace lines. Approvals are answered in the Chat view. It does not change the session; switching back shows the same transcript.
 
-Keys: Enter sends, Shift+Enter is a newline, Esc stops a running turn, and 1, 2 or 3 answer an approval card that has the keyboard focus. A new card takes the focus unless you are typing. Cmd+N (macOS) or Ctrl+N starts a new chat; in a browser, the browser may keep that key for itself.
+Keys: Enter sends, Shift+Enter is a newline, Esc stops a running turn, and 1, 2 or 3 answer an approval card that has the keyboard focus. A new card takes the focus unless you are typing, and ignores keys for the first moment. Cmd+N (macOS) or Ctrl+N starts a new chat; in a browser, the browser may keep that key for itself.
 
 Limits of this version, stated plainly:
 
@@ -76,7 +76,7 @@ All paths are under `/api`. Replies are JSON unless noted. Every API request nee
 
 | Method and path | Body | Reply |
 | --- | --- | --- |
-| `GET /api/sessions` | | `{"sessions": [{id, title, running, turns}]}` |
+| `GET /api/sessions` | | `{"sessions": [{id, title, running, asking, turns}]}`. `asking`: an approval waits for an answer. |
 | `POST /api/sessions` | `{"title": "..."}` (optional, 80 characters at most) | `201 {id, title}`. `409` at the session limit (8). |
 | `GET /api/sessions/{id}` | | `{id, title}` |
 | `POST /api/sessions/{id}/messages` | `{"text": "..."}`, 16 000 characters at most | `202 {"turn": n}`. `409` while a turn runs. `400` for an empty text or a slash command, which runs in the terminal only. |

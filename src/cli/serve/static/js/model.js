@@ -29,6 +29,8 @@ export function emptyView() {
     toolByCall: new Map(),
     queued: [],
     approvalById: new Map(),
+    innerCalls: new Set(),
+    subagentSpans: new Set(),
     running: false,
     stepAt: 0,
     round: 0,
@@ -43,8 +45,12 @@ export function emptyView() {
 }
 
 export function applyRecord(view, record) {
-  if (typeof record.seq === "number") view.seq = Math.max(view.seq, record.seq);
+  if (typeof record.seq === "number") {
+    if (record.seq <= view.seq) return view; // a stream that reconnected may repeat records
+    view.seq = record.seq;
+  }
   const data = record.data || {};
+  if (isSubagentRecord(view, record)) return applySubagentRecord(view, record, data);
   switch (record.type) {
     case "message.user":
       view.items.push({ kind: "user", id: record.seq, text: plainText(data.text) });
@@ -57,10 +63,16 @@ export function applyRecord(view, record) {
       view.lastRun = null;
       return view;
     case "model.request":
+      if (data.purpose && data.purpose !== "chat") {
+        // The advisor's reply or a compaction summary: not an answer to the user.
+        view.innerCalls.add(record.span_id);
+        return view;
+      }
       view.round += 1;
       view.stepAt = timeOf(record);
       return view;
     case "model.response": {
+      if (view.innerCalls.delete(record.span_id)) return view;
       const text = plainText(data.text);
       if (text.trim()) view.items.push({ kind: "assistant", id: record.seq, text, round: view.round });
       for (let index = 0; index < Number(data.tool_calls || 0); index += 1) {
@@ -70,18 +82,11 @@ export function applyRecord(view, record) {
       }
       return view;
     }
-    case "tool.start": {
-      const name = String(data.name || "tool");
-      const args = data.arguments && typeof data.arguments === "object" ? data.arguments : {};
-      const placeholder = view.queued.shift();
-      const item = placeholder || { kind: "tool", id: record.span_id, name, args, status: "running" };
-      Object.assign(item, { id: record.span_id, name, args, status: "running", startedAt: timeOf(record) });
-      if (!placeholder) view.items.push(item);
-      view.toolByCall.set(record.span_id, item);
-      return view;
-    }
+    case "tool.start":
+      return applyToolStart(view, record, data, view.queued.shift());
     case "tool.call":
-      return applyToolCall(view, record, data);
+      // A call that a guard stopped has no tool.start: it takes its placeholder here.
+      return applyToolCall(view, record, data, view.toolByCall.has(record.span_id) ? null : view.queued.shift());
     case "approval.request": {
       const item = {
         kind: "approval",
@@ -92,6 +97,8 @@ export function applyRecord(view, record) {
         reason: String(data.reason || ""),
         risk: String(data.risk || "leaves-sandbox-or-irreversible"),
         undo: String(data.undo || ""),
+        cwd: String(data.cwd || ""),
+        sandbox: String(data.sandbox_profile || ""),
         persistOffered: data.persist_offered === true,
         state: "pending",
         decision: null,
@@ -138,17 +145,40 @@ function timeOf(record) {
   return Date.parse(record.ts) || Date.now();
 }
 
-function applyToolCall(view, record, data) {
-  let item = view.toolByCall.get(record.span_id);
+// A subagent has turns, model calls and answers of its own. They must not end or answer the turn
+// that started it, so only its tool calls are shown.
+function isSubagentRecord(view, record) {
+  return record.type === "subagent.start" || view.subagentSpans.has(record.parent_span_id);
+}
+
+function applySubagentRecord(view, record, data) {
+  if (record.type === "subagent.start" || record.type === "turn.start") view.subagentSpans.add(record.span_id);
+  else if (record.type === "tool.start") applyToolStart(view, record, data);
+  else if (record.type === "tool.call") applyToolCall(view, record, data);
+  return view;
+}
+
+function applyToolStart(view, record, data, placeholder) {
+  const item = placeholder || { kind: "tool" };
+  const args = data.arguments && typeof data.arguments === "object" ? data.arguments : {};
+  Object.assign(item, { id: record.span_id, name: String(data.name || "tool"), args, status: "running", startedAt: timeOf(record) });
+  if (!placeholder) view.items.push(item);
+  view.toolByCall.set(record.span_id, item);
+  return view;
+}
+
+function applyToolCall(view, record, data, placeholder) {
+  let item = view.toolByCall.get(record.span_id) || placeholder;
   if (!item) {
-    item = { kind: "tool", id: record.span_id, name: String(data.name || "tool"), args: data.arguments || {} };
+    item = { kind: "tool", args: {} };
     view.items.push(item);
   }
+  item.id = record.span_id;
   const status = ["done", "failed", "refused"].includes(data.status) ? data.status : data.ok ? "done" : "failed";
   Object.assign(item, {
     status,
     waiting: false,
-    name: String(data.name || item.name),
+    name: String(data.name || item.name || "tool"),
     args: data.arguments && typeof data.arguments === "object" ? data.arguments : item.args,
     latency: typeof data.latency_s === "number" ? data.latency_s : null,
     result: plainText(data.result),

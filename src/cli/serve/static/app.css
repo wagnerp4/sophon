@@ -155,7 +155,9 @@ details[open] > .tool-head .chevron { transform: rotate(90deg); }
 .approval { padding: 14px 16px; border: 1px solid #6b5233; border-radius: 12px; background: #1b1814; }
 .approval:focus-visible { outline-color: var(--amber); }
 .approval h3 { font-size: 14px; font-weight: 600; }
-.approval .command { margin: 10px 0; padding: 10px 12px; max-height: 240px; overflow: auto; border-radius: 8px; background: var(--bg); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.approval .command { margin: 10px 0; padding: 10px 12px; border-radius: 8px; background: var(--bg); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.link-host { color: var(--muted); }
+.approval .why code { overflow-wrap: anywhere; }
 .approval .why { color: var(--soft); font-size: 13px; }
 .approval .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .btn { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--raised); font-size: 13px; }
