@@ -57,6 +57,7 @@ The page has a sidebar and the chat. The sidebar lists the chats, each named aft
 
 - **Transcript.** Replies show as markdown: headings, lists, tables, quotes, code blocks with a Copy button, and links, which open in the system browser and show their address on hover. A tool call is one line with its state and time; a click opens its output (the last 200 lines). A refused call holds the sandbox's line, which says the call will not be run again.
 - **Approvals.** A card asks for each call that needs a person's answer. It shows the whole command, the folder it runs in and the sandbox (a command over 16 000 characters cannot be shown in full and can only be denied); characters that could disguise a command are written out (`\u202e`). Allow once, Always allow (this exact command; only for the in-project, undoable risk, and only when the engine offers it), and Deny. A call that leaves the sandbox or cannot be undone has no "always" choice.
+- **Edits.** When the model proposes a change to a file, a card shows the diff with Apply and Discard. Apply writes the file at once and tells the model so; there is no review queue here and no "always". The file is left alone when it changed after the model's edit was made, when it is not UTF-8 or mixes line endings, or when the diff is over 16 000 characters. There is no undo button: use git.
 - **Run end.** A run that did not complete says how it ended, with the same words as `sophon-cli run`: Finished, not verified, Cut off, Out of time, Out of rounds, Stopped by you, and so on. Some endings offer Continue, which sends a short message asking Sophon to pick up.
 - **Details.** Context by section (from the last finished turn), the files a write changed, the completion check when one ran, and this session's settings.
 - **Terminal view.** The same records as monospace lines. Approvals are answered in the Chat view. It does not change the session; switching back shows the same transcript.
@@ -122,7 +123,7 @@ The snapshot does not carry the sandbox rule text, the harness file contents, or
 
 ## Approvals in the browser
 
-When the engine would run a call that needs a person's answer, it emits `approval.request` with a `request_id`, the tool, a summary, the reason, the risk (`in-project-undoable` or `leaves-sandbox-or-irreversible`), and the persist rules when they are offered. The browser answers with `POST /api/approval/{request_id}`. The `persist` choice is offered only where the engine offers it. Nothing is answered for the browser: if nobody answers within `--approval-timeout`, the engine records `approval.decision` with `decision: timeout` and the call is denied.
+When the engine would run a call that needs a person's answer, it emits `approval.request` with a `request_id`, the tool, a summary, the reason, the risk (`in-project-undoable` or `leaves-sandbox-or-irreversible`), and the persist rules when they are offered. A proposed edit asks as the tool `apply_edit`, with the diff as its summary. The browser answers with `POST /api/approval/{request_id}`. The `persist` choice is offered only where the engine offers it. Nothing is answered for the browser: if nobody answers within `--approval-timeout`, the engine records `approval.decision` with `decision: timeout` and the call is denied.
 
 ## Model, access and AGENTS.md
 
@@ -151,4 +152,4 @@ From the terminal: `sophon-cli chats list`, `sophon-cli chats rename ID "New tit
 
 - Slash commands (`/model`, `/energy`, `/backend`, and the rest) run in the terminal only. The browser refuses them.
 - The inspector's context-by-section numbers come from the last finished turn, not a live count.
-- The approval prompt and the Textual app are unchanged; the terminal still answers its own approvals.
+- The approval prompt and the Textual app are unchanged; the terminal still answers its own approvals, and its edits still wait in Review for `/assist accept`.

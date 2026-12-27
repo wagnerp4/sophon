@@ -267,7 +267,10 @@ def current_file_text(state: object, path: Path) -> str:
     return ""
 
 
-def apply_changeset_to_disk(changeset: ChangeSet, *, direction: str) -> list[str]:
+def apply_changeset_to_disk(
+    changeset: ChangeSet, *, direction: str, newline: str | None = None
+) -> list[str]:
+    """Write each edit's text. newline: the line ending, by default the system's."""
     errors: list[str] = []
     for edit in changeset.file_list():
         text = edit.after if direction == "after" else edit.before
@@ -281,7 +284,7 @@ def apply_changeset_to_disk(changeset: ChangeSet, *, direction: str) -> list[str
                     edit.path.unlink()
                 continue
             edit.path.parent.mkdir(parents=True, exist_ok=True)
-            edit.path.write_text(text, encoding="utf-8")
+            edit.path.write_text(text, encoding="utf-8", newline=newline)
         except OSError as exc:
             errors.append(f"{edit.path}: {exc}")
     return errors

@@ -422,6 +422,11 @@ function run(records) {
   assert.equal(card.className, "approval");
   for (const text of ["21 lines", "/work/demo", "without a sandbox", "Allow once", "Deny"]) assert.ok(card.textContent.includes(text), text);
 
+  // A proposed edit shows its diff. A deleted line that starts with dashes is no file header.
+  const change = draw(run([record("approval.request", { request_id: "apr_e", tool: "apply_edit", summary: "--- a.py\n+++ a.py\n@@ -1 +1 @@\n--- x\n+y", cwd: "/work/demo", reason: "rename", risk: "in-project-undoable" })])).children.at(-1);
+  assert.match(change.textContent, /Apply this change\?.*Apply1Discard3/s);
+  assert.deepEqual(change.children.find((child) => child.className === "command diff").children.map((line) => line.className), ["head", "head", "head", "del", "add"]);
+
   // A command whose end is missing cannot be allowed.
   const cut = run([record("approval.request", { request_id: "apr_c", tool: "editor_propose_edit", summary: "x", summary_cut: true, risk: "in-project-undoable", persist_offered: true })]);
   const cutCard = draw(cut).children[0].textContent;
