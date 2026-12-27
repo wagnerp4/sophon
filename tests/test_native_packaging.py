@@ -43,6 +43,10 @@ class NativePackagingTests(unittest.TestCase):
         self.assertIn("app", cli.commands)
         self.assertIn("serve", cli.commands)
 
+    def test_the_icons_ship_with_the_native_package(self) -> None:
+        data = self.project["tool"]["setuptools"]["package-data"]
+        self.assertIn("assets/*", data["sophon.cli.native"])
+
     def test_the_app_extra_is_not_in_the_base_dependencies(self) -> None:
         base = " ".join(self.project["project"].get("dependencies", []))
         self.assertNotIn("pywebview", base)
