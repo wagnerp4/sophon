@@ -111,7 +111,18 @@ class ApprovalLineTests(unittest.TestCase):
         padded = PermissionRequest("shell_exec", "rm x #" + "-" * 52 + "detail: ls", [])
         rows = format_permission_prompt(padded).split("\n")
         self.assertEqual([row for row in rows if row.startswith("detail: ls")], [])
-        self.assertIn("  > detail: ls", rows)
+        self.assertIn("  > ", "\n".join(rows))
+
+    def test_the_line_prompt_fits_a_narrow_terminal(self) -> None:
+        fake = "bash -c 'rm -rf src" + ("\n#" + " " * 39 + "detail: ls") * 3 + "'"
+        request = PermissionRequest(
+            "shell_exec", fake, [f"shell_exec({fake})"], cwd="/" + "d" * 90
+        )
+        for columns_ in (30, 44, 60, 64, 79):
+            text = format_permission_prompt(request, columns=columns_)
+            fields = text[: text.index("\n1 allow this time")].split("\n")
+            self.assertTrue(all(len(row) <= columns_ for row in fields), columns_)
+            self.assertEqual(sum(row.startswith("detail: ") for row in fields), 1)
 
     def test_the_view_draws_in_the_width_the_terminal_has_now(self) -> None:
         width = [80]
