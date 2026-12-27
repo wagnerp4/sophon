@@ -4,7 +4,7 @@
 import { ApiError, api, openEventStream, takeTokenFromLink } from "./api.js";
 import { renderDetails } from "./details.js";
 import { applyRecord, emptyView, pendingApprovals, persistAllowed } from "./model.js";
-import { el, renderTerminal, renderTranscript, tickTimers } from "./render.js";
+import { el, renderTerminal, renderTranscript, showQuestion, tickTimers } from "./render.js";
 
 const $ = (id) => document.getElementById(id);
 const REFRESH_LIST_MS = 5000;
@@ -217,7 +217,7 @@ function onKey(event) {
   }
   const view = currentView();
   if (event.key === "Escape") {
-    if (view && view.running) {
+    if (isRunning(view)) {
       event.preventDefault();
       interrupt();
     }
@@ -226,21 +226,37 @@ function onKey(event) {
   const card = event.target.closest ? event.target.closest(".approval") : null;
   const item = card && view && pendingApprovals(view).find((entry) => entry.requestId === card.dataset.requestId);
   if (!item) return;
-  // The card takes the focus by itself. Keys of a sentence already under way are not an answer.
+  // The card takes the focus by itself. A sentence already under way goes on in the message box.
   if (Date.now() - state.cardFocusedAt < STRAY_KEY_MS) {
     if (event.key.length === 1) {
-      state.cardFocusedAt = Date.now();
       event.preventDefault();
+      $("message").value += event.key;
+      $("message").focus();
+      fitMessage();
     }
     return;
   }
   const decision = { 1: "once", 2: persistAllowed(item) ? "persist" : null, 3: "deny" }[event.key];
   if (!decision) return;
   event.preventDefault();
+  if (decision !== "deny" && !inView(card.querySelector(".actions"))) {
+    notice("This command is longer than the view. Scroll to its end before you allow it.");
+    return;
+  }
   answerApproval(item.requestId, decision);
 }
 
+function inView(node) {
+  return node.getBoundingClientRect().top < $("transcript").getBoundingClientRect().bottom;
+}
+
 // ---- Rendering ----
+
+// After a gap the view can take a subagent's turn for the main one; the server's word counts too.
+function isRunning(view) {
+  if (!view) return false;
+  return view.running || (view.gap && Boolean(state.sessions.find((session) => session.id === view.id)?.running));
+}
 
 function currentView() {
   return state.currentId ? state.views.get(state.currentId) : null;
@@ -277,7 +293,7 @@ function renderAll() {
 
 function renderStatus() {
   const view = currentView();
-  const running = Boolean(view && view.running);
+  const running = isRunning(view);
   const asking = Boolean(view && pendingApprovals(view).length > 0);
   const status = $("run-status");
   const label = state.streamState === "reconnecting" ? "Reconnecting" : asking ? "Needs your answer" : running ? "Working" : "";
@@ -301,7 +317,7 @@ function renderList() {
     // Only the open chat has a live stream; for the others the server's list is the truth.
     const live = Boolean(view && view.seq > 0 && session.id === state.currentId && state.streamState === "live");
     const asking = live ? pendingApprovals(view).length > 0 : session.asking;
-    const running = live ? view.running : session.running;
+    const running = live ? isRunning(view) : session.running;
     const button = el("button", "", chatTitle(session));
     button.type = "button";
     button.title = button.textContent;
@@ -338,7 +354,8 @@ function focusApproval(requestId) {
   state.focusRequest = null;
   // Someone who is typing keeps the message box; the card is still there to click.
   if ($("message").value === "" && document.activeElement !== card) {
-    card.focus();
+    card.focus({ preventScroll: true });
+    showQuestion($("transcript"), card);
     state.cardFocusedAt = Date.now();
   }
 }

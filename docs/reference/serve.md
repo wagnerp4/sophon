@@ -61,7 +61,7 @@ The page has a sidebar and the chat. The sidebar lists the chats, each named aft
 - **Details.** Context by section (from the last finished turn), the files a write changed, the completion check when one ran, and this session's settings.
 - **Terminal view.** The same records as monospace lines. Approvals are answered in the Chat view. It does not change the session; switching back shows the same transcript.
 
-Keys: Enter sends, Shift+Enter is a newline, Esc stops a running turn, and 1, 2 or 3 answer an approval card that has the keyboard focus. A new card takes the focus unless you are typing, and ignores keys for the first moment. Cmd+N (macOS) or Ctrl+N starts a new chat; in a browser, the browser may keep that key for itself.
+Keys: Enter sends, Shift+Enter is a newline, Esc stops a running turn, and 1, 2 or 3 answer an approval card that has the keyboard focus. A new card takes the focus unless you are typing, and keys typed in the first moment go to the message box. A command longer than the view opens at its start, and 1 and 2 work only once its end is in view. Cmd+N (macOS) or Ctrl+N starts a new chat; in a browser, the browser may keep that key for itself.
 
 Limits of this version, stated plainly:
 

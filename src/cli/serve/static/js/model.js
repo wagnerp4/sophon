@@ -51,6 +51,10 @@ export function applyRecord(view, record) {
   }
   const data = record.data || {};
   if (isSubagentRecord(view, record)) return applySubagentRecord(view, record, data);
+  return applyMainRecord(view, record, data);
+}
+
+function applyMainRecord(view, record, data) {
   switch (record.type) {
     case "message.user":
       view.items.push({ kind: "user", id: record.seq, text: plainText(data.text) });
@@ -153,6 +157,7 @@ function isSubagentRecord(view, record) {
 
 function applySubagentRecord(view, record, data) {
   if (record.type === "subagent.start" || record.type === "turn.start") view.subagentSpans.add(record.span_id);
+  else if (record.type.startsWith("approval.")) applyMainRecord(view, record, data); // never hide a question
   else if (record.type === "tool.start") applyToolStart(view, record, data);
   else if (record.type === "tool.call") applyToolCall(view, record, data);
   return view;

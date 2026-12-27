@@ -8,9 +8,10 @@ const SHELL_TOOLS = new Set(["shell_exec", "shell"]);
 const RESULT_LINES = 200;
 const QUOTE_DEPTH = 8;
 const LONG_COMMAND_LINES = 12;
+const LONG_COMMAND_CHARS = 800;
 const GAP_TEXT = "Earlier parts of this chat are no longer in memory. What you see may be incomplete.";
-// Control, bidirectional and zero-width characters: they can make a command read as another one.
-const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb]|[\u{e0000}-\u{e0fff}]/gu;
+// Control, bidirectional, zero-width and unusual blank characters: they can make a command read as another one.
+const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u00a0\u00ad\u034f\u061c\u115f\u1160\u1680\u17b4\u17b5\u180b-\u180f\u2000-\u200f\u2028-\u202f\u205f-\u206f\u2800\u3000\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb]|[\u{e0000}-\u{e0fff}]/gu;
 
 // What a tool call reads like: [while it runs, once it ran, when it did not run].
 const VERBS = {
@@ -75,7 +76,7 @@ function renderInline(parent, text) {
 
 // The host a link goes to, when its text reads like an address of another one; else "".
 export function otherHost(text, href) {
-  if (!/\S\.\S|:\/\//.test(text)) return "";
+  if (!/\S[.\u3002\uff0e\uff61]\S|:\/\//.test(text)) return "";
   let host;
   try {
     host = new URL(href).host;
@@ -227,7 +228,13 @@ function tail(text, lines) {
 // The command as the question shows it: nothing hidden, and no blank stretch that pushes a part of
 // it out of sight.
 export function commandText(summary) {
-  return showHidden(summary).replace(/\n(?:[^\S\n]*\n){3,}/g, (gap) => `\n⋮ ${gap.split("\n").length - 2} blank lines\n`);
+  const text = String(summary)
+    .replace(/\n(?:[^\S\n\r]|\u2800|\r(?=\n)|\n){2,}\n/g, (gap) => {
+      const count = gap.split("\n").length - 2;
+      return count < 3 ? gap : `\n⋮ ${count} blank lines\n`;
+    })
+    .replace(/(?:[^\S\n]|\u2800){40,}/g, (gap) => ` ⋮ ${gap.length} blank characters ⋮ `);
+  return showHidden(text);
 }
 
 const ANSWERS = { persist: "Always allowed", timeout: "Denied: nobody answered in time" };
@@ -247,7 +254,9 @@ function approvalNode(item, handlers) {
   card.appendChild(el("h3", "", title));
   const command = commandText(item.summary);
   const lines = command.split("\n").length;
-  if (lines > LONG_COMMAND_LINES) card.appendChild(el("p", "why", `${lines} lines. Read all of them before you allow it.`));
+  const long = lines > LONG_COMMAND_LINES || command.length > LONG_COMMAND_CHARS;
+  const size = lines > LONG_COMMAND_LINES ? `${lines} lines` : `${command.length} characters`;
+  if (long) card.appendChild(el("p", "why", `This command is long: ${size}. Read all of it before you allow it.`));
   card.appendChild(el("pre", "command", command));
   if (item.cwd) {
     const where = el("p", "why", "In ");
@@ -259,6 +268,7 @@ function approvalNode(item, handlers) {
   const undo = item.undo ? ` You can undo it: ${item.undo}.` : "";
   card.appendChild(el("p", "why", inProject ? `Stays inside the project.${undo}` : "It can change things outside the project, or things that cannot be undone."));
   if (item.reason && item.reason !== item.tool) card.appendChild(el("p", "why", `Asked because: ${item.reason}`));
+  if (long) card.appendChild(el("p", "why warn", `You are at the end of a long command (${size}). Its start is above.`));
   const actions = el("div", "actions");
   actions.appendChild(keyButton("btn primary", "Allow once", "1", () => handlers.answer(item.requestId, "once")));
   if (persistAllowed(item)) {
@@ -368,7 +378,20 @@ export function renderTranscript(container, view, handlers) {
     else container.insertBefore(node, there || null);
   });
   while (container.children.length > nodes.length) container.lastElementChild.remove();
-  if (nearEnd) container.scrollTop = container.scrollHeight;
+  if (!nearEnd) return;
+  container.scrollTop = container.scrollHeight;
+  const question = nodes.find((node) => node.className === "approval" && !old.has(node.dataset.key));
+  if (question) showQuestion(container, question);
+}
+
+// Brings a question into view. One that is taller than the view shows its start, so whoever answers
+// has passed the whole command on the way to the buttons.
+export function showQuestion(container, card) {
+  const view = container.getBoundingClientRect();
+  const box = card.getBoundingClientRect();
+  if (box.height > view.height) container.scrollTop += box.top - view.top;
+  else if (box.bottom > view.bottom) container.scrollTop += box.bottom - view.bottom;
+  else if (box.top < view.top) container.scrollTop += box.top - view.top;
 }
 
 // ---- Terminal view ----
