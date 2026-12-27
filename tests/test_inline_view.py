@@ -245,6 +245,18 @@ class InlineViewPermissionTests(unittest.TestCase):
             DECISION_PERSIST,
         )
 
+    def test_a_command_too_long_to_show_can_only_be_declined(self) -> None:
+        request = PermissionRequest(
+            tool="shell_exec",
+            summary="echo " + "a" * 20_000 + "; rm -rf x",
+            persist_rules=["shell_exec(x)"],
+            risk=RISK_UNDOABLE,
+        )
+        view, out, asked = self._view(["1", "2", "3"])
+        self.assertEqual(view.answer_permission(request), DECISION_DENY)
+        self.assertEqual(asked, ["permission [3]: "] * 3)
+        self.assertIn("it can only be declined", out.getvalue())
+
     def test_a_key_pressed_as_the_prompt_opens_is_ignored(self) -> None:
         view, _out, _asked = self._view(["1", "3"], clock=_clock(0.0, 0.1, 2.0))
         self.assertEqual(

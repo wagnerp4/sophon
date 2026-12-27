@@ -63,6 +63,8 @@ Colours follow the design: blue for running and the prompt, light blue for done,
 
 Glyphs are Unicode when the output encoding is UTF-8, and ASCII otherwise. The view is written for 80 columns and never draws a line wider than 79.
 
+An approval shows the whole command, over as many rows as it needs. Characters that could disguise it are written out (`\u202e`), and long blank stretches are named (`[300 blank characters]`). A command over 16 000 characters is cut in the events, so it can only be declined.
+
 Approvals use the same registry and risk levels as the Textual app. Answer on the line:
 
 - `1`: allow once.

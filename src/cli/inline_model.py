@@ -16,6 +16,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from cli.command_text import command_text
 from cli.inline_lines import (
     TONE_ACCENT,
     TONE_ATTENTION,
@@ -329,12 +330,15 @@ class InlineModel:
             if persist
             else ("[1] once   [3] no   [e] edit")
         )
+        if data.get("summary_cut"):
+            options = "[3] no   (too long to show in full, so it can only be declined)"
         return (
             Line(
                 glyph="ask",
                 word="allow",
-                text=f"{tool} {data.get('summary') or ''!s}".rstrip(),
+                text=command_text(f"{tool} {data.get('summary') or ''!s}".rstrip()),
                 tone=TONE_ATTENTION,
+                whole=True,
                 details=(" · ".join(parts), options),
                 tree=False,
             ),

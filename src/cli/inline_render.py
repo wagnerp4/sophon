@@ -115,6 +115,15 @@ def _fit(text: str, width: int, unicode: bool) -> str:
     return text[: width - len(ellipsis)] + ellipsis
 
 
+def _whole_rows(text: str, width: int) -> list[str]:
+    """All of the text in rows of at most width characters. No blank is dropped at a break."""
+    return [
+        line[start : start + width]
+        for line in text.split("\n")
+        for start in range(0, max(len(line), 1), width)
+    ]
+
+
 def render_rows(
     line: Line, *, unicode: bool, width: int = _MAX_WIDTH
 ) -> list[list[tuple[str, str]]]:
@@ -135,12 +144,18 @@ def render_rows(
     head = f"{' ' * _LINE_INDENT}{symbol} {line.word:<8} "
     # The meta column is right-aligned; the subject gives way to it when the row is too narrow.
     meta_room = len(line.meta) + 2 if line.meta else 0
-    text = _fit(line.text, max(width - len(head) - meta_room, 8), unicode)
+    room = max(width - len(head) - meta_room, 8)
+    more: list[str] = []
+    if line.whole:
+        text, *more = _whole_rows(line.text, room)
+    else:
+        text = _fit(line.text, room, unicode)
     segments: list[tuple[str, str]] = [(head, line.tone), (text, TONE_PLAIN)]
     if line.meta:
         gap = max(2, width - len(head) - len(text) - len(line.meta))
         segments.append((" " * gap + line.meta, TONE_SECONDARY))
     rows.append(segments)
+    rows += [[(" " * len(head) + part, TONE_PLAIN)] for part in more]
 
     prefix_mid = f"{' ' * _DETAIL_INDENT}{GLYPHS['tree'][0 if unicode else 1]} "
     prefix_end = f"{' ' * _DETAIL_INDENT}{GLYPHS['tree_end'][0 if unicode else 1]} "

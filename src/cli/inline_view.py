@@ -18,6 +18,7 @@ import time
 from collections.abc import Callable, Mapping
 from typing import Any, Self, TextIO
 
+from cli.approval_registry import summary_cut
 from cli.chat_events import event_listeners
 from cli.inline_keys import CTRL_C, KeyWatcher, watch_supported
 from cli.inline_model import InlineModel
@@ -246,8 +247,9 @@ class InlineView:
                 self._start_keys()
 
     def _read_choice(self, request: PermissionRequest) -> str:
-        persist = request.persist_offered
-        hint = "1/2/3/e" if persist else "1/3/e"
+        cut = summary_cut(request)
+        persist = request.persist_offered and not cut
+        hint = "3" if cut else "1/2/3/e" if persist else "1/3/e"
         opened = self._clock()
         while True:
             try:
@@ -256,7 +258,7 @@ class InlineView:
                 return DECISION_DENY
             if self._clock() - opened < QUIET_SECONDS:
                 continue
-            if raw == "1":
+            if raw == "1" and not cut:
                 return DECISION_ONCE
             if raw == "2" and persist:
                 return DECISION_PERSIST
@@ -266,6 +268,9 @@ class InlineView:
                 # Editing a command is not in the terminal view yet: the call is declined.
                 self.write_text("(edit is not in the terminal view yet: declined)")
                 return DECISION_DENY
+            if cut:
+                self.write_text("(too long to show in full: it can only be declined)")
+                continue
             if raw == "2":
                 self.write_text("(always allow is not offered for this call)")
                 continue

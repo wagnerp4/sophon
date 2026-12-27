@@ -102,7 +102,7 @@ class SessionStoreTests(unittest.TestCase):
     def test_approval_is_answered_in_the_session_that_holds_it(self) -> None:
         store = _store("ok")
         owner, other = store.create(), store.create()
-        pending = owner.approvals.open(SimpleNamespace(persist_offered=False))
+        pending = owner.approvals.open(SimpleNamespace(persist_offered=False, summary="ls"))
         self.assertFalse(store.answer_approval("apr_unknown000000", "once"))
         self.assertTrue(store.answer_approval(pending.request_id, "once"))
         self.assertEqual(other.approvals.pending_ids(), [])

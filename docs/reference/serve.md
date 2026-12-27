@@ -46,7 +46,7 @@ These hold for every request and are tested in `tests/test_serve_*.py`.
 - **Bodies.** A body is capped at 64 KiB and needs a `Content-Length`. Bad JSON is a 400, never a crash.
 - **Static files.** Only the files named in `cli/serve/static.py` are served. Nothing is read from a path the request names. The page itself needs no token, because it holds no data; every session, event and setting is behind the token.
 - **Content policy.** Every reply sends `Content-Security-Policy: default-src 'self'; script-src 'self'; ...` with no inline script and nothing from another origin. Model and tool text is shown as text, never as HTML.
-- **The engine decides.** The client never sends rule text, a sandbox profile or a permission mode. Approvals are answered by id; an unknown, expired or already-answered id changes nothing and is refused. A `persist` answer is accepted only when the engine offers it for that request.
+- **The engine decides.** The client never sends rule text, a sandbox profile or a permission mode. Approvals are answered by id; an unknown, expired or already-answered id changes nothing and is refused. A `persist` answer is accepted only when the engine offers it for that request, and a request too long to show in full can only be denied.
 - **Timeouts.** An approval that nobody answers in time is denied. A stalled client cannot hold a connection past 30 seconds.
 
 ## The workspace page
@@ -83,7 +83,7 @@ All paths are under `/api`. Replies are JSON unless noted. Every API request nee
 | `GET /api/sessions/{id}/events?after=N` | | Server-Sent Events, described below. `Last-Event-ID` is used when present. |
 | `GET /api/sessions/{id}/snapshot` | | `{session, facts, latest, last_seq}`: see below. |
 | `POST /api/sessions/{id}/interrupt` | `{}` | `200 {"running": bool}`. Ends a running model request, denies waiting approvals, and stops the turn before its next step; the run then ends as `cancelled`. |
-| `POST /api/approval/{request_id}` | `{"decision": "once" \| "persist" \| "deny"}` | `200 {"ok": true}`. `404` for an unknown, expired or already-answered id, or a `persist` that is not offered; nothing changes. |
+| `POST /api/approval/{request_id}` | `{"decision": "once" \| "persist" \| "deny"}` | `200 {"ok": true}`. `404` for an unknown, expired or already-answered id, a `persist` that is not offered, or a `once` or `persist` for a request that was cut (`summary_cut`); nothing changes. |
 | `GET /` and the static files | | The workspace page. No token needed; no data. |
 
 Errors are `{"error": "..."}` with the status code. `401` is a missing or wrong token, `403` a foreign Host or Origin, `413` a body or message over the cap, `415` a post without JSON.

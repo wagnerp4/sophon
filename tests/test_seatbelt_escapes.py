@@ -115,6 +115,22 @@ class SeatbeltEscapeTests(unittest.TestCase):
             self.assertEqual(self.run_in("touch p/new && echo ok")[1], "ok")
         self.assertEqual((src / "mod.py").read_text(), "ok")
 
+    def test_sophon_s_own_policy_below_the_workspace_root_is_read_only(self) -> None:
+        policy = self.ws / "code" / "sophon" / ".sophon"
+        policy.mkdir(parents=True)
+        (policy / "harness.yaml").write_text("mode: plan")
+        with mock.patch.object(sandbox, "_OWN_POLICY", (str(policy),)):
+            for command in (
+                "echo 'mode: agent' > code/sophon/.sophon/harness.yaml",
+                "echo 'cap: 0' > code/sophon/.sophon/energy.local.yaml",
+                "rm code/sophon/.sophon/harness.yaml",
+                "mv code/sophon code/other",
+                "(sleep 0.1; echo x > code/sophon/.sophon/late.yaml) & wait; test -e code/sophon/.sophon/late.yaml",
+            ):
+                self.denied(command)
+            self.assertEqual(self.run_in("touch code/sophon/new && echo ok")[1], "ok")
+        self.assertEqual((policy / "harness.yaml").read_text(), "mode: plan")
+
     def test_a_linked_venv_cannot_be_pointed_elsewhere(self) -> None:
         (self.ws / "venv-real").mkdir()
         (self.ws / ".venv").symlink_to(self.ws / "venv-real")

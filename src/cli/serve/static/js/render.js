@@ -256,7 +256,7 @@ function approvalNode(item, handlers) {
   const lines = command.split("\n").length;
   const long = lines > LONG_COMMAND_LINES || command.length > LONG_COMMAND_CHARS;
   const size = lines > LONG_COMMAND_LINES ? `${lines} lines` : `${command.length} characters`;
-  if (long) card.appendChild(el("p", "why", `This command is long: ${size}. Read all of it before you allow it.`));
+  if (long && !item.cut) card.appendChild(el("p", "why", `This command is long: ${size}. Read all of it before you allow it.`));
   card.appendChild(el("pre", "command", command));
   if (item.cwd) {
     const where = el("p", "why", "In ");

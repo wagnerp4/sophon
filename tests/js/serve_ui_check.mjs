@@ -301,6 +301,8 @@ function run(records) {
   const cut = run([record("approval.request", { request_id: "apr_c", tool: "editor_propose_edit", summary: "x", summary_cut: true, risk: "in-project-undoable", persist_offered: true })]);
   const cutCard = draw(cut).children[0].textContent;
   assert.ok(cutCard.includes("only be denied") && cutCard.includes("Deny"));
+  const longCut = draw(run([record("approval.request", { request_id: "apr_l", tool: "shell_exec", summary: "a".repeat(2000), summary_cut: true })]));
+  assert.equal(longCut.children[0].textContent.includes("before you allow it"), false);
   assert.equal(/Allow once|Always allow/.test(cutCard), false);
 
   // An item that cannot be drawn leaves the rest in place.
