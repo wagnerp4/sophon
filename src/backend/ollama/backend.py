@@ -211,7 +211,11 @@ def chat_complete_result(
     base_url: str | None = None,
     timeout_s: float | None = None,
     tools: list | None = None,
+    context_tokens: int | None = None,
+    reasoning: str = "",
 ):
+    """context_tokens and reasoning: what the user chose (backend.model_tuning). Without them the
+    daemon's own defaults apply."""
     from backend.openai_compat import ChatCompletionResult, ToolCall, _parse_tool_calls
 
     base = base_url or ollama_base_url()
@@ -223,6 +227,16 @@ def chat_complete_result(
         "stream": on_text is not None,
         "options": {"num_predict": max_new_tokens},
     }
+    reloads = False
+    if context_tokens:
+        from backend.ollama.context_size import ensure_context, note_loaded
+
+        reloads = ensure_context(base, model, context_tokens)
+        body_obj["options"] = {"num_predict": max_new_tokens, "num_ctx": context_tokens}
+    if reasoning:
+        from backend.model_tuning import ollama_think
+
+        body_obj["think"] = ollama_think(reasoning)
     if tools:
         body_obj["tools"] = tools
     body = json.dumps(body_obj).encode("utf-8")
@@ -257,6 +271,8 @@ def chat_complete_result(
             f"Ollama chat timed out after {deadline}s. "
             "Increase OLLAMA_CHAT_TIMEOUT_S if cloud models need longer."
         ) from exc
+    if reloads:
+        note_loaded(base, model, context_tokens)
     msg = data.get("message") or {}
     text = _content_from_ollama_message(msg)
     reasoning = _thinking_from_ollama_message(msg)

@@ -36,7 +36,7 @@ class AcpEngine(ScriptedEngine):
             "models": [
                 {"id": f"ollama:{name}", "name": name, "backend": "ollama", "current": self.model == f"ollama:{name}"}
                 for name in ("one", "two")
-            ],
+            ] + [{"id": "openai:far", "name": "far", "backend": "openai", "current": False, "asks": True}],
             "access": {
                 "locked": False,
                 "profiles": [{"name": "full", "network": True, "current": True}],
@@ -327,6 +327,12 @@ class AcpServerTests(unittest.TestCase):
             self.assertEqual(choose(value, option)["error"]["code"], -32602)
         self.prompt(name, "hello")
         self.assertEqual(self.said(), ["hi"])  # the menu shows the change already
+
+    def test_a_model_in_the_cloud_is_not_offered(self) -> None:
+        """The client's menu cannot ask before the chat goes there."""
+        made = self.client.call("session/new", cwd=str(self.folder), mcpServers=[])
+        models = made["result"]["configOptions"][0]["options"]
+        self.assertEqual([item["value"] for item in models], ["ollama:one", "ollama:two"])
 
     def test_a_chat_can_be_loaded(self) -> None:
         name = self.new()

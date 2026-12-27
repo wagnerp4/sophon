@@ -93,6 +93,7 @@ def chat_complete(
     timeout_s: float | None = None,
     tools: list | None = None,
     tool_choice: str | dict | None = None,
+    reasoning: str = "",
 ):
     key = openai_api_key()
     if not key:
@@ -118,6 +119,7 @@ def chat_complete(
         "tool_choice": tool_choice,
         "max_token_field": "max_completion_tokens" if uses_max_completion_tokens(model) else "max_tokens",
         "text_tool_calls": text_tool_calls_enabled("openai"),
+        "reasoning_effort": reasoning,
     }
     if not omit_sampling:
         kwargs["temperature"] = temperature

@@ -7,16 +7,22 @@ the terminal's /model, /sandbox and /rules use. A name that is not in the list c
 from __future__ import annotations
 
 import json
+import math
 import os
 import threading
 from collections.abc import Callable
+from dataclasses import asdict
 from http.client import HTTPException
 from pathlib import Path
 from typing import Any
 
+from backend.model_tuning import Tuning, abilities, parse_tuning, tuning_of
 from cli.host.event_log import redact_text
 
 LOCAL_BACKENDS = ("ollama", "lmstudio")
+_MAX_FILE_CHARS = 200_000
+_MAX_TUNED = 50
+_MAX_NAME_CHARS = 200
 # What asking a model server can raise when it is off, or when another program answers there.
 _NO_MODELS = (
     OSError,
@@ -43,8 +49,9 @@ class ChangeRefused(Exception):
 class Choices:
     """What the user chose last, for the chats that start after it.
 
-    The model is kept in a file, so the next start has it too. The sandbox is not: a file that a
-    command could write must not widen what commands may do.
+    The model, its context size and its thinking are kept in a file, so the next start has them
+    too. The sandbox is not: a file that a command could write must not widen what commands may
+    do. A cloud model is not either: a chat goes to the cloud only when the user says so in it.
     """
 
     def __init__(self, path: Path | None = None, *, keep: bool = True) -> None:
@@ -53,18 +60,27 @@ class Choices:
         self._keep = keep
         self._lock = threading.Lock()
         self.access: str | None = None
-        self.model = self._read()
+        self.model, self.tuning = self._read()
         self._kept = self.model is not None  # read from the file, not chosen since
 
-    def _read(self) -> str | None:
+    def _read(self) -> tuple[str | None, dict[str, Tuning]]:
         if self._path is None:
-            return None
+            return None, {}
         try:
-            value = json.loads(self._path.read_text(encoding="utf-8")[:10_000])
+            value = json.loads(self._path.read_text(encoding="utf-8")[:_MAX_FILE_CHARS])
         except (OSError, ValueError, RecursionError):
-            return None
-        model = value.get("model") if isinstance(value, dict) else None
-        return model if isinstance(model, str) else None
+            return None, {}
+        value = value if isinstance(value, dict) else {}
+        model, tuning = value.get("model"), value.get("tuning")
+        chosen = {
+            name: parse_tuning(item)
+            for name, item in (tuning.items() if isinstance(tuning, dict) else ())
+        }
+        return model if isinstance(model, str) and len(model) <= _MAX_NAME_CHARS else None, {
+            name: item
+            for name, item in chosen.items()
+            if item != Tuning() and len(name) <= _MAX_NAME_CHARS
+        }
 
     def model_for(self, *writable: Path | None) -> str | None:
         """The model to start with. A model can have a sandbox of its own, so a file in one of
@@ -90,13 +106,39 @@ class Choices:
         if not self._keep:
             return
         self.model, self._kept = model, False
+        self._write(model=model)
+
+    def choose_tuning(self, model: str, tuning: Tuning) -> None:
+        if not self._keep:
+            return
+        self.tuning = _with(self.tuning, model, tuning)
+        self._write(tuned=(model, tuning))
+
+    def _write(
+        self, *, model: str | None = None, tuned: tuple[str, Tuning] | None = None
+    ) -> None:
+        """Change one choice in the file. The others stay as they are there: this run can use
+        another model than the kept one, and a second Sophon can have chosen something since."""
         if self._path is None:
             return
         with self._lock:
+            kept_model, kept = self._read()
+            if tuned is not None:
+                kept = _with(kept, *tuned)
+            value: dict[str, Any] = {"tuning": {name: asdict(item) for name, item in kept.items()}}
+            if model or kept_model:
+                value["model"] = model or kept_model
             self._path.parent.mkdir(parents=True, exist_ok=True)
             beside = self._path.with_name(f".{self._path.name}.{os.getpid()}.tmp")
-            beside.write_text(json.dumps({"model": model}), encoding="utf-8")
+            beside.write_text(json.dumps(value), encoding="utf-8")
             os.replace(beside, self._path)
+
+
+def _with(kept: dict[str, Tuning], model: str, tuning: Tuning) -> dict[str, Tuning]:
+    """The choices with this one as the newest. The oldest go, so the file stays short enough."""
+    others = [(name, item) for name, item in kept.items() if name != model]
+    chosen = [(model, tuning)] if tuning != Tuning() and len(model) <= _MAX_NAME_CHARS else []
+    return dict([*others, *chosen][-_MAX_TUNED:])
 
 
 def _offered(backend: str, name: str) -> bool:
@@ -106,15 +148,18 @@ def _offered(backend: str, name: str) -> bool:
 
 
 def _models(state: Any) -> list[dict[str, Any]]:
-    from backend.chat_resolve import list_server_models
+    from backend.chat_resolve import list_server_models, provider_api_key
+    from backend.energy.regime import API_BACKENDS
 
     current = (str(state.backend_id), str(state.server_model or ""))
-    # An API is only used after /energy api, so it is offered only when this chat is on it already.
-    backends = [*LOCAL_BACKENDS, *({current[0]} - {*LOCAL_BACKENDS, "hf"})]
+    in_cloud = [name for name in API_BACKENDS if name == current[0] or provider_api_key(name)]
+    backends = [*LOCAL_BACKENDS, *in_cloud]
     found = []
     for backend in backends:
         try:
             names = list_server_models(backend, refresh=backend in LOCAL_BACKENDS)
+            if not names and backend in in_cloud:  # its list was never fetched
+                names = list_server_models(backend, refresh=True)
         except _NO_MODELS:
             names = []  # that server is not running, or it is something else
         found += [
@@ -123,7 +168,14 @@ def _models(state: Any) -> list[dict[str, Any]]:
     if current[1] and current not in found:
         found.insert(0, current)
     return [
-        {"id": f"{backend}:{name}", "name": name, "backend": backend, "current": (backend, name) == current}
+        {
+            "id": f"{backend}:{name}",
+            "name": name,
+            "backend": backend,
+            "current": (backend, name) == current,
+            # The user must say yes once per chat before anything goes to a provider.
+            "asks": backend in in_cloud and backend != current[0],
+        }
         for backend, name in found
     ]  # fmt: skip
 
@@ -180,17 +232,26 @@ def rules_state(state: Any, *, texts: bool = False) -> dict[str, Any]:
 
 def options(state: Any) -> dict[str, Any]:
     """Everything that can be chosen, with what is chosen now."""
+    from backend.chat_resolve import provider_api_key
+    from backend.energy.regime import API_BACKENDS, ensure_energy
+    from cli.tuning_commands import tuning_options
+
+    daily = ensure_energy(state).daily_usd
     return {
         "models": _models(state),
+        "no_key": [name for name in API_BACKENDS if not provider_api_key(name)],
+        "daily_usd": daily if math.isfinite(daily) else 0,
+        **tuning_options(state),
         "access": _access(state),
         "rules": rules_state(state, texts=True),
     }
 
 
-def set_model(state: Any, model: str) -> str:
+def set_model(state: Any, model: str, *, cloud: bool = False) -> str:
     """Go on with another model. The chat stays, unlike with /model. Returns what to tell the user.
 
-    A refusal leaves the chat on the model it had."""
+    A refusal leaves the chat on the model it had. cloud: the user agreed that this chat goes to
+    the provider of the model."""
     from harness import ensure_harness
 
     offered = {item["id"]: item for item in _models(state)}
@@ -198,6 +259,8 @@ def set_model(state: Any, model: str) -> str:
         raise ChangeRefused("that model is not available now")
     if offered[model]["current"]:
         return ""
+    if offered[model]["asks"] and not cloud:
+        raise ChangeRefused("a cloud model needs your yes first")
     same = [item for item in offered if item.lower() == model.lower()]
     if same[0] != model:  # the switch takes the first name that differs only in case
         raise ChangeRefused("another model has the same name in other letters")
@@ -220,8 +283,25 @@ def _model_of(state: Any) -> str:
 
 
 def _switch_model(state: Any, model: str) -> str:
-    from cli.chat import switch_session_model
+    """The switch of /model. To and from the cloud it is the one of /energy, which keeps count."""
+    from backend.energy.regime import is_api_backend
+    from cli.chat import (
+        SessionStats,
+        _unload_model_weights,
+        apply_energy_backend,
+        switch_session_model,
+    )
 
+    backend, _, name = model.partition(":")
+    if is_api_backend(backend) or is_api_backend(state.backend_id):
+        from_hf = state.backend_id == "hf"
+        said = _said(state, lambda: apply_energy_backend(state, backend, name))
+        if from_hf and state.backend_id != "hf":
+            # No menu leads back to those weights, and their window is not the new model's.
+            _unload_model_weights(state)
+            state.meta = state.preset_key = None
+            state.stats = SessionStats(max_position_embeddings=None)
+        return said
     return _said(state, lambda: switch_session_model(state, model))
 
 
@@ -286,6 +366,7 @@ def start_with(state: Any, choices: Choices, named: str | None = None) -> str:
     from harness import ensure_harness
 
     harness = ensure_harness(state)
+    state.tuning = dict(choices.tuning)
     model = choices.model_for(Path(state.project_root), _workspace(harness))
     wanted = named if model is None and state.backend_id in LOCAL_BACKENDS else None
     if wanted:
@@ -328,6 +409,36 @@ def _workspace(harness: Any) -> Path | None:
         return None  # the project names a folder that cannot be
 
 
+def _kept(note: str, keep: Callable[[], None]) -> str:
+    try:
+        keep()
+    except OSError as exc:
+        return f"{note} It could not be kept for the next start: {exc.strerror}.".strip()
+    return note
+
+
+def tuning_facts(state: Any, known: dict[str, Any]) -> dict[str, Any]:
+    """What the page shows about the model's context and thinking without a menu open. known: what
+    the models offer, as far as it was asked; the facts are read often, the server is asked once."""
+    from cli.tuning_commands import keep_offered
+
+    model = _model_of(state)
+    offered = known.get(model)
+    if offered is None:
+        offered = abilities(str(state.backend_id), str(state.server_model or ""))
+        if offered.answered:
+            known[model] = offered
+    keep_offered(state, model, offered)
+    chosen = tuning_of(state)
+    return {
+        "context": {"offered": offered.max_context is not None, "tokens": chosen.context_tokens},
+        "reasoning": {
+            "offered": bool(offered.reasoning),
+            "name": chosen.reasoning or offered.default_reasoning,
+        },
+    }
+
+
 def change(state: Any, choices: Choices, kind: str, value: dict[str, Any]) -> str:
     """Make one change the page asked for. Raises ChangeRefused; returns what to tell the user."""
     if kind == "rules":
@@ -339,12 +450,18 @@ def change(state: Any, choices: Choices, kind: str, value: dict[str, Any]) -> st
     if not isinstance(name, str):
         raise ChangeRefused("name must be text")
     if kind == "model":
-        note = set_model(state, name)
+        note = set_model(state, name, cloud=value.get("cloud") is True)
+        if not name.startswith(tuple(f"{backend}:" for backend in LOCAL_BACKENDS)):
+            return note
+        return _kept(note, lambda: choices.choose_model(name))
+    if kind in ("context", "reasoning"):
+        from cli.tuning_commands import set_context, set_reasoning
+
         try:
-            choices.choose_model(name)
-        except OSError as exc:
-            return f"{note} It could not be kept for the next start: {exc.strerror}.".strip()
-        return note
+            note = (set_context if kind == "context" else set_reasoning)(state, name)
+        except ValueError as exc:
+            raise ChangeRefused(str(exc)) from exc
+        return _kept(note, lambda: choices.choose_tuning(_model_of(state), tuning_of(state)))
     note = set_access(state, name)
     choices.choose_access(name)
     return note

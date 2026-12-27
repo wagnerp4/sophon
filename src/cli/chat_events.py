@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TextIO
 
+from backend.model_tuning import tuning_of
 from cli.host.event_log import (
     EventLog,
     capped_text,
@@ -113,11 +114,14 @@ def session_config(state: object) -> dict[str, Any]:
     harness = getattr(state, "harness", None)
     profile = getattr(harness, "sandbox_profile", None)
     env = {key: value for key, value in os.environ.items() if key.startswith("SOPHON_")}
+    chosen = tuning_of(state)
     return {
         "backend": str(getattr(state, "backend_id", "") or ""),
         "model": str(
             getattr(state, "server_model", None) or getattr(params, "model", None) or ""
         ),
+        "context_tokens": chosen.context_tokens,
+        "reasoning": chosen.reasoning,
         "max_new_tokens": getattr(params, "max_new_tokens", None),
         "temperature": getattr(params, "temperature", None),
         "top_p": getattr(params, "top_p", None),

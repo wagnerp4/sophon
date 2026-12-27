@@ -294,6 +294,7 @@ class AcpServer:
         models = [
             {"value": item["id"], "name": item["name"], "description": item["backend"]}
             for item in offered["models"]
+            if not item.get("asks")  # a client's menu cannot ask before a chat goes to the cloud
         ]
         access = [
             {

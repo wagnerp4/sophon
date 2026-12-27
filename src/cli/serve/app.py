@@ -269,7 +269,7 @@ class ServeApp:
             if method != "GET":
                 raise RequestRefused(405, "method not allowed")
             return json_reply(200, session.engine.options())
-        if action in (["model"], ["access"], ["rules"]):
+        if action in (["model"], ["context"], ["reasoning"], ["access"], ["rules"]):
             if method != "POST":
                 raise RequestRefused(405, "method not allowed")
             check_json_post(headers, self.port)

@@ -19,7 +19,17 @@ to turn that off or cap it, and the one control Sophon exposes.
 - **LM Studio**: whether its OpenAI-compatible server passes `chat_template_kwargs` through is not
   confirmed. Check it with one request before relying on the switch.
 
-## The Sophon switch
+## Choosing it in the chat
+
+`/thinking` in the terminal, or the Thinking menu in the app, sets it for one model from the next
+message on. The choices are the ones the model has: Ollama lists them, and OpenAI's reasoning
+models take low, medium or high (sent as `reasoning_effort`). Without a choice nothing is sent.
+Anthropic, Google and LM Studio models have no menu yet.
+
+Checked with Ollama 0.40 and `gemma4:e4b`: the same sum took 166 tokens with the default and 3 with
+thinking off.
+
+## The LM Studio switch
 
 `SOPHON_<ROUTE>_REASONING` sets `enable_thinking` for one route:
 

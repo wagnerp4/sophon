@@ -241,6 +241,7 @@ def complete_chat_turn(state: object, messages: list[dict[str, object]], tools: 
             )
         else:
             from backend.chat_resolve import server_chat_complete
+            from backend.model_tuning import tuning_of
 
             with cancel_scope(getattr(state, "turn_cancel", None)), live_text(
                 call.live, call.live_thinking
@@ -254,6 +255,7 @@ def complete_chat_turn(state: object, messages: list[dict[str, object]], tools: 
                     top_p=top_p,
                     tools=tools,
                     timeout_s=current_request_timeout_s(),
+                    **tuning_of(state).request_args(),
                 )
         call.record(result)
     record_completion(state, result, purpose=purpose)
