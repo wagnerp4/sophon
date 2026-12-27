@@ -29,6 +29,12 @@ export function modelRows(options) {
   }));
 }
 
+// The other projects of the native window. The last row asks for a folder with the system's dialog.
+export function projectRows(options) {
+  const rows = options.projects.map((item) => ({ value: item.path, label: item.name, detail: item.path, current: item.current }));
+  return [...rows, { value: null, label: "Choose a folder", detail: "", current: false }];
+}
+
 export function accessRows(options) {
   return options.access.profiles.map((item) => {
     const [label, detail] = known(ACCESS, item.name) || [item.name, `A sandbox of this project (${item.mode}).`];

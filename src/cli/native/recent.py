@@ -17,7 +17,7 @@ def load_recent(path: Path) -> list[Path]:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return []
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         log.warning("ignoring recent projects in %s: %s", path, exc)
         return []
     if not isinstance(raw, list):

@@ -81,6 +81,12 @@ The Qt backend uses the desktop's own window frame, so the title bar and window 
 - **Developer tools** are off. `--debug` turns them on for one run.
 - **Logs.** A window started from a terminal writes its log to `~/.sophon/native/logs/app.log`. Errors that happen during startup are printed to the terminal and written there too.
 
+## Change the project
+
+Click the project's name at the bottom of the list of chats. The menu shows the recent projects, and "Choose a folder" opens the system's folder dialog. Sophon then closes its window and starts again in the other folder, so nothing of the first project is left in the process. The chats of the first project are in its list when you come back. It is not possible while a chat is working, or when the other project is open in another window.
+
+From the terminal: `sophon-cli app --project FOLDER`. A page of `sophon-cli serve` stays in the project that `serve` was started in.
+
 ## Saved chats
 
 The chats of a project are in the list again after a restart. A new window starts a new chat. Where they are kept and what Delete removes: [serve](serve.md#saved-chats).
@@ -116,7 +122,7 @@ uv run sophon-cli app --install      # or --uninstall
 - **Windows:** a Start Menu entry, "Sophon", with the Sophon icon. It starts `pythonw.exe` so no console appears. The Start Menu entry is created with PowerShell and WScript.Shell.
 - **Linux:** `~/.local/share/applications/sophon.desktop`, the icon in `~/.local/share/icons/hicolor/1024x1024/apps/sophon.png`, and a launcher script in `~/.sophon/native/bin/sophon-app`. The desktop entry sets `StartupWMClass=Sophon`.
 
-**Which project opens.** A double-clicked Sophon opens the project used last, from the double-click app or from `sophon-cli app` in a terminal. With none remembered, a hidden window asks for a folder with the system's folder dialog and appears after you choose one. The list of recent projects is `~/.sophon/native/recent.json`, most recent first, up to eight. A project that is open in another window is named in the window, and nothing else starts.
+**Which project opens.** A double-clicked Sophon opens the project used last, from the double-click app or from `sophon-cli app` in a terminal. With none remembered, a hidden window asks for a folder with the system's folder dialog and appears after you choose one. The list of recent projects is `~/.sophon/native/recent.json`, most recent first, up to eight. A project that is open in another window is named in the window, and nothing else starts. Python never imports modules from a project folder; an entry that `--install` wrote before this was added is safe too.
 
 **When it fails.** A double-clicked app has no terminal, so a startup failure (for example a port that cannot be bound) shows a page in the window with the message and the log path. The log is `~/.sophon/native/logs/app.log`.
 

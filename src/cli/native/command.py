@@ -12,12 +12,15 @@ import subprocess
 import sys
 from contextlib import ExitStack
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import click
 
 from cli.host.open_project import project_root_for
 from cli.serve.command import DEFAULT_APPROVAL_TIMEOUT_S
+
+if TYPE_CHECKING:
+    from cli.native.switch import ProjectSwitch
 
 log = logging.getLogger(__name__)
 
@@ -50,6 +53,12 @@ log = logging.getLogger(__name__)
 @click.option(
     "--launcher", is_flag=True, hidden=True, help="Started by the double-click entry."
 )
+@click.option(
+    "--project",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    default=None,
+    help="Open this folder instead of the current one.",
+)
 @click.argument("chat_args", nargs=-1, type=click.UNPROCESSED)
 def app_command(
     approval_timeout: float,
@@ -57,6 +66,7 @@ def app_command(
     install: bool,
     uninstall: bool,
     launcher: bool,
+    project: Path | None,
     chat_args: tuple[str, ...],
 ) -> None:
     """Open Sophon in its own window. Chat options pass through."""
@@ -72,6 +82,7 @@ def app_command(
             debug=debug,
             chat_argv=list(chat_args),
             launcher=launcher,
+            project=project,
         )
     )
 
@@ -135,10 +146,45 @@ def run_app(
     debug: bool,
     chat_argv: list[str],
     launcher: bool = False,
+    project: Path | None = None,
 ) -> int:
-    """Run the window until it closes. Returns the exit code."""
+    """Run the window until it closes. Returns the exit code.
+
+    When another project was chosen in the window, this process starts again there.
+    """
+    from cli.native.switch import start_again, start_command
+
+    env = dict(os.environ)  # before a chat adds to it
+    chosen = _run(
+        approval_timeout_s=approval_timeout_s,
+        debug=debug,
+        chat_argv=chat_argv,
+        launcher=launcher,
+        project=project,
+    )
+    if isinstance(chosen, int):
+        return chosen
+    command = start_command(
+        chosen,
+        approval_timeout_s=approval_timeout_s,
+        debug=debug,
+        chat_argv=chat_argv,
+    )
+    return start_again(command, env)
+
+
+def _run(
+    *,
+    approval_timeout_s: float,
+    debug: bool,
+    chat_argv: list[str],
+    launcher: bool,
+    project: Path | None,
+) -> int | Path:
+    """One window. Returns the exit code, or the project folder to open next."""
     from cli.native.shell import ShellMissing, load_webview, set_windows_app_id
     from cli.native.state import native_state_dir
+    from cli.native.switch import enter_project
     from cli.serve.controls import Choices
     from cli.serve.engine import chat_engine_factory
     from cli.serve.saved_chats import settings_path
@@ -164,9 +210,11 @@ def run_app(
         memory_db=params.memory_db,
     )
     try:
-        if not launcher:
-            return _run_in_project(context, project_root_for(Path.cwd()))
-        return _run_from_launcher(context)
+        if project is not None:
+            enter_project(project)
+        if launcher and project is None:
+            return _run_from_launcher(context)
+        return _run_in_project(context, project_root_for(Path.cwd()))
     except OSError as exc:
         # Port or state folder problems: a double-clicked app must say so, not exit silently.
         log.exception("sophon app could not start")
@@ -212,7 +260,7 @@ class _Context:
         return self.state_dir / "recent.json"
 
 
-def _run_in_project(context: _Context, project: Path) -> int:
+def _run_in_project(context: _Context, project: Path) -> int | Path:
     """The window for one project folder, with its lock held while the window is open."""
     from cli.native.lock import ProjectAlreadyOpen, project_lock
     from cli.native.recent import remember
@@ -225,11 +273,13 @@ def _run_in_project(context: _Context, project: Path) -> int:
         with project_lock(lock_path_for(project, context.state_dir)):
             remember(context.recent_path, project)
             closer = WindowCloser()
+            switch = _switch(context, closer)
             server = start_server(
                 context.factory,
                 approval_timeout_s=context.approval_timeout_s,
                 on_quit=closer.request_close,
                 chats=default_chat_folder(context.memory_db),
+                projects=switch,
             )
             try:
                 run_window(
@@ -249,36 +299,51 @@ def _run_in_project(context: _Context, project: Path) -> int:
             file=sys.stderr,
         )
         return 1
-    return 0
+    return switch.chosen or 0
 
 
-def _run_from_launcher(context: _Context) -> int:
+def _switch(context: _Context, closer: Any) -> ProjectSwitch:
+    """The project menu of this window."""
+    from cli.native.switch import ProjectSwitch
+
+    return ProjectSwitch(
+        context.state_dir,
+        choose=lambda: _choose_folder(context.webview, closer.window),
+        close=closer.request_close,
+    )
+
+
+def _run_from_launcher(context: _Context) -> int | Path:
     """A double-clicked app: the last project used, or a folder chosen in the window."""
     from cli.native.recent import load_recent
+    from cli.native.switch import enter_project
 
     remembered = load_recent(context.recent_path)
     if remembered:
-        os.chdir(remembered[0])
+        enter_project(remembered[0])
         return _run_in_project(context, project_root_for(remembered[0]))
     return _ask_for_project(context)
 
 
-def _ask_for_project(context: _Context) -> int:
+def _ask_for_project(context: _Context) -> int | Path:
     """A hidden window; a folder dialog asks for the project, and the window appears after that."""
     from cli.native.lock import ProjectAlreadyOpen, project_lock
     from cli.native.recent import remember
     from cli.native.server import start_server
     from cli.native.shell import WindowCloser, run_window
     from cli.native.state import load_geometry, lock_path_for
+    from cli.native.switch import enter_project
     from cli.serve.saved_chats import default_chat_folder
 
     closer = WindowCloser()
+    switch = _switch(context, closer)
     with ExitStack() as held:
         server = start_server(
             context.factory,
             approval_timeout_s=context.approval_timeout_s,
             on_quit=closer.request_close,
             chats=default_chat_folder(context.memory_db),
+            projects=switch,
         )
         try:
 
@@ -287,7 +352,7 @@ def _ask_for_project(context: _Context) -> int:
                 if folder is None:
                     window.destroy()
                     return
-                os.chdir(folder)
+                enter_project(folder)
                 try:
                     held.enter_context(
                         project_lock(
@@ -298,6 +363,7 @@ def _ask_for_project(context: _Context) -> int:
                     _show_in(
                         window,
                         f"Sophon is already open for {folder}. Close its window first.",
+                        server.blank_url,
                     )
                     return
                 remember(context.recent_path, folder)
@@ -318,7 +384,7 @@ def _ask_for_project(context: _Context) -> int:
             )
         finally:
             server.stop()
-    return 0
+    return switch.chosen or 0
 
 
 def _choose_folder(webview: Any, window: Any) -> Path | None:
@@ -335,13 +401,15 @@ def _choose_folder(webview: Any, window: Any) -> Path | None:
     return Path(chosen[0]).resolve()
 
 
-def _show_in(window: Any, message: str) -> None:
-    """Show a startup problem in the app's own window, with the log path."""
+def _show_in(window: Any, message: str, address: str) -> None:
+    """Show a startup problem in the app's own window, with the log path. address: one of our own;
+    the window leaves any other, and would then load the app over the message."""
     from cli.native.errors import startup_error_html
     from cli.native.state import native_state_dir
 
     window.load_html(
-        startup_error_html(message, native_state_dir() / "logs" / "app.log")
+        startup_error_html(message, native_state_dir() / "logs" / "app.log"),
+        base_uri=address,
     )
     window.show()
 

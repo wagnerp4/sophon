@@ -73,7 +73,10 @@ kbd { font-size: 11px; color: var(--muted); }
 .delete-chat { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 7px; background: var(--raised); font-size: 12px; }
 .delete-chat span { flex: 1; min-width: 0; }
 .danger { color: var(--red); }
-.project-card { display: flex; align-items: center; gap: 10px; padding: 10px 8px 4px; border-top: 1px solid var(--line); color: var(--muted); }
+.project-place { position: relative; padding-top: 6px; border-top: 1px solid var(--line); }
+.project-place .menu { bottom: calc(100% + 4px); min-width: 100%; }
+.project-card { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: 8px; background: none; color: var(--muted); text-align: left; }
+.project-card:enabled:hover { background: var(--hover); }
 .project-card div { min-width: 0; line-height: 1.35; }
 .project, .branch { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project { color: var(--text); font-size: 13px; }
@@ -228,7 +231,7 @@ body.native { overscroll-behavior: none; cursor: default; }
 .menu-row:is(:hover, :focus-visible) { background: var(--hover); }
 .menu-row[aria-checked="true"]::after { content: "✓"; position: absolute; right: 10px; top: 6px; color: var(--blue-text); }
 .menu-label { display: block; overflow-wrap: anywhere; }
-.menu-detail { display: block; color: var(--muted); font-size: 12px; }
+.menu-detail { display: block; overflow-wrap: anywhere; color: var(--muted); font-size: 12px; }
 #rules-bar { margin: 0 max(24px, calc((100% - var(--column)) / 2)) 4px; background: var(--raised); color: var(--soft); }
 .link-button.strong { color: var(--blue-text); }
 .rules { width: min(720px, calc(100vw - 48px)); max-height: calc(100vh - 48px); margin: auto; padding: 20px; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--raised); color: var(--text); }
@@ -260,7 +263,7 @@ body.mac .details { padding-top: 38px; }
   .brand { padding: 0; }
   .session-list { flex-direction: row; margin: 0; overflow-x: auto; }
   .session-list .chat { max-width: 160px; }
-  .project-card, .new-chat kbd { display: none; }
+  .project-place, .new-chat kbd { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
