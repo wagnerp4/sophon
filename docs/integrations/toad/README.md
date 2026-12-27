@@ -85,10 +85,10 @@ sophon-cli chat --interface repl
 sophon-cli chat --interface toad
 ```
 
-## Future ACP agent entry
-
-Toad agents today use the [Agent Client Protocol](https://agentclientprotocol.com/overview/introduction). A first-class Toad tile for sophon would need a small ACP adapter that wraps `sophon-chat-tui`. Until then, the shell bridge above is the supported integration path.
-
+## ACP agent entry
+
+Toad runs agents over the [Agent Client Protocol](https://agentclientprotocol.com/overview/introduction). `sophon-cli acp` speaks it, see [Sophon in Orca and other ACP clients](../orca/README.md). It has not been tried in Toad yet; the shell bridge above is the way that is known to work.
+
 ## Terminal profile icon
 
 Install a host profile once:

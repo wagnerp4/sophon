@@ -96,6 +96,7 @@ packages = [
     "sophon.backend.catalogs",
     "sophon.backend.energy",
     "sophon.cli",
+    "sophon.cli.acp",
     "sophon.cli.backends",
     "sophon.cli.flags",
     "sophon.cli.host",

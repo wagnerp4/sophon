@@ -12,7 +12,7 @@ import sys
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from cli.approval_registry import ApprovalRegistry
 from cli.serve.bus import LATEST_TYPES, EventBus
@@ -24,6 +24,9 @@ from cli.serve.saved_chats import (
     missing_ends,
     now,
 )
+
+if TYPE_CHECKING:
+    from cli.code_assist import FileEdit
 
 MAX_SESSIONS = 8
 
@@ -56,6 +59,9 @@ class SessionEngine(Protocol):
 
     def change(self, kind: str, value: dict[str, Any]) -> None:
         """Make such a choice: kind is model, access or rules. Raises ChangeRefused."""
+
+    def pending_edit(self) -> FileEdit | None:
+        """The edit that the user is asked about now, for a view that shows a diff of its own."""
 
     def history(self) -> list[dict[str, Any]]:
         """What the model remembers of the chat, as role and content."""
