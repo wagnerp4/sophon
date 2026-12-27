@@ -11,11 +11,13 @@ import difflib
 from pathlib import Path
 
 from cli.code_assist import (
+    ChangeSet,
     FileEdit,
     apply_changeset_to_disk,
     display_path,
     ensure_assist,
 )
+from cli.host.event_log import redact_text
 from harness.approval import DECISION_ONCE, RISK_HIGH, RISK_UNDOABLE, PermissionRequest
 
 # The name of the question, not of a tool: the tool is editor_propose_edit.
@@ -44,29 +46,50 @@ def settle_edit(state: object, edit: FileEdit, root: Path | None) -> str:
         risk=RISK_UNDOABLE if inside else RISK_HIGH,
         in_project=inside,
     )
-    if summary_cut(request):
-        controller.decline_pending()
-        return f"error: this edit of {label} is too long to show to the user. Nothing was changed. Propose it in smaller parts."
-    decision = "deny"
     try:
-        decision = _ask_permission(request)
-        if decision != DECISION_ONCE:
-            return f"error: the user declined this edit. {label} was not changed."
+        if summary_cut(request):
+            raise EditRefused("it is too long to show. Propose it in smaller parts")
+        _check_shown_as_written(edit, request.summary)
+        _line_ending(edit)
+        if _ask_permission(request) != DECISION_ONCE:
+            return (
+                f"error: the user did not agree to this edit. {label} was not changed."
+            )
         ending = _line_ending(edit)
     except EditRefused as exc:
-        decision = "deny"
-        return f"error: {label} was not changed: {exc}"
+        return f"error: {label} was not changed: {exc}."
     finally:
-        changeset = (
-            controller.accept_pending()
-            if decision == DECISION_ONCE
-            else controller.decline_pending()
-        )
-    errors = apply_changeset_to_disk(changeset, direction="after", newline=ending)
+        controller.decline_pending()
+    agreed = ChangeSet()  # this edit only, whatever else may be waiting
+    agreed.edits[str(edit.path)] = edit
+    errors = apply_changeset_to_disk(agreed, direction="after", newline=ending)
     if errors:
         return "error: the edit could not be written: " + "; ".join(errors)
+    controller.pending = agreed
+    controller.accept_pending()
     done = {"add": "created", "delete": "deleted"}.get(edit.kind, "changed")
     return f"applied: {done} {label} {edit.stats}. The user agreed, and the file on disk is up to date."
+
+
+def _check_shown_as_written(edit: FileEdit, diff: str) -> None:
+    """Raises EditRefused when the user would not see what is written."""
+    if _changed_lines(redact_text(diff)) != _changed_lines(diff):
+        raise EditRefused(
+            "a changed line has text that looks like a secret, which is masked on screen, so the "
+            "user cannot check it. Ask them to make this change themselves"
+        )
+    if "\r" in edit.after:
+        raise EditRefused(
+            "its new text has \\r in it. End lines with \\n only; the file keeps its line endings"
+        )
+    try:
+        edit.after.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise EditRefused("its new text has half of a character in it") from exc
+
+
+def _changed_lines(diff: str) -> list[str]:
+    return [line for line in diff.split("\n") if line.startswith(("+", "-"))]
 
 
 def _diff(edit: FileEdit, label: str) -> str:

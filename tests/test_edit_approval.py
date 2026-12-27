@@ -17,7 +17,7 @@ if str(_SRC) not in sys.path:
 
 from cli.approval_registry import ApprovalRegistry
 from cli.assist_tools import editor_tool_hint, execute_editor_tool
-from cli.code_assist import ensure_assist
+from cli.code_assist import FileEdit, ensure_assist
 from cli.serve.engine import serve_io
 from cli.session_io import bound_io, bound_session
 
@@ -62,7 +62,8 @@ class EditApprovalTests(unittest.TestCase):
     def test_a_no_changes_nothing_and_leaves_nothing_waiting(self) -> None:
         self.answer = "deny"
         said = self.propose(old_string="two", new_string="2")
-        self.assertIn("declined", said)
+        self.assertIn("did not agree", said)
+        self.assertNotIn("a.py", ensure_assist(self.state).status_text(self.root))
         self.assertEqual(self.file.read_bytes(), b"one\ntwo\n")
         self.assertIsNone(ensure_assist(self.state).pending)
 
@@ -116,6 +117,36 @@ class EditApprovalTests(unittest.TestCase):
         self.assertIn("smaller parts", said)
         self.assertEqual(self.asked, [])
         self.assertEqual(self.file.read_bytes(), b"one\ntwo\n")
+
+    def test_nothing_is_asked_when_the_user_would_not_see_what_is_written(self) -> None:
+        for text in ("task-scheduler-old\n", "a\r\nb\n", "half \ud83d\n"):
+            # ascii: the test runner cannot pass on half a character
+            with self.subTest(ascii(text)):
+                self.assertIn("a.py was not changed", self.propose(content=text))
+        self.assertEqual(self.asked, [])
+        self.assertEqual(self.file.read_bytes(), b"one\ntwo\n")
+        # Masked text next to the change is no reason to refuse it.
+        self.file.write_bytes(b"task-scheduler-old\ntwo\n")
+        self.assertIn("applied", self.propose(old_string="two", new_string="2"))
+
+    def test_only_the_edit_that_was_shown_is_written(self) -> None:
+        other = self.root / "other.py"
+
+        def another() -> None:
+            ensure_assist(self.state).add_edit(FileEdit(other, "", "hidden\n"))
+
+        self.meanwhile = another
+        self.assertIn("applied", self.propose(old_string="two", new_string="2"))
+        self.assertFalse(other.exists())
+
+    @unittest.skipIf(os.name == "nt" or os.geteuid() == 0, "needs file modes")
+    def test_an_edit_that_could_not_be_written_is_not_listed_as_accepted(self) -> None:
+        self.file.chmod(0o444)
+        said = self.propose(old_string="two", new_string="2")
+        self.assertIn("could not be written", said)
+        self.assertIn(
+            "(accepted): none", ensure_assist(self.state).status_text(self.root)
+        )
 
     def test_the_terminal_keeps_its_queue(self) -> None:
         said = execute_editor_tool(
