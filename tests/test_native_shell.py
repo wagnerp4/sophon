@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from unittest import mock
 
 _SRC = Path(__file__).resolve().parents[1] / "src"
@@ -56,6 +56,10 @@ class FakeWindow:
         self.current_url = ""
         self.loads: list[str] = []
         self.destroyed = False
+        self.shown = False
+        self.html: list[str] = []
+        self.dialog_answer: list[str] | None = None
+        self.dialog_calls: list[tuple[object, str]] = []
 
     def get_current_url(self) -> str:
         return self.current_url
@@ -66,20 +70,39 @@ class FakeWindow:
     def destroy(self) -> None:
         self.destroyed = True
 
+    def show(self) -> None:
+        self.shown = True
+
+    def load_html(self, html: str) -> None:
+        self.html.append(html)
+
+    def create_file_dialog(
+        self, dialog_type: object, directory: str = "", **_: object
+    ) -> list[str] | None:
+        self.dialog_calls.append((dialog_type, directory))
+        return self.dialog_answer
+
 
 class FakeWebview(ModuleType):
+    FileDialog = SimpleNamespace(FOLDER=20)
+    errors = SimpleNamespace(WebViewException=RuntimeError)
+
     def __init__(self) -> None:
         super().__init__("webview")
         self.windows: list[FakeWindow] = []
         self.start_debug: list[bool] = []
+        self.started_with: list[tuple[object, tuple]] = []
 
     def create_window(self, title: str, **kwargs: object) -> FakeWindow:
         window = FakeWindow(title=title, **kwargs)
         self.windows.append(window)
         return window
 
-    def start(self, debug: bool = False) -> None:
+    def start(self, func: object = None, args: tuple = (), debug: bool = False) -> None:
         self.start_debug.append(debug)
+        if func is not None:
+            self.started_with.append((func, args))
+            func(*args)
 
 
 class WindowOptionTests(unittest.TestCase):

@@ -223,6 +223,35 @@ class WindowsShortcutTests(unittest.TestCase):
         self.assertIn("sophon.cli.terminal", environment["SOPHON_LNK_ARGS"])
 
 
+@unittest.skipIf(
+    not sys.platform.startswith("linux"), "the install command is tested on Linux paths"
+)
+class InstallCommandTests(unittest.TestCase):
+    def test_install_then_uninstall_from_the_command_line(self) -> None:
+        from cli.native import command as native_command
+
+        with tempfile.TemporaryDirectory() as scratch:
+            home = Path(scratch) / "home"
+            state = Path(scratch) / "state"
+            with (
+                mock.patch.object(Path, "home", return_value=home),
+                mock.patch("cli.native.state.native_state_dir", return_value=state),
+            ):
+                self.assertEqual(native_command.run_install(), 0)
+                self.assertTrue(
+                    (
+                        home / ".local" / "share" / "applications" / "sophon.desktop"
+                    ).exists()
+                )
+                self.assertEqual(native_command.run_uninstall(), 0)
+                self.assertFalse(
+                    (
+                        home / ".local" / "share" / "applications" / "sophon.desktop"
+                    ).exists()
+                )
+                self.assertEqual(native_command.run_uninstall(), 0)
+
+
 class PlatformTests(unittest.TestCase):
     def test_an_unknown_platform_is_refused_with_a_message(self) -> None:
         with mock.patch.object(sys, "platform", "freebsd13"):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 import webbrowser
 from collections.abc import Callable
 from dataclasses import replace
@@ -50,6 +51,18 @@ class WindowCloser:
             self.window.destroy()
 
 
+WINDOWS_APP_ID = "dev.sophon.app"
+
+
+def set_windows_app_id() -> None:
+    """Group the taskbar entry under Sophon (Windows only; a no-op elsewhere)."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(WINDOWS_APP_ID)
+
+
 def run_window(
     webview: ModuleType,
     *,
@@ -59,8 +72,15 @@ def run_window(
     save_path: Path,
     debug: bool,
     closer: WindowCloser,
+    hidden: bool = False,
+    on_ready: Callable[[Any], None] | None = None,
 ) -> None:
-    """Open the window and block until it closes. Size and position are saved as they change."""
+    """Open the window and block until it closes. Size and position are saved as they change.
+
+    A hidden window with on_ready runs that function (with the window) on a background thread once
+    the page has loaded, and the window appears only when on_ready shows it. The double-click app
+    uses this to ask for a project folder before anything else is shown.
+    """
     state = {"geometry": geometry}
     window = webview.create_window(
         WINDOW_TITLE,
@@ -75,6 +95,7 @@ def run_window(
         text_select=True,
         zoomable=False,
         confirm_close=False,
+        hidden=hidden,
     )
     closer.window = window
 
@@ -85,7 +106,22 @@ def run_window(
     window.events.resized += lambda width, height: remember(width=width, height=height)
     window.events.moved += lambda x, y: remember(x=x, y=y)
     window.events.loaded += _keep_links_out(window, start_url, app_port)
-    webview.start(debug=debug)
+    if on_ready is None:
+        webview.start(debug=debug)
+    else:
+        webview.start(on_ready, (window,), debug=debug)
+
+
+def show_startup_error(webview: ModuleType, html: str) -> None:
+    """Show a page that says the app could not start. Blocks until the user closes it."""
+    webview.create_window(
+        WINDOW_TITLE,
+        html=html,
+        width=560,
+        height=320,
+        background_color=BACKGROUND_COLOUR,
+    )
+    webview.start()
 
 
 def _keep_links_out(window: Any, start_url: str, app_port: int) -> Callable[[], None]:
