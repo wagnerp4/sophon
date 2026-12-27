@@ -1,7 +1,7 @@
 """Ask the user about a proposed edit at once, and write it when they agree.
 
-For the views that answer approvals by id (the app, the browser, an ACP client). The terminal keeps
-its review queue. Nothing is written without an answer, and never over a file that changed since the
+For the views that answer approvals by id: the app and the browser. The terminal keeps its review
+queue. Nothing is written without an answer, and never over a file that changed since the
 edit was made.
 """
 
@@ -75,8 +75,8 @@ def _check_shown_as_written(edit: FileEdit, diff: str) -> None:
     """Raises EditRefused when the user would not see what is written."""
     if _changed_lines(redact_text(diff)) != _changed_lines(diff):
         raise EditRefused(
-            "a changed line has text that looks like a secret, which is masked on screen, so the "
-            "user cannot check it. Ask them to make this change themselves"
+            "a changed line or the file name has text that looks like a secret, which is masked on "
+            "screen, so the user cannot check it. Ask them to make this change themselves"
         )
     if "\r" in edit.after:
         raise EditRefused(

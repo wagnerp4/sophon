@@ -113,6 +113,12 @@ EDITOR_TOOL_ASK_HINT = (
     "Prefer unique old_string/new_string replacements. Use content for new files or full rewrites."
 )
 
+EDITOR_PROPOSE_ASKED = (
+    "Edit a file. The user sees the diff at once, and when they agree the file is written before "
+    "this returns. Prefer unique old_string/new_string replacements. "
+    "Use content for a full-file replacement or a new file."
+)
+
 
 def editor_tool_hint() -> str:
     """What the model is told about edits, for the view of this turn."""
@@ -122,7 +128,11 @@ def editor_tool_hint() -> str:
 def editor_chat_tools() -> list[dict[str, Any]]:
     if not editor_tools_enabled():
         return []
-    return [EDITOR_READ_TOOL, EDITOR_PROPOSE_TOOL, EDITOR_STATUS_TOOL]
+    propose = EDITOR_PROPOSE_TOOL
+    if active_io().asks_for_edits:
+        function = {**propose["function"], "description": EDITOR_PROPOSE_ASKED}
+        propose = {**propose, "function": function}
+    return [EDITOR_READ_TOOL, propose, EDITOR_STATUS_TOOL]
 
 
 def execute_editor_tool(state: object, name: str, arguments: dict[str, Any]) -> str:

@@ -16,7 +16,7 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from cli.approval_registry import ApprovalRegistry
-from cli.assist_tools import editor_tool_hint, execute_editor_tool
+from cli.assist_tools import editor_chat_tools, editor_tool_hint, execute_editor_tool
 from cli.code_assist import FileEdit, ensure_assist
 from cli.serve.engine import serve_io
 from cli.session_io import bound_io, bound_session
@@ -159,6 +159,12 @@ class EditApprovalTests(unittest.TestCase):
         self.assertIn("Review tab", editor_tool_hint())
         with bound_io(serve_io(lambda _text: None)):
             self.assertIn("when they agree", editor_tool_hint())
+            self.assertIn("when they agree", self.described())
+        self.assertIn("Review tab", self.described())
+
+    @staticmethod
+    def described() -> str:
+        return editor_chat_tools()[1]["function"]["description"]
 
 
 if __name__ == "__main__":
