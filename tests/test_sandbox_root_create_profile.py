@@ -193,11 +193,16 @@ class ReadTaskWithoutFixtureReplayTests(unittest.TestCase):
         self.assertTrue(record.passed, record.check_output)
         self.assertEqual(record.stop_reason, STOP_COMPLETED)
 
-    def test_strict_still_refuses_the_same_write(self) -> None:
+    def test_strict_replay_respects_the_host_sandbox(self) -> None:
         record = self._run("strict")
         if record.infra_error:
             self.skipTest(f"workspace-write sandbox unavailable here: {record.error}")
-        self.assertFalse(record.passed)
+        if sys.platform == "darwin":
+            # Seatbelt allows ordinary root entries regardless of the Landlock setting.
+            self.assertTrue(record.passed, record.check_output)
+            self.assertEqual(record.stop_reason, STOP_COMPLETED)
+        else:
+            self.assertFalse(record.passed)
 
 
 if __name__ == "__main__":
