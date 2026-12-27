@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from cli.chat_events import events_of
-from cli.host.event_log import new_span_id
+from cli.host.event_log import capped_text, new_span_id
 
 if TYPE_CHECKING:
     from cli.approval_registry import PendingApproval
@@ -78,6 +78,8 @@ def approval_requested(state: object, pending: PendingApproval) -> str | None:
             "request_id": pending.request_id,
             "tool": request.tool,
             "summary": request.summary,
+            # The log caps long strings. Nobody may approve what the event does not show in full.
+            "summary_cut": capped_text(str(request.summary))["truncated"],
             "reason": request.reason,
             "risk": request.risk,
             "in_project": request.in_project,

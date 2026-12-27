@@ -297,6 +297,12 @@ function run(records) {
   assert.equal(card.className, "approval");
   for (const text of ["21 lines", "/work/demo", "without a sandbox", "Allow once", "Deny"]) assert.ok(card.textContent.includes(text), text);
 
+  // A command whose end is missing cannot be allowed.
+  const cut = run([record("approval.request", { request_id: "apr_c", tool: "editor_propose_edit", summary: "x", summary_cut: true, risk: "in-project-undoable", persist_offered: true })]);
+  const cutCard = draw(cut).children[0].textContent;
+  assert.ok(cutCard.includes("only be denied") && cutCard.includes("Deny"));
+  assert.equal(/Allow once|Always allow/.test(cutCard), false);
+
   // An item that cannot be drawn leaves the rest in place.
   const errors = console.error;
   console.error = () => {};

@@ -268,9 +268,10 @@ function approvalNode(item, handlers) {
   const undo = item.undo ? ` You can undo it: ${item.undo}.` : "";
   card.appendChild(el("p", "why", inProject ? `Stays inside the project.${undo}` : "It can change things outside the project, or things that cannot be undone."));
   if (item.reason && item.reason !== item.tool) card.appendChild(el("p", "why", `Asked because: ${item.reason}`));
-  if (long) card.appendChild(el("p", "why warn", `You are at the end of a long command (${size}). Its start is above.`));
+  if (item.cut) card.appendChild(el("p", "why warn", "This command is too long to show in full, so it can only be denied here. Ask for a shorter one."));
+  else if (long) card.appendChild(el("p", "why warn", `You are at the end of a long command (${size}). Its start is above.`));
   const actions = el("div", "actions");
-  actions.appendChild(keyButton("btn primary", "Allow once", "1", () => handlers.answer(item.requestId, "once")));
+  if (!item.cut) actions.appendChild(keyButton("btn primary", "Allow once", "1", () => handlers.answer(item.requestId, "once")));
   if (persistAllowed(item)) {
     actions.appendChild(keyButton("btn", "Always allow", "2", () => handlers.answer(item.requestId, "persist")));
   }

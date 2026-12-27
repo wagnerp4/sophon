@@ -237,7 +237,7 @@ function onKey(event) {
     }
     return;
   }
-  const decision = { 1: "once", 2: persistAllowed(item) ? "persist" : null, 3: "deny" }[event.key];
+  const decision = { 1: item.cut ? null : "once", 2: persistAllowed(item) ? "persist" : null, 3: "deny" }[event.key];
   if (!decision) return;
   event.preventDefault();
   if (decision !== "deny" && !inView(card.querySelector(".actions"))) {

@@ -23,7 +23,7 @@ from cli.chat_events import ChatEvents
 from cli.headless_run import RunSpec, run_headless
 from cli.host.event_log import SCHEMA_VERSION, EventLog
 from cli.session_io import ChatIo, bound_session
-from cli.turn_events import mark_refused, run_status
+from cli.turn_events import approval_requested, mark_refused, run_status
 from harness.approval import DECISION_ONCE, PermissionRequest
 
 
@@ -99,6 +99,19 @@ def _run_loop(
 
 
 class ToolLoopEventsTest(unittest.TestCase):
+    def test_an_approval_says_when_its_command_is_cut(self) -> None:
+        for command, cut in (("ls", False), ("echo " + "a" * 20_000 + "; rm -rf x", True)):
+            with self.subTest(cut=cut):
+                buffer = io.StringIO()
+                state = _loop_state(buffer)
+                pending = ApprovalRegistry().open(
+                    PermissionRequest(tool="shell_exec", summary=command, persist_rules=[])
+                )
+                approval_requested(state, pending)
+                data = _events(buffer)[-1]["data"]
+                self.assertIs(data["summary_cut"], cut)
+                self.assertEqual("rm -rf x" in data["summary"], False)
+
     def test_a_turn_with_two_tools_and_one_approval_emits_events_in_order(self) -> None:
         buffer = io.StringIO()
         state = _loop_state(buffer)

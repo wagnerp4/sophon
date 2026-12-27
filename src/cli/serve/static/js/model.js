@@ -98,6 +98,7 @@ function applyMainRecord(view, record, data) {
         requestId: String(data.request_id),
         tool: String(data.tool || "tool"),
         summary: String(data.summary || ""),
+        cut: data.summary_cut === true,
         reason: String(data.reason || ""),
         risk: String(data.risk || "leaves-sandbox-or-irreversible"),
         undo: String(data.undo || ""),
@@ -206,5 +207,5 @@ export function pendingApprovals(view) {
 
 // Whether a request may offer "always allow": only the in-project, undoable risk level.
 export function persistAllowed(item) {
-  return item.persistOffered && item.risk === "in-project-undoable";
+  return !item.cut && item.persistOffered && item.risk === "in-project-undoable";
 }
