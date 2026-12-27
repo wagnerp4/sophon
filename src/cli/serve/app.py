@@ -214,7 +214,7 @@ class ServeApp:
         if not self.store.answer_approval(request_id, str(decision)):
             # Nothing changes: the engine keeps waiting on a live request, or has already denied.
             raise RequestRefused(
-                404, "no pending approval with that id; nothing changed"
+                404, "no pending approval takes that answer; nothing changed"
             )
         return json_reply(200, {"ok": True})
 

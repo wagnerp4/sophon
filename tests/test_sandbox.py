@@ -902,6 +902,15 @@ class BackendChoiceTests(unittest.TestCase):
         self.assertEqual(sandbox._INTERPRETER, os.path.realpath(sys.executable))
         self.assertNotIn(str(_LAUNCHER), argv)
 
+    def test_sophon_s_own_policy_is_protected_when_a_folder_around_it_is_opened(self) -> None:
+        checkout = Path(sandbox.__file__).resolve().parents[3]
+        own = os.path.realpath(checkout / ".sophon")
+        self.assertEqual(sandbox._OWN_POLICY, (own,))
+        self.assertIn(own, sandbox._protected_in(checkout.parent))
+        self.assertIn(own, sandbox._protected_in(checkout.parent, absent=True))
+        argv = sandbox.landlock_argv("true", workspace=checkout.parent, mode="workspace-write")
+        self.assertIn(own, argv)
+
     def test_sophon_s_own_code_is_passed_on_and_bound_read_only(self) -> None:
         self.assertIn(
             os.path.realpath(Path(sandbox.__file__).parents[2]), sandbox._OWN_CODE

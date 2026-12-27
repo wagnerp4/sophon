@@ -26,6 +26,7 @@ GLYPHS: dict[str, tuple[str, str]] = {
     "end_max_rounds": ("◎", "@"),
     "end_stopped": ("■", "#"),
     "end_error": ("✗", "x"),
+    "wrapped": ("↪", ">"),
     "tree": ("│", "|"),
     "tree_end": ("└", "\\"),
 }
@@ -48,7 +49,10 @@ TONE_ATTENTION = "attention"
 
 @dataclass(frozen=True)
 class Line:
-    """One display line. glyph is a GLYPHS key or "" for a plain line; word is the state or verb."""
+    """One display line. glyph is a GLYPHS key or "" for a plain line; word is the state or verb.
+
+    whole: the text is never shortened to the width. It goes on over as many rows as it needs.
+    """
 
     glyph: str
     word: str
@@ -59,6 +63,7 @@ class Line:
     tail: str = ""
     tree: bool = True
     live: bool = False
+    whole: bool = False
 
 
 def format_elapsed(seconds: float) -> str:

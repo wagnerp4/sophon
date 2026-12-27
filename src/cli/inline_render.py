@@ -9,9 +9,10 @@ from __future__ import annotations
 import os
 import textwrap
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import TextIO
 
+from cli.command_text import rows_of
 from cli.inline_lines import (
     GLYPHS,
     TONE_ACCENT,
@@ -135,12 +136,24 @@ def render_rows(
     head = f"{' ' * _LINE_INDENT}{symbol} {line.word:<8} "
     # The meta column is right-aligned; the subject gives way to it when the row is too narrow.
     meta_room = len(line.meta) + 2 if line.meta else 0
-    text = _fit(line.text, max(width - len(head) - meta_room, 8), unicode)
+    room = max(width - len(head) - meta_room, 8)
+    more: list[tuple[str, bool]] = []
+    if line.whole:
+        (text, _), *more = rows_of(line.text, room)
+    else:
+        text = _fit(line.text, room, unicode)
     segments: list[tuple[str, str]] = [(head, line.tone), (text, TONE_PLAIN)]
     if line.meta:
         gap = max(2, width - len(head) - len(text) - len(line.meta))
         segments.append((" " * gap + line.meta, TONE_SECONDARY))
     rows.append(segments)
+    # The mark stands left of the text, where no command can write: it tells a row that was only
+    # too long from a line break, which starts a new command.
+    mark = GLYPHS["wrapped"][0 if unicode else 1].rjust(len(head) - 1) + " "
+    rows += [
+        [(mark if wrapped else " " * len(head), TONE_SECONDARY), (part, TONE_PLAIN)]
+        for part, wrapped in more
+    ]
 
     prefix_mid = f"{' ' * _DETAIL_INDENT}{GLYPHS['tree'][0 if unicode else 1]} "
     prefix_end = f"{' ' * _DETAIL_INDENT}{GLYPHS['tree_end'][0 if unicode else 1]} "
@@ -167,18 +180,23 @@ class InlineRenderer:
         *,
         level: str = LEVEL_NONE,
         unicode: bool = False,
-        width: int = _MAX_WIDTH,
+        width: int | Callable[[], int] = _MAX_WIDTH,
         live: bool = False,
     ) -> None:
         self.out = out
         self.level = level
         self.unicode = unicode
-        self.width = width
+        self._width = width
         self.live = live
         self._lock = threading.RLock()
         self._live_lines: list[Line] = []
         self._drawn_rows: list[str] = []
         self._paused = False
+
+    @property
+    def width(self) -> int:
+        """The columns to draw in, asked for at each use when the caller gave a function."""
+        return self._width() if callable(self._width) else self._width
 
     def write_lines(self, lines: Sequence[Line]) -> None:
         """Final lines: they stay in the scrollback. The live block is redrawn below them."""

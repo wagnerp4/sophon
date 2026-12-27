@@ -59,7 +59,6 @@ GATED_TOOLS = (
 )
 # vm_type takes at most TYPE_PROMPT_LIMIT characters (integrations/shell/vm.py), so its whole text,
 # escaped, fits: nothing typed into the VM is left out of the prompt.
-_SUMMARY_LIMIT = 2400
 # What the prompt says a vm tool will do. Each one asks unless an allow rule covers it.
 _VM_REASONS = {
     "vm_restore": "rolls the VM back to the checkpoint: everything done in it since is lost",
@@ -522,12 +521,11 @@ def _summary(tool: str, *, command: str, target: Path | None, arguments: dict[st
         return str(target)
     if arguments:
         # What the call asks for, e.g. the text vm_type would type. repr escapes control characters in
-        # keys and values alike: the model chooses both. A long summary says how much it leaves out.
+        # keys and values alike: the model chooses both. All of it, however long: a view that has to
+        # cut it knows, and then takes no "allow".
         shown = ", ".join(
             f"{str(key)!r}={value!r}" for key, value in sorted(arguments.items(), key=lambda item: str(item[0]))
         )
-        if len(shown) > _SUMMARY_LIMIT:
-            shown = f"{shown[:_SUMMARY_LIMIT]}... ({len(shown) - _SUMMARY_LIMIT} more characters not shown)"
         return f"{tool} {shown}"
     return tool
 

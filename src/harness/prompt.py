@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import os
 import sys
 from typing import TYPE_CHECKING
 
 from harness.approval import DECISION_DENY, DECISION_ONCE, DECISION_PERSIST, PermissionRequest
+from cli.command_text import command_text, rows_of
 from cli.key_prompt import redact_secrets
 
 if TYPE_CHECKING:
@@ -16,20 +18,47 @@ _CHOICES = {
 }
 
 
+_DIALOG_COLUMNS = 64  # what the Textual dialog shows in one row beside its scrollbar
+_INDENT = 4
+
+
+def _field(name: str, text: object, columns: int) -> str:
+    """One field of the prompt, all of it, in rows of at most columns.
+
+    Later rows are indented and carry a mark when the row only goes on, so nothing in the text can
+    pass for a line of the prompt.
+    """
+    text = command_text(redact_secrets(str(text or "-")))
+    rows = rows_of(f"{name}: {text}", max(columns - _INDENT, 8))
+    return "\n".join(
+        row if index == 0 else ("  > " if wrapped else " " * _INDENT) + row
+        for index, (row, wrapped) in enumerate(rows)
+    )
+
+
+def _terminal_columns() -> int:
+    """The columns of the terminal the prompt is printed to, one spare. 80 when it has none."""
+    try:
+        return (os.get_terminal_size(sys.stderr.fileno()).columns or 80) - 1
+    except (AttributeError, ValueError, OSError):
+        return 79
+
+
 def format_permission_prompt(
     request: PermissionRequest,
     *,
     once: str = "1",
     persist: str = "2",
     deny: str = "3",
+    columns: int = _DIALOG_COLUMNS,
 ) -> str:
     persist_rules = ", ".join(request.persist_rules) if request.persist_rules else "nothing"
     lines = [
-        f"Allow {request.tool}?",
-        f"cwd: {request.cwd or '-'}",
-        f"workspace: {request.workspace or '-'}",
-        f"detail: {redact_secrets(request.summary or '-')}",
-        f"{persist} will add: {redact_secrets(persist_rules)}",
+        f"Allow {command_text(request.tool)}?",
+        _field("cwd", request.cwd, columns),
+        _field("workspace", request.workspace, columns),
+        _field("detail", request.summary, columns),
+        _field(f"{persist} will add", persist_rules, columns),
         f"{once} allow this time",
         f"{persist} add command to allow-list",
         f"{deny} decline",
@@ -38,9 +67,9 @@ def format_permission_prompt(
         "Left and right move. Enter confirms.",
     ]
     if request.reason:
-        lines.insert(1, f"reason: {request.reason}")
+        lines.insert(1, _field("reason", request.reason, columns))
     if request.persist_note:
-        lines.insert(-1, f"note: {redact_secrets(request.persist_note)}")
+        lines.insert(-1, _field("note", request.persist_note, columns))
     return "\n".join(lines)
 
 
@@ -69,7 +98,7 @@ def prompt_stdio(request: PermissionRequest) -> str:
     once = next((key for key, decision in choices.items() if decision == DECISION_ONCE), "1")
     persist = next((key for key, decision in choices.items() if decision == DECISION_PERSIST), "2")
     deny = next((key for key, decision in choices.items() if decision == DECISION_DENY), "3")
-    text = format_permission_prompt(request, once=once, persist=persist, deny=deny)
+    text = format_permission_prompt(request, once=once, persist=persist, deny=deny, columns=_terminal_columns())
     try:
         tty = bool(sys.stdin.isatty())
     except Exception:

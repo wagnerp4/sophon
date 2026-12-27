@@ -15,6 +15,7 @@ from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass, field
 
+from cli.host.event_log import capped_text
 from harness.approval import (
     DECISION_DENY,
     DECISION_ONCE,
@@ -52,6 +53,11 @@ def approval_timeout_from_env() -> float | None:
     return seconds
 
 
+def summary_cut(request: PermissionRequest) -> bool:
+    """Whether the event log cuts this request's text. Nobody may approve what they were not shown."""
+    return bool(capped_text(str(request.summary))["truncated"])
+
+
 @dataclass
 class PendingApproval:
     request_id: str
@@ -63,6 +69,11 @@ class PendingApproval:
     @property
     def persist_offered(self) -> bool:
         return self.request.persist_offered
+
+    @property
+    def cut(self) -> bool:
+        """The views got only a part of the request, so an answer by id can only deny it."""
+        return summary_cut(self.request)
 
 
 def new_request_id() -> str:
@@ -99,7 +110,8 @@ class ApprovalRegistry:
 
     def answer(self, request_id: str, decision: str) -> bool:
         """Answer a pending request by id. False when the id is unknown, expired or answered,
-        the decision is not one of once, persist or deny, or persist is not offered for it."""
+        the decision is not one of once, persist or deny, persist is not offered for it, or the
+        request was cut and the answer would allow it."""
         if decision not in _ANSWERABLE:
             return False
         with self._lock:
@@ -107,6 +119,8 @@ class ApprovalRegistry:
             if pending is None:
                 return False
             if decision == DECISION_PERSIST and not pending.persist_offered:
+                return False
+            if decision != DECISION_DENY and pending.cut:
                 return False
             del self._pending[request_id]
             pending.future.set_result(decision)

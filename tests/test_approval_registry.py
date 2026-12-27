@@ -98,6 +98,20 @@ class RegistryAnswerTest(unittest.TestCase):
         self.assertTrue(registry.answer(pending.request_id, DECISION_PERSIST))
         self.assertEqual(registry.wait(pending), (DECISION_PERSIST, SOURCE_UI))
 
+    def test_a_request_too_long_to_show_can_only_be_denied_by_id(self) -> None:
+        registry = ApprovalRegistry()
+        request = PermissionRequest(
+            tool="shell_exec",
+            summary="echo " + "a" * 20_000 + "; rm -rf x",
+            persist_rules=["shell_exec(x)"],
+            risk=RISK_UNDOABLE,
+        )
+        pending = registry.open(request)
+        self.assertFalse(registry.answer(pending.request_id, DECISION_ONCE))
+        self.assertFalse(registry.answer(pending.request_id, DECISION_PERSIST))
+        self.assertEqual(registry.pending_ids(), [pending.request_id])
+        self.assertTrue(registry.answer(pending.request_id, DECISION_DENY))
+
     def test_a_blocking_prompt_answer_is_not_subject_to_the_persist_rule(self) -> None:
         registry = ApprovalRegistry()
         pending = registry.open(_request(risk=RISK_HIGH))

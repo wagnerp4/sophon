@@ -169,7 +169,7 @@ class PermissionTextTests(unittest.IsolatedAsyncioTestCase):
                     await app.push_screen(prompt, lambda _choice: None)
                     await pilot.pause()
                     shown = str(prompt.query_one("#permission-body", Static).render())
-                self.assertIn(repr(text), shown)
+                self.assertIn(repr(text), shown.replace("\n  > ", ""))
 
     async def test_long_details_scroll_and_leave_the_buttons_on_a_small_terminal(
         self,

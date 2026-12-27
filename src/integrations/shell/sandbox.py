@@ -69,14 +69,23 @@ def _own_links() -> tuple[str, ...]:
     """The venv and checkout entries that are links, by their own path: Seatbelt protects the
     link itself, or a command could point it at a venv of its own for the next `uv run`."""
     package = Path(__file__).resolve().parents[2]
-    names = (".venv", "pyproject.toml", "uv.lock", "scripts")
+    names = (".venv", "pyproject.toml", "uv.lock", "scripts", ".sophon")
     paths = [Path(sys.prefix), *(package.parent / name for name in names)]
     links = [os.path.join(_on_disk(path.parent), path.name) for path in paths if path.is_symlink()]
     return tuple(dict.fromkeys(links))
 
 
+def _own_policy() -> tuple[str, ...]:
+    """sophon's own .sophon folder in a checkout: the user's policy, spending caps and memory. It is
+    not at the workspace root when a folder around the checkout is opened, so the rule for the
+    workspace's .sophon does not reach it."""
+    root = Path(__file__).resolve().parents[3]
+    return (_on_disk(root / ".sophon"),) if (root / "pyproject.toml").is_file() else ()
+
+
 _OWN_CODE = _own_code()
 _OWN_LINKS = _own_links()
+_OWN_POLICY = _own_policy()
 # What `python -m sophon...` started in the workspace would import before the installed package.
 _SHADOWING = ("sophon", "sophon.py", "sophon.pyc")
 _SECRET_WORDS = frozenset(
@@ -126,12 +135,14 @@ def to_wsl_path(path: Path) -> str:
 
 
 def _protected_in(workspace: Path, *, absent: bool = False) -> list[str]:
-    """sophon's own code inside the workspace. absent: also the paths that do not exist yet, for
-    Seatbelt, which can deny creating them; a bind or a Landlock rule needs a path that exists."""
+    """sophon's own code and policy inside the workspace. absent: also the paths that do not exist
+    yet, for Seatbelt, which can deny creating them; a bind or a Landlock rule needs a path that
+    exists."""
     root = _on_disk(workspace)
     if not absent:
-        return [path for path in _OWN_CODE if path.startswith(root + os.sep) and os.path.lexists(path)]
-    return [path for path in (*_OWN_CODE, *_OWN_LINKS) if path.startswith(root + os.sep)]
+        own = (*_OWN_CODE, *_OWN_POLICY)
+        return [path for path in own if path.startswith(root + os.sep) and os.path.lexists(path)]
+    return [path for path in (*_OWN_CODE, *_OWN_LINKS, *_OWN_POLICY) if path.startswith(root + os.sep)]
 
 
 class SandboxRefused(ValueError):
