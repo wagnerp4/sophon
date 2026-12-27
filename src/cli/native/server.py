@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from cli.serve.app import ServeApp
 from cli.serve.http import ServeHTTPServer
+from cli.serve.saved_chats import ChatFolder
 from cli.serve.security import new_token
 from cli.serve.sessions import EngineFactory, SessionStore
 
@@ -35,6 +36,12 @@ class RunningServer:
         """The address the window loads first. The token rides in the fragment, as with serve."""
         return f"{self.app_url}#token={self.token}"
 
+    @property
+    def blank_url(self) -> str:
+        """An empty page of this server. Not about:blank, which pywebview takes for a local file: it
+        would then share the folder the app was started in, without a token."""
+        return f"http://127.0.0.1:{self.port}/blank.html"
+
     def stop(self) -> None:
         """Stop accepting requests, end open sessions, and release the port."""
         self._server.shutdown()
@@ -48,11 +55,12 @@ def start_server(
     *,
     approval_timeout_s: float,
     on_quit: Callable[[], None],
+    chats: ChatFolder | None = None,
 ) -> RunningServer:
     """Bind an ephemeral loopback port and serve in a background thread."""
     server = ServeHTTPServer(0)
     token = new_token()
-    store = SessionStore(factory, approval_timeout_s=approval_timeout_s)
+    store = SessionStore(factory, approval_timeout_s=approval_timeout_s, chats=chats)
     server.app = ServeApp(token=token, port=server.port, store=store, on_quit=on_quit)
     thread = threading.Thread(
         target=server.serve_forever,

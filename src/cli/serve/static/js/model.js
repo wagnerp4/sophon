@@ -12,15 +12,18 @@ export const RUN_END = {
   timeout: { title: "Out of time", detail: "The time budget ran out. Work so far is kept.", actions: ["continue"] },
   "max-rounds": { title: "Out of rounds", detail: "The round limit was reached with no final answer.", actions: ["continue"] },
   cancelled: { title: "Stopped by you", detail: "No file is left half-written.", actions: ["continue"] },
+  closed: { title: "Interrupted", detail: "Sophon was closed before this was done.", actions: ["continue"] },
   error: { title: "Error", detail: "The run stopped on an error.", actions: ["continue"] },
   overflow: { title: "Context full", detail: "The conversation no longer fits the model's window.", actions: [] },
   "malformed-call": { title: "Malformed tool call", detail: "The model sent a tool call that could not be read.", actions: ["continue"] },
 };
 
+const MAX_QUEUED = 100; // calls of one reply that are shown before they start
+
 // Long texts arrive as { text, truncated, chars }, short ones as a string.
 export function plainText(value) {
-  if (value && typeof value === "object") return String(value.text ?? "");
-  return value === null || value === undefined ? "" : String(value);
+  const text = value && typeof value === "object" ? value.text : value;
+  return ["string", "number", "boolean"].includes(typeof text) ? String(text) : "";
 }
 
 export function emptyView() {
@@ -86,7 +89,7 @@ function applyMainRecord(view, record, data) {
       if (view.innerCalls.delete(record.span_id)) return view;
       const text = plainText(data.text);
       if (text.trim()) view.items.push({ kind: "assistant", id: record.seq, text, round: view.round });
-      for (let index = 0; index < Number(data.tool_calls || 0); index += 1) {
+      for (let index = 0; index < Math.min(Number(data.tool_calls) || 0, MAX_QUEUED); index += 1) {
         const placeholder = { kind: "tool", id: `${record.seq}-q${index}`, name: "tool call", args: {}, status: "queued" };
         view.queued.push(placeholder);
         view.items.push(placeholder);

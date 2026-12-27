@@ -61,6 +61,7 @@ def run_serve(
     from cli.serve.app import ServeApp
     from cli.serve.engine import chat_engine_factory
     from cli.serve.http import ServeHTTPServer
+    from cli.serve.saved_chats import default_chat_folder
     from cli.serve.sessions import SessionStore
     from cli.terminal import parse_chat_argv
 
@@ -68,7 +69,9 @@ def run_serve(
     token = new_token()
     server = ServeHTTPServer(port)
     store = SessionStore(
-        chat_engine_factory(params), approval_timeout_s=approval_timeout_s
+        chat_engine_factory(params),
+        approval_timeout_s=approval_timeout_s,
+        chats=default_chat_folder(params.memory_db),
     )
     server.app = ServeApp(token=token, port=server.port, store=store)
     # The token rides in the fragment: a browser never sends it to the server as part of the URL.

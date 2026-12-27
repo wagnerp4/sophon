@@ -53,6 +53,7 @@ Editing in WSL and running the TUI on Windows uses two trees. See [docs/referenc
 sophon-cli chat [--windows] [--preset gemma4_12b_it] [--interface repl|toad|inline]
 sophon-cli app [--model M]               # the same chat in its own window (needs --extra app)
 sophon-cli serve [--port N] [--no-open]   # the same chat in a browser on this machine
+sophon-cli chats list|rename|delete      # the chats that app and serve saved
 sophon-cli finetune --preset llama2_7b_chat --dataset gsm8k_instructions
 sophon-cli finetune --recipe config/finetune/qa-chain.yaml
 ```

@@ -7,7 +7,6 @@ answers approvals for whichever session owns the request id.
 
 from __future__ import annotations
 
-import datetime as dt
 import secrets
 import sys
 import threading
@@ -17,6 +16,14 @@ from typing import Any, Protocol
 
 from cli.approval_registry import ApprovalRegistry
 from cli.serve.bus import LATEST_TYPES, EventBus
+from cli.serve.saved_chats import (
+    ChatFolder,
+    ChatMeta,
+    SavedChat,
+    clean_title,
+    missing_ends,
+    now,
+)
 
 MAX_SESSIONS = 8
 
@@ -44,8 +51,14 @@ class SessionEngine(Protocol):
     def facts(self) -> dict[str, Any]:
         """Settings the session runs with: model, sandbox, network, hooks. Already redacted."""
 
+    def history(self) -> list[dict[str, Any]]:
+        """What the model remembers of the chat, as role and content."""
+
+    def restore(self, messages: list[dict[str, Any]]) -> None:
+        """Let the model remember these messages, and no others."""
+
     def close(self) -> None:
-        """Release what the session holds. Called once, when the server stops."""
+        """Release what the session holds. Called once, when the session closes."""
 
 
 EngineFactory = Callable[[EventBus, ApprovalRegistry], SessionEngine]
@@ -60,6 +73,13 @@ class Session:
     approvals: ApprovalRegistry
     engine: SessionEngine
     turns: int = 0
+    updated_at: str = ""
+    named: bool = (
+        False  # its title was chosen, so the first message does not become the title
+    )
+    chat: SavedChat | None = None  # where it is saved, when chats are
+    project_root: str = ""
+    opened_at: str = field(default_factory=now)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _running: bool = False
 
@@ -77,6 +97,11 @@ class Session:
             self._running = True
             self.turns += 1
             turn = self.turns
+            if not self.named:
+                self.title = clean_title(text) or self.title
+                self.named = True
+            self.updated_at = now()
+        self.save()
         worker = threading.Thread(
             target=self._run_turn,
             args=(text,),
@@ -85,6 +110,32 @@ class Session:
         )
         worker.start()
         return turn
+
+    def retire(self) -> None:
+        """Take no more turns. Raises SessionBusy while one runs."""
+        with self._lock:
+            if self._running:
+                raise SessionBusy(self.session_id)
+            self._running = True
+
+    def rename(self, title: str) -> None:
+        with self._lock:
+            self.title, self.named = title, True
+        self.save()
+
+    def save(self, *, messages: bool = False) -> None:
+        """Write the chat's details, and what the model remembers. An empty chat is not kept."""
+        if self.chat is None or not self.turns:
+            return
+        meta = ChatMeta(
+            self.session_id,
+            self.title,
+            self.created_at,
+            self.updated_at,
+            self.project_root,
+            self.turns,
+        )
+        self.chat.save(meta, self.engine.history() if messages else None)
 
     def interrupt(self) -> bool:
         """Ask the turn to stop, denying what it waits for. Returns whether a turn was running."""
@@ -122,12 +173,20 @@ class Session:
                 flush=True,
             )
         finally:
-            with self._lock:
-                self._running = False
+            self.updated_at = now()
+            try:
+                self.save(messages=True)
+            finally:
+                with self._lock:
+                    self._running = False
 
 
 class SessionStore:
-    """Creates, finds and closes sessions. Thread-safe; one approval timeout for every session."""
+    """Creates, finds and closes sessions. Thread-safe; one approval timeout for every session.
+
+    With chats, a session is saved and outlives the store: a saved one that is asked for opens
+    again, and one that nobody uses closes when the limit is reached.
+    """
 
     def __init__(
         self,
@@ -135,6 +194,7 @@ class SessionStore:
         *,
         approval_timeout_s: float,
         max_sessions: int = MAX_SESSIONS,
+        chats: ChatFolder | None = None,
     ) -> None:
         if approval_timeout_s <= 0:
             raise ValueError(
@@ -143,33 +203,148 @@ class SessionStore:
         self._factory = factory
         self._timeout = approval_timeout_s
         self._max = max_sessions
+        self._chats = chats
         self._lock = threading.Lock()
+        self._changing = (
+            threading.Lock()
+        )  # held while a session opens, closes or is deleted
         self._sessions: dict[str, Session] = {}
+        self._count = 0
 
     def create(self, title: str | None = None) -> Session:
         """A new session with its own bus, approvals and engine."""
-        with self._lock:
-            if len(self._sessions) >= self._max:
-                raise SessionLimit(f"at most {self._max} sessions")
-            number = len(self._sessions) + 1
-        bus = EventBus()
+        with self._changing:
+            self._make_room()
+            self._count += 1
+            session_id = "ses_" + secrets.token_hex(6)
+            started = now()
+            name = clean_title(title or "")
+            meta = ChatMeta(
+                session_id, name or f"Session {self._count}", started, started, "", 0
+            )
+            if self._chats is None:
+                return self._open(meta, None, named=bool(name))
+            meta.project_root = self._chats.project()
+            return self._open(meta, self._chats.chat(session_id), named=bool(name))
+
+    def _open(
+        self, meta: ChatMeta, chat: SavedChat | None, *, named: bool = True
+    ) -> Session:
+        """Start a session, which goes on with what its chat holds."""
+        records, cut = (
+            chat.records() if chat is not None and meta.turns else ([], False)
+        )
+        for record in missing_ends(records):
+            chat.add(record)
+            records.append(record)
+        bus = EventBus(
+            restored=records,
+            cut=cut,
+            on_record=chat.add if chat is not None else None,
+            chat_id=meta.id,
+        )
         approvals = ApprovalRegistry(self._timeout)
         engine = self._factory(bus, approvals)
+        if chat is not None and meta.turns:
+            engine.restore(chat.messages())
         session = Session(
-            session_id="ses_" + secrets.token_hex(6),
-            title=(title or "").strip() or f"Session {number}",
-            created_at=dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
+            session_id=meta.id,
+            title=meta.title,
+            created_at=meta.created_at,
             bus=bus,
             approvals=approvals,
             engine=engine,
+            turns=meta.turns,
+            updated_at=meta.updated_at,
+            named=named,
+            chat=chat,
+            project_root=meta.project_root,
         )
         with self._lock:
             self._sessions[session.session_id] = session
         return session
 
-    def get(self, session_id: str) -> Session | None:
+    def _make_room(self) -> None:
+        """Close the session that was idle longest when the limit is reached. Only a saved or an
+        empty one: nothing is lost."""
+        sessions = self.all()
+        if len(sessions) < self._max:
+            return
+        for session in sorted(sessions, key=lambda s: max(s.updated_at, s.opened_at)):
+            if session.chat is None:
+                continue
+            try:
+                session.retire()
+            except SessionBusy:
+                continue
+            self._close(session)
+            return
+        raise SessionLimit(f"at most {self._max} sessions")
+
+    def _close(self, session: Session) -> None:
         with self._lock:
-            return self._sessions.get(session_id)
+            self._sessions.pop(session.session_id, None)
+        session.bus.close()
+        session.engine.close()
+
+    def get(self, session_id: str) -> Session | None:
+        """An open session, or a saved one, which opens."""
+        with self._lock:
+            session = self._sessions.get(session_id)
+        if session is not None or self._chats is None:
+            return session
+        with self._changing:
+            with self._lock:
+                session = self._sessions.get(session_id)
+            found = None if session is not None else self._chats.find(session_id)
+            if found is None:
+                return session
+            self._make_room()
+            return self._open(found[1], found[0])
+
+    def saved(self) -> list[ChatMeta]:
+        """The saved chats that are not open."""
+        if self._chats is None:
+            return []
+        with self._lock:
+            is_open = set(self._sessions)
+        return [meta for meta in self._chats.all() if meta.id not in is_open]
+
+    def rename(self, session_id: str, title: str) -> bool:
+        """Give a chat a title. False when there is no such chat."""
+        with self._changing:
+            with self._lock:
+                session = self._sessions.get(session_id)
+            if session is not None:
+                session.rename(title)
+                return True
+            found = self._chats.find(session_id) if self._chats is not None else None
+            if found is None:
+                return False
+            chat, meta = found
+            meta.title = title
+            chat.save(meta)
+            return True
+
+    def delete(self, session_id: str) -> bool:
+        """Close a chat and remove its files. False when there is no such chat; raises SessionBusy
+        while it works, and OSError when the files cannot be removed."""
+        with self._changing:
+            with self._lock:
+                session = self._sessions.get(session_id)
+            found = self._chats.find(session_id) if self._chats is not None else None
+            if session is not None:
+                session.retire()
+                session.engine.restore(
+                    []
+                )  # nothing of it goes into the memory of past chats
+                self._close(session)
+            if found is not None:
+                self._chats.delete(found[0])
+            elif session is not None and session.chat is not None:
+                # Its details are damaged, or the app went to another project.
+                self._chats.delete(session.chat)
+            return session is not None or found is not None
 
     def all(self) -> list[Session]:
         with self._lock:
@@ -185,4 +360,6 @@ class SessionStore:
     def close(self) -> None:
         for session in self.all():
             session.bus.close()
+            if session.running:
+                session.save(messages=True)  # the turn may not get to its end any more
             session.engine.close()

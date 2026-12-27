@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import threading
 from collections import deque
+from collections.abc import Callable
 from typing import Any
 
 # Kept as the latest record of their type, so a snapshot can show them without a replay.
@@ -19,12 +20,29 @@ LATEST_TYPES = frozenset({"context.sections", "turn.usage", "run.end"})
 class EventBus:
     """Thread-safe buffer of event records, each a dict with an integer seq."""
 
-    def __init__(self, capacity: int = 4000) -> None:
+    def __init__(
+        self,
+        capacity: int = 4000,
+        *,
+        restored: list[dict[str, Any]] | None = None,
+        cut: bool = False,
+        on_record: Callable[[dict[str, Any]], None] | None = None,
+        chat_id: str = "",
+    ) -> None:
+        """restored: the records of a saved chat, which this one goes on with; cut: older ones are
+        gone. on_record gets each new record, in order. chat_id: the chat the events belong to."""
         if capacity < 1:
             raise ValueError("capacity must be at least 1")
-        self._records: deque[dict[str, Any]] = deque(maxlen=capacity)
-        self._latest: dict[str, dict[str, Any]] = {}
-        self._last_seq = 0
+        self.chat_id = chat_id
+        restored = restored or []
+        self._records: deque[dict[str, Any]] = deque(restored, maxlen=capacity)
+        self._latest = {r["type"]: r for r in restored if r["type"] in LATEST_TYPES}
+        self._last_seq = restored[-1]["seq"] if restored else 0
+        # A new event log counts from 1 again; its records go on from the restored ones.
+        self._offset = self._last_seq
+        # Nothing was lost before the first restored record, even if its number is not 1.
+        self._from = restored[0]["seq"] - 1 if restored and not cut else 0
+        self._on_record = on_record
         # The newest update of each reply or command in progress, by span: its number, the newest
         # record when it came (a reader gets that one first), and the update. Not records.
         self._live: dict[Any, tuple[int, int, dict[str, Any]]] = {}
@@ -34,6 +52,8 @@ class EventBus:
 
     def publish(self, record: dict[str, Any]) -> None:
         """Add one record. Records arrive in seq order from one EventLog."""
+        if self._offset:
+            record = {**record, "seq": int(record["seq"]) + self._offset}
         with self._cond:
             if self._closed:
                 return
@@ -47,6 +67,8 @@ class EventBus:
             if event_type in LATEST_TYPES:
                 self._latest[event_type] = record
             self._cond.notify_all()
+        if self._on_record is not None:
+            self._on_record(record)
 
     def publish_live(self, update: dict[str, Any]) -> None:
         """Replace the update of the same reply or command. Only the newest is kept."""
@@ -82,7 +104,8 @@ class EventBus:
         """
         with self._cond:
             oldest = int(self._records[0]["seq"]) if self._records else None
-            lost_from = oldest if oldest is not None and oldest > after + 1 else None
+            known = max(after, self._from)
+            lost_from = oldest if oldest is not None and oldest > known + 1 else None
             records = [record for record in self._records if int(record["seq"]) > after]
         return records, lost_from
 

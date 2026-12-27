@@ -36,7 +36,12 @@ def chat_engine_factory(params: object) -> EngineFactory:
 
         # The listener is attached inside the block, so the session's events reach the bus
         # whether or not SOPHON_EVENT_LOG writes a file.
-        opened = replace(params, project_root=project_root_for(Path.cwd()))  # type: ignore[type-var]
+        # The memory keeps a chat's turns under the chat's id, so deleting the chat finds them.
+        opened = replace(  # type: ignore[type-var]
+            params,
+            project_root=project_root_for(Path.cwd()),
+            memory_session=params.memory_session or bus.chat_id or None,  # type: ignore[attr-defined]
+        )
         with event_listeners(bus.publish):
             state = prepare_chat_session_or_shell(opened)  # type: ignore[arg-type]
         events = events_of(state)
@@ -115,6 +120,7 @@ class ChatSessionEngine:
 
     def __init__(self, state: object) -> None:
         self._state = state
+        self._ran = False
 
     def begin_turn(self) -> None:
         self._state.turn_cancel.clear()  # type: ignore[attr-defined]
@@ -124,6 +130,7 @@ class ChatSessionEngine:
         from cli.chat_events import events_of
         from cli.host.event_log import new_span_id
 
+        self._ran = True
         state = self._state
         events = events_of(state)
         if events is not None:
@@ -136,6 +143,19 @@ class ChatSessionEngine:
             )
         state.messages.append(user_message(state, text))  # type: ignore[attr-defined]
         run_chat_generation(state, keep_stop=True)  # type: ignore[arg-type]
+
+    def history(self) -> list[dict[str, Any]]:
+        return [
+            {"role": item["role"], "content": item["content"]}
+            for item in self._state.messages  # type: ignore[attr-defined]
+            if item.get("role") in ("user", "assistant")
+            and isinstance(item.get("content"), str)
+        ]
+
+    def restore(self, messages: list[dict[str, Any]]) -> None:
+        state = self._state
+        system = [m for m in state.messages if m.get("role") == "system"]  # type: ignore[attr-defined]
+        state.messages = system + messages  # type: ignore[attr-defined]
 
     def interrupt(self) -> None:
         self._state.turn_cancel.set()  # type: ignore[attr-defined]
@@ -170,4 +190,6 @@ class ChatSessionEngine:
     def close(self) -> None:
         from cli.chat import close_chat_session
 
+        if not self._ran:
+            self.restore([])  # only looked at: its summary is in the memory already
         close_chat_session(self._state)  # type: ignore[arg-type]

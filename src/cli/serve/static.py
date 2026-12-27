@@ -12,9 +12,12 @@ _CSS = "text/css; charset=utf-8"
 _JS = "text/javascript; charset=utf-8"
 _ASSETS: dict[str, tuple[str, str]] = {
     "/": ("index.html", _HTML),
+    # The app window shows this until a project is chosen: it starts no chat.
+    "/blank.html": ("blank.html", _HTML),
     "/app.css": ("app.css", _CSS),
     "/js/app.js": ("js/app.js", _JS),
     "/js/api.js": ("js/api.js", _JS),
+    "/js/chats.js": ("js/chats.js", _JS),
     "/js/details.js": ("js/details.js", _JS),
     "/js/markdown.js": ("js/markdown.js", _JS),
     "/js/model.js": ("js/model.js", _JS),
