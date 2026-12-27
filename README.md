@@ -62,7 +62,7 @@ The app is used on macOS. It is written for Windows and Linux too, but has not b
 
 | Model | Agent | Tasks solved | Details |
 | --- | --- | --- | --- |
-| Gemma 4 26B, on a Mac | Sophon | *running, result to follow* | 10 tasks, 1 attempt each |
+| Gemma 4 26B, on a Mac | Sophon | *postponed, no result yet* | 10 tasks planned |
 | Gemma 12B | Sophon | 0 of 5 | [report](docs/results/gemma-12b-first-runs.md) |
 | Nemotron 4B | Sophon, 3 attempts each | 0 of 10 | [report](docs/results/nemotron-4b-baseline.md) |
 | Nemotron 4B | Sophon | 0 of 10 | [report](docs/results/nemotron-4b-rerun-and-terminus.md) |
