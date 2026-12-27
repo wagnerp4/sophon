@@ -11,6 +11,8 @@ from __future__ import annotations
 import subprocess
 import sys
 from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 from cli.approval_registry import ApprovalRegistry
@@ -22,16 +24,21 @@ MESSAGE_EVENT = "message.user"
 
 
 def chat_engine_factory(params: object) -> EngineFactory:
-    """A factory that builds a chat session from params (a ChatCliParams) for each new session."""
+    """A factory that builds a chat session from params (a ChatCliParams) for each new session.
+
+    The session works in the project of the process's current folder, read when it is created: the
+    double-click app changes there once the user has picked a folder."""
 
     def factory(bus: EventBus, approvals: ApprovalRegistry) -> ChatSessionEngine:
         from cli.chat import prepare_chat_session_or_shell
         from cli.chat_events import event_listeners
+        from cli.host.open_project import project_root_for
 
         # The listener is attached inside the block, so the session's events reach the bus
         # whether or not SOPHON_EVENT_LOG writes a file.
+        opened = replace(params, project_root=project_root_for(Path.cwd()))  # type: ignore[type-var]
         with event_listeners(bus.publish):
-            state = prepare_chat_session_or_shell(params)  # type: ignore[arg-type]
+            state = prepare_chat_session_or_shell(opened)  # type: ignore[arg-type]
         state.approvals = approvals
         notes = _NoteSink()
         state.io = serve_io(notes)

@@ -28,6 +28,7 @@ from harness.policy import (
     is_policy_path,
     load_policy,
     policy_file_paths,
+    without_grants,
 )
 from harness.risk import assess_risk
 from harness.sandbox_profile import VM_ACTING_TOOLS, VM_TOOL_NAMES
@@ -98,6 +99,8 @@ class Harness:
     session_bindings: list = field(default_factory=list)
     # hooks.engine.HookEngine, or None. Duck-typed: the gate asks only pre_tool_use().
     hooks: object | None = None
+    # False for an opened repo the human has not trusted: its policy may restrict, never grant.
+    trusted: bool = True
 
     @property
     def mode(self) -> str:
@@ -200,7 +203,7 @@ class Harness:
 
     def reload(self) -> None:
         current_mode = self.mode_override
-        self.policy = load_policy(self.project_root)
+        self.policy = _project_policy(self.project_root, self.trusted)
         self.mode_override = current_mode
 
     def persist_rules(self, rules: list[str]) -> list[str]:
@@ -331,7 +334,7 @@ class Harness:
             return AuthResult.ask(request, reason="ask rule")
         if _matches_allow(self.policy.allow + self.session_allow, tool, command=command, target=target):
             return AuthResult.allow("allow rule")
-        if tool == "shell_exec" and self.sandbox == "vm":
+        if tool == "shell_exec" and self.sandbox == "vm" and self.trusted:
             return AuthResult.allow("vm sandbox")
         if tool == "shell_exec":
             request.reason = "shell_exec"
@@ -367,9 +370,14 @@ def _describe_risk(
     request.sandbox_mode = str(getattr(profile, "mode", "") or "")
 
 
-def load_harness(project_root: Path) -> Harness:
+def _project_policy(root: Path, trusted: bool) -> Policy:
+    policy = load_policy(root)
+    return policy if trusted else without_grants(policy)
+
+
+def load_harness(project_root: Path, *, trusted: bool = True) -> Harness:
     root = Path(project_root).resolve()
-    return Harness(project_root=root, policy=load_policy(root))
+    return Harness(project_root=root, policy=_project_policy(root, trusted), trusted=trusted)
 
 
 def ensure_harness(state: object) -> Harness:

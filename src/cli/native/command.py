@@ -16,6 +16,7 @@ from typing import Any
 
 import click
 
+from cli.host.open_project import project_root_for
 from cli.serve.command import DEFAULT_APPROVAL_TIMEOUT_S
 
 log = logging.getLogger(__name__)
@@ -155,7 +156,7 @@ def run_app(
     )
     try:
         if not launcher:
-            return _run_in_project(context, Path.cwd().resolve())
+            return _run_in_project(context, project_root_for(Path.cwd()))
         return _run_from_launcher(context)
     except OSError as exc:
         # Port or state folder problems: a double-clicked app must say so, not exit silently.
@@ -203,12 +204,14 @@ class _Context:
 def _run_in_project(context: _Context, project: Path) -> int:
     """The window for one project folder, with its lock held while the window is open."""
     from cli.native.lock import ProjectAlreadyOpen, project_lock
+    from cli.native.recent import remember
     from cli.native.server import start_server
     from cli.native.shell import WindowCloser, run_window
     from cli.native.state import load_geometry, lock_path_for
 
     try:
         with project_lock(lock_path_for(project, context.state_dir)):
+            remember(context.recent_path, project)
             closer = WindowCloser()
             server = start_server(
                 context.factory,
@@ -243,7 +246,7 @@ def _run_from_launcher(context: _Context) -> int:
     remembered = load_recent(context.recent_path)
     if remembered:
         os.chdir(remembered[0])
-        return _run_in_project(context, remembered[0])
+        return _run_in_project(context, project_root_for(remembered[0]))
     return _ask_for_project(context)
 
 
@@ -272,7 +275,9 @@ def _ask_for_project(context: _Context) -> int:
                 os.chdir(folder)
                 try:
                     held.enter_context(
-                        project_lock(lock_path_for(folder, context.state_dir))
+                        project_lock(
+                            lock_path_for(project_root_for(folder), context.state_dir)
+                        )
                     )
                 except ProjectAlreadyOpen:
                     _show_in(

@@ -200,6 +200,8 @@ class ChatCliParams:
     sst: SttCliOptions
     chat_first: bool = True
     startup_preload: bool = False
+    # The folder the session works in (the app and serve open one). None keeps the sophon checkout.
+    project_root: Path | None = None
 
 
 def configure_chat_io(io: ChatIo) -> None:
@@ -534,6 +536,7 @@ class _SessionState:
     editor_open_path: str | None = None
     editor_open_text: str | None = None
     editor_workspace: Path | None = None
+    opened_root: Path | None = None  # the project the app or serve opened; rules and hooks start there
     assist_ui_hook: object | None = None
     speech_store: SessionSpeechStore | None = None
     harness: object | None = None
@@ -1941,7 +1944,8 @@ def _run_compact(state: _SessionState, *, force: bool) -> None:
     messages = [dict(item) for item in state.messages if isinstance(item, dict)]
     prefix, tail = split_prefix_tail(messages, keep_turns())
     if not prefix:
-        _emit("(compact: nothing older than the kept tail)")
+        if force:  # asked for with /compact; the automatic check before each turn says nothing
+            _emit("(compact: nothing older than the kept tail)")
         return
     api = ensure_energy(state).regime == "api" or is_api_backend(state.backend_id)
     if not force and not should_compact(messages, context_length=_context_length_for(state)):
@@ -5842,6 +5846,7 @@ def _prepare_images(state: _SessionState, messages: list[dict[str, object]]) -> 
 
 
 def _run_generation(state: _SessionState) -> None:
+    from backend.cancellable import RequestCancelled
     from backend.hf.backend import GenerationResult, generate_response, parsed_to_display_text
 
     if not chat_session_ready(state):
@@ -5912,6 +5917,7 @@ def _run_generation(state: _SessionState) -> None:
             loop_tools = outcome.tools
             loop_rounds = outcome.rounds
         elif is_server_backend(state.backend_id):
+            from backend.cancellable import cancel_scope
             from backend.chat_resolve import server_chat_complete
 
             with model_span(
@@ -5923,15 +5929,16 @@ def _run_generation(state: _SessionState) -> None:
                 request_messages=call_messages,
             ) as call:
                 t0 = time.perf_counter()
-                completion = server_chat_complete(
-                    state.backend_id,
-                    model=str(state.server_model or ""),
-                    messages=_messages_for_server(call_messages),
-                    max_new_tokens=state.params.max_new_tokens,
-                    temperature=state.params.temperature,
-                    top_p=state.params.top_p,
-                    tools=None,
-                )
+                with cancel_scope(state.turn_cancel):
+                    completion = server_chat_complete(
+                        state.backend_id,
+                        model=str(state.server_model or ""),
+                        messages=_messages_for_server(call_messages),
+                        max_new_tokens=state.params.max_new_tokens,
+                        temperature=state.params.temperature,
+                        top_p=state.params.top_p,
+                        tools=None,
+                    )
                 call.record(completion)
             text = getattr(completion, "text", None)
             if text is None:
@@ -5986,7 +5993,7 @@ def _run_generation(state: _SessionState) -> None:
             stop_reason = result.stop_reason
             reasoning = getattr(result, "reasoning", None)
             plan_text = getattr(result, "plan", None)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, RequestCancelled):
         state.stats.record_exception()
         _drop_failed_turn(state)
         _emit("(generation cancelled)")
@@ -6064,6 +6071,8 @@ def prepare_shell_chat_session(
 
     enable_thinking = _thinking_default(params.thinking)
     root = sophon_project_root()
+    work_root = params.project_root or root  # models and memory stay with the install root
+    from cli.host.open_project import policy_trusted
     from cli.rules_commands import project_skills_trusted
     quantization = resolve_cli_quantization(qbit=params.qbit, quantization=params.quantization)
     if is_server_backend(backend_id) and server_model:
@@ -6133,7 +6142,7 @@ def prepare_shell_chat_session(
         memory_recall_turns=max(int(params.memory_recall_turns), 0),
         memory_layer=memory_layer,
         memory_budget=memory_budget,
-        skill_catalog=open_skill_catalog(root, project_trusted=project_skills_trusted(root)),
+        skill_catalog=open_skill_catalog(work_root, project_trusted=project_skills_trusted(work_root)),
         tts_enabled=bool(tts_opts.tts_enabled),
         tts_plain_text=not bool(tts_opts.tts_raw_output),
         tts_model_id=str(tts_opts.tts_model),
@@ -6154,13 +6163,14 @@ def prepare_shell_chat_session(
         model_path=model_path_str,
         preset_key=None if is_server_backend(backend_id) else preset_key,
         quantization=quantization,
-        project_root=root,
+        project_root=work_root,
+        opened_root=params.project_root,
         backend_id=backend_id,
         server_model=server_model,
-        shell_session=ShellSession(cwd=root.resolve()),
+        shell_session=ShellSession(cwd=work_root.resolve()),
         tool_max_rounds=_tool_max_rounds_from_env(),
         speech_store=_make_speech_store(memory_scope),
-        harness=load_harness(root),
+        harness=load_harness(work_root, trusted=policy_trusted(work_root)),
     )
 
 
@@ -6175,6 +6185,8 @@ def prepare_chat_session(
 
     enable_thinking = _thinking_default(params.thinking)
     root = sophon_project_root()
+    work_root = params.project_root or root  # models and memory stay with the install root
+    from cli.host.open_project import policy_trusted
     from cli.rules_commands import project_skills_trusted
     preset_key = params.preset
     if params.preset is not None:
@@ -6253,7 +6265,7 @@ def prepare_chat_session(
         memory_recall_turns=max(int(params.memory_recall_turns), 0),
         memory_layer=memory_layer,
         memory_budget=memory_budget,
-        skill_catalog=open_skill_catalog(root, project_trusted=project_skills_trusted(root)),
+        skill_catalog=open_skill_catalog(work_root, project_trusted=project_skills_trusted(work_root)),
         tts_enabled=bool(tts_opts.tts_enabled),
         tts_plain_text=not bool(tts_opts.tts_raw_output),
         tts_model_id=str(tts_opts.tts_model),
@@ -6274,13 +6286,14 @@ def prepare_chat_session(
         model_path=model_path,
         preset_key=preset_key,
         quantization=quantization,
-        project_root=root,
+        project_root=work_root,
+        opened_root=params.project_root,
         backend_id="hf",
         server_model=None,
-        shell_session=ShellSession(cwd=root.resolve()),
+        shell_session=ShellSession(cwd=work_root.resolve()),
         tool_max_rounds=_tool_max_rounds_from_env(),
         speech_store=_make_speech_store(memory_scope),
-        harness=load_harness(root),
+        harness=load_harness(work_root, trusted=policy_trusted(work_root)),
     )
 
 
@@ -6352,7 +6365,7 @@ def prepare_chat_session_or_shell(
     on_load_progress: Callable[[int, int, str], None] | None = None,
 ) -> _SessionState:
     state = _prepare_chat_session_or_shell(params, on_load_progress=on_load_progress)
-    state.events = attach_chat_events(state, sophon_project_root())
+    state.events = attach_chat_events(state, params.project_root or sophon_project_root())
     attach_hooks(state, project_hooks_root(state), events=state.events)
     return state
 

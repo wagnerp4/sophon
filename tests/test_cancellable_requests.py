@@ -1,0 +1,133 @@
+"""A stop request ends a running model request: the socket closes, and the tool loop ends as cancelled."""
+
+from __future__ import annotations
+
+import sys
+import threading
+import time
+import unittest
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from types import SimpleNamespace
+
+_SRC = Path(__file__).resolve().parents[1] / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+from backend.cancellable import RequestCancelled, cancel_scope, read_response
+from backend.ollama.backend import chat_complete_result
+from cli.agent_runtime import STOPPED_REPLY, run_tool_loop
+
+
+class _SlowServer(ThreadingHTTPServer):
+    """Accepts a request and holds its reply until the client leaves or release is set."""
+
+    daemon_threads = True
+
+    def __init__(self) -> None:
+        self.arrived = threading.Event()
+        self.client_left = threading.Event()
+        self.release = threading.Event()
+        super().__init__(("127.0.0.1", 0), _Handler)
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.server_address[1]}"
+
+
+class _Handler(BaseHTTPRequestHandler):
+    def do_POST(self) -> None:
+        server = self.server
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        server.arrived.set()
+        self.connection.settimeout(0.05)
+        while not server.release.is_set():
+            try:
+                if self.connection.recv(1) == b"":
+                    server.client_left.set()
+                    return
+            except TimeoutError:
+                continue
+        body = (
+            b'{"message":{"role":"assistant","content":"hello"},"done_reason":"stop"}'
+        )
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args: object) -> None:
+        return None
+
+
+class CancellableRequestTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.server = _SlowServer()
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.addCleanup(self.server.release.set)
+
+    def _stop_once_arrived(self, cancel: threading.Event) -> None:
+        def stop() -> None:
+            self.server.arrived.wait(5)
+            cancel.set()
+
+        threading.Thread(target=stop, daemon=True).start()
+
+    def test_a_stop_ends_the_request_and_the_server_sees_the_client_leave(self) -> None:
+        cancel = threading.Event()
+        self._stop_once_arrived(cancel)
+        started = time.monotonic()
+        with cancel_scope(cancel), self.assertRaises(RequestCancelled):
+            chat_complete_result(
+                "m", [], max_new_tokens=8, base_url=self.server.url, timeout_s=20
+            )
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertTrue(self.server.client_left.wait(5))
+
+    def test_a_request_that_is_not_stopped_returns_its_reply(self) -> None:
+        self.server.release.set()
+        with cancel_scope(threading.Event()):
+            result = chat_complete_result(
+                "m", [], max_new_tokens=8, base_url=self.server.url, timeout_s=20
+            )
+        self.assertEqual(result.text, "hello")
+
+    def test_a_stop_before_the_request_sends_nothing(self) -> None:
+        cancel = threading.Event()
+        cancel.set()
+        with cancel_scope(cancel), self.assertRaises(RequestCancelled):
+            read_response(
+                urllib.request.Request(self.server.url, data=b"x"), timeout_s=5
+            )
+        self.assertFalse(self.server.arrived.is_set())
+
+    def test_an_unreachable_server_keeps_its_own_error(self) -> None:
+        dead = _SlowServer()
+        url = dead.url
+        dead.server_close()
+        with (
+            cancel_scope(threading.Event()),
+            self.assertRaisesRegex(RuntimeError, "unreachable"),
+        ):
+            chat_complete_result("m", [], max_new_tokens=8, base_url=url, timeout_s=5)
+
+    def test_the_tool_loop_ends_as_cancelled(self) -> None:
+        def complete(*_args: object) -> object:
+            raise RequestCancelled
+
+        outcome = run_tool_loop(
+            SimpleNamespace(turn_cancel=threading.Event(), quiet=True),
+            [{"role": "user", "content": "hi"}],
+            tools=[],
+            execute_tool=lambda *_a: "",
+            complete_turn=complete,
+        )
+        self.assertEqual(outcome.stop_reason, "cancelled")
+        self.assertEqual(outcome.text, STOPPED_REPLY)
+
+
+if __name__ == "__main__":
+    unittest.main()

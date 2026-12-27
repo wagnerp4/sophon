@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import stat
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -85,6 +85,15 @@ def load_policy(project_root: Path) -> Policy:
         if overlay is not None:
             merged = merge_policy(merged, overlay, replace_lists=False)
     return merged
+
+
+def without_grants(policy: Policy) -> Policy:
+    """The policy of a repo the human has not trusted: its restrictions stay, its grants go.
+
+    A cloned repo can ship a harness.yaml. Its allow rules and a wider workspace would skip the
+    prompts that protect the human from that repo.
+    """
+    return replace(policy, allow=[], workspace=".")
 
 
 def merge_policy(base: Policy, overlay: Policy, *, replace_lists: bool = False) -> Policy:

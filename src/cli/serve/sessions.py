@@ -83,9 +83,12 @@ class Session:
         return turn
 
     def interrupt(self) -> bool:
-        """Ask the turn to stop. Returns whether a turn was running when asked."""
+        """Ask the turn to stop, denying what it waits for. Returns whether a turn was running."""
+        running = self.running
         self.engine.interrupt()
-        return self.running
+        for request_id in self.approvals.pending_ids():
+            self.approvals.answer(request_id, "deny")
+        return running
 
     def snapshot(self) -> dict[str, Any]:
         """Session facts, the engine's settings, and the latest usage and run-end records."""
