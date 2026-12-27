@@ -92,14 +92,22 @@ class FakeWebview(ModuleType):
         self.windows: list[FakeWindow] = []
         self.start_debug: list[bool] = []
         self.started_with: list[tuple[object, tuple]] = []
+        self.started_gui: list[object] = []
 
     def create_window(self, title: str, **kwargs: object) -> FakeWindow:
         window = FakeWindow(title=title, **kwargs)
         self.windows.append(window)
         return window
 
-    def start(self, func: object = None, args: tuple = (), debug: bool = False) -> None:
+    def start(
+        self,
+        func: object = None,
+        args: tuple = (),
+        debug: bool = False,
+        gui: object = None,
+    ) -> None:
         self.start_debug.append(debug)
+        self.started_gui.append(gui)
         if func is not None:
             self.started_with.append((func, args))
             func(*args)
@@ -154,6 +162,16 @@ class WindowOptionTests(unittest.TestCase):
             ),
             (1500, 950, 80, 30),
         )
+
+    def test_linux_uses_the_qt_backend_the_extra_installs(self) -> None:
+        with mock.patch.object(shell.sys, "platform", "linux"):
+            self._open()
+        self.assertEqual(self.webview.started_gui, ["qt"])
+
+    def test_other_systems_use_their_own_webview(self) -> None:
+        with mock.patch.object(shell.sys, "platform", "darwin"):
+            self._open()
+        self.assertEqual(self.webview.started_gui, [None])
 
     def test_the_dev_tools_stay_off_unless_the_debug_flag_is_set(self) -> None:
         self._open()

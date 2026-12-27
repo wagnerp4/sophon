@@ -106,10 +106,12 @@ def run_window(
     window.events.resized += lambda width, height: remember(width=width, height=height)
     window.events.moved += lambda x, y: remember(x=x, y=y)
     window.events.loaded += _keep_links_out(window, start_url, app_port)
+    # The Linux extra installs the Qt backend, so pick it rather than let pywebview probe for GTK first.
+    gui = "qt" if sys.platform.startswith("linux") else None
     if on_ready is None:
-        webview.start(debug=debug)
+        webview.start(debug=debug, gui=gui)
     else:
-        webview.start(on_ready, (window,), debug=debug)
+        webview.start(on_ready, (window,), debug=debug, gui=gui)
 
 
 def show_startup_error(webview: ModuleType, html: str) -> None:
