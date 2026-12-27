@@ -150,6 +150,17 @@ def _build(state: Any) -> RulesBlock:
     return block
 
 
+def _untrusted_note() -> str:
+    from cli.session_io import active_io
+
+    if active_io().takes_commands:
+        return "rules: this repo has an AGENTS.md that is not trusted. /rules shows it; /rules trust loads it."
+    return (
+        "This project has an AGENTS.md that Sophon does not follow yet, because you have not trusted it. "
+        "To trust it, run sophon-cli chat in the project folder and type /rules trust."
+    )
+
+
 def build_rules_block(state: Any) -> str | None:
     """The rules text to inject this turn, or None (off, untrusted, or nothing found)."""
     if not getattr(state, "rules_enabled", False):
@@ -164,9 +175,7 @@ def build_rules_block(state: Any) -> str | None:
         if key not in notified:
             notified.add(key)
             # No path here: this fires unprompted, so keep repo-controlled text out of it.
-            _emit(
-                "rules: this repo has an AGENTS.md that is not trusted. /rules shows it; /rules trust loads it."
-            )
+            _emit(_untrusted_note())
     return block.text or None
 
 

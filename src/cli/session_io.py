@@ -45,6 +45,7 @@ class ChatIo:
     on_pick_model: Callable[[str], str | None] | None = None
     on_keybinds_reload: Callable[[], None] | None = None
     on_keybinds_edit: Callable[[str], None] | None = None
+    takes_commands: bool = True  # False where the user cannot type slash commands
 
 
 def default_emit(msg: str) -> None:
