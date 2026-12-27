@@ -309,6 +309,73 @@ class OpenAiStreamTests(_ServerCase):
         chunks = _sse(_delta(content="hi"), last)
         self.assertEqual(self.ask(self.serve(chunks)[1], []).text, "hi")
 
+    def test_no_piece_is_lost_in_the_other_shapes(self) -> None:
+        call = {
+            "id": "a",
+            "function": {"name": "shell_exec", "arguments": '{"command":"ls"}'},
+        }
+
+        def message(**fields: object) -> dict:
+            return {"choices": [{"message": fields}]}
+
+        def text(piece: str) -> dict:
+            return {"choices": [{"text": piece}]}
+
+        for label, chunks, want, calls in (
+            ("text", [text("one "), text("two "), text("three")], "one two three", 0),
+            (
+                "messages",
+                [message(content="one "), message(content="two")],
+                "one two",
+                0,
+            ),
+            (
+                "growing",
+                [message(content="one "), message(content="one two")],
+                "one two",
+                0,
+            ),
+            (
+                "thinking first",
+                [_delta(reasoning="hm"), message(content="hi")],
+                "hi",
+                0,
+            ),
+            (
+                "call last",
+                [_delta(content="hi"), message(content="hi", tool_calls=[call])],
+                "hi",
+                1,
+            ),
+            (
+                "call repeated",
+                [
+                    _delta(content="hi", tool_calls=[{"index": 0, **call}]),
+                    message(tool_calls=[call]),
+                ],
+                "hi",
+                1,
+            ),
+            (
+                "two calls",
+                [
+                    message(content="hi", tool_calls=[call]),
+                    message(tool_calls=[{**call, "id": "b"}]),
+                ],
+                "hi",
+                2,
+            ),
+        ):
+            with self.subTest(label):
+                seen: list[str] = []
+                url = self.serve(_sse(*chunks, _delta("stop")))[1]
+                result = self.ask(url, seen)
+                self.assertEqual((result.text, "".join(seen)), (want, want))
+                self.assertEqual(
+                    [c.arguments for c in result.tool_calls],
+                    [{"command": "ls"}] * calls,
+                )
+
     def test_a_character_cut_in_two_in_the_arguments_is_put_together(self) -> None:
         def call(arguments: str, **fields: object) -> dict:
             return _delta(

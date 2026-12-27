@@ -168,24 +168,40 @@ class OpenAiStream:
     def _choice(self, choice: dict[str, Any]) -> None:
         if choice.get("finish_reason") is not None:
             self._finish = choice["finish_reason"]
-        delta = choice.get("delta")
-        if not isinstance(delta, dict):
-            # Some servers put a whole message, or plain text, where the pieces belong.
-            # After pieces it only repeats them.
-            begun = self._calls or any(self._parts.values())
-            delta = {} if begun else choice.get("message")
-        if not isinstance(delta, dict):
-            delta = {"content": choice.get("text")}
+        delta, message = choice.get("delta"), choice.get("message")
+        if isinstance(delta, dict):
+            self._pieces(delta, whole=False)
+        elif isinstance(message, dict):
+            self._pieces(message, whole=True)
+        else:
+            self._pieces({"content": choice.get("text")}, whole=False)
+
+    def _pieces(self, source: dict[str, Any], *, whole: bool) -> None:
+        """Add the texts and calls of one chunk. whole: it may repeat what came before it."""
         for key, parts in self._parts.items():
-            text = _text(delta.get(key))
+            text = _text(source.get(key))
+            if whole:
+                text = text.removeprefix("".join(parts))
             if text:
                 parts.append(text)
                 if key == "content":
                     self._on_text(text)
-        calls = delta.get("tool_calls")
+        calls = source.get("tool_calls")
         for call in calls if isinstance(calls, list) else []:
-            if isinstance(call, dict):
+            if isinstance(call, dict) and not (whole and self._has(call)):
                 self._call(call)
+
+    def _has(self, call: dict[str, Any]) -> bool:
+        """Whether this whole call was collected already: by its id, else by name and arguments."""
+        if call.get("id"):
+            return any(held["id"] == str(call["id"]) for held in self._calls)
+        function = call.get("function")
+        function = function if isinstance(function, dict) else {}
+        return any(
+            held["name"] == function.get("name")
+            and function.get("arguments") in (held["other"], "".join(held["arguments"]))
+            for held in self._calls
+        )
 
     def _call(self, call: dict[str, Any]) -> None:
         """One piece of a tool call: the name comes first, the arguments in pieces after it."""
