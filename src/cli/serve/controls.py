@@ -64,11 +64,11 @@ class Choices:
         model = value.get("model") if isinstance(value, dict) else None
         return model if isinstance(model, str) else None
 
-    def model_for(self, project_root: Path) -> str | None:
-        """The model to start with. A model can have a sandbox of its own, so a file that commands
-        in this project could write does not choose one."""
-        path = self._path if self._kept else None
-        if path and path.resolve().is_relative_to(project_root.resolve()):
+    def model_for(self, *writable: Path) -> str | None:
+        """The model to start with. A model can have a sandbox of its own, so a file in one of
+        these folders, where commands can write, does not choose one."""
+        path = self._path.resolve() if self._kept and self._path else None
+        if path and any(path.is_relative_to(folder.resolve()) for folder in writable):
             return None
         return self.model
 
@@ -151,11 +151,10 @@ def rules_state(state: Any, *, texts: bool = False) -> dict[str, Any]:
         "trusted": block.trusted,
         "enabled": bool(getattr(state, "rules_enabled", False)),
         "root": str(block.root),
-        "limit": block.cap
-        if sum(len(f.text) for f in block.files) > block.cap
-        else None,
     }
     if texts:
+        read = rules_block(state, as_trusted=True)
+        answer["limit"] = block.cap if read.omitted or read.cap_too_small else None
         answer["files"] = [
             {
                 "path": str(item.path),
@@ -177,8 +176,9 @@ def options(state: Any) -> dict[str, Any]:
 
 
 def set_model(state: Any, model: str) -> str:
-    """Go on with another model. The chat stays, unlike with /model. Returns what to tell the user."""
-    from cli.chat import switch_session_model
+    """Go on with another model. The chat stays, unlike with /model. Returns what to tell the user.
+
+    A refusal leaves the chat on the model it had."""
     from harness import ensure_harness
 
     offered = {item["id"]: item for item in _models(state)}
@@ -186,13 +186,28 @@ def set_model(state: Any, model: str) -> str:
         raise ChangeRefused("that model is not available now")
     if offered[model]["current"]:
         return ""
+    before = _model_of(state)
     messages = list(state.messages)
-    said = _said(state, lambda: switch_session_model(state, model))
-    state.messages = messages
-    ensure_harness(state)  # the project can give each model its own sandbox
-    if f"{state.backend_id}:{state.server_model}" != model:
-        raise ChangeRefused(said or "the model could not be changed")
+    try:
+        said = _switch_model(state, model)
+        if _model_of(state) != model:
+            if before in offered:
+                _switch_model(state, before)
+            raise ChangeRefused(said or "the model could not be changed")
+    finally:
+        state.messages = messages
+        ensure_harness(state)  # the project can give each model its own sandbox
     return f"The model is now {offered[model]['name']}."
+
+
+def _model_of(state: Any) -> str:
+    return f"{state.backend_id}:{state.server_model or ''}"
+
+
+def _switch_model(state: Any, model: str) -> str:
+    from cli.chat import switch_session_model
+
+    return _said(state, lambda: switch_session_model(state, model))
 
 
 def set_access(state: Any, name: str) -> str:
@@ -252,34 +267,53 @@ def _said(state: Any, action: Callable[[], object]) -> str:
 
 def start_with(state: Any, choices: Choices, named: str | None = None) -> str:
     """Give a new chat what the user chose last, as far as it is still on offer. named: the model
-    that the command line asks for. Returns what the user must know."""
-    model = choices.model_for(Path(state.project_root))
-    if model is None and named and state.backend_id in LOCAL_BACKENDS:
-        model = f"{state.backend_id}:{named}"
+    that the command line asks for. Never raises ChangeRefused; returns what the user must know."""
+    from harness import ensure_harness
+
+    harness = ensure_harness(state)
+    model = choices.model_for(Path(state.project_root), harness.workspace_path())
+    wanted = named if model is None and state.backend_id in LOCAL_BACKENDS else None
+    if wanted:
+        prefixed = wanted.startswith(tuple(f"{backend}:" for backend in LOCAL_BACKENDS))
+        model = wanted if prefixed else f"{state.backend_id}:{wanted}"
+    note = ""
     if model is not None:
         try:
             set_model(state, model)
-        except ChangeRefused:
-            pass  # that model is gone; the chat starts with the default
-    return _keep_access(state, choices)
+        except ChangeRefused:  # that model is gone; the chat starts with the default
+            if wanted:
+                note = f"The model {wanted} is not available. This chat uses {state.server_model}."
+    return f"{note} {_keep_access(state, choices, new_chat=True)}".strip()
 
 
-def _keep_access(state: Any, choices: Choices) -> str:
-    """Hold a chat that has no choice of its own to the one made last. When that sandbox is gone,
-    commands only read: a stricter choice must not turn into full access without a word."""
+def _stricter(profile: Any, other: Any) -> bool:
+    offline = profile.net == "none" and other.net != "none"
+    return profile.rank > other.rank or (profile.rank == other.rank and offline)
+
+
+def _keep_access(state: Any, choices: Choices, *, new_chat: bool) -> str:
+    """Hold a chat that has no choice of its own to the one made last. An older chat can only get
+    a stricter sandbox this way. When the chosen one is gone, commands only read, or do not run:
+    a choice must not turn into wider access without a word. Never raises."""
     from harness import ensure_harness
+    from harness.sandbox_profile import parse_profiles
 
     harness = ensure_harness(state)
     if choices.access is None or harness.sandbox_override is not None:
         return ""
-    access = _access(state)
-    if access["locked"]:
+    resolution = harness.resolve_sandbox()
+    if resolution.locked_by is not None:
         return ""  # asked again when the model changes
-    if choices.access in {item["name"] for item in access["profiles"]}:
-        set_access(state, choices.access)
+    profiles, _errors = parse_profiles(harness.policy.sandboxes)
+    chosen, active = profiles.get(choices.access), resolution.profile
+    if chosen is not None:
+        if new_chat or active is None or _stricter(chosen, active):
+            harness.sandbox_override = choices.access
         return ""
-    set_access(state, "read-only")
-    return f"The sandbox {choices.access} is gone, so commands can only read files."
+    # A name that is no valid sandbox resolves to none, and then no command runs.
+    harness.sandbox_override = "read-only"
+    does = "only read files" if "read-only" in profiles else "not run"
+    return f"The sandbox {choices.access} is gone, so commands can {does}."
 
 
 def change(state: Any, choices: Choices, kind: str, value: dict[str, Any]) -> str:
@@ -293,7 +327,7 @@ def change(state: Any, choices: Choices, kind: str, value: dict[str, Any]) -> st
     if not isinstance(name, str):
         raise ChangeRefused("name must be text")
     if kind == "model":
-        note = f"{set_model(state, name)} {_keep_access(state, choices)}".strip()
+        note = f"{set_model(state, name)} {_keep_access(state, choices, new_chat=False)}".strip()
         try:
             choices.choose_model(name)
         except OSError as exc:

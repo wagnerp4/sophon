@@ -284,6 +284,7 @@ async function changeSetting(id, kind, body) {
     $("message").focus();
   } catch (error) {
     report(error);
+    refreshFacts(id); // shows what is true now
   }
 }
 

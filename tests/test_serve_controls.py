@@ -171,6 +171,54 @@ class ControlsTests(unittest.TestCase):
         self.assertEqual(engine.facts()["sandbox_profile"], "read-only")
         self.assertIn("mine is gone", self.notes()[-1])
 
+    def test_a_project_that_changes_a_built_in_name_cannot_widen_access(self) -> None:
+        assign = "assign:\n  - {model: 'ollama:small*', sandbox: workspace-write, lock: true}\n"
+        self.policy(assign)
+        choices = Choices()
+        choices.access = "read-only"
+        engine = self.engine(choices)
+        self.policy(assign + "sandboxes:\n  read-only: {mode: full}\n")
+        for chat in (engine, self.engine(choices)):
+            chat._state.harness.reload()
+            chat.change("model", {"name": "ollama:big:26b"})
+            facts = chat.facts()
+            self.assertEqual(facts["model"], "big:26b")
+            self.assertIsNone(facts["sandbox_profile"], "then no command runs")
+
+    def test_a_model_that_turns_out_to_be_another_one_is_undone(self) -> None:
+        self.policy(
+            "assign:\n  - {model: 'ollama:small*', sandbox: read-only, lock: true}\n"
+        )
+        engine = self.engine()
+
+        def switch(state, target: str) -> None:
+            state.server_model = {"ollama:foo": "Foo"}.get(target, "small:1b")
+
+        with (
+            mock.patch.dict(MODELS, {"ollama": ["small:1b", "Foo", "foo"]}),
+            mock.patch("cli.chat.switch_session_model", switch),
+            self.assertRaises(ChangeRefused),
+        ):
+            engine.change("model", {"name": "ollama:foo"})
+        facts = engine.facts()
+        self.assertEqual(
+            (facts["model"], facts["sandbox_profile"]), ("small:1b", "read-only")
+        )
+
+    def test_a_wider_choice_does_not_reach_older_chats(self) -> None:
+        self.policy("sandbox: read-only\n")
+        choices = Choices()
+        old = self.engine(choices)
+        choices.access = "full"
+        old.change("model", {"name": "ollama:big:26b"})
+        self.assertEqual(old.facts()["sandbox_profile"], "read-only")
+
+    def test_a_named_model_that_is_missing_is_said(self) -> None:
+        engine = self.engine(None, "--model", "nope")
+        self.assertIn("The model nope is not available", self.notes()[-1])
+        engine = self.engine(None, "--model", "ollama:big:26b")
+        self.assertEqual(engine.facts()["model"], "big:26b")
+
     def test_a_settings_file_inside_the_project_chooses_no_model(self) -> None:
         for folder, expected in (
             (self.project, "small:1b"),
@@ -230,6 +278,10 @@ class ControlsTests(unittest.TestCase):
     def test_a_long_file_says_that_parts_are_left_out(self) -> None:
         self.assertIsNone(self.engine().options()["rules"]["limit"])
         (self.project / "AGENTS.md").write_text("rule\n" * 4000, encoding="utf-8")
+        self.assertEqual(self.engine().options()["rules"]["limit"], 12_000)
+        text = "\n".join(f"### Part {n}\n" + "x" * 1180 for n in range(10))
+        self.assertLess(len(text), 12_000)
+        (self.project / "AGENTS.md").write_text(text, encoding="utf-8")
         self.assertEqual(self.engine().options()["rules"]["limit"], 12_000)
 
     def test_the_chosen_model_is_kept_for_the_next_start(self) -> None:

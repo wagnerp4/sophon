@@ -126,7 +126,7 @@ When the engine would run a call that needs a person's answer, it emits `approva
 
 ## Model, access and AGENTS.md
 
-The two names below the message box are menus. They change this chat from the next message on, and the chats that open later.
+The two names below the message box are menus. They change this chat from the next message on, and the chats that open later. When you change the model of an older chat, a stricter access level that you chose last applies there too, never a wider one.
 
 - **Model.** The models that Ollama and LM Studio have now. The chat goes on with the new model; nothing is cleared. The choice is kept in `~/.sophon/app-settings.json` for the next start, unless `--model` or `--preset` names one. A cloud model shows only when the chat is on it already: use `/energy api` in the terminal to change to the cloud.
 - **Access.** Read only, Project only, Full access, and the sandboxes that the project defines. The choice lasts until Sophon closes: it is not kept in a file, because a command could change that file. The VM needs `/sandbox vm` in the terminal. A sandbox that the project locks to the model cannot be changed here. When a sandbox you chose no longer exists, new chats can only read.

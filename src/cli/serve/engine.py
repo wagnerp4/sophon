@@ -189,8 +189,8 @@ class ChatSessionEngine:
 
         state = self._state
         root = str(getattr(state, "project_root", "") or "")
-        config = session_config(state)
         profile = ensure_harness(state).sandbox_profile  # for the model of now
+        config = session_config(state)
         root_allowed, root_explicit = root_create_request(profile)
         energy = ensure_energy(state)
         return {
