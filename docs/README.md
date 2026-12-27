@@ -46,7 +46,7 @@ Optional: if `.env.example` ships in-tree, copy to `.env` and set `HF_TOKEN`. Ov
 | `data/agent_tasks/` | Agent task suite: one YAML task per file ([reference/agent-eval.md](reference/agent-eval.md)). |
 | `docs/trainer/` | LoRA SFT operator manual (models, hparams, datasets, stages, devices, adapters). |
 | `config/finetune/` | Default and pipeline YAML recipes (`default.yaml`, `qa-chain.yaml`). |
-| `docs/integrations/` | External host notes (for example Toad). |
+| `docs/integrations/` | External host notes (for example Orca and Toad). |
 
 Downloaded checkpoints usually live under `models/` (gitignored). Runtime chat logs and bundled UI assets live under `data/chat_logs/` and `data/assets/`.
 

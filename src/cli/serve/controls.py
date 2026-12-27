@@ -47,8 +47,10 @@ class Choices:
     command could write must not widen what commands may do.
     """
 
-    def __init__(self, path: Path | None = None) -> None:
+    def __init__(self, path: Path | None = None, *, keep: bool = True) -> None:
+        """keep: False reads the file but leaves it alone, where another program has the choice."""
         self._path = path
+        self._keep = keep
         self._lock = threading.Lock()
         self.access: str | None = None
         self.model = self._read()
@@ -82,7 +84,7 @@ class Choices:
 
     def choose_model(self, model: str) -> None:
         self.model, self._kept = model, False
-        if self._path is None:
+        if self._path is None or not self._keep:
             return
         with self._lock:
             self._path.parent.mkdir(parents=True, exist_ok=True)

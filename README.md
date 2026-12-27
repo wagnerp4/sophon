@@ -76,6 +76,7 @@ All reports are in [results](docs/results/README.md), with logs and settings for
 | --- | --- |
 | [The app](docs/reference/app.md) | Install, windows, keys, projects |
 | [Browser and API](docs/reference/serve.md) | The page, saved chats, security rules |
+| [Orca and other ACP clients](docs/integrations/orca/README.md) | Use Sophon as the agent in another chat window |
 | [Features and switches](docs/reference/features.md) | Backends, integrations, speech, fine-tuning |
 | [Sandbox workflows](docs/reference/sandbox-workflows.md) | From read-only review to a throwaway VM |
 | [Runs without a person](docs/reference/headless-run.md) | `sophon-cli run` for scripts and benchmarks |

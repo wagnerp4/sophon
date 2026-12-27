@@ -18,6 +18,7 @@ except ImportError:
 
 from backend.hf.paths import infer_default_quantization
 from backend.hf.registry import preset_keys_sorted
+from cli.acp.command import acp_command
 from cli.backends import dispatch, resolve_interface
 from cli.chat import ChatCliParams
 from cli.flags.tts import TtsBackendChoice, finalize_tts
@@ -912,5 +913,6 @@ from cli.hooks_cli import hooks_group  # noqa: E402 - registered after cli is de
 cli.add_command(hooks_group)
 
 cli.add_command(serve_command)
+cli.add_command(acp_command)
 cli.add_command(chats_command)
 cli.add_command(app_command)

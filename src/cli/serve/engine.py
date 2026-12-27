@@ -155,6 +155,13 @@ class ChatSessionEngine:
         state.messages.append(user_message(state, text))  # type: ignore[attr-defined]
         run_chat_generation(state, keep_stop=True)  # type: ignore[arg-type]
 
+    def pending_edit(self) -> Any:
+        from cli.code_assist import ensure_assist
+
+        pending = ensure_assist(self._state).pending
+        edits = pending.file_list() if pending is not None else []
+        return edits[0] if len(edits) == 1 else None
+
     def history(self) -> list[dict[str, Any]]:
         return [
             {"role": item["role"], "content": item["content"]}

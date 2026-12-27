@@ -52,6 +52,9 @@ class ScriptedEngine:
         self._publish("model.response", text="hi")
         self._publish("run.end", status="completed")
 
+    def pending_edit(self) -> None:
+        return None
+
     def history(self) -> list[dict]:
         return self.remembered
 

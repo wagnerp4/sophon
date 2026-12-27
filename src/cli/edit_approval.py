@@ -1,7 +1,7 @@
 """Ask the user about a proposed edit at once, and write it when they agree.
 
-For the views that answer approvals by id: the app and the browser. The terminal keeps its review
-queue. Nothing is written without an answer, and never over a file that changed since the
+For the views that answer approvals by id: the app, the browser and ACP clients. The terminal keeps
+its review queue. Nothing is written without an answer, and never over a file that changed since the
 edit was made.
 """
 
