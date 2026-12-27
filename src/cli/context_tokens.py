@@ -53,11 +53,8 @@ def section_texts(state: _SessionState) -> dict[str, str]:
     }
 
 
-def section_lines(state: _SessionState) -> list[str]:
+def section_lines(state: _SessionState, window: int, known: bool) -> list[str]:
     """Report lines for /tokens: per-section tokens and their share of the window."""
-    from cli.context_window import context_window
-
-    window, known = context_window(state)
     report = build_report(
         section_texts(state),
         window=window,

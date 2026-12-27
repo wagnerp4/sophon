@@ -239,9 +239,10 @@ def context_sections(state: object) -> None:
     from cli.context_tokens import section_texts
     from cli.context_window import context_window
 
+    window, known = context_window(state)
     report = build_report(
         section_texts(state),  # type: ignore[arg-type]
-        window=context_window(state)[0],
+        window=window,
         counter=tokenizer_counter(getattr(state, "processor", None)),
     )
     events.log.emit(
@@ -251,6 +252,7 @@ def context_sections(state: object) -> None:
         data={
             "method": report.method,
             "window": report.window,
+            "window_known": known,
             "total": report.total,
             "sections": [
                 {"name": item.name, "tokens": item.tokens} for item in report.sections

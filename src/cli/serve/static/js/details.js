@@ -27,7 +27,7 @@ function renderContext(box, context, filled) {
     if (Number(section.tokens) > 0) list.append(el("dt", "", section.name), el("dd", "", shortTokens(section.tokens, span)));
   }
   const counted = filled ? [el("p", "muted", `The parts are estimates. The model counted ${filled.toLocaleString("en")} tokens for its last reply.`)] : [];
-  box.replaceChildren(el("p", "", `About ${shortTokens(total, span)} of ${shortTokens(span, span)} tokens`), meter, list, ...counted);
+  box.replaceChildren(el("p", "", `About ${shortTokens(total, span)} of ${context.window_known === false ? "~" : ""}${shortTokens(span, span)} tokens`), meter, list, ...counted);
 }
 
 function renderChanges(list, files) {

@@ -169,6 +169,7 @@ Span: single event; parent is the turn. Interactive only. Written at turn end, f
 | --- | --- |
 | `method` | `estimate, chars/4`, or `backend tokenizer`, with a note when the tokenizer failed. |
 | `window` | The context window used for the share, in tokens. |
+| `window_known` | `false` when the size is Sophon's assumption, because neither you nor the server gave one. |
 | `total` | Sum of the sections. |
 | `sections` | List of `{name, tokens}`, in the order above. |
 
