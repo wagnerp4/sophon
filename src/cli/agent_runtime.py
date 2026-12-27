@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from backend.cancellable import RequestCancelled, cancel_scope
+from backend.live_text import live_text
 from backend.openai_compat import TRUNCATED_STOP_REASONS
 from cli.advisor import (
     BEFORE_DONE,
@@ -240,7 +241,7 @@ def complete_chat_turn(state: object, messages: list[dict[str, object]], tools: 
         else:
             from backend.chat_resolve import server_chat_complete
 
-            with cancel_scope(getattr(state, "turn_cancel", None)):
+            with cancel_scope(getattr(state, "turn_cancel", None)), live_text(call.live):
                 result = server_chat_complete(
                     backend_id,
                     model=str(getattr(state, "server_model", None) or ""),

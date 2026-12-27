@@ -31,7 +31,7 @@ def chat_engine_factory(params: object) -> EngineFactory:
 
     def factory(bus: EventBus, approvals: ApprovalRegistry) -> ChatSessionEngine:
         from cli.chat import prepare_chat_session_or_shell
-        from cli.chat_events import event_listeners
+        from cli.chat_events import event_listeners, events_of
         from cli.host.open_project import project_root_for
 
         # The listener is attached inside the block, so the session's events reach the bus
@@ -39,6 +39,9 @@ def chat_engine_factory(params: object) -> EngineFactory:
         opened = replace(params, project_root=project_root_for(Path.cwd()))  # type: ignore[type-var]
         with event_listeners(bus.publish):
             state = prepare_chat_session_or_shell(opened)  # type: ignore[arg-type]
+        events = events_of(state)
+        if events is not None:
+            events.log.set_live_listener(bus.publish_live)
         state.approvals = approvals
         notes = _NoteSink()
         state.io = serve_io(notes)

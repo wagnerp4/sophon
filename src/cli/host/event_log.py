@@ -128,6 +128,8 @@ class EventLog:
         self._mirror: TextIO | None = mirror
         # Each listener gets every record, in seq order, as a dict. The browser server uses one.
         self._listeners: list[Callable[[dict[str, Any]], None]] = []
+        # Gets updates that are not records: see emit_live.
+        self._live_listener: Callable[[dict[str, Any]], None] | None = None
         self._lock = threading.Lock()
         self._seq = 0
 
@@ -135,6 +137,30 @@ class EventLog:
         """Also hand each record to listener, which must be quick: it runs under the log's lock."""
         with self._lock:
             self._listeners.append(listener)
+
+    def set_live_listener(self, listener: Callable[[dict[str, Any]], None]) -> None:
+        """Hand updates about work in progress to listener. Without one nobody makes them."""
+        self._live_listener = listener
+
+    @property
+    def has_live_listener(self) -> bool:
+        return self._live_listener is not None
+
+    def emit_live(
+        self, event_type: str, *, span_id: str, parent_span_id: str | None, data: dict[str, Any]
+    ) -> None:
+        """An update that the next one, or the span's own record, replaces. It has no sequence number
+        and is not written to the log. The caller masks secrets."""
+        listener = self._live_listener
+        if listener is not None:
+            listener(
+                {
+                    "type": event_type,
+                    "span_id": span_id,
+                    "parent_span_id": parent_span_id,
+                    "data": data,
+                }
+            )
 
     @property
     def closed(self) -> bool:
@@ -192,6 +218,7 @@ class EventLog:
             # The mirror is the caller's stream: it is flushed, never closed here.
             self._mirror = None
             self._listeners = []
+            self._live_listener = None
 
 
 def read_events(path: Path) -> list[dict[str, Any]]:

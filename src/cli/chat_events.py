@@ -21,6 +21,7 @@ from cli.host.event_log import (
     request_capture_enabled,
 )
 from cli.host.request_log import RequestCapture
+from cli.live_reply import LiveReply
 
 EventListener = Callable[[dict[str, Any]], None]
 
@@ -40,6 +41,7 @@ class ModelCall:
     tool_calls: int = 0
     tool_call_path: str | None = None  # "structured" or "text": which path produced the calls
     error: str | None = None
+    live: LiveReply | None = None  # takes the text while it is written, when a view shows it
 
     def record(self, result: object) -> None:
         """Copy the fields a ChatCompletionResult-shaped object carries."""
@@ -291,11 +293,19 @@ class ChatEvents:
             data["tools_ref"] = self.capture.refs(request_tools or [], parent_span_id=span)
         self.log.emit("model.request", span_id=span, parent_span_id=parent, data=data)
         call = ModelCall()
+        if purpose == "chat" and self.log.has_live_listener:
+            call.live = LiveReply(
+                lambda text: self.log.emit_live(
+                    "model.partial", span_id=span, parent_span_id=parent, data={"text": text}
+                )
+            )
         t0 = time.perf_counter()
         try:
             yield call
         except BaseException as exc:
             call.error = type(exc).__name__
+            if call.text is None and call.live is not None and call.live.shown:
+                call.text = call.live.shown  # what the user saw stays, also after a stop
             raise
         finally:
             self.log.emit(

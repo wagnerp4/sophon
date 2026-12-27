@@ -211,6 +211,31 @@ class ServeHttpTests(unittest.TestCase):
         conn.close()
         self.assertEqual([e["event"] for e in resumed], ["model.response", "run.end"])
 
+    def test_a_reply_in_progress_is_sent_without_an_id(self) -> None:
+        session = self.store.create()
+        session.bus.publish({"seq": 1, "type": "model.request", "span_id": "m", "data": {}})
+        for text in ("one", "one two"):
+            session.bus.publish_live(
+                {"type": "model.partial", "span_id": "m", "data": {"text": text}}
+            )
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        self.addCleanup(conn.close)
+        conn.request("GET", f"/api/sessions/{session.session_id}/events", headers={TOKEN_HEADER: TOKEN})
+        response = conn.getresponse()
+
+        def frame() -> str:
+            lines = []
+            while line := response.fp.readline().decode().strip():
+                lines.append(line)
+            return "\n".join(lines)
+
+        self.assertTrue(frame().startswith("id: 1\nevent: model.request"))
+        partial = frame()
+        self.assertTrue(partial.startswith("event: model.partial\ndata: "))
+        self.assertIn('"text":"one two"', partial)
+        session.bus.publish({"seq": 2, "type": "model.response", "span_id": "m", "data": {}})
+        self.assertTrue(frame().startswith("id: 2\n"))
+
     def test_approval_answered_over_http_reaches_the_turn(self) -> None:
         session_id = self.create_session()
         self.call("POST", f"/api/sessions/{session_id}/messages", body={"text": "ask"})

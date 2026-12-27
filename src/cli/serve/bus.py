@@ -25,6 +25,10 @@ class EventBus:
         self._records: deque[dict[str, Any]] = deque(maxlen=capacity)
         self._latest: dict[str, dict[str, Any]] = {}
         self._last_seq = 0
+        # The newest update of a reply in progress, and how many there were. Not a record.
+        self._live: dict[str, Any] | None = None
+        self._live_count = 0
+        self._live_after = 0  # the newest record when it came: a reader gets that one first
         self._closed = False
         self._cond = threading.Condition()
 
@@ -36,9 +40,33 @@ class EventBus:
             self._records.append(record)
             self._last_seq = max(self._last_seq, int(record["seq"]))
             event_type = str(record.get("type", ""))
+            ends = event_type == "model.response" and self._live is not None
+            if ends and record.get("span_id") == self._live.get("span_id"):
+                self._live = None  # the record replaces it
             if event_type in LATEST_TYPES:
                 self._latest[event_type] = record
             self._cond.notify_all()
+
+    def publish_live(self, update: dict[str, Any]) -> None:
+        """Replace the update of the reply in progress. Only the newest is kept."""
+        with self._cond:
+            if self._closed:
+                return
+            self._live = update
+            self._live_count += 1
+            self._live_after = self._last_seq
+            self._cond.notify_all()
+
+    def read_live(self, seen: int, after: int) -> tuple[int, dict[str, Any] | None]:
+        """The newest update and its number, or None for it when it is gone or its number is seen.
+
+        after is the last record the reader has. An update that came after a later one is held
+        back until then: that record may say which reply, or whose, the update belongs to.
+        """
+        with self._cond:
+            if self._live is not None and self._live_after > after:
+                return seen, None
+            return self._live_count, self._live if self._live_count != seen else None
 
     def read_after(self, after: int) -> tuple[list[dict[str, Any]], int | None]:
         """Records with seq above after, and the oldest seq still held when some were dropped.
@@ -51,12 +79,16 @@ class EventBus:
             records = [record for record in self._records if int(record["seq"]) > after]
         return records, lost_from
 
-    def wait_after(self, after: int, timeout: float) -> bool:
-        """Block until a record above after exists, the bus closes, or timeout passes."""
+    def wait_after(self, after: int, timeout: float, live: int | None = None) -> bool:
+        """Block until a record above after exists, the bus closes, or timeout passes. With live, an
+        update with another number than that one also ends the wait."""
         with self._cond:
-            if self._last_seq <= after and not self._closed:
+            if not self._news(after, live) and not self._closed:
                 self._cond.wait(timeout)
-            return self._last_seq > after
+            return self._news(after, live)
+
+    def _news(self, after: int, live: int | None) -> bool:
+        return self._last_seq > after or (live is not None and self._live_count != live)
 
     def latest(self, event_type: str) -> dict[str, Any] | None:
         """The most recent record of a type in LATEST_TYPES, or None."""

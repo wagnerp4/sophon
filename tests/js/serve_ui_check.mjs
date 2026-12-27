@@ -251,6 +251,30 @@ function run(records) {
   assert.deepEqual(parseInline("[a](http:/js/app.js)").map((piece) => piece.type), ["text"]);
 }
 
+// A reply that is being written: each update replaces the last one, and the record ends it.
+{
+  const view = run([record("turn.start"), record("model.request", {}, { span_id: "m" })]);
+  const partial = (text, span = "m", parent = null) => ({ type: "model.partial", span_id: span, parent_span_id: parent, data: { text } });
+  const seen = view.seq;
+  applyRecord(view, partial("Hello"));
+  applyRecord(view, partial("Hello there"));
+  assert.equal(view.seq, seen, "an update does not move the place a stream resumes from");
+  assert.deepEqual(visibleItems(view).map((item) => [item.kind, item.text, item.live]), [["assistant", "Hello there", true]]);
+  applyRecord(view, record("model.response", { text: "Hello there you" }, { span_id: "m" }));
+  assert.equal(view.partial, null);
+  assert.deepEqual(view.items.map((item) => item.text), ["Hello there you"]);
+
+  // A subagent's reply is not the answer to the user.
+  applyRecord(view, record("subagent.start", {}, { span_id: "sub" }));
+  applyRecord(view, partial("inner", "x", "sub"));
+  assert.equal(view.partial, null);
+
+  // The run is over: nothing is being written any more.
+  applyRecord(view, partial("late", "n"));
+  applyRecord(view, record("run.end", { status: "cancelled" }));
+  assert.equal(view.partial, null);
+}
+
 // Rendering, on just enough of a document to build the nodes.
 {
   class Node {
@@ -267,7 +291,9 @@ function run(records) {
       this.children.splice(there ? this.children.indexOf(there) : this.children.length, 0, node);
     }
     replaceWith() { throw new Error("not needed here"); }
-    setAttribute() {}
+    setAttribute(name, value) { this[name] = value; }
+    removeAttribute(name) { delete this[name]; }
+    isEqualNode(other) { return JSON.stringify(this) === JSON.stringify(other); }
     getBoundingClientRect() { return { top: 0, bottom: 0, height: 0 }; }
     addEventListener() {}
     get lastElementChild() { const parent = this; const node = this.children.at(-1); return { remove() { parent.children = parent.children.filter((child) => child !== node); } }; }
@@ -290,6 +316,26 @@ function run(records) {
     record("model.response", { text: `${">".repeat(16000)} hi` }),
     record("approval.request", { request_id: "apr_d", tool: "shell_exec", summary: `ls${"\nx".repeat(20)}`, cwd: "/work/demo", sandbox_profile: "full" }),
   ]);
+  // While a reply grows, its finished parts stay the same nodes, so a selection in them survives.
+  const growing = run([record("turn.start")]);
+  const live = new Node("div");
+  const grow = (text) => {
+    applyRecord(growing, { type: "model.partial", span_id: "g", data: { text } });
+    renderTranscript(live, growing, {});
+    return live.children[0];
+  };
+  const reply = grow("First part.\n\nSecond");
+  const [first, second] = reply.children;
+  assert.equal(reply["aria-busy"], "true");
+  assert.equal(grow("First part.\n\nSecond part."), reply);
+  assert.equal(reply.children[0], first);
+  assert.notEqual(reply.children[1], second);
+  applyRecord(growing, record("model.response", { text: "First part.\n\nSecond part. Done." }, { span_id: "g" }));
+  renderTranscript(live, growing, {});
+  assert.equal(live.children[0], reply);
+  assert.equal(reply.textContent, "First part.Second part. Done.");
+  assert.equal(reply["aria-busy"], undefined);
+
   const box = draw(view);
   assert.equal(box.children.length, 2);
   assert.equal(depth(box.children[0]) < 12, true);

@@ -4,18 +4,20 @@ A model request blocks until the whole reply is there. Inside cancel_scope(event
 runs the request on its own thread and returns as soon as the event is set, whatever the request is
 doing: resolving a name, connecting, in a TLS handshake, or reading. It also closes the socket, so
 the server sees the client leave and stops generating. Outside a scope, or with no event, it is a
-plain urlopen.
+plain urlopen. read_lines() does the same for a reply that arrives line by line.
 """
 
 from __future__ import annotations
 
 import http.client
 import io
+import queue
 import socket
 import threading
+import time
 import urllib.error
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -62,10 +64,57 @@ def read_response(request: urllib.request.Request, *, timeout_s: float) -> bytes
     return running.body
 
 
-class _RunningRequest:
-    """One request on a daemon thread. After abandon() its result is dropped and its socket closed."""
+def read_lines(
+    request: urllib.request.Request, *, timeout_s: float, on_line: Callable[[bytes], bool]
+) -> None:
+    """Hand each line of the response to on_line, on this thread, as it arrives, until the
+    response ends or on_line returns True. A server may keep the connection open after that.
 
-    def __init__(self, request: urllib.request.Request, timeout_s: float) -> None:
+    Raises what urlopen raises, RequestCancelled after a stop, what on_line raises, and
+    TimeoutError when the whole reply took longer than timeout_s: a server that keeps sending
+    does not get more time than one that answers at once.
+    """
+    cancel = _cancel.get()
+    if cancel is not None and cancel.is_set():
+        raise RequestCancelled
+    deadline = time.monotonic() + timeout_s
+    lines: queue.SimpleQueue[bytes | None] = queue.SimpleQueue()
+    running = _RunningRequest(request, timeout_s, lines)
+    try:
+        while True:
+            try:
+                line = lines.get(timeout=_POLL_S)
+            except queue.Empty:
+                line = b""
+            if cancel is not None and cancel.is_set():
+                raise RequestCancelled
+            if line is None:
+                break
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"the reply took longer than {timeout_s:g}s")
+            if line and on_line(line):
+                return
+    finally:
+        if not running.done.is_set():
+            running.abandon()
+    if running.error is not None:
+        raise running.error
+
+
+class _RunningRequest:
+    """One request on a daemon thread. After abandon() its result is dropped and its socket closed.
+
+    With lines, each line goes there as it arrives and None follows the last one, also after an
+    error. Without, the whole body is kept.
+    """
+
+    def __init__(
+        self,
+        request: urllib.request.Request,
+        timeout_s: float,
+        lines: queue.SimpleQueue[bytes | None] | None = None,
+    ) -> None:
+        self._lines = lines
         self.done = threading.Event()
         self.body = b""
         self.error: Exception | None = None
@@ -86,13 +135,21 @@ class _RunningRequest:
     def _run(self, request: urllib.request.Request, timeout_s: float) -> None:
         try:
             with self._opener().open(request, timeout=timeout_s) as response:
-                self.body = response.read()
+                if self._lines is None:
+                    self.body = response.read()
+                else:
+                    for line in response:
+                        if self._abandoned.is_set():
+                            break
+                        self._lines.put(line)
         except urllib.error.HTTPError as exc:
             self.error = _with_body_read(exc)
         except Exception as exc:  # noqa: BLE001 - raised again in the thread that waits
             self.error = exc
         finally:
             self.done.set()
+            if self._lines is not None:
+                self._lines.put(None)
 
     def _connected(self, sock: socket.socket) -> None:
         """Track a new connection. One that is up only after a stop is closed before it is used."""

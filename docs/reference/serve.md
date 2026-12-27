@@ -67,7 +67,8 @@ Limits of this version, stated plainly:
 
 - Stop closes a running model request at once, so the server stops generating, and denies an approval that is waiting. The local Hugging Face and MLX backends have no request to close: there, Stop takes effect before the next step. A command that is already running is not killed, and its output appears when it finishes; the engine does not stream tool output yet.
 - The page does not run the completion check. It runs only in `sophon-cli run --completion-checks`.
-- A reply appears when it is complete; the backends do not stream it yet.
+- A reply appears while it is written with Ollama, LM Studio, OpenAI and Gemini. Anthropic models and the local Hugging Face and MLX backends still show it when it is complete. The terminal views do not show it in progress yet.
+- After Stop, the text shown so far stays in the transcript, but the model does not see it in the next turn.
 - Fonts are the system's own (San Francisco, Segoe UI, or what the desktop sets). Nothing is loaded from a CDN.
 
 ## API
@@ -94,6 +95,7 @@ Errors are `{"error": "..."}` with the status code. `401` is a missing or wrong 
 
 - **Resume.** Send `Last-Event-ID` (set by the browser on reconnect) or `?after=N`. The stream starts after that sequence number.
 - **Gap.** The server keeps the most recent 4 000 records of each session. If a reader asks for records that were dropped, the stream first sends `event: gap` with `oldest_held`. The reader should fetch the snapshot and carry on from there.
+- **Reply in progress.** `event: model.partial` holds all of the reply's text so far (`data.text`) and the `span_id` of its `model.request`. It has no `id` and no `seq`: it is not a record, only the newest one is kept, and the `model.response` with that `span_id` replaces it. The last word, a tool call written as text and secrets are held back or masked.
 - **Idle.** A comment line `: ping` is sent every 15 seconds so the connection stays open.
 
 The stream stays open until the client closes it or the server stops. Each message the browser sends is recorded first as a `message.user` event, so the stream alone can rebuild the transcript.

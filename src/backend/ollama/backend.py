@@ -5,7 +5,8 @@ import os
 import urllib.error
 import urllib.request
 
-from backend.cancellable import read_response
+from backend.cancellable import read_lines, read_response
+from backend.live_text import OllamaStream, StreamError, live_text_sink
 
 
 def ollama_base_url() -> str:
@@ -215,10 +216,11 @@ def chat_complete_result(
 
     base = base_url or ollama_base_url()
     url = f"{base}/api/chat"
+    on_text = live_text_sink()
     body_obj: dict[str, object] = {
         "model": model,
         "messages": _native_messages(messages),
-        "stream": False,
+        "stream": on_text is not None,
         "options": {"num_predict": max_new_tokens},
     }
     if tools:
@@ -232,7 +234,14 @@ def chat_complete_result(
     )
     deadline = _chat_timeout_seconds(timeout_s)
     try:
-        data = json.loads(read_response(req, timeout_s=deadline).decode())
+        if on_text is None:
+            data = json.loads(read_response(req, timeout_s=deadline).decode())
+        else:
+            stream = OllamaStream(on_text)
+            read_lines(req, timeout_s=deadline, on_line=stream.feed)
+            data = stream.result()
+    except StreamError as exc:
+        raise RuntimeError(f"Ollama: {exc}") from exc
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode(errors="replace")
         raise RuntimeError(f"Ollama HTTP {exc.code}: {detail}") from exc
