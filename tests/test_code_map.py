@@ -138,6 +138,97 @@ class MapTests(unittest.TestCase):
         self.assertEqual(self.facts(since="2021-01-01"), {"a.py": (1, 1)})
         self.assertEqual(self.facts(since="2019-01-01"), {"a.py": (1, 2)})
 
+    def test_nothing_outside_the_folder_is_read(self) -> None:
+        self.write("d/x.py", "1\n")
+        out = self.root.parent / "out"
+        out.mkdir()
+        (out / "x.py").write_text("1\n2\n3\n", encoding="utf-8")
+        (self.root / "d" / "x.py").unlink()
+        (self.root / "d").rmdir()
+        (self.root / "d").symlink_to(out)
+        self.write("ok.py", "1\n")
+        self.assertEqual(self.facts(), {"ok.py": (1, 1)})
+        real = code_map.git_names
+
+        def crafted(folder: Path, *args: str) -> tuple[list[str], bool]:
+            if args[0] == "ls-files":
+                return [str(out / "x.py"), "../out/x.py", "ok.py"], False
+            return real(folder, *args)
+
+        with mock.patch.object(code_map, "git_names", crafted):
+            self.assertEqual(self.facts(), {"ok.py": (1, 1)})
+
+    def test_a_folder_typed_in_another_case(self) -> None:
+        self.write("Src/a.py", "1\n")
+        typed = self.root.parent / "DEMO" / "src"
+        if not typed.exists():
+            self.skipTest("this disk tells upper and lower case apart")
+        found = code_map.read_map(typed)
+        self.assertEqual([file.commits for file in found.files], [1])
+
+    def test_an_older_git_and_a_branch_without_commits(self) -> None:
+        self.write("a.py", "1\n")
+        real = code_map.git_names
+
+        def old(folder: Path, *args: str) -> tuple[list[str], bool]:
+            self.assertNotIn(
+                "rev-list", args
+            )  # before 2.50 it ends its lines without a NUL
+            return real(folder, *args)
+
+        with mock.patch.object(code_map, "git_names", old):
+            self.assertEqual(self.facts(), {"a.py": (1, 1)})
+        self.git("checkout", "-q", "--orphan", "new")
+        self.assertEqual(self.facts(), {"a.py": (1, 0)})
+
+    def test_settings_of_the_repo_do_not_change_the_numbers(self) -> None:
+        self.write("a/m.py", "1\n2\n3\n")
+        self.git("mv", "a/m.py", "m.py")
+        self.git("commit", "-q", "-m", "out")
+        self.git("mv", "m.py", "a/m.py")
+        self.git("commit", "-q", "-m", "back")
+        for key, value in (
+            ("log.showRoot", "false"),
+            ("log.date", "bogus"),
+            ("diff.orderFile", "/no/such"),
+        ):
+            self.git("config", key, value)
+        self.assertEqual(self.facts(), {"a/m.py": (3, 3)})
+        self.assertEqual(self.facts("a"), {"m.py": (3, 3)})
+
+    def test_limits_are_kept_and_named(self) -> None:
+        self.write("a.py", "\ufeffx = 1\n")
+        self.write("b.py", "if x: pass\n" * 50)
+        self.assertFalse(
+            code_map.read_map(self.root).files[0].estimated
+        )  # a byte order mark
+        with mock.patch.object(code_map, "_MAX_FILE_BYTES", 100):
+            self.assertEqual(list(self.facts()), ["a.py"])
+        with mock.patch.object(code_map, "_MAX_PARSED_CHARS", 100):
+            self.assertEqual(
+                [f.estimated for f in code_map.read_map(self.root).files], [False, True]
+            )
+        for limit, value in (("MAX_FILES", 1), ("_MAX_SECONDS", -1)):
+            with self.subTest(limit=limit), mock.patch.object(code_map, limit, value):
+                found = code_map.read_map(self.root)
+                self.assertTrue(found.cut)
+                self.assertEqual(len(found.files), max(value, 0))
+        found.files = [FileFacts("a.py", 1, 1, 1)]
+        self.assertIn("(there is more than this", code_map.table(found, 5)[-1])
+        self.assertIn("(not everything was read)", code_city.draw(found))
+
+    def test_the_table_puts_busy_and_complex_files_first_in_80_columns(self) -> None:
+        files = [FileFacts("busy.py", 1, 9, 4), FileFacts("complex.py", 1, 2, 100), FileFacts("both.py", 1, 9, 9), FileFacts("日本語" * 30 + "end.py", 1, 1, 1, True), FileFacts("e\u0301" * 20 + ".py", 1, 0, 1)]  # fmt: skip
+        lines = code_map.table(CodeMap("r", "s", files), 5)
+        self.assertEqual(
+            [line.split()[0] for line in lines[3:6]],
+            ["both.py", "complex.py", "busy.py"],
+        )
+        self.assertEqual({code_map.cells(line) for line in lines[3:8]}, {79})
+        self.assertTrue(lines[6].split()[0].endswith("end.py"))
+        self.assertEqual(code_map.cells("日本e\u0301"), 5)
+        self.assertIn("~", lines[6])
+
     def test_a_project_without_commits_or_code(self) -> None:
         self.assertEqual(
             code_map.table(code_map.read_map(self.root), 5), ["no code files here"]
@@ -186,6 +277,10 @@ class MapTests(unittest.TestCase):
             0,
         )
         self.assertIn("demo: 2 files, 3 lines", picture.read_text(encoding="utf-8"))
+        link = self.root / "link.svg"
+        link.symlink_to(picture)
+        refused = run(code_map.map_command, [str(self.root), "--svg", str(link)])
+        self.assertIn("is a link", refused.output)
         self.assertNotEqual(
             run(code_map.map_command, [tempfile.gettempdir()]).exit_code, 0
         )
@@ -233,6 +328,41 @@ class CityTests(unittest.TestCase):
         self.assertEqual(svg, code_city.draw(CodeMap("r", "s", [large, small])))
         for color in (code_city._COLORS[0], code_city._COLORS[-1]):
             self.assertIn(f"fill='{color}' stroke", svg)
+
+    def test_what_stands_behind_is_drawn_first(self) -> None:
+        files = [
+            FileFacts(f"d{n % 5}/f{n}.py", 10 + n * 7 % 90, n % 9, n) for n in range(80)
+        ]
+        shapes: list = []
+        code_city._place(
+            code_city._tree(files, "r"), code_city._Rect(0, 0, 100, 100), 0, 9, shapes
+        )
+        blocks = [shape.rect for shape in shapes if isinstance(shape, code_city._Block)]
+        for at, before in enumerate(blocks):
+            for after in blocks[at + 1 :]:
+                in_front = (
+                    before.x >= after.x + after.w or before.y >= after.y + after.h
+                )
+                beside = (
+                    before.x + before.w <= after.x or before.y + before.h <= after.y
+                )
+                self.assertTrue(beside or not in_front)
+
+    def test_labels_and_legend(self) -> None:
+        files = [FileFacts("cli/hot.py", 50, 9, 50), FileFacts("web/cold.py", 50, 0, 1)]
+        svg = code_city.draw(CodeMap("long/" * 40 + "end", "2026-01-01", files))
+        for text in (
+            ">hot.py<",
+            ">cli/<",
+            ">web/<",
+            ">simple<",
+            ">complex<",
+            "commits since 2026-01-01",
+            "end: 2 files",
+        ):
+            self.assertIn(text, svg)
+        self.assertNotIn(">cold.py<", svg)
+        self.assertNotIn("long/" * 13, svg)
 
     def test_a_large_project_is_drawn_in_part(self) -> None:
         files = [

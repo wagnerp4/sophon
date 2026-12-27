@@ -182,9 +182,7 @@ def git(root: Path, *args: str) -> str:
 def git_names(root: Path, *args: str) -> tuple[list[str], bool]:
     """The names a git command with -z lists, and if there are more than were read."""
     _, text, cut = _run(root, args)
-    return [
-        name.lstrip("\n") for name in text.split("\0")[:-1] if name.strip("\n")
-    ], cut
+    return [name for name in text.split("\0")[:-1] if name], cut
 
 
 def _run(
@@ -260,7 +258,8 @@ def _kill(process: subprocess.Popen[bytes]) -> None:
         pass  # everything in the group ended by itself in the meantime
 
 
-def _exists(root: Path, commit: str) -> bool:
+def commit_exists(root: Path, commit: str) -> bool:
+    """If the name stands for a commit; HEAD does not before the first one."""
     code, _, _ = _run(
         root, ("rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}")
     )
@@ -334,7 +333,7 @@ def uncommitted(root: Path) -> Diff:
     """What differs from the last commit: staged, not staged, and files git does not know yet."""
     top = checkout_top(root)
     start = "HEAD"
-    if not _exists(top, "HEAD"):  # there is no commit yet, so everything is new
+    if not commit_exists(top, "HEAD"):  # there is no commit yet, so everything is new
         start = git(top, "hash-object", "-t", "tree", "--stdin").strip()
     diff = _diff(top, start)
     room = MAX_LINES - sum(
@@ -410,7 +409,7 @@ def base_branch(root: Path) -> str:
     if named.startswith("origin/"):
         names.insert(0, named.strip())
     for name in names:
-        if _exists(root, name):
+        if commit_exists(root, name):
             return name
     raise DiffError("there is no main branch to compare with")
 

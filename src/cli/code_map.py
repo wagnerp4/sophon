@@ -9,6 +9,8 @@ from __future__ import annotations
 import ast
 import json
 import re
+import time
+import unicodedata
 import warnings
 from collections import Counter
 from dataclasses import asdict, dataclass, field
@@ -17,10 +19,19 @@ from pathlib import Path
 import click
 
 from cli.review import CODE_SUFFIXES, plain
-from integrations.git_diff import DiffError, checkout_top, git_names, read_regular
+from integrations.git_diff import (
+    DiffError,
+    checkout_top,
+    commit_exists,
+    git,
+    git_names,
+    read_regular,
+)
 
 MAX_FILES = 20_000
 _MAX_FILE_BYTES = 2_000_000
+_MAX_PARSED_CHARS = 300_000  # Python needs minutes and gigabytes for some larger files
+_MAX_SECONDS = 60.0
 _DEFAULT_SINCE = "12 months ago"
 _BRANCHES = (
     ast.If, ast.For, ast.AsyncFor, ast.While, ast.ExceptHandler, ast.BoolOp, ast.IfExp,
@@ -62,43 +73,62 @@ class CodeMap:
 def read_map(folder: Path, since: str = _DEFAULT_SINCE) -> CodeMap:
     """The code files in folder that git knows or does not ignore. Raises DiffError."""
     top = checkout_top(folder)
-    name = "/".join([top.name, *folder.resolve().relative_to(top.resolve()).parts])
+    # Asked from git, because a path can be typed in another case than the folder has on disk.
+    inner = git(folder, "rev-parse", "--show-prefix").rstrip("\n").rstrip("/")
     names, more_files = git_names(
         folder, "ls-files", "-z", "--cached", "--others", "--exclude-standard"
     )
-    # A signature check or a diff program from the repo's settings must not run.
-    changed, more_commits = git_names(
-        folder, "log", f"--since={since}", "--no-show-signature", "--no-ext-diff", "--relative",
-        "--name-only", "--format=", "-z", "--ignore-submodules=all",
-    ) if _has_commits(folder) else ([], False)  # fmt: skip
+    changed: list[str] = []
+    more_commits = False
+    if commit_exists(folder, "HEAD"):
+        # The repo's settings must not run a program (a signature check, a diff tool), nor change
+        # what is counted. Without --no-renames a move counts differently in a subfolder.
+        changed, more_commits = git_names(
+            folder, "-c", "log.showRoot=true", "-c", "log.date=default", "log", f"--since={since}",
+            "--no-show-signature", "--no-ext-diff", "--no-renames", "--relative", "--name-only",
+            "--format=", "-z", "--ignore-submodules=all", "-O/dev/null",
+        )  # fmt: skip
     commits = Counter(changed)
     code = [
         name for name in dict.fromkeys(names) if name.lower().endswith(CODE_SUFFIXES)
     ]
+    name = f"{top.name}/{inner}" if inner else top.name
     found = CodeMap(
         name, since, cut=more_files or more_commits or len(code) > MAX_FILES
     )
+    root = folder.resolve()
+    inside: dict[Path, bool] = {}
+    end = time.monotonic() + _MAX_SECONDS
     for path in code[:MAX_FILES]:
+        if time.monotonic() > end:
+            found.cut = True
+            break
         try:
-            data = read_regular(folder / path, _MAX_FILE_BYTES + 1)
-        except (OSError, ValueError):
+            parent = (root / path).parent
+            if parent not in inside:
+                # A folder can be a link, and a crafted index can name any path.
+                inside[parent] = ".." not in Path(
+                    path
+                ).parts and parent.resolve().is_relative_to(root)
+            data = (
+                read_regular(root / path, _MAX_FILE_BYTES + 1)
+                if inside[parent]
+                else None
+            )
+        except (OSError, ValueError, RuntimeError):
             continue  # deleted but not committed yet, a link, or not readable
         if not data or b"\0" in data or len(data) > _MAX_FILE_BYTES:
             continue
-        text = data.decode("utf-8", "replace")
+        text = data.decode("utf-8", "replace").removeprefix("\ufeff")
         value, estimated = complexity(text, path)
         lines = text.count("\n") + (not text.endswith("\n"))
         found.files.append(FileFacts(path, lines, commits[path], value, estimated))
     return found
 
 
-def _has_commits(folder: Path) -> bool:
-    return bool(git_names(folder, "rev-list", "-z", "--max-count=1", "--all")[0])
-
-
 def complexity(text: str, name: str) -> tuple[int, bool]:
     """1 + the decisions in the most complex function, and if that is an estimate."""
-    if name.lower().endswith(".py"):
+    if name.lower().endswith(".py") and len(text) <= _MAX_PARSED_CHARS:
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter(
@@ -158,11 +188,10 @@ def table(found: CodeMap, limit: int) -> list[str]:
         f"{'FILE':36} {'COMMITS':15} {'COMPLEXITY':17} {'LINES':>8}",
     ]
     for file in rows:
-        name = plain(file.path)
-        name = name if len(name) <= 36 else "…" + name[-35:]
+        name = fit(plain(file.path), 36, keep_end=True)
         mark = "~" if file.estimated else " "
         lines.append(
-            f"{name:36} {_bar(file.commits, commits):10}{file.commits:>5} "
+            f"{name}{' ' * (36 - cells(name))} {_bar(file.commits, commits):10}{file.commits:>5} "
             f"{_bar(file.complexity, most):10}{mark}{file.complexity:>6} {file.lines:>8}"
         )
     if not any(file.commits for file in files):
@@ -172,6 +201,29 @@ def table(found: CodeMap, limit: int) -> list[str]:
     if found.cut:
         lines += ["", "(there is more than this; name a folder, or a later --since)"]
     return lines
+
+
+def cells(text: str) -> int:
+    """The columns a text takes in a terminal: two for a wide character, none for an accent."""
+    return sum(
+        0
+        if unicodedata.combining(letter)
+        else 1 + (unicodedata.east_asian_width(letter) in "WF")
+        for letter in text
+    )
+
+
+def fit(text: str, most: int, *, keep_end: bool = False) -> str:
+    """The text in at most that many columns, with … where it was cut."""
+    if cells(text) <= most:
+        return text
+    kept, room = [], most - 1
+    for letter in reversed(text) if keep_end else text:
+        room -= cells(letter)
+        if room < 0:
+            break
+        kept.append(letter)
+    return "…" + "".join(reversed(kept)) if keep_end else "".join(kept) + "…"
 
 
 def _bar(value: int, most: int) -> str:
@@ -220,10 +272,14 @@ def map_command(
 
         if not found.files:
             raise click.ClickException("no code files here")
+        if svg.is_symlink():
+            raise click.ClickException(f"{plain(str(svg))} is a link; name a file")
         try:
             svg.write_text(draw(found), encoding="utf-8")
         except OSError as exc:
-            raise click.ClickException(f"cannot write {svg}: {exc.strerror}") from exc
+            raise click.ClickException(
+                f"cannot write {plain(str(svg))}: {exc.strerror}"
+            ) from exc
         click.echo(f"wrote {plain(str(svg))}", err=as_json)
     if as_json:
         click.echo(json.dumps(asdict(found)))

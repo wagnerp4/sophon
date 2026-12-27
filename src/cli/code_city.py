@@ -6,7 +6,7 @@ import math
 from dataclasses import dataclass, field
 from xml.sax.saxutils import escape
 
-from cli.code_map import CodeMap, FileFacts
+from cli.code_map import CodeMap, FileFacts, cells, fit
 from cli.review import plain
 
 MAX_BLOCKS = 3000
@@ -72,9 +72,11 @@ def draw(found: CodeMap) -> str:
         return px * scale + move_x, py * scale + move_y
 
     lines = sum(file.lines for file in found.files)
-    title = f"{plain(found.name)}: {len(found.files):,} files, {lines:,} lines"
+    title = f"{fit(plain(found.name), 60, keep_end=True)}: {len(found.files):,} files, {lines:,} lines"
     if len(files) < len(found.files):
         title += f" (the {len(files):,} largest are drawn)"
+    if found.cut:
+        title += " (not everything was read)"
     out = [
         f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 {_WIDTH} {_HEIGHT}' role='img'>",
         f"<title>{_xml(title)}</title>",
@@ -219,9 +221,8 @@ def _labels(shapes: list[_Block | _Ground], at) -> list[str]:  # type: ignore[no
     out: list[str] = []
     used: list[tuple[float, float, float]] = []
     for name, (x, y), color in names:
-        name = plain(name)
-        name = name if len(name) <= 24 else name[:23] + "…"
-        half = len(name) * 4.2 + 8
+        name = fit(plain(name), 24)
+        half = cells(name) * 4.2 + 8
         if any(
             abs(x - ox) < half + other and abs(y - oy) < 24 for ox, oy, other in used
         ):
