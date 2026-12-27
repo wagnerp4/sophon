@@ -7,6 +7,7 @@ is "changes" (not committed), "branch" (against the main branch) or "pr:NUMBER" 
 from __future__ import annotations
 
 import re
+import string
 import unicodedata
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -29,12 +30,14 @@ _KEY_EDGE = re.compile(r"-----(BEGIN|END) [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?----
 _KEY_HEAD = re.compile(
     r"\W*(?:(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset):.*)?"
 )
-_KEY_CHAR = r"(?:[A-Za-z0-9+/=]|\\{1,4}[nr/])"  # also as it is written in a string
-_KEY_RUN = re.compile(_KEY_CHAR + "{24,}")
-_KEY_TAIL = re.compile(_KEY_CHAR + r"{1,80}(?=\s{0,8}$)")
-_KEY_LAST_LINE = re.compile(
-    rf"""([\s"'`+,>#*/|]*(?:[bfr]{{1,2}}["'`])?){_KEY_CHAR}{{1,80}}([\s"'`+,;)\\]*)"""
+_KEY_CHAR = r"(?:[A-Za-z0-9+/]|\\{1,4}[nr/])"  # also as it is written in a string
+_KEY_FILL = (
+    r"(?:={1,2}(?![A-Za-z0-9+/=])(?:\\{1,4}[nr])*)?"  # an = stands only at the end
 )
+_KEY_RUN = re.compile(_KEY_CHAR + "{24,}" + _KEY_FILL)
+_KEY_SHORT = re.compile(_KEY_CHAR + "{1,80}" + _KEY_FILL)
+_KEY_LETTERS = string.ascii_letters + string.digits + "+/=\\"
+_KEY_START = re.compile(r"""//\s{0,8}|[bfr]{1,2}["'`]""")
 _QUOTING = frozenset(" \t\r\"'`+,>#*/|\\;()bfrn")
 _BLANK = frozenset((0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x2800, 0x3164, 0xFFA0))
 _USAGE = "usage: /review [changes | branch | pr NUMBER]"
@@ -116,40 +119,57 @@ def mask_lines(lines: list[str]) -> list[str]:
     """The lines without what looks like a key, also when a private key spans many of them. Only the
     key's own characters are hidden, never what stands around them: a stranger could write the first
     line of a key to hide code from the person and the model."""
-    out, inside = [], False
+    out: list[str] = []
+    inside = was_key = False  # was_key: the line before held a part of a private key
     for at, line in enumerate(lines):
+        line = redact_text(
+            line
+        )  # first, because masking a part of a token would hide its shape
         edges = _KEY_EDGE.findall(line)
         run = _KEY_RUN.search(line)
+        shown = line
         if inside or edges:
-            line = _mask_tails(_KEY_RUN.sub(_mask_run, line))
+            shown = _mask_tails(_KEY_RUN.sub(_mask_run, line))
         elif (
             run and len(run[0]) >= 60 and _QUOTING.issuperset(line.replace(run[0], ""))
         ):
-            line = _KEY_RUN.sub(_mask_run, line)  # the start of the key is not in view
-        if not edges and len(line) < 200 and at + 1 < len(lines):
+            shown = _KEY_RUN.sub(_mask_run, line)  # the start of the key is not in view
+        if was_key and not edges and shown == line and at + 1 < len(lines):
             following = _KEY_EDGE.search(lines[at + 1])
-            if (
-                following and following[1] == "END"
-            ):  # the last line of a key can be short
-                line = (
-                    _KEY_LAST_LINE.sub(rf"\1{REDACTED}\2", line)
-                    if _KEY_LAST_LINE.fullmatch(line)
-                    else line
-                )
+            if following and following[1] == "END":
+                shown = _mask_last_line(line)
+        was_key = shown != line
         if edges:
             inside = edges[-1] == "BEGIN"
         elif inside and not run:
             inside = _KEY_HEAD.fullmatch(line) is not None
-        out.append(redact_text(line))
+        out.append(shown)
     return out
+
+
+def _mask_last_line(line: str) -> str:
+    """The last line of a key can be too short to look like one."""
+    text = line.strip(" \t\r\"'`+,>#*|;)")
+    if start := _KEY_START.match(text):
+        text = text[start.end() :]
+    if len(line) > 200 or not _KEY_SHORT.fullmatch(text):
+        return line
+    at = line.rfind(text)
+    return line[:at] + REDACTED + line[at + len(text) :]
 
 
 def _mask_tails(line: str) -> str:
     """The end of a key on one line is too short to look like one, so what touches the end mark is
     hidden. Only the last characters are searched: a line can be megabytes long."""
     *before, last = line.split("-----END ")
-    ends = [part[:-90] + _KEY_TAIL.sub(REDACTED, part[-90:]) for part in before]
-    return "-----END ".join([*ends, last])
+    out = []
+    for part in before:
+        end = part[-90:].rstrip()
+        tail = end[len(end.rstrip(_KEY_LETTERS)) :]
+        if _KEY_SHORT.fullmatch(tail):
+            part = part.rstrip()[: -len(tail)] + REDACTED
+        out.append(part)
+    return "-----END ".join([*out, last])
 
 
 def _mask_run(match: re.Match[str]) -> str:

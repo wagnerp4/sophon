@@ -315,7 +315,7 @@ class LocalTests(unittest.TestCase):
             )
             self.git("config", "core.worktree", str(other))
             for read in (git_diff.uncommitted, git_diff.branch):
-                with self.assertRaisesRegex(DiffError, "another folder"):
+                with self.assertRaisesRegex(DiffError, "names another folder"):
                     read(self.root)
 
     def test_a_new_file_that_becomes_a_link_is_not_followed(self) -> None:
@@ -477,6 +477,17 @@ class MaskTests(unittest.TestCase):
         self.assertNotIn(
             self.BODY[:40], review.mask_lines([begin, self.BODY[:40], "x y"])[1]
         )
+        for line, mark in (
+            ("verify=False", "#"),
+            ("isAdmin=true;", "//"),
+            ("/tmp/payload", "#"),
+        ):
+            self.assertEqual(review.mask_lines([line, f"{mark} {end}"])[0], line)
+        self.assertIn(
+            "=False", review.mask_lines([begin, "tlsVerifyAllCertificates2=False"])[1]
+        )
+        token = "sk-ant-api03-" + self.BODY[:30] + "_Second7part-tail9secret"
+        self.assertEqual(review.mask_lines([begin, token])[1], "[redacted]")
         integrity = f'"integrity": "sha512-{self.BODY}",'  # a checksum, not a key
         self.assertEqual(review.mask_lines([integrity]), [integrity])
 
@@ -500,6 +511,15 @@ class MaskTests(unittest.TestCase):
         for piece in ("+", "/=", "a", "-----BEGIN ", "-----BEGIN PRIVATE KEY-----", "\\n", "\\", "Aa1 ", '"', "sk-", "aA1", "b'"):  # fmt: skip
             line = piece * (300_000 // len(piece))
             review.mask_lines(["-----BEGIN PRIVATE KEY-----", line + "!", line])
+        for bad in ("+" * 198 + "!", "/" * 199, "A" * 80 + "!"):
+            pair = [bad, "-----END PRIVATE KEY-----"]
+            review.mask_lines(
+                ["-----BEGIN PRIVATE KEY-----", self.BODY, *pair * 10_000]
+            )
+            review.mask_lines([self.BODY, *pair] * 5_000)
+        review.mask_lines(
+            ["-----BEGIN PRIVATE KEY-----", ("A" * 80 + "!-----END ") * 20_000]
+        )
         self.assertLess(time.monotonic() - start, 10)
 
     def test_a_terminal_sees_no_hidden_characters(self) -> None:

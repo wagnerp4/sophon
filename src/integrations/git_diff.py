@@ -318,7 +318,7 @@ def _top(root: Path) -> Path:
         (at for at in (start, *start.parents) if (at / ".git").exists()), None
     )
     if holder is None or not top.is_dir() or not top.samefile(holder):
-        raise DiffError("the settings of this repo name another folder as its checkout")
+        raise DiffError("git names another folder as the top of this project")
     return top
 
 
