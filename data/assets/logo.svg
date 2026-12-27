@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Sophon mark: an outer and an inner hexagon, on the steel-to-black ground. -->
+  <defs>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b3646"/>
+      <stop offset="1" stop-color="#07090d"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="230" fill="url(#ground)"/>
+  <polygon points="512,182 808,353 808,695 512,866 216,695 216,353" fill="none" stroke="#8fb6ff" stroke-width="46" stroke-linejoin="miter"/>
+  <polygon points="512,352 678,448 678,640 512,736 346,640 346,448" fill="none" stroke="#4c8dff" stroke-width="46" stroke-linejoin="miter"/>
+</svg>
