@@ -361,6 +361,7 @@ export function visibleItems(view) {
 export function renderTranscript(container, view, handlers) {
   const nearEnd = container.scrollHeight - container.scrollTop - container.clientHeight < 80;
   const old = new Map([...container.children].map((node) => [node.dataset.key, node]));
+  const asked = new Set([...container.children].map((node) => node.dataset.requestId));
   const nodes = visibleItems(view).map((item, index) => {
     const key = `${view.id}:${index}`;
     const signature = JSON.stringify(item);
@@ -380,7 +381,7 @@ export function renderTranscript(container, view, handlers) {
   while (container.children.length > nodes.length) container.lastElementChild.remove();
   if (!nearEnd) return;
   container.scrollTop = container.scrollHeight;
-  const question = nodes.find((node) => node.className === "approval" && !old.has(node.dataset.key));
+  const question = nodes.find((node) => node.className === "approval" && !asked.has(node.dataset.requestId));
   if (question) showQuestion(container, question);
 }
 

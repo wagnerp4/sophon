@@ -85,6 +85,7 @@ async function loadSessions() {
   const data = await api("GET", "/api/sessions");
   state.sessions = data.sessions;
   renderList();
+  renderStatus();
 }
 
 async function createSession() {
