@@ -24,6 +24,9 @@ class _Engine:
         self.finished = threading.Event()
         self.closed = False
 
+    def begin_turn(self) -> None:
+        self.finished.clear()
+
     def run_turn(self, text: str) -> None:
         try:
             if self.behaviour == "raise":

@@ -39,6 +39,7 @@ from cli.session_io import (
     DEFAULT_IO as _DEFAULT_IO,
     ChatIo,
     active_approvals,
+    current_turn_cancel,
     active_io,
     active_state,
     bound_session,
@@ -200,6 +201,8 @@ class ChatCliParams:
     sst: SttCliOptions
     chat_first: bool = True
     startup_preload: bool = False
+    # The folder the session works in (the app and serve open one). None keeps the sophon checkout.
+    project_root: Path | None = None
 
 
 def configure_chat_io(io: ChatIo) -> None:
@@ -240,7 +243,11 @@ def _ask_permission(request: object) -> str:
     state = active_state()
     span = approval_requested(state, pending)
     # TODO: abort the wait when the user hits Esc / stop on the generation turn
-    if io.on_approval is not None:
+    cancel = current_turn_cancel()
+    if cancel is not None and cancel.is_set():
+        # Stopped before this opened. A stop from now on finds it in the registry.
+        registry.resolve_local(pending, DECISION_DENY)
+    elif io.on_approval is not None:
         io.on_approval(pending)
     elif io.on_permission is not None:
         # The terminal and Textual prompts block until the person answers, so no timeout applies.
@@ -534,6 +541,8 @@ class _SessionState:
     editor_open_path: str | None = None
     editor_open_text: str | None = None
     editor_workspace: Path | None = None
+    opened_root: Path | None = None  # the project the app or serve opened; rules and hooks start there
+    install_root: Path | None = None  # sophon's own folder: spending caps, the ledger, the user's policy
     assist_ui_hook: object | None = None
     speech_store: SessionSpeechStore | None = None
     harness: object | None = None
@@ -953,6 +962,7 @@ def _listed_tools(state: _SessionState):
         tools,
         project_root=state.project_root,
         seen_injected=list(state.seen_injected),
+        trusted=bool(getattr(state.harness, "trusted", True)),
     )
 
 
@@ -1941,7 +1951,8 @@ def _run_compact(state: _SessionState, *, force: bool) -> None:
     messages = [dict(item) for item in state.messages if isinstance(item, dict)]
     prefix, tail = split_prefix_tail(messages, keep_turns())
     if not prefix:
-        _emit("(compact: nothing older than the kept tail)")
+        if force:  # asked for with /compact; the automatic check before each turn says nothing
+            _emit("(compact: nothing older than the kept tail)")
         return
     api = ensure_energy(state).regime == "api" or is_api_backend(state.backend_id)
     if not force and not should_compact(messages, context_length=_context_length_for(state)):
@@ -2021,7 +2032,12 @@ def _cmd_compact(state: _SessionState, arg: str) -> bool:
         _emit(f"(compact billed {'on' if state.compact_billed else 'off'})")
         return False
     if head == "now":
-        _run_compact(state, force=True)
+        from backend.cancellable import RequestCancelled
+
+        try:
+            _run_compact(state, force=True)
+        except RequestCancelled:
+            _emit("(compact stopped)")
         return False
     _emit("usage: /compact [on|off|now|status|billed on|off]")
     return False
@@ -5667,6 +5683,7 @@ def _execute_one_tool(state: _SessionState, call) -> str:
         session.sandbox_timeout_s = profile.timeout_s if profile is not None else None
         session.sandbox_workspace = harness.workspace_path()
         session.policy_root = harness.project_root
+        session.install_policy_root = harness.install_root
         preview = args.get("command") or args.get("path") or ""
         progress(name, preview)
         try:
@@ -5841,7 +5858,22 @@ def _prepare_images(state: _SessionState, messages: list[dict[str, object]]) -> 
     return prepare_images(state, messages)
 
 
+def _auto_compact(state: _SessionState) -> bool:
+    """Compact before a turn when it is due. False when the user stopped it, which ends the turn."""
+    from backend.cancellable import RequestCancelled
+
+    try:
+        _run_compact(state, force=False)
+    except RequestCancelled:
+        state.stats.record_exception()
+        _drop_failed_turn(state)
+        _emit("(generation cancelled)")
+        return False
+    return True
+
+
 def _run_generation(state: _SessionState) -> None:
+    from backend.cancellable import RequestCancelled
     from backend.hf.backend import GenerationResult, generate_response, parsed_to_display_text
 
     if not chat_session_ready(state):
@@ -5861,10 +5893,8 @@ def _run_generation(state: _SessionState) -> None:
 
     state.turn_touch_paths = []
     state.turn_last_error = ""
-    state.turn_cancel.clear()
-
-    if _compact_auto_on(state):
-        _run_compact(state, force=False)
+    if _compact_auto_on(state) and not _auto_compact(state):
+        return
 
     cancelled = {"flag": False}
     prev_handler = signal.getsignal(signal.SIGINT)
@@ -5912,6 +5942,7 @@ def _run_generation(state: _SessionState) -> None:
             loop_tools = outcome.tools
             loop_rounds = outcome.rounds
         elif is_server_backend(state.backend_id):
+            from backend.cancellable import cancel_scope
             from backend.chat_resolve import server_chat_complete
 
             with model_span(
@@ -5923,15 +5954,16 @@ def _run_generation(state: _SessionState) -> None:
                 request_messages=call_messages,
             ) as call:
                 t0 = time.perf_counter()
-                completion = server_chat_complete(
-                    state.backend_id,
-                    model=str(state.server_model or ""),
-                    messages=_messages_for_server(call_messages),
-                    max_new_tokens=state.params.max_new_tokens,
-                    temperature=state.params.temperature,
-                    top_p=state.params.top_p,
-                    tools=None,
-                )
+                with cancel_scope(state.turn_cancel):
+                    completion = server_chat_complete(
+                        state.backend_id,
+                        model=str(state.server_model or ""),
+                        messages=_messages_for_server(call_messages),
+                        max_new_tokens=state.params.max_new_tokens,
+                        temperature=state.params.temperature,
+                        top_p=state.params.top_p,
+                        tools=None,
+                    )
                 call.record(completion)
             text = getattr(completion, "text", None)
             if text is None:
@@ -5948,6 +5980,8 @@ def _run_generation(state: _SessionState) -> None:
         else:
             meta = state.meta
             assert meta is not None
+            if state.turn_cancel.is_set():
+                raise RequestCancelled
             with model_span(
                 state,
                 messages=len(call_messages),
@@ -5986,7 +6020,7 @@ def _run_generation(state: _SessionState) -> None:
             stop_reason = result.stop_reason
             reasoning = getattr(result, "reasoning", None)
             plan_text = getattr(result, "plan", None)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, RequestCancelled):
         state.stats.record_exception()
         _drop_failed_turn(state)
         _emit("(generation cancelled)")
@@ -6064,6 +6098,8 @@ def prepare_shell_chat_session(
 
     enable_thinking = _thinking_default(params.thinking)
     root = sophon_project_root()
+    work_root = params.project_root or root  # models and memory stay with the install root
+    from cli.host.open_project import policy_trusted
     from cli.rules_commands import project_skills_trusted
     quantization = resolve_cli_quantization(qbit=params.qbit, quantization=params.quantization)
     if is_server_backend(backend_id) and server_model:
@@ -6133,7 +6169,7 @@ def prepare_shell_chat_session(
         memory_recall_turns=max(int(params.memory_recall_turns), 0),
         memory_layer=memory_layer,
         memory_budget=memory_budget,
-        skill_catalog=open_skill_catalog(root, project_trusted=project_skills_trusted(root)),
+        skill_catalog=open_skill_catalog(work_root, project_trusted=project_skills_trusted(work_root)),
         tts_enabled=bool(tts_opts.tts_enabled),
         tts_plain_text=not bool(tts_opts.tts_raw_output),
         tts_model_id=str(tts_opts.tts_model),
@@ -6154,13 +6190,15 @@ def prepare_shell_chat_session(
         model_path=model_path_str,
         preset_key=None if is_server_backend(backend_id) else preset_key,
         quantization=quantization,
-        project_root=root,
+        project_root=work_root,
+        opened_root=params.project_root,
+        install_root=root,
         backend_id=backend_id,
         server_model=server_model,
-        shell_session=ShellSession(cwd=root.resolve()),
+        shell_session=ShellSession(cwd=work_root.resolve()),
         tool_max_rounds=_tool_max_rounds_from_env(),
         speech_store=_make_speech_store(memory_scope),
-        harness=load_harness(root),
+        harness=load_harness(work_root, trusted=policy_trusted(work_root), install_root=root),
     )
 
 
@@ -6175,6 +6213,8 @@ def prepare_chat_session(
 
     enable_thinking = _thinking_default(params.thinking)
     root = sophon_project_root()
+    work_root = params.project_root or root  # models and memory stay with the install root
+    from cli.host.open_project import policy_trusted
     from cli.rules_commands import project_skills_trusted
     preset_key = params.preset
     if params.preset is not None:
@@ -6253,7 +6293,7 @@ def prepare_chat_session(
         memory_recall_turns=max(int(params.memory_recall_turns), 0),
         memory_layer=memory_layer,
         memory_budget=memory_budget,
-        skill_catalog=open_skill_catalog(root, project_trusted=project_skills_trusted(root)),
+        skill_catalog=open_skill_catalog(work_root, project_trusted=project_skills_trusted(work_root)),
         tts_enabled=bool(tts_opts.tts_enabled),
         tts_plain_text=not bool(tts_opts.tts_raw_output),
         tts_model_id=str(tts_opts.tts_model),
@@ -6274,13 +6314,15 @@ def prepare_chat_session(
         model_path=model_path,
         preset_key=preset_key,
         quantization=quantization,
-        project_root=root,
+        project_root=work_root,
+        opened_root=params.project_root,
+        install_root=root,
         backend_id="hf",
         server_model=None,
-        shell_session=ShellSession(cwd=root.resolve()),
+        shell_session=ShellSession(cwd=work_root.resolve()),
         tool_max_rounds=_tool_max_rounds_from_env(),
         speech_store=_make_speech_store(memory_scope),
-        harness=load_harness(root),
+        harness=load_harness(work_root, trusted=policy_trusted(work_root), install_root=root),
     )
 
 
@@ -6352,7 +6394,7 @@ def prepare_chat_session_or_shell(
     on_load_progress: Callable[[int, int, str], None] | None = None,
 ) -> _SessionState:
     state = _prepare_chat_session_or_shell(params, on_load_progress=on_load_progress)
-    state.events = attach_chat_events(state, sophon_project_root())
+    state.events = attach_chat_events(state, params.project_root or sophon_project_root())
     attach_hooks(state, project_hooks_root(state), events=state.events)
     return state
 
@@ -6400,7 +6442,18 @@ def close_chat_session(state: _SessionState) -> None:
 
 
 dispatch_chat_line = _dispatch_command
-def run_chat_generation(state: _SessionState) -> None:
+def run_chat_generation(state: _SessionState, *, keep_stop: bool = False) -> None:
+    """Run one turn. keep_stop: the caller cleared turn_cancel itself when it accepted the turn, so
+    a stop that is already set belongs to this turn."""
+    if not keep_stop:
+        state.turn_cancel.clear()
+    try:
+        _run_bound_turn(state)
+    finally:
+        state.turn_cancel.clear()  # a stop must not reach a prompt that opens between turns
+
+
+def _run_bound_turn(state: _SessionState) -> None:
     with bound_session(state):
         blocked = apply_prompt_hook(state, state.messages)
         if blocked:

@@ -6,6 +6,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from backend.cancellable import RequestCancelled, cancel_scope
 from backend.openai_compat import TRUNCATED_STOP_REASONS
 from cli.advisor import (
     BEFORE_DONE,
@@ -239,16 +240,17 @@ def complete_chat_turn(state: object, messages: list[dict[str, object]], tools: 
         else:
             from backend.chat_resolve import server_chat_complete
 
-            result = server_chat_complete(
-                backend_id,
-                model=str(getattr(state, "server_model", None) or ""),
-                messages=messages_for_server(messages),
-                max_new_tokens=max_new_tokens,
-                temperature=temperature,
-                top_p=top_p,
-                tools=tools,
-                timeout_s=current_request_timeout_s(),
-            )
+            with cancel_scope(getattr(state, "turn_cancel", None)):
+                result = server_chat_complete(
+                    backend_id,
+                    model=str(getattr(state, "server_model", None) or ""),
+                    messages=messages_for_server(messages),
+                    max_new_tokens=max_new_tokens,
+                    temperature=temperature,
+                    top_p=top_p,
+                    tools=tools,
+                    timeout_s=current_request_timeout_s(),
+                )
         call.record(result)
     record_completion(state, result, purpose=purpose)
     return result
@@ -363,6 +365,9 @@ def _advisor_checkpoint(
                 )
 
 
+# What the history keeps for a reply the user stopped, so the turn still has an answer.
+STOPPED_REPLY = "(stopped by the user)"
+
 # A reply cut off by the token limit is continued this many times per turn, then the turn ends as
 # truncated. A continuation is one more model call, not a tool round, so the round budget skips it.
 TRUNCATION_CONTINUES = 2
@@ -444,14 +449,22 @@ def run_tool_loop(
     truncations = 0  # continuations spent on replies cut off by the token limit
     malformed_retries = 0  # retries spent on replies whose call did not parse
     while True:
-        if budget is not None:
-            fit = fit_request(state, working, budget, overhead=overhead, say=say)
-            working = fit.messages
-            if fit.overflow is not None:
-                text = fit.overflow
-                stop_reason = "overflow"
-                break
-        completion = complete(state, working, tools)
+        if cancel is not None and cancel.is_set():
+            # An in-process backend has no request to close, so it must not be asked at all.
+            text, stop_reason = STOPPED_REPLY, "cancelled"
+            break
+        try:
+            if budget is not None:
+                fit = fit_request(state, working, budget, overhead=overhead, say=say)
+                working = fit.messages
+                if fit.overflow is not None:
+                    text = fit.overflow
+                    stop_reason = "overflow"
+                    break
+            completion = complete(state, working, tools)
+        except RequestCancelled:
+            text, stop_reason = STOPPED_REPLY, "cancelled"
+            break
         text = str(getattr(completion, "text", None) or "")
         in_tok, out_tok, stop_reason = completion_token_counts(completion, text=text)
         if in_tok > 0:
@@ -690,14 +703,18 @@ def run_tool_loop(
             )
             if emit_line is not None and not quiet:
                 emit_line("(tool loop hit max rounds; requesting final answer)")
-            if budget is not None:
-                fit = fit_request(state, working, budget, say=say)
-                working = fit.messages
-                if fit.overflow is not None:
-                    text = fit.overflow
-                    stop_reason = "overflow"
-                    break
-            completion = complete(state, working, None)
+            try:
+                if budget is not None:
+                    fit = fit_request(state, working, budget, say=say)
+                    working = fit.messages
+                    if fit.overflow is not None:
+                        text = fit.overflow
+                        stop_reason = "overflow"
+                        break
+                completion = complete(state, working, None)
+            except RequestCancelled:
+                text, stop_reason = STOPPED_REPLY, "cancelled"
+                break
             text = str(getattr(completion, "text", None) or text)
             in_tok, out_tok, stop_reason = completion_token_counts(completion, text=text)
             if in_tok > 0:

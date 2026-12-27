@@ -27,7 +27,7 @@ def _rows(session: EnergySession) -> list[dict]:
     if not path.is_file():
         return []
     out: list[dict] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         text = line.strip()
         if not text:
             continue

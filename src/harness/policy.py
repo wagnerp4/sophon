@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import stat
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -85,6 +85,31 @@ def load_policy(project_root: Path) -> Policy:
         if overlay is not None:
             merged = merge_policy(merged, overlay, replace_lists=False)
     return merged
+
+
+def without_grants(policy: Policy) -> Policy:
+    """The policy of a repo the human has not trusted: its restrictions stay, its grants go.
+
+    A cloned repo can ship a harness.yaml. Its allow rules and a wider workspace would skip the
+    prompts that protect the human from that repo.
+    """
+    return replace(policy, allow=[], workspace=".")
+
+
+def held_to(policy: Policy, install: Policy) -> Policy:
+    """The policy of an opened repo, held to what the user's own policy in the sophon folder forbids.
+
+    Only restrictions carry over: deny and ask rules, a plan or chat mode, and an unusable file.
+    The sandbox is held in the gate, because it depends on the model in use.
+    """
+    problem = policy.problem or (f"sophon's own {install.problem}" if install.problem else "")
+    return replace(
+        policy,
+        ask=_unique([*install.ask, *policy.ask]),
+        deny=_unique([*install.deny, *policy.deny]),
+        mode=install.mode if policy.mode == "agent" else policy.mode,
+        problem=problem,
+    )
 
 
 def merge_policy(base: Policy, overlay: Policy, *, replace_lists: bool = False) -> Policy:

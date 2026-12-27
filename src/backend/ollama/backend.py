@@ -5,6 +5,8 @@ import os
 import urllib.error
 import urllib.request
 
+from backend.cancellable import read_response
+
 
 def ollama_base_url() -> str:
     raw = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").strip()
@@ -230,8 +232,7 @@ def chat_complete_result(
     )
     deadline = _chat_timeout_seconds(timeout_s)
     try:
-        with urllib.request.urlopen(req, timeout=deadline) as resp:
-            data = json.loads(resp.read().decode())
+        data = json.loads(read_response(req, timeout_s=deadline).decode())
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode(errors="replace")
         raise RuntimeError(f"Ollama HTTP {exc.code}: {detail}") from exc

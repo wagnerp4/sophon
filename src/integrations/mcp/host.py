@@ -106,7 +106,9 @@ def _zotero_retrace() -> list[RetraceTool]:
     return out
 
 
-def injected_names(project_root: object, seen: list[str]) -> list[str]:
+def injected_names(project_root: object, seen: list[str], *, trusted: bool = True) -> list[str]:
+    """Tool names the backend may inject. An untrusted repo's own list is left out: the names go
+    to the model as text the repo chose."""
     names: list[str] = []
     raw = os.environ.get("SOPHON_INJECTED_TOOLS", "")
     for bit in raw.split(","):
@@ -114,7 +116,7 @@ def injected_names(project_root: object, seen: list[str]) -> list[str]:
         if token and token not in names:
             names.append(token)
     path = _root(project_root) / ".sophon" / "injected.yaml"
-    if path.is_file():
+    if trusted and path.is_file():
         try:
             data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         except Exception:

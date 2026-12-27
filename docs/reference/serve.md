@@ -51,6 +51,8 @@ These hold for every request and are tested in `tests/test_serve_*.py`.
 
 ## The workspace page
 
+The session works in the project `serve` or `app` was started in: the git repository that holds the current folder, or the folder itself. Its `AGENTS.md`, skills and hooks load only after `/rules trust`. Its `.sophon/harness.yaml` can always restrict (mode, sandbox, ask and deny rules), but its allow rules, a wider `workspace`, and the no-prompt VM sandbox count only for a trusted repository. What you forbid in the Sophon folder's own policy (deny and ask rules, mode, sandbox) also holds in every project you open; its allow rules do not carry over. Memory, local model folders, the spending caps and the spend ledger stay with the Sophon installation.
+
 The page at the top of the link has three columns: a sessions rail, the chat, and an inspector. The top bar shows the project and branch, the run status, the energy and sandbox settings, and a Workspace / Terminal switch.
 
 - **Transcript.** Your messages and Sophon's replies are text. Tool calls show as rows: queued, running (with a live timer), done (with its time), failed (with the last lines of output), refused (with the sandbox's line, which says the call will not be run again), or not run (the run ended before the call started).
@@ -63,7 +65,7 @@ Keys: Enter sends, Shift+Enter is a newline, Esc stops a running turn, and 1, 2 
 
 Limits of this version, stated plainly:
 
-- Stop ends the run before its next step. A command that is already running is not killed, and its output appears when it finishes; the engine does not stream tool output yet.
+- Stop closes a running model request at once, so the server stops generating, and denies an approval that is waiting. The local Hugging Face and MLX backends have no request to close: there, Stop takes effect before the next step. A command that is already running is not killed, and its output appears when it finishes; the engine does not stream tool output yet.
 - The checks panel says that the browser does not run the completion check. The check runs only in `sophon-cli run --completion-checks`.
 - Fonts are the system's own (Inter, Space Grotesk, JetBrains Mono when installed). Nothing is loaded from a CDN.
 
@@ -79,7 +81,7 @@ All paths are under `/api`. Replies are JSON unless noted. Every API request nee
 | `POST /api/sessions/{id}/messages` | `{"text": "..."}`, 16 000 characters at most | `202 {"turn": n}`. `409` while a turn runs. `400` for an empty text or a slash command, which runs in the terminal only. |
 | `GET /api/sessions/{id}/events?after=N` | | Server-Sent Events, described below. `Last-Event-ID` is used when present. |
 | `GET /api/sessions/{id}/snapshot` | | `{session, facts, latest, last_seq}`: see below. |
-| `POST /api/sessions/{id}/interrupt` | `{}` | `200 {"running": bool}`. Stops the turn before its next step; the run then ends as `cancelled`. |
+| `POST /api/sessions/{id}/interrupt` | `{}` | `200 {"running": bool}`. Ends a running model request, denies waiting approvals, and stops the turn before its next step; the run then ends as `cancelled`. |
 | `POST /api/approval/{request_id}` | `{"decision": "once" \| "persist" \| "deny"}` | `200 {"ok": true}`. `404` for an unknown, expired or already-answered id, or a `persist` that is not offered; nothing changes. |
 | `GET /` and the static files | | The workspace page. No token needed; no data. |
 

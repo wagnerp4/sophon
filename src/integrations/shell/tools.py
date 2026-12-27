@@ -251,10 +251,17 @@ def _policy_guard(session: ShellSession):
     from harness.policy import project_policy_paths, user_policy_paths
     from harness.policy_guard import PolicyGuard
 
-    if str(getattr(session, "sandbox_mode", "full") or "full") != "full":
+    mode = str(getattr(session, "sandbox_mode", "full") or "full")
+    install = session.install_policy_root
+    installed = project_policy_paths(install) if install is not None else ()
+    if mode == "workspace-write" and install is not None:
+        # The OS keeps the opened folder's own policy read-only, but not one further down in it.
+        workspace = Path(session.sandbox_workspace or session.cwd).resolve()
+        return PolicyGuard(installed) if install.resolve().is_relative_to(workspace) else None
+    if mode != "full":
         return None  # read-only, workspace-write and vm: the OS or the VM holds the host files
     root = session.policy_root or session.cwd
-    return PolicyGuard((*project_policy_paths(root), *user_policy_paths()))
+    return PolicyGuard((*project_policy_paths(root), *installed, *user_policy_paths()))
 
 
 def _root_guard(session: ShellSession):

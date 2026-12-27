@@ -127,6 +127,9 @@ def _start_dir(state: Any) -> Path:
     workspace = getattr(state, "editor_workspace", None)
     if workspace:
         return Path(workspace)
+    opened = getattr(state, "opened_root", None)
+    if opened:
+        return Path(opened)
     from cli.host.launch import launch_dir
 
     return launch_dir()

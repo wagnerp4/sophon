@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -82,20 +83,18 @@ def _apply_mapping(session: EnergySession, data: dict) -> None:
     regime = str(data.get("regime") or "").strip().lower()
     if regime in ("local", "api"):
         session.regime = regime
-    for key, cast in (
-        ("daily_usd", float),
-        ("monthly_usd", float),
-        ("ask_timeout_s", float),
-    ):
+    for key in ("daily_usd", "monthly_usd", "ask_timeout_s"):
         if key in data:
             try:
-                setattr(session, key, cast(data[key]))
-            except (TypeError, ValueError):
-                pass
+                value = float(data[key])
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if math.isfinite(value):  # every comparison with nan is false, so it would lift the cap
+                setattr(session, key, value)
     if "rpm" in data:
         try:
             session.rpm = int(data["rpm"])
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             pass
     last_local = data.get("last_local")
     if isinstance(last_local, dict):
@@ -142,7 +141,9 @@ def ensure_energy(state: object) -> EnergySession:
     current = getattr(state, "energy", None)
     if isinstance(current, EnergySession):
         return current
-    root = getattr(state, "project_root", None)
+    # Caps and spend belong to the person, not to the project that happens to be open: an opened
+    # repo must not be able to ship its own caps, and a new project must not start a new budget.
+    root = getattr(state, "install_root", None) or getattr(state, "project_root", None)
     session = defaults_from_env(root if isinstance(root, Path) else None)
     load_persisted(session)
     if session.regime == "api" and not any(provider_api_key(name) for name in API_BACKENDS):

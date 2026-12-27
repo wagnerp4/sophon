@@ -32,6 +32,9 @@ class SessionLimit(Exception):
 class SessionEngine(Protocol):
     """What a session needs from the engine behind it."""
 
+    def begin_turn(self) -> None:
+        """Forget an earlier stop. Called when a turn is accepted, before it can be stopped."""
+
     def run_turn(self, text: str) -> None:
         """Run one turn for text, blocking until it ends. Events go to the session's bus."""
 
@@ -70,6 +73,7 @@ class Session:
         with self._lock:
             if self._running:
                 raise SessionBusy(self.session_id)
+            self.engine.begin_turn()
             self._running = True
             self.turns += 1
             turn = self.turns
@@ -83,9 +87,12 @@ class Session:
         return turn
 
     def interrupt(self) -> bool:
-        """Ask the turn to stop. Returns whether a turn was running when asked."""
+        """Ask the turn to stop, denying what it waits for. Returns whether a turn was running."""
+        running = self.running
         self.engine.interrupt()
-        return self.running
+        for request_id in self.approvals.pending_ids():
+            self.approvals.answer(request_id, "deny")
+        return running
 
     def snapshot(self) -> dict[str, Any]:
         """Session facts, the engine's settings, and the latest usage and run-end records."""
