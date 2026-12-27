@@ -12,6 +12,7 @@ import threading
 from collections.abc import Mapping, Sequence
 from typing import TextIO
 
+from cli.command_text import rows_of
 from cli.inline_lines import (
     GLYPHS,
     TONE_ACCENT,
@@ -115,15 +116,6 @@ def _fit(text: str, width: int, unicode: bool) -> str:
     return text[: width - len(ellipsis)] + ellipsis
 
 
-def _whole_rows(text: str, width: int) -> list[str]:
-    """All of the text in rows of at most width characters. No blank is dropped at a break."""
-    return [
-        line[start : start + width]
-        for line in text.split("\n")
-        for start in range(0, max(len(line), 1), width)
-    ]
-
-
 def render_rows(
     line: Line, *, unicode: bool, width: int = _MAX_WIDTH
 ) -> list[list[tuple[str, str]]]:
@@ -145,9 +137,9 @@ def render_rows(
     # The meta column is right-aligned; the subject gives way to it when the row is too narrow.
     meta_room = len(line.meta) + 2 if line.meta else 0
     room = max(width - len(head) - meta_room, 8)
-    more: list[str] = []
+    more: list[tuple[str, bool]] = []
     if line.whole:
-        text, *more = _whole_rows(line.text, room)
+        (text, _), *more = rows_of(line.text, room)
     else:
         text = _fit(line.text, room, unicode)
     segments: list[tuple[str, str]] = [(head, line.tone), (text, TONE_PLAIN)]
@@ -155,7 +147,13 @@ def render_rows(
         gap = max(2, width - len(head) - len(text) - len(line.meta))
         segments.append((" " * gap + line.meta, TONE_SECONDARY))
     rows.append(segments)
-    rows += [[(" " * len(head) + part, TONE_PLAIN)] for part in more]
+    # The mark stands left of the text, where no command can write: it tells a row that was only
+    # too long from a line break, which starts a new command.
+    mark = GLYPHS["wrapped"][0 if unicode else 1].rjust(len(head) - 1) + " "
+    rows += [
+        [(mark if wrapped else " " * len(head), TONE_SECONDARY), (part, TONE_PLAIN)]
+        for part, wrapped in more
+    ]
 
     prefix_mid = f"{' ' * _DETAIL_INDENT}{GLYPHS['tree'][0 if unicode else 1]} "
     prefix_end = f"{' ' * _DETAIL_INDENT}{GLYPHS['tree_end'][0 if unicode else 1]} "

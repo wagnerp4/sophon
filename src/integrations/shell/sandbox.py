@@ -135,8 +135,9 @@ def to_wsl_path(path: Path) -> str:
 
 
 def _protected_in(workspace: Path, *, absent: bool = False) -> list[str]:
-    """sophon's own code and policy inside the workspace. absent: also the paths that do not exist yet, for
-    Seatbelt, which can deny creating them; a bind or a Landlock rule needs a path that exists."""
+    """sophon's own code and policy inside the workspace. absent: also the paths that do not exist
+    yet, for Seatbelt, which can deny creating them; a bind or a Landlock rule needs a path that
+    exists."""
     root = _on_disk(workspace)
     if not absent:
         own = (*_OWN_CODE, *_OWN_POLICY)

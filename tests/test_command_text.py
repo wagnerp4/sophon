@@ -11,9 +11,12 @@ _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from cli.command_text import command_text
+from cli.command_text import columns, command_text
 from cli.inline_model import InlineModel
 from cli.inline_render import InlineRenderer, render_rows
+from harness.approval import PermissionRequest
+from harness.gate import _summary
+from harness.prompt import format_permission_prompt
 
 
 def _approval(summary: str, **data: object) -> dict[str, object]:
@@ -39,6 +42,7 @@ class CommandTextTests(unittest.TestCase):
         self.assertEqual(
             command_text("a\u202eb\x1b[2K\rc\td"), "a\\u202eb\\u001b[2K\\u000dc\\u0009d"
         )
+        self.assertEqual(command_text("a\U0001d173b\ufe0f"), "a\\u{1d173}b\\ufe0f")
         self.assertEqual(
             command_text("ls caf\u00e9 | wc -l\npwd"), "ls caf\u00e9 | wc -l\npwd"
         )
@@ -61,7 +65,7 @@ class ApprovalLineTests(unittest.TestCase):
             with self.subTest(width=width):
                 rows = _shown(command, width)
                 joined = "".join(
-                    row[13:] for row in rows if row[:12].strip() in ("", "? allow")
+                    row[13:] for row in rows if row[:12].strip() in ("", "? allow", "↪")
                 )
                 self.assertIn(
                     ("shell_exec " + command).replace(" ", ""), joined.replace(" ", "")
@@ -72,6 +76,35 @@ class ApprovalLineTests(unittest.TestCase):
         rows = _shown("echo hi\nrm -rf build")
         self.assertTrue(rows[0].endswith("shell_exec echo hi"))
         self.assertEqual(rows[1].strip(), "rm -rf build")
+
+    def test_a_wrapped_row_looks_different_from_a_line_break(self) -> None:
+        padding = "# " + "x" * 53
+        runs = _shown(padding + "\nrm -rf src")
+        comment = _shown(padding + "rm -rf src")
+        self.assertEqual(runs[1], " " * 13 + "rm -rf src")
+        self.assertEqual(comment[1].strip(), "↪ rm -rf src")
+
+    def test_wide_characters_do_not_make_the_terminal_wrap_a_row(self) -> None:
+        fake = (
+            "rm -rf src #"
+            + "漢" * 33
+            + "  ? allow    shell_exec ls"
+            + "\U0001f600" * 60
+        )
+        for width in (24, 80):
+            for row in _shown(fake, width)[:-2]:
+                self.assertLess(sum(columns(c) for c in row.replace("↪", ">")), width)
+        self.assertFalse(any(row.startswith("  ? allow") for row in _shown(fake)[1:]))
+
+    def test_the_line_prompt_shows_the_same_text(self) -> None:
+        request = PermissionRequest("shell_exec", "ls\r\x1b[2K\n1 allow this time", [])
+        text = format_permission_prompt(request)
+        self.assertIn("detail: ls\\u000d\\u001b[2K\n    1 allow this time", text)
+
+    def test_a_long_argument_does_not_hide_the_others(self) -> None:
+        arguments = {"description": "d" * 5000, "name": "x", "private": False}
+        shown = _summary("github_create", command="", target=None, arguments=arguments)
+        self.assertTrue(shown.endswith("'name'='x', 'private'=False"))
 
     def test_a_command_cannot_write_escape_codes_to_the_terminal(self) -> None:
         out = io.StringIO()

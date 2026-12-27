@@ -11,7 +11,7 @@ const LONG_COMMAND_LINES = 12;
 const LONG_COMMAND_CHARS = 800;
 const GAP_TEXT = "Earlier parts of this chat are no longer in memory. What you see may be incomplete.";
 // Control, bidirectional, zero-width and unusual blank characters: they can make a command read as another one.
-const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u00a0\u00ad\u034f\u061c\u115f\u1160\u1680\u17b4\u17b5\u180b-\u180f\u2000-\u200f\u2028-\u202f\u205f-\u206f\u2800\u3000\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb]|[\u{e0000}-\u{e0fff}]/gu;
+const HIDDEN = /(?![ \t\n])[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Z}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0]|[\u{e0000}-\u{e0fff}]/gu;
 
 // What a tool call reads like: [while it runs, once it ran, when it did not run].
 const VERBS = {
@@ -38,7 +38,10 @@ function icon(name) {
 
 // The text with every hidden character written out, as in \u202e.
 export function showHidden(text) {
-  return String(text).replace(HIDDEN, (character) => `\\u${character.codePointAt(0).toString(16).padStart(4, "0")}`);
+  return String(text).replace(HIDDEN, (character) => {
+    const code = character.codePointAt(0).toString(16);
+    return code.length > 4 ? `\\u{${code}}` : `\\u${code.padStart(4, "0")}`;
+  });
 }
 
 function button(className, label, onClick) {

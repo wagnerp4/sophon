@@ -4,6 +4,7 @@ import sys
 from typing import TYPE_CHECKING
 
 from harness.approval import DECISION_DENY, DECISION_ONCE, DECISION_PERSIST, PermissionRequest
+from cli.command_text import command_text
 from cli.key_prompt import redact_secrets
 
 if TYPE_CHECKING:
@@ -24,11 +25,13 @@ def format_permission_prompt(
     deny: str = "3",
 ) -> str:
     persist_rules = ", ".join(request.persist_rules) if request.persist_rules else "nothing"
+    # Later lines of the command are indented, so none can pass for a line of this prompt.
+    detail = command_text(redact_secrets(request.summary or "-")).replace("\n", "\n    ")
     lines = [
         f"Allow {request.tool}?",
         f"cwd: {request.cwd or '-'}",
         f"workspace: {request.workspace or '-'}",
-        f"detail: {redact_secrets(request.summary or '-')}",
+        f"detail: {detail}",
         f"{persist} will add: {redact_secrets(persist_rules)}",
         f"{once} allow this time",
         f"{persist} add command to allow-list",

@@ -26,6 +26,7 @@ GLYPHS: dict[str, tuple[str, str]] = {
     "end_max_rounds": ("◎", "@"),
     "end_stopped": ("■", "#"),
     "end_error": ("✗", "x"),
+    "wrapped": ("↪", ">"),
     "tree": ("│", "|"),
     "tree_end": ("└", "\\"),
 }

@@ -202,7 +202,7 @@ class VmToolPolicyTests(unittest.TestCase):
             harness.authorize(
                 "vm_type", long, ask=lambda request: asked.append(request) or "deny"
             )
-            self.assertIn("more characters not shown", asked[4].summary)
+            self.assertIn("p" * 3000, asked[4].summary)
             harness.policy.allow.append("vm_restore")
             self.assertTrue(harness.authorize("vm_restore", {"name": "good"}).allowed)
             harness.policy.sandbox = "workspace-write"
