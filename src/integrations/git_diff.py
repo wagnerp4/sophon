@@ -179,6 +179,14 @@ def git(root: Path, *args: str) -> str:
     return _run(root, args)[1]
 
 
+def git_names(root: Path, *args: str) -> tuple[list[str], bool]:
+    """The names a git command with -z lists, and if there are more than were read."""
+    _, text, cut = _run(root, args)
+    return [
+        name.lstrip("\n") for name in text.split("\0")[:-1] if name.strip("\n")
+    ], cut
+
+
 def _run(
     root: Path,
     args: tuple[str, ...],
@@ -309,7 +317,7 @@ def parse_limited(text: str) -> Diff:
     return diff
 
 
-def _top(root: Path) -> Path:
+def checkout_top(root: Path) -> Path:
     """The top folder of the checkout. The repo's settings can name any folder as that, and then
     another project would be shown, so it has to be the one that holds .git."""
     top = Path(git(root, "rev-parse", "--show-toplevel").rstrip("\n"))
@@ -324,7 +332,7 @@ def _top(root: Path) -> Path:
 
 def uncommitted(root: Path) -> Diff:
     """What differs from the last commit: staged, not staged, and files git does not know yet."""
-    top = _top(root)
+    top = checkout_top(root)
     start = "HEAD"
     if not _exists(top, "HEAD"):  # there is no commit yet, so everything is new
         start = git(top, "hash-object", "-t", "tree", "--stdin").strip()
@@ -346,6 +354,18 @@ def uncommitted(root: Path) -> Diff:
     return diff
 
 
+def read_regular(path: Path, limit: int) -> bytes | None:
+    """At most limit bytes of a file. None: it is a pipe or the like. A link raises OSError, also
+    when the file was swapped for one a moment ago."""
+    flags = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with open(
+        path, "rb", opener=lambda name, mode: os.open(name, mode | flags)
+    ) as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            return None
+        return handle.read(limit)
+
+
 def _untracked(top: Path, name: str, room: int) -> FileDiff:
     file = FileDiff(name, "added")
     path = top / name
@@ -354,15 +374,10 @@ def _untracked(top: Path, name: str, room: int) -> FileDiff:
         if not stat.S_ISREG(found.st_mode):
             file.note = "Not a regular file."
             return file
-        # The file can be swapped for a link or a pipe by now.
-        flags = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-        with open(
-            path, "rb", opener=lambda name, mode: os.open(name, mode | flags)
-        ) as handle:
-            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-                file.note = "Not a regular file."
-                return file
-            data = handle.read(_MAX_UNTRACKED_BYTES + 1)
+        data = read_regular(path, _MAX_UNTRACKED_BYTES + 1)
+        if data is None:
+            file.note = "Not a regular file."
+            return file
         if len(data) > _MAX_UNTRACKED_BYTES:
             file.note = "Too large to show."
             return file
@@ -402,6 +417,6 @@ def base_branch(root: Path) -> str:
 
 def branch(root: Path) -> tuple[str, Diff]:
     """The base branch, and what the commits of this branch change since it left that one."""
-    root = _top(root)
+    root = checkout_top(root)
     base = base_branch(root)
     return base, _diff(root, f"{base}...HEAD")
