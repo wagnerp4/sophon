@@ -24,7 +24,14 @@ def load_recent(path: Path) -> list[Path]:
         log.warning("ignoring recent projects in %s: not a list", path)
         return []
     folders = [Path(entry) for entry in raw if isinstance(entry, str)]
-    return [folder for folder in folders if folder.is_dir()]
+    return [folder for folder in folders if _is_folder(folder)]
+
+
+def _is_folder(path: Path) -> bool:
+    try:
+        return path.is_dir()
+    except (OSError, ValueError):
+        return False  # no permission, or a name that cannot be
 
 
 def remember(path: Path, folder: Path) -> None:

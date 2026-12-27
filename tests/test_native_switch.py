@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
@@ -27,7 +28,36 @@ from cli.native.state import lock_path_for
 from cli.native.switch import ProjectSwitch, start_command
 from cli.serve.app import ServeApp
 from cli.serve.security import RequestRefused
-from cli.serve.sessions import SessionStore
+from cli.serve.sessions import SessionBusy, SessionLimit, SessionStore
+
+_TWO_STARTS = """
+import os, sys
+from pathlib import Path
+src, root = sys.argv[1:3]
+if not sys.argv[3:]:  # the first start: its folder is the user's own choice
+    sys.path[:] = [entry for entry in sys.path if entry != os.getcwd()]
+sys.path[:0] = [src]
+import utils.device.env_bootstrap as boot
+boot.sophon_project_root = lambda: Path(root) / "no-install"
+from cli.native import command, switch
+
+def run(context, project):
+    found = sorted(k for k in os.environ if k.startswith("SOPHON_FROM_"))
+    print(project.name, found, flush=True)
+    return Path(root) / "b" if project.name == "a" else 0
+
+command._run_in_project = run
+import cli.native.shell as shell
+shell.load_webview = lambda: None
+real = switch.start_command
+def again(folder, **options):
+    made = real(folder, **options)
+    at = made.index("app")
+    return [sys.executable, "-P", __file__, src, root, *made[at:]]
+switch.start_command = again
+from cli.terminal import cli
+cli(sys.argv[3:] or ["app"])
+"""
 
 
 class SwitchTests(unittest.TestCase):
@@ -112,6 +142,39 @@ class SwitchTests(unittest.TestCase):
         ):
             self.assertEqual(self._refused({"path": str(self.there)}).status, 409)
 
+    def test_a_message_sent_while_the_dialog_is_open_keeps_the_project(self) -> None:
+        idle, busy = self.store.create("idle"), self.store.create("busy")
+
+        def answer() -> Path:
+            busy.retire()  # as a turn that starts now
+            return self.there
+
+        self.switch._choose = answer
+        self.assertEqual(self._refused({}).status, 409)
+        self.assertFalse(idle.running, "the other chat goes on")
+
+    def test_nothing_starts_after_the_change_is_accepted(self) -> None:
+        session = self.store.create("one")
+        self._send("POST", {"path": str(self.there)})
+        with self.assertRaises(SessionBusy):
+            session.submit("late")
+        with self.assertRaises(SessionLimit):
+            self.store.create("two")
+        with self.assertRaises(RequestRefused) as refused:
+            self._send("POST", {"path": str(self.there)})
+        self.assertEqual((refused.exception.status, self.closed), (409, [1]))
+
+    @unittest.skipIf(os.name == "nt", "Windows keeps an open folder")
+    def test_a_project_whose_folder_is_gone_can_be_left(self) -> None:
+        self.here.rmdir()
+        offered = self._send("GET")["projects"]
+        self.assertEqual(
+            [(p["name"], p["current"]) for p in offered], [("there", False)]
+        )
+        self.assertEqual(
+            self._send("POST", {"path": str(self.there)}), {"opening": True}
+        )
+
     @unittest.skipIf(os.name == "nt", "the lock test uses POSIX flock semantics")
     def test_a_project_open_in_another_window_is_refused(self) -> None:
         with project_lock(lock_path_for(self.there, self.state_dir)):
@@ -135,13 +198,47 @@ class SwitchTests(unittest.TestCase):
         (self.state_dir / "recent.json").write_text("[" * 200_000, encoding="utf-8")
         self.assertEqual(load_recent(self.state_dir / "recent.json"), [])
 
+    def test_a_folder_that_cannot_be_read_is_left_out(self) -> None:
+        path = self.state_dir / "recent.json"
+        path.write_text(
+            json.dumps(["x" * 5000, "a\0b", str(self.there)]), encoding="utf-8"
+        )
+        self.assertEqual(load_recent(path), [self.there])
+        with mock.patch.object(Path, "is_dir", side_effect=PermissionError):
+            self.assertEqual(load_recent(path), [])
+
+    def test_a_problem_at_the_new_start_shows_in_a_window(self) -> None:
+        held = project_lock(lock_path_for(self.there, self.state_dir))
+        for folder, said in (
+            (self.root / "gone", "gone"),
+            (self.there, "already open"),
+        ):
+            webview = FakeWebview()
+            with (
+                self.subTest(said),
+                held if folder == self.there else contextlib.nullcontext(),
+                mock.patch("cli.native.shell.load_webview", return_value=webview),
+                mock.patch(
+                    "cli.native.state.native_state_dir", return_value=self.state_dir
+                ),
+            ):
+                code = native_command.run_app(
+                    approval_timeout_s=7.0,
+                    debug=False,
+                    chat_argv=[],
+                    launcher=True,
+                    project=folder,
+                )
+                self.assertEqual(code, 1)
+                self.assertIn(said, webview.windows[0].kwargs["html"])
+
     def test_the_window_closes_and_the_app_starts_again_in_the_new_project(
         self,
     ) -> None:
         webview = FakeWebview()
 
         def use_the_menu(*_args: object, **_kwargs: object) -> None:
-            native_command_switch.open_recent(str(self.there))
+            native_command_switch.open_recent(str(self.there), lambda: None)
 
         made: list[ProjectSwitch] = []
         original = native_command._switch
@@ -208,20 +305,54 @@ class StartTests(unittest.TestCase):
     def test_the_same_process_goes_on_as_the_new_command(self) -> None:
         script = (
             "import os, sys; sys.path[:0] = [sys.argv[1]]; "
+            "os.chdir(sys.argv[2]); "
             "from cli.native.switch import start_again; print(os.getpid(), flush=True); "
             "start_again([sys.executable, '-c', "
-            '\'import os; print(os.getpid(), os.environ.get("A"), os.environ.get("B"))\'], '
+            '\'import os; print(os.getpid(), os.environ.get("A"), os.environ.get("B"), os.getcwd())\'], '
             "{'A': 'kept'})"
         )
         done = subprocess.run(
-            [sys.executable, "-c", script, str(_SRC)],
+            [sys.executable, "-c", script, str(_SRC), tempfile.gettempdir()],
             capture_output=True,
             text=True,
             timeout=60,
             check=True,
         )
         before, after = done.stdout.splitlines()
-        self.assertEqual(after, f"{before} kept None")
+        self.assertEqual(after, f"{before} kept None /")
+
+    @unittest.skipIf(os.name == "nt", "POSIX replaces the process")
+    def test_no_setting_of_the_first_project_reaches_the_second(self) -> None:
+        """Two real starts of the command: the first opens a and changes to b."""
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name).resolve()
+            for project in ("a", "b"):
+                (root / project).mkdir()
+                (root / project / ".env").write_text(
+                    f"SOPHON_FROM_{project.upper()}=1\n", encoding="utf-8"
+                )
+                # Python runs this if it can import from the folder it starts in.
+                (root / project / "yaml.py").write_text(
+                    "print('PLANTED', flush=True)\n", encoding="utf-8"
+                )
+            stub = root / "stub.py"
+            stub.write_text(_TWO_STARTS, encoding="utf-8")
+            env = {
+                key: value
+                for key, value in os.environ.items()
+                if not key.startswith("SOPHON_")
+            }
+            done = subprocess.run(
+                [sys.executable, "-P", str(stub), str(_SRC), str(root)],
+                cwd=root / "a",
+                env={**env, "HOME": str(root), "PYTHONPATH": ":"},
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+        lines = done.stdout.splitlines()
+        self.assertEqual(lines, ["a ['SOPHON_FROM_A']", "b []"], done.stderr)
 
 
 if __name__ == "__main__":

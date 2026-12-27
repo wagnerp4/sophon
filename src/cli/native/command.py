@@ -10,12 +10,14 @@ import logging
 import os
 import subprocess
 import sys
+from collections.abc import Mapping
 from contextlib import ExitStack
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import click
 
+from cli.host.launch import START_ENV_KEY
 from cli.host.open_project import project_root_for
 from cli.serve.command import DEFAULT_APPROVAL_TIMEOUT_S
 
@@ -55,7 +57,7 @@ log = logging.getLogger(__name__)
 )
 @click.option(
     "--project",
-    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    type=click.Path(path_type=Path),
     default=None,
     help="Open this folder instead of the current one.",
 )
@@ -83,6 +85,7 @@ def app_command(
             chat_argv=list(chat_args),
             launcher=launcher,
             project=project,
+            start_env=click.get_current_context().meta.get(START_ENV_KEY),
         )
     )
 
@@ -147,14 +150,16 @@ def run_app(
     chat_argv: list[str],
     launcher: bool = False,
     project: Path | None = None,
+    start_env: Mapping[str, str] | None = None,
 ) -> int:
     """Run the window until it closes. Returns the exit code.
 
-    When another project was chosen in the window, this process starts again there.
+    When another project was chosen in the window, this process starts again there, with start_env:
+    the environment from before a project's .env was read.
     """
     from cli.native.switch import start_again, start_command
 
-    env = dict(os.environ)  # before a chat adds to it
+    env = dict(os.environ if start_env is None else start_env)
     chosen = _run(
         approval_timeout_s=approval_timeout_s,
         debug=debug,
@@ -170,7 +175,12 @@ def run_app(
         debug=debug,
         chat_argv=chat_argv,
     )
-    return start_again(command, env)
+    try:
+        return start_again(command, env)
+    except OSError as exc:
+        log.exception("the other project could not be opened")
+        print(f"Sophon could not open {chosen}: {exc}", file=sys.stderr)
+        return 1
 
 
 def _run(
@@ -208,6 +218,7 @@ def _run(
         approval_timeout_s=approval_timeout_s,
         debug=debug,
         memory_db=params.memory_db,
+        launcher=launcher,
     )
     try:
         if project is not None:
@@ -218,17 +229,22 @@ def _run(
     except OSError as exc:
         # Port or state folder problems: a double-clicked app must say so, not exit silently.
         log.exception("sophon app could not start")
-        message = f"Sophon could not start: {exc}"
-        if not launcher:
-            print(message, file=sys.stderr)
-            return 1
-        from cli.native.errors import startup_error_html
-        from cli.native.shell import show_startup_error
-
-        show_startup_error(
-            webview, startup_error_html(message, state_dir / "logs" / "app.log")
-        )
+        _cannot_start(context, f"Sophon could not start: {exc}")
         return 1
+
+
+def _cannot_start(context: _Context, message: str) -> None:
+    """Say why: in a window when the app was started without a terminal."""
+    if not context.launcher:
+        print(message, file=sys.stderr)
+        return
+    from cli.native.errors import startup_error_html
+    from cli.native.shell import show_startup_error
+
+    show_startup_error(
+        context.webview,
+        startup_error_html(message, context.state_dir / "logs" / "app.log"),
+    )
 
 
 class _Context:
@@ -243,7 +259,9 @@ class _Context:
         approval_timeout_s: float,
         debug: bool,
         memory_db: str | None,
+        launcher: bool,
     ) -> None:
+        self.launcher = launcher
         self.memory_db = memory_db
         self.webview = webview
         self.factory = factory
@@ -294,9 +312,9 @@ def _run_in_project(context: _Context, project: Path) -> int | Path:
             finally:
                 server.stop()
     except ProjectAlreadyOpen:
-        print(
-            f"Sophon is already open for {project}. Close its window first.",
-            file=sys.stderr,
+        log.warning("the project is open in another window")
+        _cannot_start(
+            context, f"Sophon is already open for {project}. Close its window first."
         )
         return 1
     return switch.chosen or 0

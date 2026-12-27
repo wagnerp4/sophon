@@ -44,11 +44,12 @@ class ProjectSwitch:
         self._choose = choose
         self._close = close
         self._asking = threading.Lock()
+        self._going = threading.Lock()
         self.chosen: Path | None = None
 
     def options(self) -> dict[str, Any]:
         """The recent projects, the open one marked."""
-        current = project_root_for(Path.cwd())
+        current = _open_project()
         projects = []
         for folder in load_recent(self._state_dir / "recent.json"):
             is_current = project_root_for(folder) == current
@@ -61,14 +62,17 @@ class ProjectSwitch:
             )
         return {"projects": projects}
 
-    def open_recent(self, path: str) -> bool:
-        """Go to a folder from the list. False when it is open here already."""
+    def open_recent(self, path: str, hold: Callable[[], None]) -> bool:
+        """Go to a folder from the list. False when it is open here already.
+
+        hold: called when nothing else stands in the way. It ends the chats, or raises.
+        """
         for folder in load_recent(self._state_dir / "recent.json"):
             if str(folder) == path:
-                return self._go(folder)
+                return self._go(folder, hold)
         raise SwitchRefused("this folder is not in the list of recent projects")
 
-    def open_chosen(self) -> bool:
+    def open_chosen(self, hold: Callable[[], None]) -> bool:
         """Ask with the system's folder dialog. False when the user cancels or picks the open one."""
         if not self._asking.acquire(blocking=False):
             raise SwitchRefused("the folder dialog is open already")
@@ -76,11 +80,11 @@ class ProjectSwitch:
             folder = self._choose()
         finally:
             self._asking.release()
-        return folder is not None and self._go(folder)
+        return folder is not None and self._go(folder, hold)
 
-    def _go(self, folder: Path) -> bool:
+    def _go(self, folder: Path, hold: Callable[[], None]) -> bool:
         target = project_root_for(folder)
-        if target == project_root_for(Path.cwd()):
+        if target == _open_project():
             return False
         try:
             with project_lock(lock_path_for(target, self._state_dir)):
@@ -89,9 +93,20 @@ class ProjectSwitch:
             raise SwitchRefused(
                 f"{folder.name} is open in another Sophon window"
             ) from exc
-        self.chosen = folder
+        with self._going:
+            if self.chosen is not None:
+                raise SwitchRefused("Sophon is opening another project already")
+            hold()
+            self.chosen = folder
         self._close()
         return True
+
+
+def _open_project() -> Path | None:
+    try:
+        return project_root_for(Path.cwd())
+    except OSError:
+        return None  # deleted: the user must still be able to leave it
 
 
 def start_command(
@@ -99,7 +114,8 @@ def start_command(
 ) -> list[str]:
     """The command that opens the app in this folder with the options of this run.
 
-    -P keeps Python from importing modules out of the folder it stands in, which is a project.
+    -P keeps Python from importing modules out of the folder it stands in. --launcher: a problem at
+    the start shows in a window, because this start has no terminal to look at.
     """
     return [
         sys.executable,
@@ -107,6 +123,7 @@ def start_command(
         "-c",
         START_SNIPPET,
         "app",
+        "--launcher",
         "--project",
         str(folder),
         "--approval-timeout",
@@ -118,11 +135,18 @@ def start_command(
 
 
 def start_again(command: list[str], env: Mapping[str, str]) -> int:
-    """Replace this process with the command. On Windows, start it and let this process end."""
+    """Replace this process with the command. On Windows, start it and let this process end.
+
+    It starts in the root folder, as a double-clicked app does: the open project's .env and modules
+    must not be found there.
+    """
     log.info("opening another project")
+    neutral = Path(sys.executable).anchor
     if os.name == "nt":
-        subprocess.Popen(command, env=dict(env))  # it outlives this process on purpose
+        # It outlives this process on purpose.
+        subprocess.Popen(command, env=dict(env), cwd=neutral)
         return 0
+    os.chdir(neutral)
     sys.stdout.flush()
     sys.stderr.flush()
     os.execve(command[0], command, dict(env))

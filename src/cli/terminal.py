@@ -229,6 +229,9 @@ def _validate_qbit(_ctx: click.Context, _param: click.Parameter, value: object) 
 @click.group(invoke_without_command=False, context_settings={"help_option_names": ["-h", "--help"]})
 @click.version_option(_package_version_string(), prog_name="sophon-cli")
 def cli() -> None:
+    from cli.host.launch import START_ENV_KEY
+
+    click.get_current_context().meta[START_ENV_KEY] = dict(os.environ)
     load_sophon_dotenv()
 
 

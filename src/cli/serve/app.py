@@ -40,9 +40,9 @@ class Projects(Protocol):
 
     def options(self) -> dict[str, Any]: ...
 
-    def open_recent(self, path: str) -> bool: ...
+    def open_recent(self, path: str, hold: Callable[[], None]) -> bool: ...
 
-    def open_chosen(self) -> bool: ...
+    def open_chosen(self, hold: Callable[[], None]) -> bool: ...
 
 
 @dataclass(frozen=True)
@@ -152,12 +152,19 @@ class ServeApp:
             raise RequestRefused(400, "path must be text")
         if any(session.running for session in self.store.all()):
             raise RequestRefused(409, "a chat is still working; stop it first")
+        end = self.store.end_all  # a chat can start to work while the dialog is open
         try:
             opening = (
-                projects.open_chosen() if path is None else projects.open_recent(path)
+                projects.open_chosen(end)
+                if path is None
+                else projects.open_recent(path, end)
             )
         except SwitchRefused as exc:
             raise RequestRefused(409, str(exc)) from exc
+        except SessionBusy as exc:
+            raise RequestRefused(
+                409, "a chat is still working; stop it first"
+            ) from exc
         return json_reply(200, {"opening": opening})
 
     def _static(self, method: str, path: str) -> Reply:
