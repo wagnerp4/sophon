@@ -120,6 +120,45 @@ class ServeAppTests(unittest.TestCase):
         self.call("POST", f"/api/sessions/{session_id}/interrupt", body={})
         self.wait_idle(session_id)
 
+    def test_a_review_shows_changes_and_starts_a_turn(self) -> None:
+        from integrations.git_diff import DiffError
+
+        reply = self.call("POST", "/api/sessions", body={})  # it takes its name from the first message
+        session_id = json.loads(reply.body)["id"]
+        engine, path = self.engines[0], f"/api/sessions/{session_id}/review"
+        engine.review = lambda source: {"source": source}
+        engine.pulls = lambda: [{"number": 1}]
+        engine.review_task = lambda source, focus: (f"long {source} {focus}", "Review it")
+        ran: list[tuple[str, str]] = []
+        engine.run_turn = lambda text, shown="": ran.append((text, shown))
+        seen = self.call("GET", path, query={"source": ["pr:1"]})
+        self.assertEqual(json.loads(seen.body), {"source": "pr:1"})
+        listed = self.call("GET", f"/api/sessions/{session_id}/pulls")
+        self.assertEqual(json.loads(listed.body), {"pulls": [{"number": 1}]})
+        reply = self.call("POST", path, body={"source": "branch", "focus": "locks"})
+        self.assertEqual(reply.status, 202)
+        self.wait_idle(session_id)
+        self.assertEqual(ran, [("long branch locks", "Review it")])
+        listed = json.loads(self.call("GET", "/api/sessions").body)["sessions"]
+        self.assertEqual([chat["title"] for chat in listed if chat["id"] == session_id], ["Review it"])
+
+        def refuse(*_args: object) -> None:
+            raise DiffError("there are no changes to review")
+
+        engine.review_task = engine.review = refuse
+        wrong = (
+            ("POST", path, {"source": "changes"}, 400), ("POST", path, {}, 400),
+            ("POST", path, {"source": "changes", "focus": 1}, 400), ("GET", path, None, 400),
+            ("POST", f"/api/sessions/{session_id}/pulls", {}, 405),
+        )  # fmt: skip
+        for method, where, body, status in wrong:
+            with self.subTest(body=body), self.assertRaises(RequestRefused) as caught:
+                self.call(method, where, body=body)
+            self.assertEqual(caught.exception.status, status)
+        with self.assertRaises(RequestRefused):
+            self.call("POST", path, body={"source": "changes"}, headers=_headers())
+        self.assertEqual(len(ran), 1)
+
     def test_message_checks(self) -> None:
         session_id = self.new_session()
         path = f"/api/sessions/{session_id}/messages"

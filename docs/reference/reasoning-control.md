@@ -2,7 +2,7 @@
 
 Some local models reason before they answer, and on a small output limit the reasoning can use up
 the whole reply before any tool call is made. This page records what the models and servers offer
-to turn that off or cap it, and the one control Sophon exposes.
+to turn that off or cap it, and the two controls Sophon exposes.
 
 ## What was checked
 

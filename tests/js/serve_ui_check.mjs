@@ -1,6 +1,7 @@
 // Checks the workspace page's pure modules: the event reducer and the SSE frame parser.
 // Run by tests/test_serve_ui_js.py when node is installed. Exits non-zero on the first failure.
 import assert from "node:assert/strict";
+import { createReview, pullRows, sideBySide, sourceRows, summary } from "../../src/cli/serve/static/js/review.js";
 import { accessLabel, accessRows, contextLabel, contextRows, keyNote, modelRows, projectRows, reasoningLabel, reasoningRows } from "../../src/cli/serve/static/js/controls.js";
 import { RUN_END, applyRecord, emptyView, pendingApprovals, persistAllowed } from "../../src/cli/serve/static/js/model.js";
 import { parseBlocks, parseInline } from "../../src/cli/serve/static/js/markdown.js";
@@ -317,6 +318,12 @@ function run(records) {
   assert.deepEqual(modelRows({ models }).map((row) => [row.value, row.detail, row.current]), [["ollama:a", "Ollama", true], ["lmstudio:b", "LM Studio", false]]);
   assert.equal(modelRows({ models: models.slice(0, 1) })[0].detail, "");
   const profiles = [{ name: "read-only", mode: "read-only", network: false, current: false }, { name: "mine", mode: "workspace-write", network: true, current: true }];
+  const [same, gone, gone2, fresh] = [[" ", 1, 1, "a"], ["-", 2, null, "b"], ["-", 3, null, "c"], ["+", null, 2, "d"]];
+  assert.deepEqual(sideBySide([same, gone, gone2, fresh, same]), [[same, same], [gone, fresh], [gone2, null], [same, same]]);
+  assert.deepEqual(sideBySide([fresh, gone]), [[null, fresh], [gone, null]]);
+  assert.deepEqual(sourceRows("branch").map((row) => row.current), [false, true, false]);
+  assert.equal(pullRows([{ number: 4, title: "a\u202eb", author: "me", base: "main", draft: true }], "pr:4")[0].label, "#4 a\\u202eb");
+  assert.equal(summary({ files: [{ added: 2, removed: 1 }], cut: true }), "1 file, +2 −1, not all shown");
   assert.match(modelRows({ models: [{ ...models[0], backend: "openai", asks: true }] })[0].detail, /cloud, asks first/);
   const context = [{ name: "default", tokens: null, current: true }, { name: "4096", tokens: 4096, current: false }, { name: "100000", tokens: 100000, current: false }];
   assert.deepEqual(contextRows({ context }).map((row) => row.label), ["Default", "4k tokens", "100,000 tokens"]);
@@ -459,6 +466,39 @@ function run(records) {
   view.items.shift();
   renderTerminal(terminal, view);
   assert.match(terminal.textContent, /Switch to Chat/);
+
+  // The Review view keeps what it says while it loads, and a chosen pull request when facts come late.
+  const page = {};
+  const clicks = {};
+  document.getElementById = (id) => {
+    page[id] ||= Object.assign(new Node("div"), { addEventListener: (_type, run) => { clicks[id] = run; } });
+    return page[id];
+  };
+  const asked = [];
+  const answers = [];
+  const review = createReview({ get: (path) => { asked.push(path); return new Promise((resolve, reject) => answers.push({ resolve, reject })); }, ask: async () => {}, report: () => {} });
+  review.start();
+  review.show(undefined);
+  assert.match(page["review-diff"].textContent, /Reading the changes/);
+  clicks["review-split"]();
+  assert.match(page["review-diff"].textContent, /Reading the changes/);
+  answers[0].reject(new Error("no git"));
+  await new Promise((resolve) => setTimeout(resolve));
+  clicks["review-split"]();
+  assert.match(page["review-diff"].textContent, /no git/);
+  clicks["review-reload"]();
+  const hidden = "a\u202eb";
+  answers[1].resolve({ source: "changes", title: "T", note: "", cut: false, files: [{ path: hidden, old_path: "", status: "changed", note: "", added: 1, removed: 0, hunks: [{ header: hidden, lines: [["+", null, 1, hidden]] }] }] });
+  await new Promise((resolve) => setTimeout(resolve));
+  for (const split of [false, true]) {
+    assert.equal(page["review-diff"].textContent.includes("\u202e"), false, `split ${split}`);
+    assert.equal(page["review-diff"].textContent.split("a\\u202eb").length, 4);
+    clicks["review-split"]();
+  }
+  review.show("/work/demo");
+  review.show("/work/demo");
+  review.show("/work/other");
+  assert.equal(asked.every((path) => path === "review?source=changes"), true);
 }
 
 console.log("serve ui checks passed");

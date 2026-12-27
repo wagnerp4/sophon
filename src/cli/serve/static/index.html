@@ -37,6 +37,7 @@
       <div class="view-switch" role="tablist" aria-label="View">
         <button type="button" role="tab" id="tab-workspace" aria-selected="true" aria-controls="transcript" data-view="workspace">Chat</button>
         <button type="button" role="tab" id="tab-terminal" aria-selected="false" aria-controls="terminal-view" data-view="terminal">Terminal</button>
+        <button type="button" role="tab" id="tab-review" aria-selected="false" aria-controls="review" data-view="review">Review</button>
       </div>
       <button type="button" class="icon-button" id="toggle-details" aria-expanded="false" aria-controls="details" aria-label="Details" title="Details">
         <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12v10H2ZM10 3v10"/></svg>
@@ -58,6 +59,19 @@
       </div>
     </section>
     <div class="transcript" id="transcript" role="log" aria-live="polite" aria-relevant="additions" aria-label="Chat"></div>
+    <section class="review" id="review" aria-label="Code review" hidden>
+      <div class="review-bar">
+        <button type="button" class="btn" id="review-source" aria-haspopup="menu" aria-expanded="false">Uncommitted changes</button>
+        <span class="muted" id="review-sum"></span>
+        <button type="button" class="link-button" id="review-split" aria-pressed="false">Side by side</button>
+        <button type="button" class="link-button" id="review-reload">Refresh</button>
+        <button type="button" class="btn primary" id="review-ask" disabled>Review with Sophon</button>
+      </div>
+      <div class="review-body">
+        <ul class="review-files" id="review-files" aria-label="Changed files"></ul>
+        <div class="review-diff" id="review-diff" tabindex="0" aria-label="Changes"></div>
+      </div>
+    </section>
     <div class="terminal-view" id="terminal-view" aria-label="Terminal view" hidden></div>
 
     <div class="notice" id="rules-bar" hidden>

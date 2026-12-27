@@ -23,7 +23,7 @@ sophon-cli finetune --recipe config/finetune/qa-chain.yaml
 
 ## Model backends
 
-`SOPHON_CHAT_BACKEND=auto` picks Ollama (`OLLAMA_HOST`), then LM Studio (`SOPHON_LM_STUDIO_HOST`), then Hugging Face presets. `/models` (`Ctrl+M`) lists all sources and switches backend on selection.
+`SOPHON_CHAT_BACKEND=auto` picks Ollama (`OLLAMA_HOST`), then LM Studio (`SOPHON_LM_STUDIO_HOST`), then Hugging Face presets. `/models` (`Ctrl+M`) lists all sources and switches backend on selection. `/context` sets how much of the chat the model sees, and `/thinking` how hard it thinks: see [serve](serve.md#model-access-and-agentsmd).
 
 ## Tool calls written as text
 

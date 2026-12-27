@@ -2110,6 +2110,13 @@ def _cmd_thinking(state: _SessionState, arg: str) -> bool:
     return handle_thinking(state, arg)
 
 
+@_register("review", "Ask for a code review: /review [changes | branch | pr NUMBER].")
+def _cmd_review(state: _SessionState, arg: str) -> bool:
+    from cli.review import handle_review
+
+    return handle_review(state, arg)
+
+
 @_register(
     "rules",
     "Repo AGENTS.md in chat: /rules [show | on | off | trust [code] | untrust].",
