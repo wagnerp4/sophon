@@ -10,6 +10,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from integrations.shell.live_output import RecentOutput, live_output_sink
 from integrations.shell.output_prune import (
     max_age_days,
     max_total_bytes,
@@ -298,6 +299,7 @@ class ShellSession:
             )
             os.close(slave_fd)
             chunks: list[bytes] = []
+            live = RecentOutput(live_output_sink())
             deadline = time.monotonic() + timeout_s
             while True:
                 remaining = deadline - time.monotonic()
@@ -316,8 +318,10 @@ class ShellSession:
                         data = b""
                     if data:
                         chunks.append(data)
+                        live.feed(data)
                     else:
                         break
+                live.tick()
                 if proc.poll() is not None and not ready:
                     break
             return proc.wait(), b"".join(chunks).decode("utf-8", errors="replace")

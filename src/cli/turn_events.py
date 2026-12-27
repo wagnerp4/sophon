@@ -7,6 +7,8 @@ docs/direction/chat-app.md; the event shapes are in docs/reference/event-log.md.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 from cli.chat_events import events_of
@@ -61,6 +63,27 @@ def tool_started(
         parent_span_id=events.parent_span,
         data={"name": name, "api": api, "arguments": args},
     )
+
+
+@contextmanager
+def live_tool_output(state: object, span_id: str | None) -> Iterator[None]:
+    """Around one tool execution: what its command writes goes to the live view as tool.partial."""
+    events = events_of(state)
+    if events is None or span_id is None or not events.log.has_live_listener:
+        yield
+        return
+    from cli.live_progress import LiveOutput
+    from integrations.shell.live_output import live_output
+
+    parent = events.parent_span
+
+    def show(text: str) -> None:
+        events.log.emit_live(
+            "tool.partial", span_id=span_id, parent_span_id=parent, data={"text": text}
+        )
+
+    with live_output(LiveOutput(show)):
+        yield
 
 
 def approval_requested(state: object, pending: PendingApproval) -> str | None:

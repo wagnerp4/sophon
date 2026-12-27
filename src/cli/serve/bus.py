@@ -25,10 +25,10 @@ class EventBus:
         self._records: deque[dict[str, Any]] = deque(maxlen=capacity)
         self._latest: dict[str, dict[str, Any]] = {}
         self._last_seq = 0
-        # The newest update of a reply in progress, and how many there were. Not a record.
-        self._live: dict[str, Any] | None = None
+        # The newest update of each reply or command in progress, by span: its number, the newest
+        # record when it came (a reader gets that one first), and the update. Not records.
+        self._live: dict[Any, tuple[int, int, dict[str, Any]]] = {}
         self._live_count = 0
-        self._live_after = 0  # the newest record when it came: a reader gets that one first
         self._closed = False
         self._cond = threading.Condition()
 
@@ -40,33 +40,40 @@ class EventBus:
             self._records.append(record)
             self._last_seq = max(self._last_seq, int(record["seq"]))
             event_type = str(record.get("type", ""))
-            ends = event_type == "model.response" and self._live is not None
-            if ends and record.get("span_id") == self._live.get("span_id"):
-                self._live = None  # the record replaces it
+            if event_type in ("model.response", "tool.call"):
+                self._live.pop(record.get("span_id"), None)  # the record replaces it
+            elif event_type == "turn.end":
+                self._live.clear()  # also what a failed turn never gave a record
             if event_type in LATEST_TYPES:
                 self._latest[event_type] = record
             self._cond.notify_all()
 
     def publish_live(self, update: dict[str, Any]) -> None:
-        """Replace the update of the reply in progress. Only the newest is kept."""
+        """Replace the update of the same reply or command. Only the newest is kept."""
         with self._cond:
             if self._closed:
                 return
-            self._live = update
             self._live_count += 1
-            self._live_after = self._last_seq
+            # Taken out first, so the updates stay in the order of their numbers.
+            self._live.pop(update.get("span_id"), None)
+            self._live[update.get("span_id")] = self._live_count, self._last_seq, update
             self._cond.notify_all()
 
-    def read_live(self, seen: int, after: int) -> tuple[int, dict[str, Any] | None]:
-        """The newest update and its number, or None for it when it is gone or its number is seen.
+    def read_live(self, seen: int, after: int) -> tuple[int, list[dict[str, Any]]]:
+        """The updates with a number above seen, oldest first, and the number to pass next time.
 
         after is the last record the reader has. An update that came after a later one is held
         back until then: that record may say which reply, or whose, the update belongs to.
         """
+        updates = []
         with self._cond:
-            if self._live is not None and self._live_after > after:
-                return seen, None
-            return self._live_count, self._live if self._live_count != seen else None
+            for number, came_after, update in self._live.values():
+                if came_after > after:
+                    return seen, updates
+                if number > seen:
+                    seen = number
+                    updates.append(update)
+            return self._live_count, updates
 
     def read_after(self, after: int) -> tuple[list[dict[str, Any]], int | None]:
         """Records with seq above after, and the oldest seq still held when some were dropped.

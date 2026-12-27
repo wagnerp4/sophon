@@ -41,7 +41,7 @@ export function emptyView() {
     files: new Map(),
     gap: false,
     seq: 0,
-    partial: null, // the reply being written: { span, text }
+    partial: null, // the reply being written: { span, text, thinking }
   };
 }
 
@@ -77,8 +77,10 @@ function applyMainRecord(view, record, data) {
       view.stepAt = timeOf(record);
       return view;
     case "model.partial":
-      view.partial = { span: record.span_id, text: plainText(data.text) };
+      view.partial = { span: record.span_id, text: plainText(data.text), thinking: plainText(data.thinking) };
       return view;
+    case "tool.partial":
+      return applyToolOutput(view, record, data);
     case "model.response": {
       view.partial = null;
       if (view.innerCalls.delete(record.span_id)) return view;
@@ -166,6 +168,7 @@ function applySubagentRecord(view, record, data) {
   if (record.type === "subagent.start" || record.type === "turn.start") view.subagentSpans.add(record.span_id);
   else if (record.type.startsWith("approval.")) applyMainRecord(view, record, data); // never hide a question
   else if (record.type === "tool.start") applyToolStart(view, record, data);
+  else if (record.type === "tool.partial") applyToolOutput(view, record, data);
   else if (record.type === "tool.call") applyToolCall(view, record, data);
   return view;
 }
@@ -176,6 +179,13 @@ function applyToolStart(view, record, data, placeholder) {
   Object.assign(item, { id: record.span_id, name: String(data.name || "tool"), args, status: "running", startedAt: timeOf(record) });
   if (!placeholder) view.items.push(item);
   view.toolByCall.set(record.span_id, item);
+  return view;
+}
+
+// The end of what a running command has written so far. tool.call brings the whole result.
+function applyToolOutput(view, record, data) {
+  const item = view.toolByCall.get(record.span_id);
+  if (item) item.output = plainText(data.text);
   return view;
 }
 
@@ -197,6 +207,7 @@ function applyToolCall(view, record, data, placeholder) {
     permission: data.permission || null,
     profile: data.sandbox_profile || null,
   });
+  delete item.output;
   if (status === "refused") item.refusal = item.result;
   const path = item.args && typeof item.args.path === "string" ? item.args.path : null;
   if (status === "done" && path && WRITE_TOOLS.has(item.name)) {

@@ -5955,7 +5955,7 @@ def _run_generation(state: _SessionState) -> None:
                 request_messages=call_messages,
             ) as call:
                 t0 = time.perf_counter()
-                with cancel_scope(state.turn_cancel), live_text(call.live):
+                with cancel_scope(state.turn_cancel), live_text(call.live, call.live_thinking):
                     completion = server_chat_complete(
                         state.backend_id,
                         model=str(state.server_model or ""),

@@ -6,6 +6,7 @@ import { RUN_END, pendingApprovals, persistAllowed } from "./model.js";
 
 const SHELL_TOOLS = new Set(["shell_exec", "shell"]);
 const RESULT_LINES = 200;
+const TERMINAL_OUTPUT_LINES = 8;
 const QUOTE_DEPTH = 8;
 const LONG_COMMAND_LINES = 12;
 const LONG_COMMAND_CHARS = 800;
@@ -220,7 +221,15 @@ function toolNode(item) {
   head.appendChild(toolState(item));
   node.appendChild(head);
   if (output) node.appendChild(el("pre", "result", tail(output, RESULT_LINES)));
+  else if (item.status === "running") addLiveText(node, "result live-text", item.output);
   return node;
+}
+
+// The end of a text that still grows. It is empty, and not seen, until there is some.
+function addLiveText(node, className, text) {
+  node.liveText = el("pre", className, text || "");
+  node.appendChild(node.liveText);
+  node.setAttribute("aria-busy", "true"); // not read out piece by piece
 }
 
 function tail(text, lines) {
@@ -335,7 +344,10 @@ function itemNode(item, handlers) {
       return endNode(item, handlers, item.answer);
     case "thinking": {
       const node = el("div", "thinking");
-      node.append(el("span", "pulse"), el("span", "", "Thinking"), timer(item.startedAt));
+      const head = el("div", "thinking-head");
+      head.append(el("span", "pulse"), el("span", "", "Thinking"), timer(item.startedAt));
+      node.appendChild(head);
+      addLiveText(node, "live-text", item.output);
       return node;
     }
     default:
@@ -358,7 +370,7 @@ export function visibleItems(view) {
   if (view.running && view.partial?.text) {
     items.push({ kind: "assistant", id: "live", text: view.partial.text, live: true });
   } else if (view.running && !view.lastRun && !busy && pendingApprovals(view).length === 0) {
-    items.push({ kind: "thinking", id: "live", startedAt: view.stepAt || Date.now() });
+    items.push({ kind: "thinking", id: "live", startedAt: view.stepAt || Date.now(), output: view.partial?.thinking });
   }
   return items;
 }
@@ -386,11 +398,18 @@ export function renderTranscript(container, view, handlers) {
     const signature = JSON.stringify(item);
     const kept = old.get(key);
     if (kept && kept.signature === signature) return kept;
+    const frame = JSON.stringify({ ...item, output: undefined });
+    if (kept?.liveText && kept.frame === frame) {
+      kept.liveText.textContent = item.output || ""; // the rest stays: a pulse, a timer, a selection
+      kept.signature = signature;
+      return kept;
+    }
     const made = safeItemNode(item, handlers);
     const node = kept?.live && item.kind === "assistant" ? updateReply(kept, made, item.live) : made;
     node.live = item.live === true;
     node.dataset.key = key;
     node.signature = signature;
+    node.frame = frame;
     return node;
   });
   nodes.forEach((node, index) => {
@@ -439,6 +458,7 @@ function terminalLines(item) {
     case "tool": {
       const lines = [`${MARKS[item.status] || "·"} ${item.name}  ${showHidden(callDetail(item))}  ${item.status}`.trimEnd()];
       if (item.status === "refused" && item.refusal) lines.push(`  ${item.refusal}`);
+      if (item.output) lines.push(...item.output.split("\n").slice(-TERMINAL_OUTPUT_LINES).map((line) => `  ${line}`));
       return lines;
     }
     case "approval": {
