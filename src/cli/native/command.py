@@ -139,7 +139,9 @@ def run_app(
     """Run the window until it closes. Returns the exit code."""
     from cli.native.shell import ShellMissing, load_webview, set_windows_app_id
     from cli.native.state import native_state_dir
+    from cli.serve.controls import Choices
     from cli.serve.engine import chat_engine_factory
+    from cli.serve.saved_chats import settings_path
     from cli.terminal import parse_chat_argv
 
     state_dir = native_state_dir()
@@ -152,7 +154,7 @@ def run_app(
         return 1
     set_windows_app_id()
     params = parse_chat_argv(chat_argv)
-    factory = chat_engine_factory(params)
+    factory = chat_engine_factory(params, Choices(settings_path()))
     context = _Context(
         webview=webview,
         factory=factory,

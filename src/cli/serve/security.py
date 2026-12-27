@@ -85,7 +85,7 @@ def read_json_body(
         raise RequestRefused(400, "body ended early")
     try:
         parsed = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (ValueError, RecursionError):  # also a number too long, or nested too deep
         raise RequestRefused(400, "body is not valid JSON") from None
     if not isinstance(parsed, dict):
         raise RequestRefused(400, "body must be a JSON object")

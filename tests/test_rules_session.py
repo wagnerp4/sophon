@@ -205,7 +205,7 @@ class TrustTests(_Session):
 
         self.assertIn("/rules shows it", _untrusted_note())
         with bound_io(serve_io(lambda _text: None)):
-            self.assertIn("run sophon-cli chat in the project folder", _untrusted_note())
+            self.assertNotIn("/rules", _untrusted_note())  # the page asks the question itself
 
     def test_ac12_untrusted_notice_once_and_no_injection(self) -> None:
         first, _ = self.call()

@@ -46,7 +46,7 @@ These hold for every request and are tested in `tests/test_serve_*.py`.
 - **Bodies.** A body is capped at 64 KiB and needs a `Content-Length`. Bad JSON is a 400, never a crash.
 - **Static files.** Only the files named in `cli/serve/static.py` are served. Nothing is read from a path the request names. The page itself needs no token, because it holds no data; every session, event and setting is behind the token.
 - **Content policy.** Every reply sends `Content-Security-Policy: default-src 'self'; script-src 'self'; ...` with no inline script and nothing from another origin. Model and tool text is shown as text, never as HTML.
-- **The engine decides.** The client never sends rule text, a sandbox profile or a permission mode. Approvals are answered by id; an unknown, expired or already-answered id changes nothing and is refused. A `persist` answer is accepted only when the engine offers it for that request, and a request too long to show in full can only be denied.
+- **The engine decides.** The client never sends rule text, the definition of a sandbox, or a permission mode. It can choose a model, a sandbox and trust in `AGENTS.md`, by a name from the list that the engine offers; anything else is refused and changes nothing. Approvals are answered by id; an unknown, expired or already-answered id changes nothing and is refused. A `persist` answer is accepted only when the engine offers it for that request, and a request too long to show in full can only be denied.
 - **Timeouts.** An approval that nobody answers in time is denied. A stalled client cannot hold a connection past 30 seconds.
 
 ## The workspace page
@@ -87,6 +87,10 @@ All paths are under `/api`. Replies are JSON unless noted. Every API request nee
 | `POST /api/sessions/{id}/messages` | `{"text": "..."}`, 16 000 characters at most | `202 {"turn": n}`. `409` while a turn runs. `400` for an empty text or a slash command, which runs in the terminal only. |
 | `GET /api/sessions/{id}/events?after=N` | | Server-Sent Events, described below. `Last-Event-ID` is used when present. |
 | `GET /api/sessions/{id}/snapshot` | | `{session, facts, latest, last_seq}`: see below. |
+| `GET /api/sessions/{id}/options` | | `{models, access, rules}`: what can be chosen, what is chosen now, and the text of `AGENTS.md`. |
+| `POST /api/sessions/{id}/model` | `{"name": "ollama:..."}` | `200 {facts}`. `400` for a name that `options` does not offer, `409` while a turn runs. |
+| `POST /api/sessions/{id}/access` | `{"name": "read-only"}` | The same. |
+| `POST /api/sessions/{id}/rules` | `{"root": "...", "trusted": bool}` | The same. `root` must be the project that `options` named. |
 | `POST /api/sessions/{id}/interrupt` | `{}` | `200 {"running": bool}`. Ends a running model request, denies waiting approvals, and stops the turn before its next step; the run then ends as `cancelled`. |
 | `POST /api/approval/{request_id}` | `{"decision": "once" \| "persist" \| "deny"}` | `200 {"ok": true}`. `404` for an unknown, expired or already-answered id, a `persist` that is not offered, or a `once` or `persist` for a request that was cut (`summary_cut`); nothing changes. |
 | `GET /` and the static files | | The workspace page. No token needed; no data. |
@@ -120,6 +124,16 @@ The snapshot does not carry the sandbox rule text, the harness file contents, or
 
 When the engine would run a call that needs a person's answer, it emits `approval.request` with a `request_id`, the tool, a summary, the reason, the risk (`in-project-undoable` or `leaves-sandbox-or-irreversible`), and the persist rules when they are offered. The browser answers with `POST /api/approval/{request_id}`. The `persist` choice is offered only where the engine offers it. Nothing is answered for the browser: if nobody answers within `--approval-timeout`, the engine records `approval.decision` with `decision: timeout` and the call is denied.
 
+## Model, access and AGENTS.md
+
+The two names below the message box are menus. They change this chat from the next message on, and the chats that open later. Chats that are open already keep theirs.
+
+- **Model.** The models that Ollama and LM Studio have now. The chat goes on with the new model; nothing is cleared. The choice is kept in `~/.sophon/app-settings.json` for the next start, unless `--model` or `--preset` names one. A cloud model shows only when the chat is on it already: use `/energy api` in the terminal to change to the cloud.
+- **Access.** Read only, Project only, Full access, and the sandboxes that the project defines. The choice lasts until Sophon closes: it is not kept in a file, because a command could change that file. The VM needs `/sandbox vm` in the terminal. A sandbox that the project locks to the model cannot be changed here. When a sandbox you chose no longer exists, new chats can only read.
+- **AGENTS.md.** When the project has one that you have not trusted, a bar above the message box offers to show it. Sophon follows it only after you say so. As with `/rules trust`, the project's own skills and Sophon settings then apply too. Details shows the file again and can stop it.
+
+While a turn runs, nothing can be changed. In the terminal the same is done with `/model`, `/sandbox` and `/rules`.
+
 ## Saved chats
 
 A chat is saved from its first message on, by `serve` and by the app. It is in the list again after a restart and goes on where it stopped: the transcript shows, and the model remembers what it knew. The list holds the chats of the project you are in. Point at a chat to rename or delete it.
@@ -128,7 +142,7 @@ A chat is saved from its first message on, by `serve` and by the app. It is in t
 - **Delete** removes the folder, the chat's [event logs](event-log.md) in the default log folder, and what the memory of past chats holds of it: turns, summaries, notes and sound clips. Facts that you promoted from it stay. Close the chat in the app before you delete it from the terminal. With `--memory-session` all chats share one memory, and that memory stays. `sophon-cli chats delete` looks in the default memory file, not in one named by `--memory-db`.
 - **After a crash** the transcript lacks at most the reply or command output that was in progress, and the turn shows as interrupted (`run.end` with status `closed`; an open approval gets a `deny` from source `closed`). The model remembers the turns that ended. When you quit in the middle of a turn, it also remembers your message.
 - **At most 8 chats are open at once.** The one that was not opened or used for the longest time closes when another one opens. It stays in the list.
-- A reopened chat uses the model and the sandbox that Sophon runs with now. Do not work in the same chat from two servers at once.
+- A reopened chat uses the model and the access level chosen last. Do not work in the same chat from two servers at once.
 - `SOPHON_SAVE_CHATS=0` turns saving off. Chats that were saved before then do not show. Delete then only closes a chat; the memory of past chats keeps its turns.
 
 From the terminal: `sophon-cli chats list`, `sophon-cli chats rename ID "New title"`, `sophon-cli chats delete ID`.

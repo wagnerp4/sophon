@@ -52,6 +52,7 @@ function renderFacts(list, facts) {
     ["Sandbox", facts.sandbox_profile || facts.sandbox_mode || "unknown"],
     ["Network", network],
     ["New files at root", facts.root_create && facts.root_create.allowed ? "allowed" : "not allowed"],
+    ["AGENTS.md", facts.rules?.found ? (facts.rules.trusted ? "followed" : "not followed") : "none"],
     ["Hooks", hookSummary(facts.hooks || [])],
   ];
   document.getElementById("folder").textContent = facts.project_root || "";

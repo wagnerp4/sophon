@@ -3,6 +3,7 @@
 
 import { ApiError, api, openEventStream, takeTokenFromLink } from "./api.js";
 import { renderChatList } from "./chats.js";
+import { accessLabel, accessRows, closeMenu, modelRows, openMenu, openRules } from "./controls.js";
 import { renderDetails } from "./details.js";
 import { applyRecord, emptyView, pendingApprovals, persistAllowed } from "./model.js";
 import { el, renderTerminal, renderTranscript, showQuestion, tickTimers } from "./render.js";
@@ -26,6 +27,7 @@ const state = {
   renderQueued: false,
   focusRequest: null,
   cardFocusedAt: 0,
+  rulesLater: new Set(), // projects whose AGENTS.md question was put off in this window
 };
 
 const handlers = {
@@ -82,6 +84,14 @@ function start() {
   for (const button of document.querySelectorAll("[data-prompt]")) {
     button.addEventListener("click", () => sendText(button.dataset.prompt));
   }
+  $("model-chip").addEventListener("click", () => chooseFrom("model-chip", "Model", modelRows, "model"));
+  $("access-chip").addEventListener("click", () => chooseFrom("access-chip", "What commands may do", accessRows, "access"));
+  $("rules-read").addEventListener("click", () => showRules());
+  $("rules-show").addEventListener("click", () => showRules());
+  $("rules-later").addEventListener("click", () => {
+    state.rulesLater.add(state.facts.get(state.currentId)?.rules?.root);
+    renderAll();
+  });
   document.addEventListener("keydown", onKey);
   loadSessions()
     .then(() => {
@@ -145,6 +155,7 @@ function closeStream() {
 async function select(id) {
   if (state.currentId === id) return;
   closeStream();
+  closeMenu();
   const selection = state.selection;
   state.currentId = id;
   if (!state.views.has(id)) state.views.set(id, Object.assign(emptyView(), { id }));
@@ -236,6 +247,47 @@ function answerApproval(requestId, decision) {
   });
 }
 
+// ---- Settings of the chat ----
+
+async function chooseFrom(chip, title, rows, kind) {
+  if (closeMenu()) return;
+  const id = state.currentId;
+  try {
+    const options = await api("GET", `/api/sessions/${encodeURIComponent(id)}/options`);
+    if (id !== state.currentId) return;
+    if (kind === "access" && options.access.locked) {
+      notice("This project's settings fix the access level for this model.");
+      return;
+    }
+    openMenu($(chip), title, rows(options), (name) => changeSetting(id, kind, { name }));
+  } catch (error) {
+    report(error);
+  }
+}
+
+async function showRules() {
+  const id = state.currentId;
+  try {
+    const { rules } = await api("GET", `/api/sessions/${encodeURIComponent(id)}/options`);
+    if (id !== state.currentId) return;
+    openRules($("rules"), rules, (trusted) => changeSetting(id, "rules", { root: rules.root, trusted }));
+  } catch (error) {
+    report(error);
+  }
+}
+
+async function changeSetting(id, kind, body) {
+  try {
+    const { facts } = await api("POST", `/api/sessions/${encodeURIComponent(id)}/${kind}`, body);
+    state.facts.set(id, facts);
+    renderAll();
+    $("message").focus();
+  } catch (error) {
+    report(error);
+    refreshFacts(id); // shows what is true now
+  }
+}
+
 // ---- Keys ----
 
 function onKey(event) {
@@ -252,6 +304,7 @@ function onKey(event) {
     }
     return;
   }
+  if ($("rules").open) return; // Esc closes the dialog; it must not also stop the turn
   const view = currentView();
   if (event.key === "Escape") {
     if (isRunning(view)) {
@@ -374,8 +427,11 @@ function renderSettings(facts) {
   $("branch").textContent = facts.branch || "";
   $("model-chip").textContent = facts.model || "No model";
   const profile = facts.sandbox_profile;
-  $("access-chip").textContent = profile === "full" ? "Full access" : profile ? `Sandbox: ${profile}` : "No sandbox profile";
+  $("access-chip").textContent = accessLabel(profile);
   $("access-chip").title = `Commands run ${profile === "full" ? "without a sandbox" : "in a sandbox"}; network ${facts.network ? "on" : "off"}`;
+  const rules = facts.rules || {};
+  $("rules-bar").hidden = !(rules.found && rules.enabled && !rules.trusted) || state.rulesLater.has(rules.root);
+  $("rules-show").hidden = !rules.found;
 }
 
 function focusApproval(requestId) {

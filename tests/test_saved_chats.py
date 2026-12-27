@@ -491,9 +491,14 @@ class EngineHistoryTests(unittest.TestCase):
 
     def test_the_memory_keeps_the_turns_under_the_id_of_the_chat(self) -> None:
         for named, expected in ((None, "ses_00000000000a"), ("mine", "mine")):
-            with mock.patch(
-                "cli.chat.prepare_chat_session_or_shell",
-                side_effect=lambda params: SimpleNamespace(messages=[], seen=params),
+            with (
+                mock.patch(
+                    "cli.chat.prepare_chat_session_or_shell",
+                    side_effect=lambda params: SimpleNamespace(
+                        messages=[], seen=params
+                    ),
+                ),
+                mock.patch("cli.serve.engine.start_with", return_value=""),
             ):
                 make = chat_engine_factory(_Params(memory_session=named))
                 engine = make(EventBus(chat_id="ses_00000000000a"), mock.Mock())

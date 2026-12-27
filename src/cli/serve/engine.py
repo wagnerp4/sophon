@@ -17,17 +17,23 @@ from typing import Any
 
 from cli.approval_registry import ApprovalRegistry
 from cli.serve.bus import EventBus
+from cli.serve.controls import Choices, change, options, rules_state, start_with
 from cli.serve.sessions import EngineFactory
 
 NOTE_EVENT = "chat.note"
 MESSAGE_EVENT = "message.user"
 
 
-def chat_engine_factory(params: object) -> EngineFactory:
+def chat_engine_factory(params: object, choices: Choices | None = None) -> EngineFactory:
     """A factory that builds a chat session from params (a ChatCliParams) for each new session.
 
     The session works in the project of the process's current folder, read when it is created: the
-    double-click app changes there once the user has picked a folder."""
+    double-click app changes there once the user has picked a folder. choices: what the user picks
+    in one chat, for the ones that start later."""
+    choices = choices or Choices()
+    named = getattr(params, "model", None)
+    if named or getattr(params, "preset", None):
+        choices.forget_kept()
 
     def factory(bus: EventBus, approvals: ApprovalRegistry) -> ChatSessionEngine:
         from cli.chat import prepare_chat_session_or_shell
@@ -51,7 +57,10 @@ def chat_engine_factory(params: object) -> EngineFactory:
         notes = _NoteSink()
         state.io = serve_io(notes)
         notes.state = state
-        return ChatSessionEngine(state)
+        note = start_with(state, choices, named)
+        if note:
+            notes(note)
+        return ChatSessionEngine(state, choices)
 
     return factory
 
@@ -118,9 +127,10 @@ def _git_branch(root: str) -> str | None:
 class ChatSessionEngine:
     """Runs turns and reports facts for one chat session. Satisfies cli.serve.sessions.SessionEngine."""
 
-    def __init__(self, state: object) -> None:
+    def __init__(self, state: object, choices: Choices | None = None) -> None:
         self._state = state
         self._ran = False
+        self._choices = choices or Choices()
 
     def begin_turn(self) -> None:
         self._state.turn_cancel.clear()  # type: ignore[attr-defined]
@@ -160,18 +170,27 @@ class ChatSessionEngine:
     def interrupt(self) -> None:
         self._state.turn_cancel.set()  # type: ignore[attr-defined]
 
+    def options(self) -> dict[str, Any]:
+        return options(self._state)
+
+    def change(self, kind: str, value: dict[str, Any]) -> None:
+        note = change(self._state, self._choices, kind, value)
+        events = self._state.events  # type: ignore[attr-defined]
+        if note and events is not None:
+            events.log.emit(NOTE_EVENT, data={"text": note})
+
     def facts(self) -> dict[str, Any]:
         from backend.energy.regime import ensure_energy
         from cli.chat_events import session_config
         from cli.hook_wiring import project_hooks_root
         from cli.hooks_commands import status_lines
+        from harness import ensure_harness
         from harness.sandbox_profile import root_create_request
 
         state = self._state
         root = str(getattr(state, "project_root", "") or "")
+        profile = ensure_harness(state).sandbox_profile  # for the model of now
         config = session_config(state)
-        harness = getattr(state, "harness", None)
-        profile = harness.sandbox_profile if harness is not None else None
         root_allowed, root_explicit = root_create_request(profile)
         energy = ensure_energy(state)
         return {
@@ -185,6 +204,7 @@ class ChatSessionEngine:
             "hooks": status_lines(project_hooks_root(state)),
             "project_root": root,
             "branch": _git_branch(root),
+            "rules": rules_state(state),
         }
 
     def close(self) -> None:

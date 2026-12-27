@@ -10,6 +10,7 @@ import os
 import secrets
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -143,11 +144,33 @@ def _loader(state: Any) -> RulesLoader:
     return loader
 
 
-def _build(state: Any) -> RulesBlock:
+def _build(state: Any, trusts: Callable[[Path], bool] | None = None) -> RulesBlock:
     open_path = getattr(state, "editor_open_path", None)
+    if trusts is not None:
+        return _loader(state).build(_start_dir(state), open_path, trusts)
     block = _loader(state).build(_start_dir(state), open_path, is_trusted)
     state.last_rules = block
     return block
+
+
+def rules_block(state: Any, *, as_trusted: bool = False) -> RulesBlock:
+    """The rules of the project the session works in, as they are now, followed or not. as_trusted:
+    what the model would get if they were followed; it changes nothing."""
+    return _build(state, (lambda _root: True) if as_trusted else None)
+
+
+def set_root_trust(root: Path, trusted: bool) -> str:
+    """Trust a repo's AGENTS.md, or stop to. Only for a person's own answer. "" or an error."""
+    if trusted and _has_control_chars(str(root)):
+        return "a path with control characters cannot be trusted"
+    key = _key(root)
+    if trusted and (key.strip() != key or key.splitlines() != [key]):
+        return (
+            "a folder with such a name cannot be kept in the list of trusted projects"
+        )
+    return (
+        _write_trusted_roots(add=key) if trusted else _write_trusted_roots(remove=key)
+    )
 
 
 def _untrusted_note() -> str:
@@ -155,10 +178,7 @@ def _untrusted_note() -> str:
 
     if active_io().takes_commands:
         return "rules: this repo has an AGENTS.md that is not trusted. /rules shows it; /rules trust loads it."
-    return (
-        "This project has an AGENTS.md that Sophon does not follow yet, because you have not trusted it. "
-        "To trust it, run sophon-cli chat in the project folder and type /rules trust."
-    )
+    return "This project has an AGENTS.md that Sophon does not follow yet, because you have not trusted it."
 
 
 def build_rules_block(state: Any) -> str | None:
