@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Protocol
 from urllib.parse import unquote
 
 from cli.serve.controls import ChangeRefused
@@ -29,6 +29,20 @@ from cli.serve.static import read_asset
 MAX_MESSAGE_CHARS = 16_000
 ANSWERABLE = ("once", "persist", "deny")
 _SSE_PING_S = 15.0
+
+
+class SwitchRefused(Exception):
+    """The app stays in its project. The text says why."""
+
+
+class Projects(Protocol):
+    """Only the native window has this: the projects it can go to."""
+
+    def options(self) -> dict[str, Any]: ...
+
+    def open_recent(self, path: str, hold: Callable[[], None]) -> bool: ...
+
+    def open_chosen(self, hold: Callable[[], None]) -> bool: ...
 
 
 @dataclass(frozen=True)
@@ -64,12 +78,14 @@ class ServeApp:
         port: int,
         store: SessionStore,
         on_quit: Callable[[], None] | None = None,
+        projects: Projects | None = None,
     ) -> None:
         self.token = token
         self.port = port
         self.store = store
         # Set only by the native window (sophon-cli app): plain serve has no quit route.
         self.on_quit = on_quit
+        self.projects = projects
 
     def handle(
         self,
@@ -100,6 +116,8 @@ class ServeApp:
             return self._approval(method, parts[1], headers, rfile)
         if parts == ["app", "quit"] and self.on_quit is not None:
             return self._quit(method, headers, rfile, self.on_quit)
+        if parts == ["app", "project"] and self.projects is not None:
+            return self._project(method, headers, rfile, self.projects)
         raise RequestRefused(404, "no such route")
 
     def _quit(
@@ -115,6 +133,39 @@ class ServeApp:
         read_json_body(rfile, headers)
         on_quit()
         return json_reply(200, {"ok": True})
+
+    def _project(
+        self,
+        method: str,
+        headers: Mapping[str, str],
+        rfile: BinaryIO,
+        projects: Projects,
+    ) -> Reply:
+        """The recent projects, or a change to one of them, or to one from the folder dialog."""
+        if method == "GET":
+            return json_reply(200, projects.options())
+        if method != "POST":
+            raise RequestRefused(405, "method not allowed")
+        check_json_post(headers, self.port)
+        path = read_json_body(rfile, headers).get("path")
+        if path is not None and not isinstance(path, str):
+            raise RequestRefused(400, "path must be text")
+        if any(session.running for session in self.store.all()):
+            raise RequestRefused(409, "a chat is still working; stop it first")
+        end = self.store.end_all  # a chat can start to work while the dialog is open
+        try:
+            opening = (
+                projects.open_chosen(end)
+                if path is None
+                else projects.open_recent(path, end)
+            )
+        except SwitchRefused as exc:
+            raise RequestRefused(409, str(exc)) from exc
+        except SessionBusy as exc:
+            raise RequestRefused(
+                409, "a chat is still working; stop it first"
+            ) from exc
+        return json_reply(200, {"opening": opening})
 
     def _static(self, method: str, path: str) -> Reply:
         if method != "GET":

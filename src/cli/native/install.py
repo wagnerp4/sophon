@@ -26,6 +26,7 @@ PNG_1024 = ASSETS_DIR / "sophon-1024.png"
 PNG_MACOS_1024 = ASSETS_DIR / "sophon-macos-1024.png"
 ICO = ASSETS_DIR / "sophon.ico"
 # Run by the environment's own interpreter; the snippet is the same entry point `sophon-cli` uses.
+# -P: the app works inside a project, and Python must not import modules from there.
 LAUNCH_SNIPPET = (
     "import sys; sys.argv = ['sophon-cli', 'app', '--launcher']; "
     "from sophon.cli.terminal import main; main()"
@@ -62,7 +63,7 @@ class LauncherSpec:
     version: str
 
     def launch_argv(self) -> list[str]:
-        return [str(self.python), "-c", LAUNCH_SNIPPET]
+        return [str(self.python), "-P", "-c", LAUNCH_SNIPPET]
 
 
 def posix_launcher_text(spec: LauncherSpec) -> str:
@@ -250,7 +251,7 @@ def windows_shortcut_request(
     windowless = target.with_name("pythonw.exe")
     if windowless.exists():
         target = windowless
-    arguments = f'-c "{LAUNCH_SNIPPET}"'
+    arguments = f'-P -c "{LAUNCH_SNIPPET}"'
     command = [
         "powershell",
         "-NoProfile",

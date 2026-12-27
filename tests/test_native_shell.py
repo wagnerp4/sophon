@@ -74,8 +74,9 @@ class FakeWindow:
     def show(self) -> None:
         self.shown = True
 
-    def load_html(self, html: str) -> None:
+    def load_html(self, html: str, base_uri: str = "file:///") -> None:
         self.html.append(html)
+        self.current_url = base_uri
 
     def create_file_dialog(
         self, dialog_type: object, directory: str = "", **_: object

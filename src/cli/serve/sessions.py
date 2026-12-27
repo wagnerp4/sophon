@@ -124,14 +124,18 @@ class Session:
                 raise SessionBusy(self.session_id)
             self._running = True
 
+    def resume(self) -> None:
+        """Take turns again after retire."""
+        with self._lock:
+            self._running = False
+
     def change(self, kind: str, value: dict[str, Any]) -> None:
         """Change a setting between turns. Raises SessionBusy during one, or ChangeRefused."""
         self.retire()
         try:
             self.engine.change(kind, value)
         finally:
-            with self._lock:
-                self._running = False
+            self.resume()
 
     def rename(self, title: str) -> None:
         with self._lock:
@@ -225,6 +229,7 @@ class SessionStore:
         )  # held while a session opens, closes or is deleted
         self._sessions: dict[str, Session] = {}
         self._count = 0
+        self._ended = False
 
     def create(self, title: str | None = None) -> Session:
         """A new session with its own bus, approvals and engine."""
@@ -282,6 +287,8 @@ class SessionStore:
     def _make_room(self) -> None:
         """Close the session that was idle longest when the limit is reached. Only a saved or an
         empty one: nothing is lost."""
+        if self._ended:
+            raise SessionLimit("Sophon is closing")
         sessions = self.all()
         if len(sessions) < self._max:
             return
@@ -360,6 +367,21 @@ class SessionStore:
                 # Its details are damaged, or the app went to another project.
                 self._chats.delete(session.chat)
             return session is not None or found is not None
+
+    def end_all(self) -> None:
+        """Take no more turns and no more sessions. Raises SessionBusy, and changes nothing, while a
+        turn runs."""
+        with self._changing:
+            retired: list[Session] = []
+            try:
+                for session in self.all():
+                    session.retire()
+                    retired.append(session)
+            except SessionBusy:
+                for session in retired:
+                    session.resume()
+                raise
+            self._ended = True
 
     def all(self) -> list[Session]:
         with self._lock:

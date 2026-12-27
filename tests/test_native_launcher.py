@@ -134,6 +134,8 @@ class LauncherTests(unittest.TestCase):
         window = self.webview.windows[0]
         self.assertTrue(window.shown)
         self.assertTrue(any("already open" in html for html in window.html))
+        window.events.loaded.handlers[-1]()  # the one that keeps links out
+        self.assertEqual(window.loads, [], "the app must not load over the message")
 
     def test_a_port_failure_shows_the_startup_error_window_and_exits_1(self) -> None:
         remember(self.recent, self.project)

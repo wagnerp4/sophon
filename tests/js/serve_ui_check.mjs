@@ -1,7 +1,7 @@
 // Checks the workspace page's pure modules: the event reducer and the SSE frame parser.
 // Run by tests/test_serve_ui_js.py when node is installed. Exits non-zero on the first failure.
 import assert from "node:assert/strict";
-import { accessLabel, accessRows, modelRows } from "../../src/cli/serve/static/js/controls.js";
+import { accessLabel, accessRows, modelRows, projectRows } from "../../src/cli/serve/static/js/controls.js";
 import { RUN_END, applyRecord, emptyView, pendingApprovals, persistAllowed } from "../../src/cli/serve/static/js/model.js";
 import { parseBlocks, parseInline } from "../../src/cli/serve/static/js/markdown.js";
 import { commandText, otherHost, renderTerminal, renderTranscript, showHidden, visibleItems } from "../../src/cli/serve/static/js/render.js";
@@ -321,6 +321,8 @@ function run(records) {
   assert.match(accessRows({ access: { profiles } })[0].detail, /No network/);
   assert.equal(accessLabel("full"), "Full access");
   assert.equal(accessLabel("constructor"), "Sandbox: constructor");
+  const projects = [{ path: "/a/one", name: "one", current: true }];
+  assert.deepEqual(projectRows({ projects }).map((row) => [row.value, row.label, row.current]), [["/a/one", "one", true], [null, "Choose a folder", false]]);
 }
 
 // A turn that a crash cut off is over, and can be continued.

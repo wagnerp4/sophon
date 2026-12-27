@@ -39,6 +39,9 @@ __all__ = [
 
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
+# In the click context: the environment from before a .env was read.
+START_ENV_KEY = "sophon.start_env"
+
 _recorded: Path | None = None
 _warned: set[str] = set()
 

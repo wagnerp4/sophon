@@ -3,7 +3,7 @@
 
 import { ApiError, api, openEventStream, takeTokenFromLink } from "./api.js";
 import { renderChatList } from "./chats.js";
-import { accessLabel, accessRows, closeMenu, modelRows, openMenu, openRules } from "./controls.js";
+import { accessLabel, accessRows, closeMenu, modelRows, openMenu, openRules, projectRows } from "./controls.js";
 import { renderDetails } from "./details.js";
 import { applyRecord, emptyView, pendingApprovals, persistAllowed } from "./model.js";
 import { el, renderTerminal, renderTranscript, showQuestion, tickTimers } from "./render.js";
@@ -58,6 +58,8 @@ function start() {
   if (new URLSearchParams(location.search).get("shell") === "app") {
     document.body.classList.add("native");
     document.body.classList.toggle("mac", ON_MAC);
+    $("project-card").disabled = false; // a browser page stays in the project that serve started in
+    $("project-card").addEventListener("click", () => chooseProject());
   }
   $("new-key").textContent = ON_MAC ? "⌘N" : "Ctrl N";
   $("composer").addEventListener("submit", (event) => {
@@ -265,6 +267,26 @@ async function chooseFrom(chip, title, rows, kind) {
   }
 }
 
+async function chooseProject() {
+  if (closeMenu()) return;
+  try {
+    openMenu($("project-card"), "Open another project", projectRows(await api("GET", "/api/app/project")), openProject);
+  } catch (error) {
+    report(error);
+  }
+}
+
+// Sophon starts again in the other folder, so this page goes away when the answer is yes.
+async function openProject(path) {
+  try {
+    const { opening } = await api("POST", "/api/app/project", path === null ? {} : { path });
+    if (opening) $("project").textContent = "Opening";
+  } catch (error) {
+    // A folder dialog can stay open longer than a request may take.
+    if (path !== null || error instanceof ApiError) report(error);
+  }
+}
+
 async function showRules() {
   const id = state.currentId;
   try {
@@ -422,7 +444,7 @@ function renderList() {
 function renderSettings(facts) {
   if (!facts) return;
   $("project").textContent = (facts.project_root || "").split(/[\\/]/).filter(Boolean).pop() || "No project";
-  $("project").title = facts.project_root || "";
+  $("project-card").title = facts.project_root || "";
   $("branch").hidden = !facts.branch;
   $("branch").textContent = facts.branch || "";
   $("model-chip").textContent = facts.model || "No model";
