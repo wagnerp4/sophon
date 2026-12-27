@@ -89,6 +89,10 @@
           <button type="button" class="setting" id="reasoning-chip" aria-haspopup="menu" aria-expanded="false" title="Choose how hard the model thinks" hidden></button>
           <button type="button" class="setting" id="context-chip" aria-haspopup="menu" aria-expanded="false" title="Choose how much of the chat the model can see at once" hidden></button>
           <button type="button" class="setting" id="access-chip" aria-haspopup="menu" aria-expanded="false"></button>
+          <button type="button" class="context-meter" id="context-meter" hidden>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.500"/><circle class="used" cx="8" cy="8" r="6.500" pathLength="100"/></svg>
+            <span id="context-used"></span>
+          </button>
           <button type="submit" class="send" id="send" aria-label="Send" title="Send (Enter)">
             <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3.500M3.800 7.500 8 3.300l4.200 4.200"/></svg>
           </button>

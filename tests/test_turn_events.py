@@ -407,9 +407,11 @@ class ContextSectionsTest(unittest.TestCase):
                 {"role": "system", "content": "sys"},
                 {"role": "user", "content": "hi"},
             ]
-            context_sections(state)
+            with mock.patch("cli.context_window.context_window", return_value=(8192, True)):
+                context_sections(state)
         (event,) = _events(buffer)
         self.assertEqual(event["type"], "context.sections")
+        self.assertEqual(event["data"]["window"], 8192)
         names = [item["name"] for item in event["data"]["sections"]]
         self.assertEqual(tuple(names), SECTION_NAMES)
         self.assertEqual(

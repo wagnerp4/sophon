@@ -39,6 +39,7 @@ export function emptyView() {
     round: 0,
     lastRun: null,
     context: null,
+    filled: 0, // tokens of the last request and its reply, as the model server counted them
     usage: null,
     checks: null,
     files: new Map(),
@@ -87,6 +88,7 @@ function applyMainRecord(view, record, data) {
     case "model.response": {
       view.partial = null;
       if (view.innerCalls.delete(record.span_id)) return view;
+      if (Number(data.prompt_tokens) > 0) view.filled = Number(data.prompt_tokens) + (Number(data.completion_tokens) || 0);
       const text = plainText(data.text);
       if (text.trim()) view.items.push({ kind: "assistant", id: record.seq, text, round: view.round });
       for (let index = 0; index < Math.min(Number(data.tool_calls) || 0, MAX_QUEUED); index += 1) {

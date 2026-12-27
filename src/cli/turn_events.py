@@ -237,17 +237,11 @@ def context_sections(state: object) -> None:
         return
     from cli.context_sections import build_report, tokenizer_counter
     from cli.context_tokens import section_texts
+    from cli.context_window import context_window
 
-    window = int(
-        getattr(getattr(state, "stats", None), "max_position_embeddings", 0) or 0
-    )
-    if not window:
-        from cli import chat
-
-        window = chat._context_length_for(state)  # type: ignore[arg-type]
     report = build_report(
         section_texts(state),  # type: ignore[arg-type]
-        window=window,
+        window=context_window(state)[0],
         counter=tokenizer_counter(getattr(state, "processor", None)),
     )
     events.log.emit(

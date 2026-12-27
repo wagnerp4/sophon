@@ -3,7 +3,7 @@
 
 import { ApiError, api, openEventStream, takeTokenFromLink } from "./api.js";
 import { renderChatList } from "./chats.js";
-import { accessLabel, accessRows, askCloud, closeMenu, contextLabel, contextRows, keyNote, modelRows, openMenu, openRules, projectRows, reasoningLabel, reasoningRows } from "./controls.js";
+import { accessLabel, accessRows, askCloud, closeMenu, contextLabel, contextRows, contextUse, keyNote, modelRows, openMenu, openRules, projectRows, reasoningLabel, reasoningRows } from "./controls.js";
 import { renderDetails } from "./details.js";
 import { applyRecord, emptyView, pendingApprovals, persistAllowed } from "./model.js";
 import { createReview } from "./review.js";
@@ -105,6 +105,7 @@ function start() {
   $("model-chip").addEventListener("click", () => chooseFrom("model-chip", "Model", modelRows, "model"));
   $("reasoning-chip").addEventListener("click", () => chooseFrom("reasoning-chip", "Thinking", reasoningRows, "reasoning"));
   $("context-chip").addEventListener("click", () => chooseFrom("context-chip", "Context size", contextRows, "context"));
+  $("context-meter").addEventListener("click", toggleDetails);
   $("access-chip").addEventListener("click", () => chooseFrom("access-chip", "What commands may do", accessRows, "access"));
   $("rules-read").addEventListener("click", () => showRules());
   $("rules-show").addEventListener("click", () => showRules());
@@ -478,12 +479,25 @@ function renderSettings(facts) {
   if (facts.reasoning?.offered) $("reasoning-chip").textContent = reasoningLabel(facts.reasoning);
   $("context-chip").hidden = !facts.context?.offered;
   if (facts.context?.offered) $("context-chip").textContent = contextLabel(facts.context);
+  renderMeter(facts.context);
   const profile = facts.sandbox_profile;
   $("access-chip").textContent = accessLabel(profile);
   $("access-chip").title = `Commands run ${profile === "full" ? "without a sandbox" : "in a sandbox"}; network ${facts.network ? "on" : "off"}`;
   const rules = facts.rules || {};
   $("rules-bar").hidden = !(rules.found && rules.enabled && !rules.trusted) || state.rulesLater.has(rules.root);
   $("rules-show").hidden = !rules.found;
+}
+
+function renderMeter(context) {
+  const meter = $("context-meter");
+  meter.hidden = !context?.window;
+  if (meter.hidden) return;
+  const use = contextUse(currentView()?.filled || 0, context);
+  $("context-used").textContent = use.text;
+  meter.className = `context-meter ${use.level}`;
+  meter.style.setProperty("--share", use.share.toFixed(1));
+  meter.title = use.title;
+  meter.setAttribute("aria-label", `Context: ${use.title}`);
 }
 
 function focusApproval(requestId) {

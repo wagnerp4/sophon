@@ -17,6 +17,7 @@ from http.client import HTTPException
 from backend.cancellable import raise_if_cancelled, read_response
 
 _TIMEOUT_S = 3.0
+_SHOW_WAIT_S = 1.0
 _UNLOAD_WAIT_S = 5.0
 _POLL_S = 0.05
 _FAILURES = (OSError, HTTPException, ValueError, RecursionError)
@@ -68,6 +69,33 @@ def note_loaded(base_url: str, model: str, tokens: int) -> None:
         asked, chosen, times = _settled.get(key, (0, 0, 0))
         again = (asked, chosen) == (tokens, loaded)
         _settled[key] = (tokens, loaded, min(times + 1, _SURE) if again else 1)
+
+
+def loaded_context(model: str) -> int | None:
+    """The size the model is loaded with now. None: it is not loaded, or the server does not say
+    within a second. This is only for showing, so nobody should wait for a server that hangs."""
+    from backend.ollama.backend import ollama_base_url
+
+    found: list[int | None] = []
+
+    def ask() -> None:
+        try:
+            found.append(_loaded_context(ollama_base_url(), model))
+        except _FAILURES:
+            pass
+
+    worker = threading.Thread(target=ask, name="sophon-loaded-context", daemon=True)
+    worker.start()
+    worker.join(_SHOW_WAIT_S)
+    return found[0] if found else None
+
+
+def settled_context(model: str, tokens: int) -> int:
+    """The size the server really used when it was last asked for tokens."""
+    from backend.ollama.backend import ollama_base_url
+
+    asked, chosen, _ = _settled.get((ollama_base_url(), model), (0, 0, 0))
+    return chosen if asked == tokens else tokens
 
 
 def _loaded_context(base_url: str, model: str) -> int | None:
