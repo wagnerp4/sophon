@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import threading
 from collections.abc import Callable
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -28,6 +29,7 @@ from cli.serve.controls import (
 from cli.serve.sessions import EngineFactory
 
 NOTE_EVENT = "chat.note"
+_ONE_MAP = threading.Lock()  # reading a large project keeps a processor busy for up to a minute
 MESSAGE_EVENT = "message.user"
 
 
@@ -156,6 +158,18 @@ class ChatSessionEngine:
         from integrations.github.pulls import open_pulls
 
         return [redact_value({**asdict(pull), "body": ""}) for pull in open_pulls(self._root())]
+
+    def code_map(self) -> dict[str, Any]:
+        """The numbers of the project's code files, for the Map view. Raises DiffError."""
+        from cli.code_map import read_map
+
+        with _ONE_MAP:
+            found = read_map(self._root())
+        files = [
+            [file.path, file.lines, file.commits, file.complexity, file.estimated]
+            for file in found.files
+        ]
+        return {"name": found.name, "since": found.since, "cut": found.cut, "files": files}
 
     def review_task(self, source: str, focus: str) -> tuple[str, str]:
         """The message that asks the model for a review, and what the chat shows for it."""

@@ -7,6 +7,7 @@ import { accessLabel, accessRows, askCloud, closeMenu, contextLabel, contextRows
 import { renderDetails } from "./details.js";
 import { applyRecord, emptyView, pendingApprovals, persistAllowed } from "./model.js";
 import { createReview } from "./review.js";
+import { createMap } from "./map.js";
 import { el, renderTerminal, renderTranscript, showQuestion, tickTimers } from "./render.js";
 
 const $ = (id) => document.getElementById(id);
@@ -45,6 +46,16 @@ const review = createReview({
   report: (error) => report(error),
 });
 
+const map = createMap({
+  get: (path) => api("GET", `/api/sessions/${encodeURIComponent(state.currentId)}/${path}`),
+  ask: (text) => {
+    const message = $("message");
+    message.value = message.value.trim() ? `${message.value}\n${text}` : text;
+    setMode("workspace");
+    fitMessage();
+  },
+});
+
 const handlers = {
   answer: (requestId, decision) => answerApproval(requestId, decision),
   continue: () => sendText("Continue from where you stopped."),
@@ -81,7 +92,9 @@ function start() {
     event.preventDefault();
     if (state.mode === "review") return review.ask();
     const text = message.value.trim();
-    if (text) sendText(text);
+    if (!text) return;
+    if (state.mode === "map") setMode("workspace"); // the reply shows there
+    sendText(text);
   });
   message.addEventListener("input", fitMessage);
   message.addEventListener("keydown", (event) => {
@@ -114,6 +127,7 @@ function start() {
     renderAll();
   });
   review.start();
+  map.start();
   document.addEventListener("keydown", onKey);
   loadSessions()
     .then(() => {
@@ -417,11 +431,13 @@ function renderAll() {
   if (!view) return;
   const terminal = state.mode === "terminal";
   const reviewing = state.mode === "review";
+  const mapping = state.mode === "map";
   $("review").hidden = !reviewing;
+  $("map").hidden = !mapping;
   $("message").placeholder = reviewing ? "What should the review look at in particular? (optional)" : "Message Sophon";
   const empty = view.items.length === 0 && !view.running;
-  $("welcome").hidden = terminal || reviewing || !empty;
-  $("transcript").hidden = terminal || reviewing || empty;
+  $("welcome").hidden = terminal || reviewing || mapping || !empty;
+  $("transcript").hidden = terminal || reviewing || mapping || empty;
   $("terminal-view").hidden = !terminal;
   if (terminal) renderTerminal($("terminal-view"), view);
   else renderTranscript($("transcript"), view, handlers);
@@ -527,12 +543,13 @@ function toggleDetails() {
 }
 
 function setMode(mode) {
-  state.mode = ["terminal", "review"].includes(mode) ? mode : "workspace";
+  state.mode = ["terminal", "review", "map"].includes(mode) ? mode : "workspace";
   if (state.mode === "review") review.show(state.facts.get(state.currentId)?.project_root);
   for (const button of document.querySelectorAll("[data-view]")) {
     button.setAttribute("aria-selected", String(button.dataset.view === state.mode));
   }
   renderAll();
+  if (state.mode === "map") map.show(state.facts.get(state.currentId)?.project_root);
   // An approval that came while the chat was hidden has the focus now.
   if (!document.activeElement?.closest(".approval")) $("message").focus();
 }

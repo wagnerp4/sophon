@@ -11,6 +11,8 @@ sophon-cli map [FOLDER] [--since DATE] [--limit N] [--json] [--svg FILE]
 - `--json` prints every file: `path`, `lines`, `commits`, `complexity`, `estimated`. Beside `files` stand `name`, `since` and `cut`, which is `true` when not everything was read.
 - `--svg` draws the code as a city. Folders are districts and files are blocks: the ground is the lines, the height the commits and the color the complexity. Opened in a browser, a block shows its numbers when you point at it. An existing file is replaced; a link is refused.
 
+The app shows the same city in its [Map tab](serve.md#map), where you can turn it.
+
 FOLDER must be in a git checkout. Without it, the current folder is used.
 
 ## What is counted

@@ -96,6 +96,7 @@ All paths are under `/api`. Replies are JSON unless noted. Every API request nee
 | `POST /api/sessions/{id}/rules` | `{"root": "...", "trusted": bool}` | The same. `root` must be the project that `options` named. |
 | `GET /api/sessions/{id}/review?source=S` | | `{source, title, note, cut, files}`: what changed. `S` is `changes`, `branch` or `pr:NUMBER`. Only `pr:NUMBER` asks GitHub. `400` with the reason when it cannot be read. |
 | `GET /api/sessions/{id}/pulls` | | `{"pulls": [{number, title, author, branch, base, draft, body}]}`, the open ones on GitHub, at most 50. `body` is always empty here. |
+| `GET /api/sessions/{id}/map` | | `{name, since, cut, files}`: the project's code files. A file is `[path, lines, commits, complexity, estimated]`. `400` with the reason when it cannot be read. |
 | `POST /api/sessions/{id}/review` | `{"source": "changes", "focus": "..."}` (`focus` is optional) | `202 {"turn": n}`: the model reviews the change. `409` while a turn runs. |
 | `POST /api/sessions/{id}/interrupt` | `{}` | `200 {"running": bool}`. Ends a running model request, denies waiting approvals, and stops the turn before its next step; the run then ends as `cancelled`. |
 | `POST /api/approval/{request_id}` | `{"decision": "once" \| "persist" \| "deny"}` | `200 {"ok": true}`. `404` for an unknown, expired or already-answered id, a `persist` that is not offered, or a `once` or `persist` for a request that was cut (`summary_cut`); nothing changes. |
@@ -151,6 +152,16 @@ The Review tab shows what changed, in one column or side by side, and asks the m
 - Nothing is written: no file changes, no comment on GitHub. Private keys, bearer tokens and keys that start like those of GitHub, OpenAI, Anthropic or Hugging Face are masked; other secrets are not recognized. Of a private key only the key's characters are hidden, and code around it stays visible. A long name or path next to a key's marks can look like a part of it, so look at the file when `[redacted]` stands in code. A key that is wrapped in an unusual way can still show. A pull request can come from a stranger, so the model is told to treat it as data, hidden characters in it are written out, and an `@name` in it attaches no file (nor does one in what you type for a review); with **Read only** access its commands cannot write files either.
 
 In the terminal: `/review`, `/review branch` and `/review pr 12` ask the model. `sophon-cli review [changes | branch | pr 12] [--patch]` only shows what changed.
+
+## Map
+
+The Map tab shows the project's code as a city that you can turn. Folders are districts and files are blocks: the ground is the lines, the height the commits of the last 12 months, and the color the complexity. [Code map](code-map.md) says how these are counted.
+
+- **Look around.** Drag to turn, scroll to zoom, and drag with Shift to move. With the keyboard, the arrow keys turn and `+` and `-` zoom. From above shows every file; choose it again to go back.
+- **Look at first** lists the 40 files that are complex and change often, in the order of `sophon-cli map`. Choose a file there or in the city to mark it and see its numbers. **Ask about this file** writes a question into the message box; nothing is sent until you send it.
+- The code is read when you open the tab for the first time, up to a minute for a very large project, and again when you choose Refresh. The project must be in a git checkout. The 3,000 largest files are drawn. Nothing leaves the machine.
+
+In the terminal: `sophon-cli map` prints the same numbers.
 
 ## Saved chats
 

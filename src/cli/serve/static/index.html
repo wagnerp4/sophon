@@ -38,6 +38,7 @@
         <button type="button" role="tab" id="tab-workspace" aria-selected="true" aria-controls="transcript" data-view="workspace">Chat</button>
         <button type="button" role="tab" id="tab-terminal" aria-selected="false" aria-controls="terminal-view" data-view="terminal">Terminal</button>
         <button type="button" role="tab" id="tab-review" aria-selected="false" aria-controls="review" data-view="review">Review</button>
+        <button type="button" role="tab" id="tab-map" aria-selected="false" aria-controls="map" data-view="map">Map</button>
       </div>
       <button type="button" class="icon-button" id="toggle-details" aria-expanded="false" aria-controls="details" aria-label="Details" title="Details">
         <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12v10H2ZM10 3v10"/></svg>
@@ -70,6 +71,34 @@
       <div class="review-body">
         <ul class="review-files" id="review-files" aria-label="Changed files"></ul>
         <div class="review-diff" id="review-diff" tabindex="0" aria-label="Changes"></div>
+      </div>
+    </section>
+    <section class="map" id="map" aria-label="Code map" hidden>
+      <div class="review-bar">
+        <span class="muted" id="map-sum"></span>
+        <button type="button" class="link-button" id="map-above" aria-pressed="false">From above</button>
+        <button type="button" class="link-button" id="map-in">Zoom in</button>
+        <button type="button" class="link-button" id="map-out">Zoom out</button>
+        <button type="button" class="link-button" id="map-reload">Refresh</button>
+      </div>
+      <p class="map-note muted" id="map-note" role="status"></p>
+      <div class="review-body" id="map-body" hidden>
+        <div class="map-side">
+          <h2>Look at first</h2>
+          <ul class="review-files" id="map-files" aria-label="Files that are complex and change often"></ul>
+        </div>
+        <div class="map-view">
+          <canvas id="map-canvas" tabindex="0" role="img" aria-label="The code as a city: every block is a file. Arrow keys turn it, plus and minus zoom."></canvas>
+          <div class="map-tip" id="map-tip" hidden></div>
+          <div class="map-card" id="map-card" hidden>
+            <div><strong id="map-card-name"></strong><span class="muted" id="map-card-facts"></span></div>
+            <button type="button" class="btn" id="map-ask">Ask about this file</button>
+          </div>
+          <div class="map-legend muted">
+            <span>Ground: lines</span><span id="map-since"></span>
+            <span class="map-colors">Color: simple <span class="map-ramp" id="map-ramp"></span> complex</span>
+          </div>
+        </div>
       </div>
     </section>
     <div class="terminal-view" id="terminal-view" aria-label="Terminal view" hidden></div>

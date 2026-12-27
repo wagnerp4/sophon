@@ -267,6 +267,10 @@ class ServeApp:
             return json_reply(202, {"turn": turn})
         if action in (["review"], ["pulls"]):
             return self._review(method, session, action[0], headers, rfile, query)
+        if action == ["map"]:
+            if method != "GET":
+                raise RequestRefused(405, "method not allowed")
+            return self._map(session)
         if action == ["options"]:
             if method != "GET":
                 raise RequestRefused(405, "method not allowed")
@@ -323,6 +327,14 @@ class ServeApp:
             raise RequestRefused(400, str(exc)) from exc
         except SessionBusy as exc:
             raise RequestRefused(409, "wait for the reply, or stop it first") from exc
+
+    def _map(self, session: Session) -> Reply:
+        from integrations.git_diff import DiffError
+
+        try:
+            return json_reply(200, session.engine.code_map())
+        except DiffError as exc:
+            raise RequestRefused(400, str(exc)) from exc
 
     def _change_session(
         self,
