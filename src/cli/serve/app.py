@@ -130,6 +130,8 @@ class ServeApp:
                 "id": s.session_id,
                 "title": s.title,
                 "running": s.running,
+                # A chat the page does not have open can still wait for an answer.
+                "asking": bool(s.approvals.pending_ids()),
                 "turns": s.turns,
             }
             for s in self.store.all()

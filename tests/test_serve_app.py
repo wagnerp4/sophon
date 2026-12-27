@@ -91,6 +91,7 @@ class ServeAppTests(unittest.TestCase):
         listing = json.loads(self.call("GET", "/api/sessions").body)["sessions"]
         self.assertEqual([s["id"] for s in listing], [session_id])
         self.assertEqual(listing[0]["title"], "one")
+        self.assertIs(listing[0]["asking"], False)
         snap = json.loads(self.call("GET", f"/api/sessions/{session_id}/snapshot").body)
         self.assertEqual(snap["facts"]["sandbox_profile"], "full")
         self.assertFalse(snap["session"]["running"])
@@ -160,6 +161,8 @@ class ServeAppTests(unittest.TestCase):
         session_id = self.new_session()
         self.call("POST", f"/api/sessions/{session_id}/messages", body={"text": "ask"})
         request_id = self._pending_request_id(session_id)
+        listing = json.loads(self.call("GET", "/api/sessions").body)["sessions"]
+        self.assertIs(listing[0]["asking"], True)
         self.assertIsInstance(
             self.call("POST", f"/api/approval/{request_id}", body={"decision": "once"}),
             Reply,
@@ -228,7 +231,7 @@ class ServeAppTests(unittest.TestCase):
             "GET", "/", {}, {"Host": f"127.0.0.1:{PORT}"}, io.BytesIO()
         )
         self.assertEqual(reply.status, 200)
-        self.assertIn(b"sophon serve", reply.body)
+        self.assertIn(b"<title>Sophon</title>", reply.body)
         for path in ("/index.html", "/../secrets", "/static/index.html", "/app.js"):
             with self.subTest(path=path):
                 with self.assertRaises(RequestRefused) as caught:

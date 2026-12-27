@@ -1,13 +1,17 @@
-// Wiring for the workspace page: sessions, the event stream, the composer, approvals and keys.
+// Wiring for the page: chats, the event stream, the message box, approvals and keys.
 // The page holds no rules and no settings of its own; every change is a request to the engine.
 
 import { ApiError, api, openEventStream, takeTokenFromLink } from "./api.js";
-import { applyRecord, emptyView, pendingApprovals, persistAllowed, RUN_END } from "./model.js";
-import { el, renderBanner, renderTerminal, renderTranscript, tickTimers } from "./render.js";
+import { renderDetails } from "./details.js";
+import { applyRecord, emptyView, pendingApprovals, persistAllowed } from "./model.js";
+import { el, renderTerminal, renderTranscript, showQuestion, tickTimers } from "./render.js";
 
 const $ = (id) => document.getElementById(id);
 const REFRESH_LIST_MS = 5000;
 const RENDER_BATCH_MS = 16;
+const TITLE_CHARS = 120;
+const STRAY_KEY_MS = 600;
+const ON_MAC = /Mac/.test(navigator.platform);
 
 const state = {
   sessions: [],
@@ -15,67 +19,73 @@ const state = {
   views: new Map(),
   facts: new Map(),
   stream: null,
+  selection: 0,
   streamState: "closed",
   mode: "workspace",
   renderQueued: false,
   focusRequest: null,
+  cardFocusedAt: 0,
 };
 
 const handlers = {
   answer: (requestId, decision) => answerApproval(requestId, decision),
-  stop: () => interrupt(),
   continue: () => sendText("Continue from where you stopped."),
 };
 
 function start() {
+  const message = $("message");
   if (!takeTokenFromLink()) {
     notice("Open the link that sophon-cli serve printed. It carries the token this page needs.");
-    $("composer").querySelector("textarea").disabled = true;
+    message.disabled = true;
     $("send").disabled = true;
     return;
   }
   // The native window (sophon-cli app) loads the same page with ?shell=app.
   if (new URLSearchParams(location.search).get("shell") === "app") {
     document.body.classList.add("native");
-    // macOS quits with Cmd+Q from the app menu; elsewhere the page offers Ctrl+Q.
-    if (!/Mac/.test(navigator.platform)) {
-      document.addEventListener("keydown", (event) => {
-        if (event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "q") {
-          event.preventDefault();
-          api("POST", "/api/app/quit", {}).catch((error) => notice(error.message));
-        }
-      });
-    }
+    document.body.classList.toggle("mac", ON_MAC);
   }
+  $("new-key").textContent = ON_MAC ? "⌘N" : "Ctrl N";
   $("composer").addEventListener("submit", (event) => {
     event.preventDefault();
-    const text = $("message").value.trim();
+    const text = message.value.trim();
     if (text) sendText(text);
   });
-  $("message").addEventListener("keydown", (event) => {
+  message.addEventListener("input", fitMessage);
+  message.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
       $("composer").requestSubmit();
     }
   });
   $("interrupt").addEventListener("click", () => interrupt());
-  $("new-session").addEventListener("click", () => createSession());
-  for (const button of document.querySelectorAll(".view-switch [data-view]")) {
+  $("new-session").addEventListener("click", () => newChat());
+  $("notice-close").addEventListener("click", () => {
+    $("notice").hidden = true;
+  });
+  $("toggle-details").addEventListener("click", toggleDetails);
+  for (const button of document.querySelectorAll("[data-view]")) {
     button.addEventListener("click", () => setMode(button.dataset.view));
   }
+  for (const button of document.querySelectorAll("[data-prompt]")) {
+    button.addEventListener("click", () => sendText(button.dataset.prompt));
+  }
   document.addEventListener("keydown", onKey);
-  loadSessions().then(() => {
-    if (state.sessions.length === 0) return createSession();
-    return select(state.sessions[0].id);
-  }).catch((error) => report(error));
+  loadSessions()
+    .then(() => (state.sessions.length === 0 ? createSession() : select(state.sessions[0].id)))
+    .catch(report);
+  // A missed refresh is retried by the next one; the stream reports a server that is gone.
   setInterval(() => loadSessions().catch(() => {}), REFRESH_LIST_MS);
   setInterval(() => tickTimers(document), 1000);
 }
 
+// ---- Chats ----
+
 async function loadSessions() {
   const data = await api("GET", "/api/sessions");
   state.sessions = data.sessions;
-  renderRail();
+  renderList();
+  renderStatus();
 }
 
 async function createSession() {
@@ -84,30 +94,38 @@ async function createSession() {
   await select(created.id);
 }
 
+// An empty chat is reused, so New chat does not pile up empty ones.
+function newChat() {
+  const empty = state.sessions.find((session) => {
+    const view = state.views.get(session.id); // newer than the list, which is up to 5 s old
+    return session.turns === 0 && !session.running && !(view && (view.running || view.items.length > 0));
+  });
+  (empty ? select(empty.id) : createSession()).then(() => $("message").focus()).catch(report);
+}
+
 async function select(id) {
   if (state.currentId === id) return;
   if (state.stream) state.stream.close();
+  state.stream = null;
+  state.streamState = "closed";
+  state.selection += 1;
+  const selection = state.selection;
   state.currentId = id;
-  if (!state.views.has(id)) state.views.set(id, emptyView());
-  const view = state.views.get(id);
+  if (!state.views.has(id)) state.views.set(id, Object.assign(emptyView(), { id }));
   renderAll();
-  try {
-    const snapshot = await api("GET", `/api/sessions/${encodeURIComponent(id)}/snapshot`);
-    state.facts.set(id, snapshot.facts);
-  } catch (error) {
-    report(error);
-  }
-  if (state.currentId !== id) return;
+  $("message").focus();
+  await refreshFacts(id);
+  if (state.selection !== selection) return; // another chat was chosen meanwhile, or this one again
   state.stream = openEventStream(
     id,
-    view.seq,
+    state.views.get(id).seq,
     (frame) => onFrame(id, frame),
     (streamState) => {
+      if (state.selection !== selection) return;
       state.streamState = streamState;
       renderStatus();
     },
   );
-  renderAll();
 }
 
 function onFrame(id, frame) {
@@ -115,15 +133,17 @@ function onFrame(id, frame) {
   if (!view) return;
   if (frame.event === "gap") {
     view.gap = true;
-    notice("Some earlier events were dropped from the server's buffer. The transcript may be incomplete.");
+    if (id === state.currentId) scheduleRender();
     return;
   }
   const record = frame.data;
   applyRecord(view, record);
-  if (record.type === "approval.request" && state.currentId === id) {
-    state.focusRequest = String(record.data.request_id);
+  if (record.type === "approval.request") state.focusRequest = String(record.data.request_id);
+  if (record.type === "turn.end") {
+    if (id === state.currentId) $("notice").hidden = true;
+    refreshFacts(id);
+    loadSessions().catch(report);
   }
-  if (record.type === "run.end") refreshFacts(id);
   if (id === state.currentId) scheduleRender();
 }
 
@@ -137,19 +157,25 @@ async function refreshFacts(id) {
   }
 }
 
+// ---- Requests ----
+
 function sendText(text) {
   if (!state.currentId) return;
   if (text.startsWith("/")) {
-    notice("Slash commands run in the terminal, not in the browser.");
+    notice("Slash commands work in the terminal (sophon-cli chat), not here yet.");
     return;
   }
+  $("notice").hidden = true;
   api("POST", `/api/sessions/${encodeURIComponent(state.currentId)}/messages`, { text })
     .then(() => {
       if ($("message").value.trim() === text) $("message").value = "";
+      fitMessage();
+      $("message").focus();
+      $("transcript").scrollTop = $("transcript").scrollHeight;
     })
     .catch((error) => {
       if (error instanceof ApiError && error.status === 409) {
-        notice("Sophon is still working on the last message. Press Esc to stop it first.");
+        notice("Sophon is still working on the last message. Stop it first, or wait for the reply.");
       } else {
         report(error);
       }
@@ -158,39 +184,79 @@ function sendText(text) {
 
 function interrupt() {
   if (!state.currentId) return;
+  $("run-status").textContent = "Stopping";
   api("POST", `/api/sessions/${encodeURIComponent(state.currentId)}/interrupt`, {}).catch(report);
+  $("message").focus();
 }
 
 function answerApproval(requestId, decision) {
+  $("message").focus();
   api("POST", `/api/approval/${encodeURIComponent(requestId)}`, { decision }).catch((error) => {
     if (error instanceof ApiError && error.status === 404) {
-      notice("That approval is already answered, or it timed out and was denied.");
+      notice("That question is already answered, or it timed out and was denied.");
     } else {
       report(error);
     }
   });
 }
 
+// ---- Keys ----
+
 function onKey(event) {
+  const command = ON_MAC ? event.metaKey : event.ctrlKey;
+  const letter = event.key.toLowerCase();
+  if (command && !event.altKey && !event.shiftKey) {
+    if (letter === "n") {
+      event.preventDefault();
+      newChat();
+    } else if (letter === "q" && !ON_MAC && document.body.classList.contains("native")) {
+      // macOS quits with Cmd+Q from the app menu; elsewhere the page offers Ctrl+Q.
+      event.preventDefault();
+      api("POST", "/api/app/quit", {}).catch(report);
+    }
+    return;
+  }
+  const view = currentView();
   if (event.key === "Escape") {
-    const view = currentView();
-    if (view && view.running) {
+    if (isRunning(view)) {
       event.preventDefault();
       interrupt();
     }
     return;
   }
-  if (!["1", "2", "3"].includes(event.key)) return;
-  if (event.target.closest && event.target.closest("textarea, input")) return;
   const card = event.target.closest ? event.target.closest(".approval") : null;
-  if (!card || card.dataset.state !== "pending") return;
-  const view = currentView();
-  const item = view && pendingApprovals(view).find((entry) => entry.requestId === card.dataset.requestId);
+  const item = card && view && pendingApprovals(view).find((entry) => entry.requestId === card.dataset.requestId);
   if (!item) return;
-  const decision = { 1: "once", 2: persistAllowed(item) ? "persist" : null, 3: "deny" }[event.key];
+  // The card takes the focus by itself. A sentence already under way goes on in the message box.
+  if (Date.now() - state.cardFocusedAt < STRAY_KEY_MS) {
+    if (event.key.length === 1) {
+      event.preventDefault();
+      $("message").value += event.key;
+      $("message").focus();
+      fitMessage();
+    }
+    return;
+  }
+  const decision = { 1: item.cut ? null : "once", 2: persistAllowed(item) ? "persist" : null, 3: "deny" }[event.key];
   if (!decision) return;
   event.preventDefault();
+  if (decision !== "deny" && !inView(card.querySelector(".actions"))) {
+    notice("This command is longer than the view. Scroll to its end before you allow it.");
+    return;
+  }
   answerApproval(item.requestId, decision);
+}
+
+function inView(node) {
+  return node.getBoundingClientRect().top < $("transcript").getBoundingClientRect().bottom;
+}
+
+// ---- Rendering ----
+
+// After a gap the view can take a subagent's turn for the main one; the server's word counts too.
+function isRunning(view) {
+  if (!view) return false;
+  return view.running || (view.gap && Boolean(state.sessions.find((session) => session.id === view.id)?.running));
 }
 
 function currentView() {
@@ -210,187 +276,121 @@ function scheduleRender() {
 
 function renderAll() {
   const view = currentView();
-  const facts = state.currentId ? state.facts.get(state.currentId) : null;
-  renderRail();
-  if (view) {
-    if (state.mode === "terminal") {
-      renderTerminal($("terminal-view"), view);
-    } else {
-      renderTranscript($("transcript"), view, handlers);
-    }
-    renderBanner($("banner"), view, handlers);
-    renderInspector(view, facts);
-    if (state.focusRequest) focusApproval(state.focusRequest);
-  }
-  renderFacts(facts);
+  const facts = state.facts.get(state.currentId);
+  renderList();
+  renderSettings(facts);
+  if (!view) return;
+  const terminal = state.mode === "terminal";
+  const empty = view.items.length === 0 && !view.running;
+  $("welcome").hidden = terminal || !empty;
+  $("transcript").hidden = terminal || empty;
+  $("terminal-view").hidden = !terminal;
+  if (terminal) renderTerminal($("terminal-view"), view);
+  else renderTranscript($("transcript"), view, handlers);
+  if (!$("details").hidden) renderDetails(view, facts);
+  if (state.focusRequest) focusApproval(state.focusRequest);
   renderStatus();
 }
 
 function renderStatus() {
   const view = currentView();
-  const pill = $("run-pill");
-  let label = "Idle";
-  let stateName = "idle";
-  if (view && pendingApprovals(view).length > 0) {
-    label = "Needs your OK";
-    stateName = "attention";
-  } else if (view && view.running) {
-    label = `Running · round ${view.round}`;
-    stateName = "running";
-  } else if (view && view.lastRun) {
-    label = RUN_END[view.lastRun.status]?.title || view.lastRun.status;
-  }
-  if (state.streamState === "reconnecting") label += " · reconnecting";
-  pill.textContent = label;
-  pill.dataset.state = stateName;
-  $("interrupt").disabled = !(view && view.running);
+  const running = isRunning(view);
+  const asking = Boolean(view && pendingApprovals(view).length > 0);
+  const status = $("run-status");
+  const label = state.streamState === "reconnecting" ? "Reconnecting" : asking ? "Needs your answer" : running ? "Working" : "";
+  if (status.textContent !== label) status.textContent = label;
+  status.dataset.state = asking ? "attention" : running ? "running" : "idle";
+  $("interrupt").hidden = !running;
+  $("send").hidden = running;
+  $("title").textContent = chatTitle(state.sessions.find((session) => session.id === state.currentId));
+}
+
+// A chat is named after its first message.
+function chatTitle(session) {
+  const first = session && state.views.get(session.id)?.items.find((item) => item.kind === "user");
+  if (first) return first.text.replace(/\s+/g, " ").slice(0, TITLE_CHARS);
+  return session && session.turns > 0 ? session.title : "New chat";
+}
+
+function renderList() {
+  const rows = state.sessions.map((session) => {
+    const view = state.views.get(session.id);
+    // Only the open chat has a live stream; for the others the server's list is the truth.
+    const live = Boolean(view && view.seq > 0 && session.id === state.currentId && state.streamState === "live");
+    const asking = live ? pendingApprovals(view).length > 0 : session.asking;
+    const running = live ? isRunning(view) : session.running;
+    const button = el("button", "", chatTitle(session));
+    button.type = "button";
+    button.title = button.textContent;
+    button.dataset.state = asking ? "attention" : running ? "running" : "idle";
+    if (asking || running) button.appendChild(el("span", "visually-hidden", asking ? " (needs your answer)" : " (working)"));
+    if (session.id === state.currentId) button.setAttribute("aria-current", "true");
+    button.addEventListener("click", () => select(session.id).catch(report));
+    const item = el("li");
+    item.appendChild(button);
+    return item;
+  });
+  const list = $("session-list");
+  const signature = JSON.stringify(state.sessions.map((s, i) => [s.id, s.id === state.currentId, rows[i].textContent, rows[i].firstChild.dataset.state]));
+  if (list.signature === signature) return; // keeps the keyboard focus on the list
+  list.signature = signature;
+  list.replaceChildren(...rows);
+}
+
+function renderSettings(facts) {
+  if (!facts) return;
+  $("project").textContent = (facts.project_root || "").split(/[\\/]/).filter(Boolean).pop() || "No project";
+  $("project").title = facts.project_root || "";
+  $("branch").hidden = !facts.branch;
+  $("branch").textContent = facts.branch || "";
+  $("model-chip").textContent = facts.model || "No model";
+  const profile = facts.sandbox_profile;
+  $("access-chip").textContent = profile === "full" ? "Full access" : profile ? `Sandbox: ${profile}` : "No sandbox profile";
+  $("access-chip").title = `Commands run ${profile === "full" ? "without a sandbox" : "in a sandbox"}; network ${facts.network ? "on" : "off"}`;
 }
 
 function focusApproval(requestId) {
   const card = document.querySelector(`.approval[data-request-id="${CSS.escape(requestId)}"]`);
-  const typing = document.activeElement === $("message") && $("message").value !== "";
-  if (card && !typing) {
-    card.focus({ preventScroll: false });
-    state.focusRequest = null;
+  if (!card) return;
+  state.focusRequest = null;
+  // Someone who is typing keeps the message box; the card is still there to click.
+  if ($("message").value === "" && document.activeElement !== card) {
+    card.focus({ preventScroll: true });
+    showQuestion($("transcript"), card);
+    state.cardFocusedAt = Date.now();
   }
 }
 
-function renderRail() {
-  const list = $("session-list");
-  const rows = state.sessions.map((session) => {
-    const item = el("li");
-    const button = el("button");
-    button.type = "button";
-    if (session.id === state.currentId) button.setAttribute("aria-current", "true");
-    button.appendChild(el("span", "title", session.title));
-    const status = el("span", "status", session.running ? "running" : "idle");
-    status.dataset.state = session.running ? "running" : "idle";
-    button.appendChild(status);
-    button.addEventListener("click", () => select(session.id));
-    item.appendChild(button);
-    return item;
-  });
-  list.replaceChildren(...rows);
+function fitMessage() {
+  const message = $("message");
+  message.style.height = "auto";
+  message.style.height = `${message.scrollHeight}px`;
 }
 
-function renderFacts(facts) {
-  const project = facts && facts.project_root ? facts.project_root.split("/").filter(Boolean).pop() : "";
-  $("project").textContent = project || "sophon";
-  const branch = $("branch");
-  branch.hidden = !(facts && facts.branch);
-  branch.textContent = facts && facts.branch ? `/ ${facts.branch}` : "";
-  const profile = facts && facts.sandbox_profile ? facts.sandbox_profile : "no profile";
-  const network = facts && facts.network === true ? "net on" : "net off";
-  $("sandbox-chip").textContent = `sandbox ${profile} · ${network}`;
-  $("composer-sandbox").textContent = `sandbox ${profile}`;
-  $("energy-chip").textContent = `energy ${facts && facts.energy ? facts.energy.regime : "local"}`;
-  $("model-chip").textContent = facts && facts.model ? facts.model : "no model selected";
-  renderSessionFacts(facts);
-}
-
-function renderSessionFacts(facts) {
-  const list = $("session-facts");
-  if (!facts) {
-    list.replaceChildren();
-    return;
-  }
-  const pairs = [
-    ["Backend", facts.backend || "none"],
-    ["Model", facts.model || "none"],
-    ["Sandbox", `${facts.sandbox_mode || "?"} · ${facts.sandbox_profile || "none"}`],
-    ["Network", facts.network === true ? "On" : facts.network === false ? "Off" : "Unknown"],
-    ["New files at root", facts.root_create && facts.root_create.allowed ? "Allowed" : "Strict"],
-    ["Hooks", hookSummary(facts.hooks || [])],
-  ];
-  const nodes = [];
-  for (const [label, value] of pairs) {
-    nodes.push(el("dt", "", label), el("dd", "", value));
-  }
-  list.replaceChildren(...nodes);
-}
-
-// The hook status lines end with one line per hook: "approved: ..." or "NOT approved: ...".
-function hookSummary(lines) {
-  const approved = lines.filter((line) => /^\s*approved:/.test(line)).length;
-  const waiting = lines.filter((line) => /^\s*NOT approved:/.test(line)).length;
-  if (approved === 0 && waiting === 0) return "none in this repo";
-  return `${approved} approved${waiting ? `, ${waiting} not approved` : ""}`;
-}
-
-function renderInspector(view) {
-  renderContext(view.context);
-  renderChecks(view.checks);
-  renderChanges(view.files);
-}
-
-function renderContext(context) {
-  const box = $("context");
-  if (!context) {
-    box.replaceChildren(el("p", "muted", "No turn has finished yet."));
-    return;
-  }
-  const span = Math.max(1, Number(context.window) || 1);
-  const total = Number(context.total) || 0;
-  const share = Math.round((total / span) * 100);
-  const lines = [el("p", "bar-total", `${kTokens(total)} of ${kTokens(span)} · ${share}%`)];
-  const list = el("div", "bars");
-  for (const section of context.sections || []) {
-    const line = el("div", "bar-line");
-    line.appendChild(el("span", "", section.name));
-    line.appendChild(el("span", "mono", kTokens(section.tokens)));
-    const bar = el("div", "bar");
-    const fill = el("span");
-    fill.style.setProperty("--w", `${Math.min(100, (Number(section.tokens) / span) * 100).toFixed(1)}%`);
-    bar.appendChild(fill);
-    line.appendChild(bar);
-    list.appendChild(line);
-  }
-  lines.push(list);
-  if (context.method) lines.push(el("p", "muted", `Counted by ${context.method}.`));
-  box.replaceChildren(...lines);
-}
-
-// completion.check carries counts, not a list: how many checks ran, and how the gate ended.
-function renderChecks(checks) {
-  if (!checks) return;
-  const outcome = String(checks.outcome || "unknown");
-  const line = `${checks.checks ?? 0} of ${checks.max_checks ?? "?"} checks run · ${outcome}`;
-  $("checks").replaceChildren(el("p", "", line));
-}
-
-function renderChanges(files) {
-  const list = $("changes");
-  if (!files || files.size === 0) {
-    list.replaceChildren(el("li", "muted", "No files changed yet."));
-    return;
-  }
-  list.replaceChildren(...[...files.keys()].map((path) => el("li", "", path)));
-}
-
-function kTokens(count) {
-  return count >= 1000 ? `${(count / 1000).toFixed(1)}k` : String(count);
+function toggleDetails() {
+  const details = $("details");
+  details.hidden = !details.hidden;
+  $("shell").classList.toggle("with-details", !details.hidden);
+  $("toggle-details").setAttribute("aria-expanded", String(!details.hidden));
+  renderAll();
 }
 
 function setMode(mode) {
   state.mode = mode === "terminal" ? "terminal" : "workspace";
-  const layout = $("layout");
-  layout.dataset.view = state.mode;
-  $("transcript").hidden = state.mode === "terminal";
-  $("terminal-view").hidden = state.mode !== "terminal";
-  for (const button of document.querySelectorAll(".view-switch [data-view]")) {
+  for (const button of document.querySelectorAll("[data-view]")) {
     button.setAttribute("aria-selected", String(button.dataset.view === state.mode));
   }
   renderAll();
+  $("message").focus();
 }
 
 function notice(text) {
-  const box = $("notice");
-  box.textContent = text;
-  box.hidden = false;
+  $("notice-text").textContent = text;
+  $("notice").hidden = false;
 }
 
 function report(error) {
-  notice(error instanceof ApiError ? `${error.message} (${error.status})` : `Could not reach the server: ${error.message || error}`);
+  notice(error instanceof ApiError ? error.message : `Could not reach Sophon: ${error.message || error}`);
 }
 
 start();

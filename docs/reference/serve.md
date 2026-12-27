@@ -53,21 +53,22 @@ These hold for every request and are tested in `tests/test_serve_*.py`.
 
 The session works in the project `serve` or `app` was started in: the git repository that holds the current folder, or the folder itself. Its `AGENTS.md`, skills and hooks load only after `/rules trust`. Its `.sophon/harness.yaml` can always restrict (mode, sandbox, ask and deny rules), but its allow rules, a wider `workspace`, and the no-prompt VM sandbox count only for a trusted repository. What you forbid in the Sophon folder's own policy (deny and ask rules, mode, sandbox) also holds in every project you open; its allow rules do not carry over. Memory, local model folders, the spending caps and the spend ledger stay with the Sophon installation.
 
-The page at the top of the link has three columns: a sessions rail, the chat, and an inspector. The top bar shows the project and branch, the run status, the energy and sandbox settings, and a Workspace / Terminal switch.
+The page has a sidebar and the chat. The sidebar lists the chats, each named after its first message (a blue dot means it is working, an amber dot that it needs an answer), and shows the project and branch. The header has the Chat / Terminal switch and a button for the details panel. The model and the access level (full, or the sandbox profile) stand under the message box.
 
-- **Transcript.** Your messages and Sophon's replies are text. Tool calls show as rows: queued, running (with a live timer), done (with its time), failed (with the last lines of output), refused (with the sandbox's line, which says the call will not be run again), or not run (the run ended before the call started).
-- **Approvals.** A card asks for each call that needs a person's answer. Allow once, Always this exact command (only for the in-project, undoable risk, and only when the engine offers it), and Deny. A call that leaves the sandbox or cannot be undone has no "always" choice.
-- **Run end.** The banner names how the run ended, with the same words as `sophon-cli run`: Done, Finished, not verified, Cut off, Out of time, Out of rounds, Stopped by you, and so on. Some endings offer Continue, which sends a short message asking Sophon to pick up.
-- **Inspector.** Context by section (from the last finished turn), checks before done, this session's settings, and the files a write changed.
-- **Terminal view.** The same records as monospace lines, one line each. It does not change the session; switching back shows the same transcript.
+- **Transcript.** Replies show as markdown: headings, lists, tables, quotes, code blocks with a Copy button, and links, which open in the system browser and show their address on hover. A tool call is one line with its state and time; a click opens its output (the last 200 lines). A refused call holds the sandbox's line, which says the call will not be run again.
+- **Approvals.** A card asks for each call that needs a person's answer. It shows the whole command, the folder it runs in and the sandbox (a command over 16 000 characters cannot be shown in full and can only be denied); characters that could disguise a command are written out (`\u202e`). Allow once, Always allow (this exact command; only for the in-project, undoable risk, and only when the engine offers it), and Deny. A call that leaves the sandbox or cannot be undone has no "always" choice.
+- **Run end.** A run that did not complete says how it ended, with the same words as `sophon-cli run`: Finished, not verified, Cut off, Out of time, Out of rounds, Stopped by you, and so on. Some endings offer Continue, which sends a short message asking Sophon to pick up.
+- **Details.** Context by section (from the last finished turn), the files a write changed, the completion check when one ran, and this session's settings.
+- **Terminal view.** The same records as monospace lines. Approvals are answered in the Chat view. It does not change the session; switching back shows the same transcript.
 
-Keys: Enter sends, Shift+Enter is a newline, Esc stops a running turn, and 1, 2 or 3 answer an approval card that has the keyboard focus.
+Keys: Enter sends, Shift+Enter is a newline, Esc stops a running turn, and 1, 2 or 3 answer an approval card that has the keyboard focus. A new card takes the focus unless you are typing, and keys typed in the first moment go to the message box. A command longer than the view opens at its start, and 1 and 2 work only once its end is in view. Cmd+N (macOS) or Ctrl+N starts a new chat; in a browser, the browser may keep that key for itself.
 
 Limits of this version, stated plainly:
 
 - Stop closes a running model request at once, so the server stops generating, and denies an approval that is waiting. The local Hugging Face and MLX backends have no request to close: there, Stop takes effect before the next step. A command that is already running is not killed, and its output appears when it finishes; the engine does not stream tool output yet.
-- The checks panel says that the browser does not run the completion check. The check runs only in `sophon-cli run --completion-checks`.
-- Fonts are the system's own (Inter, Space Grotesk, JetBrains Mono when installed). Nothing is loaded from a CDN.
+- The page does not run the completion check. It runs only in `sophon-cli run --completion-checks`.
+- A reply appears when it is complete; the backends do not stream it yet.
+- Fonts are the system's own (San Francisco, Segoe UI, or what the desktop sets). Nothing is loaded from a CDN.
 
 ## API
 
@@ -75,7 +76,7 @@ All paths are under `/api`. Replies are JSON unless noted. Every API request nee
 
 | Method and path | Body | Reply |
 | --- | --- | --- |
-| `GET /api/sessions` | | `{"sessions": [{id, title, running, turns}]}` |
+| `GET /api/sessions` | | `{"sessions": [{id, title, running, asking, turns}]}`. `asking`: an approval waits for an answer. |
 | `POST /api/sessions` | `{"title": "..."}` (optional, 80 characters at most) | `201 {id, title}`. `409` at the session limit (8). |
 | `GET /api/sessions/{id}` | | `{id, title}` |
 | `POST /api/sessions/{id}/messages` | `{"text": "..."}`, 16 000 characters at most | `202 {"turn": n}`. `409` while a turn runs. `400` for an empty text or a slash command, which runs in the terminal only. |

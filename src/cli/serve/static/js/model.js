@@ -17,13 +17,22 @@ export const RUN_END = {
   "malformed-call": { title: "Malformed tool call", detail: "The model sent a tool call that could not be read.", actions: ["continue"] },
 };
 
+// Long texts arrive as { text, truncated, chars }, short ones as a string.
+export function plainText(value) {
+  if (value && typeof value === "object") return String(value.text ?? "");
+  return value === null || value === undefined ? "" : String(value);
+}
+
 export function emptyView() {
   return {
     items: [],
     toolByCall: new Map(),
     queued: [],
     approvalById: new Map(),
+    innerCalls: new Set(),
+    subagentSpans: new Set(),
     running: false,
+    stepAt: 0,
     round: 0,
     lastRun: null,
     context: null,
@@ -36,39 +45,52 @@ export function emptyView() {
 }
 
 export function applyRecord(view, record) {
-  if (typeof record.seq === "number") view.seq = Math.max(view.seq, record.seq);
+  if (typeof record.seq === "number") {
+    if (record.seq <= view.seq) return view; // a stream that reconnected may repeat records
+    view.seq = record.seq;
+  }
   const data = record.data || {};
+  if (isSubagentRecord(view, record)) return applySubagentRecord(view, record, data);
+  return applyMainRecord(view, record, data);
+}
+
+function applyMainRecord(view, record, data) {
   switch (record.type) {
     case "message.user":
-      view.items.push({ kind: "user", id: record.seq, text: String(data.text ?? "") });
+      view.items.push({ kind: "user", id: record.seq, text: plainText(data.text) });
       return view;
     case "turn.start":
       view.running = true;
+      view.stepAt = timeOf(record);
+      view.round = 0;
+      view.usage = null;
       view.lastRun = null;
       return view;
     case "model.request":
+      if (data.purpose && data.purpose !== "chat") {
+        // The advisor's reply or a compaction summary: not an answer to the user.
+        view.innerCalls.add(record.span_id);
+        return view;
+      }
       view.round += 1;
+      view.stepAt = timeOf(record);
       return view;
-    case "model.response":
-      if (data.text) view.items.push({ kind: "assistant", id: record.seq, text: String(data.text), round: view.round });
+    case "model.response": {
+      if (view.innerCalls.delete(record.span_id)) return view;
+      const text = plainText(data.text);
+      if (text.trim()) view.items.push({ kind: "assistant", id: record.seq, text, round: view.round });
       for (let index = 0; index < Number(data.tool_calls || 0); index += 1) {
         const placeholder = { kind: "tool", id: `${record.seq}-q${index}`, name: "tool call", args: {}, status: "queued" };
         view.queued.push(placeholder);
         view.items.push(placeholder);
       }
       return view;
-    case "tool.start": {
-      const name = String(data.name || "tool");
-      const args = data.arguments && typeof data.arguments === "object" ? data.arguments : {};
-      const placeholder = view.queued.shift();
-      const item = placeholder || { kind: "tool", id: record.span_id, name, args, status: "running" };
-      Object.assign(item, { id: record.span_id, name, args, status: "running", startedAt: Date.parse(record.ts) || Date.now() });
-      if (!placeholder) view.items.push(item);
-      view.toolByCall.set(record.span_id, item);
-      return view;
     }
+    case "tool.start":
+      return applyToolStart(view, record, data, view.queued.shift());
     case "tool.call":
-      return applyToolCall(view, record, data);
+      // A call that a guard stopped has no tool.start: it takes its placeholder here.
+      return applyToolCall(view, record, data, view.toolByCall.has(record.span_id) ? null : view.queued.shift());
     case "approval.request": {
       const item = {
         kind: "approval",
@@ -76,13 +98,17 @@ export function applyRecord(view, record) {
         requestId: String(data.request_id),
         tool: String(data.tool || "tool"),
         summary: String(data.summary || ""),
+        cut: data.summary_cut === true,
         reason: String(data.reason || ""),
         risk: String(data.risk || "leaves-sandbox-or-irreversible"),
         undo: String(data.undo || ""),
+        cwd: String(data.cwd || ""),
+        sandbox: String(data.sandbox_profile || ""),
         persistOffered: data.persist_offered === true,
         state: "pending",
         decision: null,
       };
+      for (const call of view.toolByCall.values()) call.waiting = true;
       view.items.push(item);
       view.approvalById.set(item.requestId, item);
       return view;
@@ -90,15 +116,17 @@ export function applyRecord(view, record) {
     case "approval.decision": {
       const item = view.approvalById.get(String(data.request_id));
       if (item) Object.assign(item, { state: "answered", decision: String(data.decision || "") , source: String(data.source || "") });
+      // The command starts now, not when the question was asked.
+      for (const call of view.toolByCall.values()) Object.assign(call, { waiting: false, startedAt: timeOf(record) });
       return view;
     }
     case "chat.note":
-      view.items.push({ kind: "note", id: record.seq, text: String(data.text ?? "") });
+      view.items.push({ kind: "note", id: record.seq, text: plainText(data.text) });
       return view;
     case "run.end":
       // A call the model asked for that never started did not run; the run is over.
       for (const placeholder of view.queued.splice(0)) placeholder.status = "not-run";
-      view.lastRun = { status: String(data.status || "completed"), rounds: data.rounds, toolCalls: data.tool_calls, error: data.error || null, seq: record.seq };
+      view.lastRun = { status: String(data.status || "completed"), rounds: data.rounds, toolCalls: data.tool_calls, error: data.error || null, seq: record.seq, elapsed: view.usage?.elapsed_s ?? null };
       view.items.push({ kind: "end", id: record.seq, ...view.lastRun });
       return view;
     case "turn.end":
@@ -118,19 +146,48 @@ export function applyRecord(view, record) {
   }
 }
 
-function applyToolCall(view, record, data) {
-  let item = view.toolByCall.get(record.span_id);
+function timeOf(record) {
+  return Date.parse(record.ts) || Date.now();
+}
+
+// A subagent has turns, model calls and answers of its own. They must not end or answer the turn
+// that started it, so only its tool calls are shown.
+function isSubagentRecord(view, record) {
+  return record.type === "subagent.start" || view.subagentSpans.has(record.parent_span_id);
+}
+
+function applySubagentRecord(view, record, data) {
+  if (record.type === "subagent.start" || record.type === "turn.start") view.subagentSpans.add(record.span_id);
+  else if (record.type.startsWith("approval.")) applyMainRecord(view, record, data); // never hide a question
+  else if (record.type === "tool.start") applyToolStart(view, record, data);
+  else if (record.type === "tool.call") applyToolCall(view, record, data);
+  return view;
+}
+
+function applyToolStart(view, record, data, placeholder) {
+  const item = placeholder || { kind: "tool" };
+  const args = data.arguments && typeof data.arguments === "object" ? data.arguments : {};
+  Object.assign(item, { id: record.span_id, name: String(data.name || "tool"), args, status: "running", startedAt: timeOf(record) });
+  if (!placeholder) view.items.push(item);
+  view.toolByCall.set(record.span_id, item);
+  return view;
+}
+
+function applyToolCall(view, record, data, placeholder) {
+  let item = view.toolByCall.get(record.span_id) || placeholder;
   if (!item) {
-    item = { kind: "tool", id: record.span_id, name: String(data.name || "tool"), args: data.arguments || {} };
+    item = { kind: "tool", args: {} };
     view.items.push(item);
   }
+  item.id = record.span_id;
   const status = ["done", "failed", "refused"].includes(data.status) ? data.status : data.ok ? "done" : "failed";
   Object.assign(item, {
     status,
-    name: String(data.name || item.name),
+    waiting: false,
+    name: String(data.name || item.name || "tool"),
     args: data.arguments && typeof data.arguments === "object" ? data.arguments : item.args,
     latency: typeof data.latency_s === "number" ? data.latency_s : null,
-    result: data.result && typeof data.result === "object" ? String(data.result.text ?? "") : "",
+    result: plainText(data.result),
     permission: data.permission || null,
     profile: data.sandbox_profile || null,
   });
@@ -150,5 +207,5 @@ export function pendingApprovals(view) {
 
 // Whether a request may offer "always allow": only the in-project, undoable risk level.
 export function persistAllowed(item) {
-  return item.persistOffered && item.risk === "in-project-undoable";
+  return !item.cut && item.persistOffered && item.risk === "in-project-undoable";
 }

@@ -17,7 +17,7 @@ from cli.native.state import MIN_SIZE, WindowGeometry, save_geometry
 
 WINDOW_TITLE = "Sophon"
 # Painted before the page loads, so the window never flashes white.
-BACKGROUND_COLOUR = "#07090d"
+BACKGROUND_COLOUR = "#0b0d11"
 MISSING_SHELL_MESSAGE = (
     "sophon-cli app needs the native window support, which is not installed.\n"
     "Install it with:  uv sync --extra app   (or: pip install 'sophon[app]')\n"
@@ -118,6 +118,9 @@ def run_window(
         hidden=hidden,
     )
     closer.window = window
+    if sys.platform == "darwin":
+        window.events.shown += lambda: _macos().extend_under_title_bar(window)
+        window.events.loaded += lambda: _macos().add_drag_strip(window)
 
     changing = threading.Lock()
 
@@ -137,6 +140,12 @@ def run_window(
         webview.start(debug=debug, gui=gui)
     else:
         webview.start(on_ready, (window,), debug=debug, gui=gui)
+
+
+def _macos() -> ModuleType:
+    from cli.native import macos  # needs PyObjC, which only macOS has
+
+    return macos
 
 
 def show_startup_error(webview: ModuleType, html: str) -> None:
