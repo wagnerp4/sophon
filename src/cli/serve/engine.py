@@ -31,8 +31,9 @@ def chat_engine_factory(params: object, choices: Choices | None = None) -> Engin
     double-click app changes there once the user has picked a folder. choices: what the user picks
     in one chat, for the ones that start later."""
     choices = choices or Choices()
-    if getattr(params, "model", None):
-        choices.model = None  # the command line names one, which wins over the one kept before
+    named = getattr(params, "model", None)
+    if named or getattr(params, "preset", None):
+        choices.forget_kept()
 
     def factory(bus: EventBus, approvals: ApprovalRegistry) -> ChatSessionEngine:
         from cli.chat import prepare_chat_session_or_shell
@@ -56,7 +57,9 @@ def chat_engine_factory(params: object, choices: Choices | None = None) -> Engin
         notes = _NoteSink()
         state.io = serve_io(notes)
         notes.state = state
-        start_with(state, choices)
+        note = start_with(state, choices, named)
+        if note:
+            notes(note)
         return ChatSessionEngine(state, choices)
 
     return factory
@@ -181,13 +184,13 @@ class ChatSessionEngine:
         from cli.chat_events import session_config
         from cli.hook_wiring import project_hooks_root
         from cli.hooks_commands import status_lines
+        from harness import ensure_harness
         from harness.sandbox_profile import root_create_request
 
         state = self._state
         root = str(getattr(state, "project_root", "") or "")
         config = session_config(state)
-        harness = getattr(state, "harness", None)
-        profile = harness.sandbox_profile if harness is not None else None
+        profile = ensure_harness(state).sandbox_profile  # for the model of now
         root_allowed, root_explicit = root_create_request(profile)
         energy = ensure_energy(state)
         return {

@@ -160,6 +160,8 @@ def set_root_trust(root: Path, trusted: bool) -> str:
     if trusted and _has_control_chars(str(root)):
         return "a path with control characters cannot be trusted"
     key = _key(root)
+    if trusted and (key.strip() != key or key.splitlines() != [key]):
+        return "a folder with such a name cannot be kept in the list of trusted projects"
     return _write_trusted_roots(add=key) if trusted else _write_trusted_roots(remove=key)
 
 

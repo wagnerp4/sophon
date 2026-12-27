@@ -10,12 +10,23 @@ import json
 import os
 import threading
 from collections.abc import Callable
+from http.client import HTTPException
 from pathlib import Path
 from typing import Any
 
 from cli.host.event_log import redact_text
 
 LOCAL_BACKENDS = ("ollama", "lmstudio")
+# What asking a model server can raise when it is off, or when another program answers there.
+_NO_MODELS = (
+    OSError,
+    RuntimeError,
+    ValueError,
+    TypeError,
+    AttributeError,
+    LookupError,
+    HTTPException,
+)
 # The VM is left out: it has to be set up and started first, with /sandbox vm in the terminal.
 _NOT_OFFERED = "vm"
 _ACCESS_NOTES = {
@@ -41,6 +52,7 @@ class Choices:
         self._lock = threading.Lock()
         self.access: str | None = None
         self.model = self._read()
+        self._kept = self.model is not None  # read from the file, not chosen since
 
     def _read(self) -> str | None:
         if self._path is None:
@@ -52,14 +64,33 @@ class Choices:
         model = value.get("model") if isinstance(value, dict) else None
         return model if isinstance(model, str) else None
 
+    def model_for(self, project_root: Path) -> str | None:
+        """The model to start with. A model can have a sandbox of its own, so a file that commands
+        in this project could write does not choose one."""
+        path = self._path if self._kept else None
+        if path and path.resolve().is_relative_to(project_root.resolve()):
+            return None
+        return self.model
+
+    def forget_kept(self) -> None:
+        """The command line names a model, which wins over the one in the file."""
+        self.model, self._kept = None, False
+
     def choose_model(self, model: str) -> None:
-        self.model = model
+        self.model, self._kept = model, False
         if self._path is None:
             return
         with self._lock:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
             beside = self._path.with_name(f".{self._path.name}.{os.getpid()}.tmp")
             beside.write_text(json.dumps({"model": model}), encoding="utf-8")
             os.replace(beside, self._path)
+
+
+def _offered(backend: str, name: str) -> bool:
+    """Ollama can also list models that run in its cloud; those are no local choice."""
+    in_cloud = backend == "ollama" and name.lower().endswith(("-cloud", ":cloud"))
+    return "embed" not in name.lower() and not in_cloud
 
 
 def _models(state: Any) -> list[dict[str, Any]]:
@@ -72,9 +103,11 @@ def _models(state: Any) -> list[dict[str, Any]]:
     for backend in backends:
         try:
             names = list_server_models(backend, refresh=backend in LOCAL_BACKENDS)
-        except (OSError, RuntimeError, ValueError):
-            names = []  # that server is not running
-        found += [(backend, name) for name in names if "embed" not in name.lower()]
+        except _NO_MODELS:
+            names = []  # that server is not running, or it is something else
+        found += [
+            (backend, str(name)) for name in names if _offered(backend, str(name))
+        ]
     if current[1] and current not in found:
         found.insert(0, current)
     return [
@@ -118,6 +151,9 @@ def rules_state(state: Any, *, texts: bool = False) -> dict[str, Any]:
         "trusted": block.trusted,
         "enabled": bool(getattr(state, "rules_enabled", False)),
         "root": str(block.root),
+        "limit": block.cap
+        if sum(len(f.text) for f in block.files) > block.cap
+        else None,
     }
     if texts:
         answer["files"] = [
@@ -143,6 +179,7 @@ def options(state: Any) -> dict[str, Any]:
 def set_model(state: Any, model: str) -> str:
     """Go on with another model. The chat stays, unlike with /model. Returns what to tell the user."""
     from cli.chat import switch_session_model
+    from harness import ensure_harness
 
     offered = {item["id"]: item for item in _models(state)}
     if model not in offered:
@@ -151,9 +188,10 @@ def set_model(state: Any, model: str) -> str:
         return ""
     messages = list(state.messages)
     said = _said(state, lambda: switch_session_model(state, model))
+    state.messages = messages
+    ensure_harness(state)  # the project can give each model its own sandbox
     if f"{state.backend_id}:{state.server_model}" != model:
         raise ChangeRefused(said or "the model could not be changed")
-    state.messages = messages
     return f"The model is now {offered[model]['name']}."
 
 
@@ -172,6 +210,10 @@ def set_access(state: Any, name: str) -> str:
     except ValueError as exc:
         raise ChangeRefused(str(exc)) from exc
     harness.shell_override = None  # chosen on purpose, as with /sandbox NAME
+    active = harness.resolve_sandbox().profile
+    if active is None or active.name != name:
+        held = active.name if active is not None else "none, so they cannot run"
+        return f"Your own Sophon settings hold commands to a stricter sandbox: {held}."
     return _ACCESS_NOTES.get(name, f"Commands now run in the sandbox {name}.")
 
 
@@ -189,6 +231,8 @@ def set_trust(state: Any, root: str, trusted: bool) -> str:
     error = set_root_trust(block.root, trusted)
     if error:
         raise ChangeRefused(error)
+    if trusted and not getattr(state, "rules_enabled", False):
+        return "This project's AGENTS.md is trusted, but rules are turned off (SOPHON_RULES)."
     if trusted:
         return "Sophon now follows this project's AGENTS.md."
     return "Sophon no longer follows this project's AGENTS.md."
@@ -206,15 +250,36 @@ def _said(state: Any, action: Callable[[], object]) -> str:
     return " ".join(lines)
 
 
-def start_with(state: Any, choices: Choices) -> None:
-    """Give a new chat what the user chose last, as far as it is still on offer."""
-    for change, value in ((set_model, choices.model), (set_access, choices.access)):
-        if value is None:
-            continue
+def start_with(state: Any, choices: Choices, named: str | None = None) -> str:
+    """Give a new chat what the user chose last, as far as it is still on offer. named: the model
+    that the command line asks for. Returns what the user must know."""
+    model = choices.model_for(Path(state.project_root))
+    if model is None and named and state.backend_id in LOCAL_BACKENDS:
+        model = f"{state.backend_id}:{named}"
+    if model is not None:
         try:
-            change(state, value)
+            set_model(state, model)
         except ChangeRefused:
-            pass  # that model or sandbox is gone; the chat starts with the default
+            pass  # that model is gone; the chat starts with the default
+    return _keep_access(state, choices)
+
+
+def _keep_access(state: Any, choices: Choices) -> str:
+    """Hold a chat that has no choice of its own to the one made last. When that sandbox is gone,
+    commands only read: a stricter choice must not turn into full access without a word."""
+    from harness import ensure_harness
+
+    harness = ensure_harness(state)
+    if choices.access is None or harness.sandbox_override is not None:
+        return ""
+    access = _access(state)
+    if access["locked"]:
+        return ""  # asked again when the model changes
+    if choices.access in {item["name"] for item in access["profiles"]}:
+        set_access(state, choices.access)
+        return ""
+    set_access(state, "read-only")
+    return f"The sandbox {choices.access} is gone, so commands can only read files."
 
 
 def change(state: Any, choices: Choices, kind: str, value: dict[str, Any]) -> str:
@@ -228,7 +293,7 @@ def change(state: Any, choices: Choices, kind: str, value: dict[str, Any]) -> st
     if not isinstance(name, str):
         raise ChangeRefused("name must be text")
     if kind == "model":
-        note = set_model(state, name)
+        note = f"{set_model(state, name)} {_keep_access(state, choices)}".strip()
         try:
             choices.choose_model(name)
         except OSError as exc:

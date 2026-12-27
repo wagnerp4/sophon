@@ -10,9 +10,12 @@ const ACCESS = {
 };
 const BACKENDS = { ollama: "Ollama", lmstudio: "LM Studio" };
 
+// A project names its own sandboxes, so a name can also be one that every object has.
+const known = (names, name) => (Object.hasOwn(names, name) ? names[name] : null);
+
 export function accessLabel(profile) {
   if (!profile) return "No sandbox profile";
-  return ACCESS[profile]?.[0] || `Sandbox: ${profile}`;
+  return known(ACCESS, profile)?.[0] || `Sandbox: ${profile}`;
 }
 
 // What the model menu lists, grouped by the server that runs the model.
@@ -21,14 +24,14 @@ export function modelRows(options) {
   return options.models.map((item) => ({
     value: item.id,
     label: item.name,
-    detail: several ? BACKENDS[item.backend] || item.backend : "",
+    detail: several ? known(BACKENDS, item.backend) || item.backend : "",
     current: item.current,
   }));
 }
 
 export function accessRows(options) {
   return options.access.profiles.map((item) => {
-    const [label, detail] = ACCESS[item.name] || [item.name, `A sandbox of this project (${item.mode}).`];
+    const [label, detail] = known(ACCESS, item.name) || [item.name, `A sandbox of this project (${item.mode}).`];
     return { value: item.name, label, detail: item.network ? detail : `${detail} No network.`, current: item.current };
   });
 }
@@ -103,6 +106,7 @@ export function openRules(dialog, rules, decide) {
     ? "Sophon follows the instructions below in this project."
     : "Follow it only if you trust who wrote it: it tells Sophon how to work here. This project's own skills and Sophon settings then apply too, also when these files change later.";
   const files = el("div", "rules-files");
+  if (rules.limit) files.appendChild(el("p", "why", `This is more than the ${rules.limit.toLocaleString("en")} characters that Sophon reads, so parts of it are left out.`));
   for (const file of rules.files) {
     files.appendChild(el("p", "path", showHidden(file.path) + (file.note ? ` (${file.note})` : "")));
     files.appendChild(el("pre", "result", showHidden(file.text)));

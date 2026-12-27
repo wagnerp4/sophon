@@ -341,10 +341,8 @@ class ChatFolder:
 
 
 def settings_path() -> Path:
-    """The file that keeps the model chosen in the app."""
-    from utils.device.env_bootstrap import sophon_chat_logs_dir
-
-    return sophon_chat_logs_dir().with_name("app-settings.json")
+    """The file that keeps the model chosen in the app, out of reach of commands in a project."""
+    return Path.home() / ".sophon" / "app-settings.json"
 
 
 def forget_chat(chat_id: str, memory_db: str | None = None) -> None:

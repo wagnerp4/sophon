@@ -320,6 +320,7 @@ function run(records) {
   assert.deepEqual(accessRows({ access: { profiles } }).map((row) => [row.value, row.label]), [["read-only", "Read only"], ["mine", "mine"]]);
   assert.match(accessRows({ access: { profiles } })[0].detail, /No network/);
   assert.equal(accessLabel("full"), "Full access");
+  assert.equal(accessLabel("constructor"), "Sandbox: constructor");
 }
 
 // A turn that a crash cut off is over, and can be continued.

@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
+from http.client import BadStatusLine
 from pathlib import Path
 from unittest import mock
 
@@ -19,6 +20,7 @@ from cli.rules_commands import read_trusted_roots
 from cli.serve.bus import EventBus
 from cli.serve.controls import ChangeRefused, Choices
 from cli.serve.engine import chat_engine_factory
+from cli.serve.saved_chats import settings_path
 from cli.serve.sessions import SessionBusy, SessionStore
 from cli.terminal import parse_chat_argv
 
@@ -134,6 +136,101 @@ class ControlsTests(unittest.TestCase):
         with self.assertRaises(ChangeRefused):
             engine.change("access", {"name": "full"})
         self.assertEqual(engine.facts()["sandbox_profile"], "read-only")
+
+    def policy(self, text: str) -> None:
+        folder = self.project / ".sophon"
+        folder.mkdir(exist_ok=True)
+        (folder / "harness.yaml").write_text(text, encoding="utf-8")
+
+    def test_the_page_shows_the_sandbox_of_the_new_model(self) -> None:
+        self.policy(
+            "assign:\n  - {model: 'ollama:small*', sandbox: read-only, lock: true}\n"
+        )
+        engine = self.engine()
+        self.assertEqual(engine.facts()["sandbox_profile"], "read-only")
+        engine.change("model", {"name": "ollama:big:26b"})
+        self.assertEqual(engine.facts()["sandbox_profile"], "full")
+        engine.change("model", {"name": "ollama:small:1b"})
+        self.assertEqual(engine.facts()["sandbox_profile"], "read-only")
+
+    def test_a_stricter_choice_holds_when_a_lock_ends(self) -> None:
+        self.policy(
+            "assign:\n  - {model: 'ollama:small*', sandbox: workspace-write, lock: true}\n"
+        )
+        choices = Choices()
+        choices.access = "read-only"
+        engine = self.engine(choices)
+        self.assertEqual(engine.facts()["sandbox_profile"], "workspace-write")
+        engine.change("model", {"name": "ollama:big:26b"})
+        self.assertEqual(engine.facts()["sandbox_profile"], "read-only")
+
+    def test_a_chosen_sandbox_that_is_gone_does_not_become_full_access(self) -> None:
+        choices = Choices()
+        choices.access = "mine"
+        engine = self.engine(choices)
+        self.assertEqual(engine.facts()["sandbox_profile"], "read-only")
+        self.assertIn("mine is gone", self.notes()[-1])
+
+    def test_a_settings_file_inside_the_project_chooses_no_model(self) -> None:
+        for folder, expected in (
+            (self.project, "small:1b"),
+            (self.root, "big:26b"),
+        ):
+            path = folder / "settings.json"
+            path.write_text('{"model": "ollama:big:26b"}', encoding="utf-8")
+            engine = self.engine(Choices(path), "--max-new-tokens", "64")
+            self.assertEqual(engine.facts()["model"], expected)
+        with mock.patch("pathlib.Path.home", lambda: self.root):
+            self.assertEqual(settings_path().parent, self.root / ".sophon")
+
+    def test_the_model_that_the_command_line_names_is_used(self) -> None:
+        engine = self.engine(None, "--model", "big:26b")
+        self.assertEqual(engine.facts()["model"], "big:26b")
+
+    def test_a_refused_model_keeps_the_history(self) -> None:
+        engine = self.engine()
+        engine.restore([{"role": "user", "content": "hi"}])
+
+        def switch(state, _model) -> None:
+            state.messages = []
+
+        with (
+            mock.patch("cli.chat.switch_session_model", switch),
+            self.assertRaises(ChangeRefused),
+        ):
+            engine.change("model", {"name": "ollama:big:26b"})
+        self.assertEqual(engine.history(), [{"role": "user", "content": "hi"}])
+
+    def test_a_server_that_answers_nonsense_offers_nothing(self) -> None:
+        for error in (AttributeError, TypeError, KeyError, BadStatusLine("x")):
+            with mock.patch(
+                "backend.chat_resolve.list_server_models", side_effect=error
+            ):
+                offer = self.engine(Choices()).options()
+            self.assertEqual([m["id"] for m in offer["models"]], ["ollama:small:1b"])
+
+    def test_models_in_the_cloud_are_not_offered(self) -> None:
+        names = ["small:1b", "huge:120b-cloud", "other:cloud"]
+        with mock.patch.dict(MODELS, {"ollama": names}):
+            offer = self.engine().options()
+        self.assertEqual([m["name"] for m in offer["models"]], ["small:1b"])
+
+    def test_a_folder_name_that_the_trust_file_cannot_hold_is_refused(self) -> None:
+        for name in ("repo ", "re\u2028po"):
+            project = self.root / name
+            (project / ".git").mkdir(parents=True)
+            (project / "AGENTS.md").write_text("x", encoding="utf-8")
+            os.chdir(project)
+            engine = self.engine()
+            root = engine.options()["rules"]["root"]
+            with self.subTest(name), self.assertRaises(ChangeRefused):
+                engine.change("rules", {"root": root, "trusted": True})
+            self.assertEqual(read_trusted_roots(), set())
+
+    def test_a_long_file_says_that_parts_are_left_out(self) -> None:
+        self.assertIsNone(self.engine().options()["rules"]["limit"])
+        (self.project / "AGENTS.md").write_text("rule\n" * 4000, encoding="utf-8")
+        self.assertEqual(self.engine().options()["rules"]["limit"], 12_000)
 
     def test_the_chosen_model_is_kept_for_the_next_start(self) -> None:
         path = self.root / "settings.json"

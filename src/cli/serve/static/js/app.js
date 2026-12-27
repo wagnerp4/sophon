@@ -303,6 +303,7 @@ function onKey(event) {
     }
     return;
   }
+  if ($("rules").open) return; // Esc closes the dialog; it must not also stop the turn
   const view = currentView();
   if (event.key === "Escape") {
     if (isRunning(view)) {
