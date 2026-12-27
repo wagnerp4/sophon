@@ -55,6 +55,7 @@ class _Chat:
     live: int = 0
     quiet: set[int] = field(default_factory=set)  # records the client need not see
     chosen: dict[str, str] = field(default_factory=dict)  # its access level and model
+    menus: dict[str, str] = field(default_factory=dict)  # what the client shows now
 
 
 @dataclass
@@ -253,31 +254,42 @@ class AcpServer:
             raise RpcError(NOT_FOUND, "there is no such chat in this project")
         chat = self._chats.get(name)
         if chat is None or chat.session is not session:
-            chosen = chat.chosen if chat is not None else {}
-            chat = self._chats[name] = _Chat(session, seen=session.bus.last_seq)
-            self._choose_again(chat, chosen)
+            old = chat or _Chat(session)
+            chat = _Chat(session, seen=session.bus.last_seq, menus=old.menus)
+            self._choose_again(chat, old.chosen)
+            self._chats[name] = chat
         return chat
 
     def _choose_again(self, chat: _Chat, chosen: dict[str, str]) -> None:
-        """Give a chat that opened again what was chosen in it. The client's menus still show that,
-        so when it is gone they change, and nothing runs until the user has seen it."""
-        try:
-            for kind in ("access", "model"):
-                if kind in chosen:
-                    chat.session.change(kind, {"name": chosen[kind]})
-                    chat.chosen[kind] = chosen[kind]
-        except (ChangeRefused, SessionBusy) as exc:
-            menus = {"configOptions": self._options(chat)}
-            self._update(chat, {"sessionUpdate": "config_option_update", **menus})
-            raise RpcError(
-                INVALID_PARAMS,
-                f"The access level or model of this chat could not be set again: {exc}. "
-                "Check both menus, then send the message again.",
-            ) from exc
+        """Give a chat that opened again what was chosen in it, as far as it is still on offer."""
+        for kind in ("access", "model"):
+            if kind not in chosen:
+                continue
+            try:
+                chat.session.change(kind, {"name": chosen[kind]})
+            except (ChangeRefused, SessionBusy):
+                continue  # _check_menus tells the user
+            chat.chosen[kind] = chosen[kind]
         chat.seen = chat.session.bus.last_seq
 
+    def _check_menus(self, chat: _Chat) -> None:
+        """Nothing runs with another model or access level than the client's menus show. They can
+        differ when a chat opened again, or when the project's sandbox rules changed."""
+        shown = chat.menus
+        options = self._options(chat)
+        if chat.menus == shown:
+            return
+        self._update(
+            chat, {"sessionUpdate": "config_option_update", "configOptions": options}
+        )
+        raise RpcError(
+            INVALID_REQUEST,
+            "The model or access level of this chat is not the one that was shown. "
+            "Check both menus, then send the message again.",
+        )
+
     def _options(self, chat: _Chat) -> list[dict[str, Any]]:
-        """The model and the access level, as the client's menus want them."""
+        """The model and the access level for the client's menus. It must get them every time."""
         offered = chat.session.engine.options()
         models = [
             {"value": item["id"], "name": item["name"], "description": item["backend"]}
@@ -303,7 +315,7 @@ class AcpServer:
                 "name",
             ),
         )
-        return [
+        options = [
             {
                 "id": menu,
                 "name": name,
@@ -315,6 +327,8 @@ class AcpServer:
             for menu, name, category, choices, items, key in menus
             for current in [item[key] for item in items if item["current"]][:1]
         ]
+        chat.menus = {item["id"]: item["currentValue"] for item in options}
+        return options
 
     # A turn
 
@@ -324,6 +338,7 @@ class AcpServer:
         def start() -> _Chat | None:
             chat = self._find(self._store, name)
             text = prompt_text(params.get("prompt"))
+            self._check_menus(chat)
             if turn.cancelled:
                 return None
             try:
@@ -370,14 +385,19 @@ class AcpServer:
     def _stream(self, chat: _Chat, turn: _Turn) -> dict[str, Any]:
         """Send the turn as it happens. Returns the answer to session/prompt."""
         end: dict[str, Any] | None = None
-        kinds: set[str] = set()
+        accepted = refused = False
         while True:
             running = chat.session.running  # before reading: nothing comes after it
             records, _lost = chat.session.bus.read_after(chat.seen)
             for record in records:
                 self._record(chat, record)
                 chat.seen = int(record["seq"])
-                kinds.add(record["type"])
+                if record["type"] == "message.user":
+                    accepted = True
+                elif record["type"] == "chat.note":
+                    refused = accepted and _text(record) != UNTRUSTED_NOTE
+                elif record["type"] == "turn.start":
+                    accepted = refused = False
                 if record["type"] == "run.end":
                     end = record.get("data") or {}
             chat.live, updates = chat.session.bus.read_live(chat.live, chat.seen)
@@ -388,10 +408,8 @@ class AcpServer:
             chat.session.bus.wait_after(chat.seen, _POLL_S, chat.live)
         if turn.cancelled:
             return {"stopReason": "cancelled"}
-        if "turn.start" not in kinds and "chat.note" in kinds:
-            return {
-                "stopReason": "end_turn"
-            }  # a hook refused the message; the note says why
+        if end is None and refused:
+            return {"stopReason": "end_turn"}  # by a hook; the note says why
         if end is None:
             raise RpcError(INTERNAL_ERROR, "The turn stopped on an error.")
         reason, note = ending(end)
@@ -409,7 +427,7 @@ class AcpServer:
             chat.quiet.discard(record["seq"])
         elif record["type"] == "approval.request":
             self._ask(chat, record)
-        elif plain((record.get("data") or {}).get("text")) == UNTRUSTED_NOTE:
+        elif _text(record) == UNTRUSTED_NOTE:
             data = {"text": UNTRUSTED_NOTE + _HOW_TO_TRUST}
             self._send_all(chat, {**record, "data": data})
         else:
@@ -446,6 +464,10 @@ class AcpServer:
             "session/update",
             {"sessionId": chat.session.session_id, "update": update},
         )
+
+
+def _text(record: dict[str, Any]) -> str:
+    return plain((record.get("data") or {}).get("text"))
 
 
 def prompt_text(blocks: Any) -> str:

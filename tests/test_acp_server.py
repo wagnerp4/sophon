@@ -399,8 +399,44 @@ class AcpServerTests(unittest.TestCase):
         )
         self.assertIn("result", self.prompt(name, "hello"))
 
+    def test_nothing_runs_with_other_menus_than_the_client_shows(self) -> None:
+        """The project's rules can give an open or a reopened chat something else."""
+        name = self.new()
+        for reopen in (False, True):
+            with self.subTest(reopen):
+                self.assertIn("result", self.prompt(name, "hello"))
+                if reopen:
+                    self.reopen(name)
+                engine = self.client.engines[-1]
+                engine.model = "ollama:two"
+                self.assertIn("error", self.prompt(name, "hello"))
+                update = self.client.updates[-1]
+                self.assertEqual(update["sessionUpdate"], "config_option_update")
+                self.assertEqual(
+                    update["configOptions"][0]["currentValue"], "ollama:two"
+                )
+                self.assertIn("result", self.prompt(name, "hello"))
+                engine.model = "ollama:one"
+                self.assertIn("error", self.prompt(name, "hello"))
+
+    def test_an_error_while_a_chat_opens_again_is_not_forgotten(self) -> None:
+        name = self.new()
+        self.choose(name, "ollama:two")
+        self.reopen(name)
+        with patch.object(AcpEngine, "change", side_effect=RuntimeError("off")):
+            self.assertIn("error", self.prompt(name, "hello"))
+        self.assertIn("result", self.prompt(name, "hello"))
+        self.assertEqual(self.client.engines[-1].model, "ollama:two")
+
+    def test_an_error_after_a_note_is_an_error(self) -> None:
+        name = self.new()
+        self.client.engines[0]._publish("chat.note", text=UNTRUSTED_NOTE)
+        self.choose(name, "ollama:two")
+        self.assertIn("error", self.prompt(name, "boom"))
+
     def test_a_message_that_a_hook_refused_ends_the_turn(self) -> None:
         def refuse(engine: AcpEngine, _text: str) -> None:
+            engine._publish("message.user", text="x")
             engine._publish("chat.note", text="blocked by hook")
 
         name = self.new()
