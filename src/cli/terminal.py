@@ -25,6 +25,7 @@ from cli.flags.tts import TtsBackendChoice, finalize_tts
 from cli.flags.sst import SttBackendChoice, finalize_sst
 from cli.inference import InferCliParams, run_infer
 from cli.native.command import app_command
+from cli.review import review_command
 from cli.serve.chats_command import chats_command
 from cli.serve.command import serve_command
 from processing.text.retrieval import rag_retriever_ids
@@ -915,4 +916,5 @@ cli.add_command(hooks_group)
 cli.add_command(serve_command)
 cli.add_command(acp_command)
 cli.add_command(chats_command)
+cli.add_command(review_command)
 cli.add_command(app_command)

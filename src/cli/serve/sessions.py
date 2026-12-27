@@ -100,8 +100,9 @@ class Session:
         with self._lock:
             return self._running
 
-    def submit(self, text: str) -> int:
-        """Start a turn on its own thread. Returns the turn number; raises SessionBusy if one runs."""
+    def submit(self, text: str, shown: str = "") -> int:
+        """Start a turn on its own thread. Returns the turn number; raises SessionBusy if one runs.
+        shown: what the chat shows for a message that Sophon wrote for the user."""
         with self._lock:
             if self._running:
                 raise SessionBusy(self.session_id)
@@ -110,13 +111,13 @@ class Session:
             self.turns += 1
             turn = self.turns
             if not self.named:
-                self.title = clean_title(text) or self.title
+                self.title = clean_title(shown or text) or self.title
                 self.named = True
             self.updated_at = now()
         self.save()
         worker = threading.Thread(
             target=self._run_turn,
-            args=(text,),
+            args=(text, shown),
             name=f"sophon-serve-{self.session_id}-turn-{turn}",
             daemon=True,
         )
@@ -188,9 +189,9 @@ class Session:
             "last_seq": self.bus.last_seq,
         }
 
-    def _run_turn(self, text: str) -> None:
+    def _run_turn(self, text: str, shown: str) -> None:
         try:
-            self.engine.run_turn(text)
+            self.engine.run_turn(text, **({"shown": shown} if shown else {}))
         except Exception as exc:  # noqa: BLE001 - a turn runs on its own thread; the error is logged here
             print(
                 f"(serve: turn in {self.session_id} failed: {type(exc).__name__}: {exc})",

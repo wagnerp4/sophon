@@ -11,7 +11,7 @@ from __future__ import annotations
 import subprocess
 import sys
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
@@ -144,7 +144,34 @@ class ChatSessionEngine:
     def begin_turn(self) -> None:
         self._state.turn_cancel.clear()  # type: ignore[attr-defined]
 
-    def run_turn(self, text: str) -> None:
+    def review(self, source: str) -> dict[str, Any]:
+        """What changed, for the Review view. Raises DiffError."""
+        from cli.review import as_data, load, parse_source
+
+        return as_data(load(self._root(), parse_source(source)))
+
+    def pulls(self) -> list[dict[str, Any]]:
+        """The open pull requests of the project on GitHub. Raises DiffError."""
+        from cli.host.event_log import redact_value
+        from integrations.github.pulls import open_pulls
+
+        return [redact_value({**asdict(pull), "body": ""}) for pull in open_pulls(self._root())]
+
+    def review_task(self, source: str, focus: str) -> tuple[str, str]:
+        """The message that asks the model for a review, and what the chat shows for it."""
+        from cli.chat import _context_length_for
+        from cli.review import load, model_task, parse_source, shown_task
+
+        found = load(self._root(), parse_source(source))
+        window = _context_length_for(self._state)  # type: ignore[arg-type]
+        task, left_out = model_task(found, window=window, focus=focus)
+        return task, shown_task(found, left_out, focus)
+
+    def _root(self) -> Path:
+        return Path(self._state.project_root)  # type: ignore[attr-defined]
+
+    def run_turn(self, text: str, shown: str = "") -> None:
+        """shown: what the chat shows for the message, when that is not the message itself."""
         from cli.chat import run_chat_generation, user_message
         from cli.chat_events import events_of
         from cli.host.event_log import new_span_id
@@ -158,7 +185,7 @@ class ChatSessionEngine:
                 MESSAGE_EVENT,
                 span_id=new_span_id(),
                 parent_span_id=events.run_span,
-                data={"text": text},
+                data={"text": shown or text},
             )
         state.messages.append(user_message(state, text))  # type: ignore[attr-defined]
         run_chat_generation(state, keep_stop=True)  # type: ignore[arg-type]

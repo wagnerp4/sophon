@@ -137,6 +137,16 @@ The names below the message box are menus. They change this chat from the next m
 
 While a turn runs, nothing can be changed. Thinking and context belong to one model and are kept with it in `~/.sophon/app-settings.json`. In the terminal `/model`, `/thinking`, `/context`, `/sandbox` and `/rules` change the same things for the running chat; the terminal does not read or write that file. In Orca, new chats start with what it holds.
 
+## Review
+
+The Review tab shows what changed, in one column or side by side, and asks the model to review it.
+
+- **What is shown.** Uncommitted changes (with new files that git does not ignore), this branch against the main branch, or an open pull request of the project's repo on GitHub. The name at the top left is the menu. GitHub is asked only when you choose pull requests there. Sophon uses `SOPHON_GITHUB_TOKEN` or `GH_TOKEN` from `.env`, else the login of the GitHub CLI (`gh auth login`).
+- **Review with Sophon** sends the change to this chat's model and goes to the chat. What you type in the message box first tells it what to look at in particular. The change takes at most half of the model's context: code goes in first, then tests, then documents, and the chat says how many files did not fit. A larger context or a smaller change helps.
+- Nothing is written: no file changes, no comment on GitHub. Text that looks like a key is masked. A pull request can come from a stranger, so the model is told to treat it as data; with **Read only** access its commands cannot write files either.
+
+In the terminal: `/review`, `/review branch` and `/review pr 12` ask the model. `sophon-cli review [changes | branch | pr 12] [--patch]` only shows what changed.
+
 ## Saved chats
 
 A chat is saved from its first message on, by `serve` and by the app. It is in the list again after a restart and goes on where it stopped: the transcript shows, and the model remembers what it knew. The list holds the chats of the project you are in. Point at a chat to rename or delete it.

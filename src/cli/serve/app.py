@@ -23,7 +23,7 @@ from cli.serve.security import (
     read_json_body,
     token_matches,
 )
-from cli.serve.sessions import SessionBusy, SessionLimit, SessionStore
+from cli.serve.sessions import Session, SessionBusy, SessionLimit, SessionStore
 from cli.serve.static import read_asset
 
 MAX_MESSAGE_CHARS = 16_000
@@ -265,6 +265,8 @@ class ServeApp:
                     409, "a turn is already running in this session"
                 ) from exc
             return json_reply(202, {"turn": turn})
+        if action in (["review"], ["pulls"]):
+            return self._review(method, session, action[0], headers, rfile, query)
         if action == ["options"]:
             if method != "GET":
                 raise RequestRefused(405, "method not allowed")
@@ -288,6 +290,39 @@ class ServeApp:
             read_json_body(rfile, headers)
             return json_reply(200, {"running": session.interrupt()})
         raise RequestRefused(404, "no such route")
+
+    def _review(
+        self,
+        method: str,
+        session: Session,
+        action: str,
+        headers: Mapping[str, str],
+        rfile: BinaryIO,
+        query: Mapping[str, list[str]],
+    ) -> Reply:
+        """What changed, the open pull requests, or a turn in which the model reviews a change."""
+        from integrations.git_diff import DiffError
+
+        try:
+            if method == "GET":
+                if action == "pulls":
+                    return json_reply(200, {"pulls": session.engine.pulls()})
+                return json_reply(200, session.engine.review(query.get("source", [""])[0]))
+            if method != "POST" or action != "review":
+                raise RequestRefused(405, "method not allowed")
+            check_json_post(headers, self.port)
+            body = read_json_body(rfile, headers)
+            source, focus = body.get("source"), body.get("focus", "")
+            if not isinstance(source, str) or not isinstance(focus, str):
+                raise RequestRefused(400, "source and focus must be text")
+            if session.running:
+                raise RequestRefused(409, "wait for the reply, or stop it first")
+            task, shown = session.engine.review_task(source, focus)
+            return json_reply(202, {"turn": session.submit(task, shown)})
+        except DiffError as exc:
+            raise RequestRefused(400, str(exc)) from exc
+        except SessionBusy as exc:
+            raise RequestRefused(409, "wait for the reply, or stop it first") from exc
 
     def _change_session(
         self,

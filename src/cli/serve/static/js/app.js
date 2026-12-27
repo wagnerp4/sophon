@@ -6,6 +6,7 @@ import { renderChatList } from "./chats.js";
 import { accessLabel, accessRows, askCloud, closeMenu, contextLabel, contextRows, keyNote, modelRows, openMenu, openRules, projectRows, reasoningLabel, reasoningRows } from "./controls.js";
 import { renderDetails } from "./details.js";
 import { applyRecord, emptyView, pendingApprovals, persistAllowed } from "./model.js";
+import { createReview } from "./review.js";
 import { el, renderTerminal, renderTranscript, showQuestion, tickTimers } from "./render.js";
 
 const $ = (id) => document.getElementById(id);
@@ -29,6 +30,18 @@ const state = {
   cardFocusedAt: 0,
   rulesLater: new Set(), // projects whose AGENTS.md question was put off in this window
 };
+
+const review = createReview({
+  get: (path) => api("GET", `/api/sessions/${encodeURIComponent(state.currentId)}/${path}`),
+  ask: async (source) => {
+    const id = state.currentId;
+    await api("POST", `/api/sessions/${encodeURIComponent(id)}/review`, { source, focus: $("message").value.trim() });
+    $("message").value = "";
+    fitMessage();
+    setMode("workspace");
+  },
+  report: (error) => report(error),
+});
 
 const handlers = {
   answer: (requestId, decision) => answerApproval(requestId, decision),
@@ -64,6 +77,7 @@ function start() {
   $("new-key").textContent = ON_MAC ? "⌘N" : "Ctrl N";
   $("composer").addEventListener("submit", (event) => {
     event.preventDefault();
+    if (state.mode === "review") return review.ask();
     const text = message.value.trim();
     if (text) sendText(text);
   });
@@ -96,6 +110,7 @@ function start() {
     state.rulesLater.add(state.facts.get(state.currentId)?.rules?.root);
     renderAll();
   });
+  review.start();
   document.addEventListener("keydown", onKey);
   loadSessions()
     .then(() => {
@@ -398,9 +413,12 @@ function renderAll() {
   renderSettings(facts);
   if (!view) return;
   const terminal = state.mode === "terminal";
+  const reviewing = state.mode === "review";
+  $("review").hidden = !reviewing;
+  $("message").placeholder = reviewing ? "What should the review look at in particular? (optional)" : "Message Sophon";
   const empty = view.items.length === 0 && !view.running;
-  $("welcome").hidden = terminal || !empty;
-  $("transcript").hidden = terminal || empty;
+  $("welcome").hidden = terminal || reviewing || !empty;
+  $("transcript").hidden = terminal || reviewing || empty;
   $("terminal-view").hidden = !terminal;
   if (terminal) renderTerminal($("terminal-view"), view);
   else renderTranscript($("transcript"), view, handlers);
@@ -493,7 +511,8 @@ function toggleDetails() {
 }
 
 function setMode(mode) {
-  state.mode = mode === "terminal" ? "terminal" : "workspace";
+  state.mode = ["terminal", "review"].includes(mode) ? mode : "workspace";
+  if (state.mode === "review") review.show(state.facts.get(state.currentId)?.project_root);
   for (const button of document.querySelectorAll("[data-view]")) {
     button.setAttribute("aria-selected", String(button.dataset.view === state.mode));
   }
