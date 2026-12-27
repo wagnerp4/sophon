@@ -6,6 +6,7 @@ import json
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 _SRC = Path(__file__).resolve().parents[1] / "src"
@@ -38,6 +39,15 @@ class GeometryTests(unittest.TestCase):
         save_geometry(self.path, saved)
         self.assertEqual(load_geometry(self.path), saved)
         self.assertFalse(self.path.with_suffix(".json.tmp").exists())
+
+    def test_saves_from_many_threads_leave_one_whole_file(self) -> None:
+        def save(offset: int) -> None:
+            for step in range(20):
+                save_geometry(self.path, WindowGeometry(x=offset * 1000 + step, y=0))
+
+        with ThreadPoolExecutor(8) as pool:
+            list(pool.map(save, range(8)))
+        self.assertIsNotNone(load_geometry(self.path).x)
 
     def test_a_size_without_a_position_is_kept(self) -> None:
         self.path.write_text(

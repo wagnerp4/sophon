@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import os
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,9 @@ _MAX_SIZE = 10000
 _MAX_POSITION = 100000
 
 log = logging.getLogger(__name__)
+
+# The window reports moves and resizes from several threads at once.
+_save_lock = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -81,8 +85,9 @@ def save_geometry(path: Path, geometry: WindowGeometry) -> None:
     """Write the geometry atomically, so a crash never leaves a half-written file."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".json.tmp")
-    temporary.write_text(json.dumps(geometry.to_json()), encoding="utf-8")
-    os.replace(temporary, path)
+    with _save_lock:
+        temporary.write_text(json.dumps(geometry.to_json()), encoding="utf-8")
+        os.replace(temporary, path)
 
 
 def lock_path_for(project_root: Path, state_dir: Path) -> Path:

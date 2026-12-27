@@ -218,6 +218,23 @@ class WindowEventTests(unittest.TestCase):
             (saved.width, saved.height, saved.x, saved.y), (1100, 720, 40, 60)
         )
 
+    def test_macos_float_positions_are_saved_as_whole_numbers(self) -> None:
+        window = self._open()
+        window.events.moved.fire(224.0, 129.5)
+        saved = load_geometry(self.save_path)
+        self.assertEqual((saved.x, saved.y), (224, 130))
+
+    @unittest.skipUnless(sys.platform == "darwin", "the macOS menu bar name")
+    def test_the_process_is_named_sophon_in_the_menu_bar(self) -> None:
+        try:
+            from Foundation import NSBundle
+        except ImportError:
+            self.skipTest("needs the app extra")
+        shell.name_macos_app()
+        bundle = NSBundle.mainBundle()
+        info = bundle.localizedInfoDictionary() or bundle.infoDictionary()
+        self.assertEqual(info["CFBundleName"], "Sophon")
+
     def test_the_app_page_loads_and_nothing_else_happens(self) -> None:
         window = self._open()
         window.current_url = START_URL

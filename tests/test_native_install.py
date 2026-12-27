@@ -21,6 +21,7 @@ from cli.native.install import (
     ICO,
     PNG_1024,
     PNG_MACOS_1024,
+    ForeignApp,
     LauncherSpec,
     UnsupportedPlatform,
     desktop_entry_text,
@@ -100,6 +101,30 @@ class MacOSAppTests(unittest.TestCase):
         write_macos_app(SPEC, self.app, make_icns=self._fake_icns)
         second = sorted(p.relative_to(self.app).as_posix() for p in self.app.rglob("*"))
         self.assertEqual(first, second)
+
+    def test_an_app_of_the_same_name_from_elsewhere_is_kept(self) -> None:
+        contents = self.app / "Contents"
+        for plist in (
+            plistlib.dumps({"CFBundleIdentifier": "local.other"}),
+            b"junk",
+            b"<plist>",
+            None,
+        ):
+            with self.subTest(plist=plist):
+                contents.mkdir(parents=True, exist_ok=True)
+                (contents / "Info.plist").unlink(missing_ok=True)
+                if plist is not None:
+                    (contents / "Info.plist").write_bytes(plist)
+                with self.assertRaises(ForeignApp):
+                    write_macos_app(SPEC, self.app, make_icns=self._fake_icns)
+                with (
+                    mock.patch("sys.platform", "darwin"),
+                    self.assertRaises(ForeignApp),
+                ):
+                    entries.uninstall(
+                        home=self.app.parents[1], state_dir=self.app.parents[1]
+                    )
+                self.assertTrue(contents.is_dir())
 
     def test_a_different_environment_replaces_the_launcher(self) -> None:
         write_macos_app(SPEC, self.app, make_icns=self._fake_icns)

@@ -101,7 +101,7 @@ Be clear about what has been run and what has not:
 
 ## Double-click app
 
-`sophon-cli app --install` adds a double-click Sophon for this installation. It starts the same window, from the same environment that ran `--install`, so it uses the installed code and needs no bundled Python. It is not an installer: nothing is signed, and the entry is removed with `--uninstall`.
+`sophon-cli app --install` adds a double-click Sophon for this installation. It starts the same window, from the same environment that ran `--install`, so it uses the installed code and needs no bundled Python. It is not an installer: nothing is signed, and the entry is removed with `--uninstall`. On macOS, a `Sophon.app` that `--install` did not write is never replaced or removed; the command says so and stops.
 
 ```bash
 uv run sophon-cli app --install      # or --uninstall
@@ -111,7 +111,7 @@ uv run sophon-cli app --install      # or --uninstall
 - **Windows:** a Start Menu entry, "Sophon", with the Sophon icon. It starts `pythonw.exe` so no console appears. The Start Menu entry is created with PowerShell and WScript.Shell.
 - **Linux:** `~/.local/share/applications/sophon.desktop`, the icon in `~/.local/share/icons/hicolor/1024x1024/apps/sophon.png`, and a launcher script in `~/.sophon/native/bin/sophon-app`. The desktop entry sets `StartupWMClass=Sophon`.
 
-**Which project opens.** A double-clicked Sophon opens the project it used last. With none remembered, a hidden window asks for a folder with the system's folder dialog and appears after you choose one. The list of recent projects is `~/.sophon/native/recent.json`, most recent first, up to eight. A project that is open in another window is named in the window, and nothing else starts.
+**Which project opens.** A double-clicked Sophon opens the project used last, from the double-click app or from `sophon-cli app` in a terminal. With none remembered, a hidden window asks for a folder with the system's folder dialog and appears after you choose one. The list of recent projects is `~/.sophon/native/recent.json`, most recent first, up to eight. A project that is open in another window is named in the window, and nothing else starts.
 
 **When it fails.** A double-clicked app has no terminal, so a startup failure (for example a port that cannot be bound) shows a page in the window with the message and the log path. The log is `~/.sophon/native/logs/app.log`.
 

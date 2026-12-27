@@ -16,6 +16,7 @@ import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 
 APP_NAME = "Sophon"
 BUNDLE_ID = "dev.sophon.app"
@@ -40,6 +41,10 @@ ICONSET_SIZES = (
     ("icon_512x512.png", 512),
     ("icon_512x512@2x.png", 1024),
 )
+
+
+class ForeignApp(RuntimeError):
+    """Another app has the name Sophon.app; it is not this command's to replace or remove."""
 
 
 class UnsupportedPlatform(RuntimeError):
@@ -117,6 +122,7 @@ def write_macos_app(
 ) -> list[Path]:
     """Write Sophon.app. Replaces an earlier one of the same name, so a second install is the same."""
     if app_dir.exists():
+        _check_ours(app_dir)
         shutil.rmtree(app_dir)
     contents = app_dir / "Contents"
     executable_dir = contents / "MacOS"
@@ -131,6 +137,19 @@ def write_macos_app(
     icns = resources_dir / f"{APP_NAME}.icns"
     make_icns(PNG_MACOS_1024, icns)
     return [plist, launcher, icns]
+
+
+def _check_ours(app_dir: Path) -> None:
+    """Raise ForeignApp unless app_dir is a bundle that --install wrote."""
+    try:
+        plist = plistlib.loads((app_dir / "Contents" / "Info.plist").read_bytes())
+    except (OSError, ValueError, plistlib.InvalidFileException, ExpatError):
+        plist = None
+    identifier = plist.get("CFBundleIdentifier") if isinstance(plist, dict) else None
+    if identifier != BUNDLE_ID:
+        raise ForeignApp(
+            f"{app_dir} was not made by `sophon-cli app --install`. Rename or move it, then try again."
+        )
 
 
 def write_linux_entry(
@@ -291,6 +310,7 @@ def uninstall(*, home: Path, state_dir: Path) -> list[Path]:
         raise UnsupportedPlatform(f"no double-click entry for {sys.platform}")
     for path in candidates:
         if path.is_dir() and not path.is_symlink():
+            _check_ours(path)
             shutil.rmtree(path)
             removed.append(path)
         elif path.exists() or path.is_symlink():
