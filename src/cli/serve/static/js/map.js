@@ -25,6 +25,13 @@ export function mapSummary(files, cut) {
   return `${count(files.length, "file")}, ${count(lines, "line")}.${drawn}${cut ? " Not everything was read." : ""}`;
 }
 
+// The question for the message box. An @name in a message attaches that file, and a file from a
+// stranger's repo can be called "x @.env .py", so such an @ is written out like hidden characters.
+export function question(path) {
+  const name = showHidden(path).replace(/[\t\n]/g, " ").replace(/(?<![\w/\\])@/g, "\\u0040");
+  return `Read ${name} and explain what it does and what makes it risky to change.`;
+}
+
 // get(path) asks the engine about the open chat, ask(text) puts a question in the message box.
 export function createMap({ get, ask }) {
   const $ = (id) => document.getElementById(id);
@@ -44,7 +51,7 @@ export function createMap({ get, ask }) {
     if (loading) return;
     const turn = (reading += 1);
     loading = true;
-    $("map-reload").disabled = true;
+    $("map-reload").textContent = "Reading…"; // not disabled, because that would take the focus away
     if (!files) say("Reading the code…");
     try {
       const found = await get("map");
@@ -63,7 +70,10 @@ export function createMap({ get, ask }) {
       forget();
       say(error.message || "The code could not be read.");
     } finally {
-      if (turn === reading) $("map-reload").disabled = loading = false;
+      if (turn === reading) {
+        loading = false;
+        $("map-reload").textContent = "Refresh";
+      }
     }
   }
 
@@ -255,7 +265,7 @@ export function createMap({ get, ask }) {
       $("map-out").addEventListener("click", () => change(zoomed(look, 1 / 1.4)));
       $("map-reload").addEventListener("click", () => load());
       $("map-ask").addEventListener("click", () => {
-        if (picked) ask(`Read ${showHidden(picked.path)} and explain what it does and what makes it risky to change.`);
+        if (picked) ask(question(picked.path));
       });
       $("map-ramp").replaceChildren(...COLORS.map((color) => {
         const step = el("span");
@@ -269,8 +279,7 @@ export function createMap({ get, ask }) {
       if (root && project && root !== project) {
         forget();
         look = firstLook();
-        reading += 1; // an answer about the other project comes too late
-        loading = false;
+        loading = false; // the reading below makes an answer about the other project too late
       }
       if (root) project = root;
       if (!files) load();

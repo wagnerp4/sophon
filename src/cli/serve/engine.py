@@ -162,9 +162,14 @@ class ChatSessionEngine:
     def code_map(self) -> dict[str, Any]:
         """The numbers of the project's code files, for the Map view. Raises DiffError."""
         from cli.code_map import read_map
+        from integrations.git_diff import DiffError
 
-        with _ONE_MAP:
+        if not _ONE_MAP.acquire(timeout=60):
+            raise DiffError("another map is still being read; try again in a moment")
+        try:
             found = read_map(self._root())
+        finally:
+            _ONE_MAP.release()
         files = [
             [file.path, file.lines, file.commits, file.complexity, file.estimated]
             for file in found.files

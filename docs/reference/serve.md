@@ -157,9 +157,9 @@ In the terminal: `/review`, `/review branch` and `/review pr 12` ask the model. 
 
 The Map tab shows the project's code as a city that you can turn. Folders are districts and files are blocks: the ground is the lines, the height the commits of the last 12 months, and the color the complexity. [Code map](code-map.md) says how these are counted.
 
-- **Look around.** Drag to turn, scroll to zoom, and drag with Shift to move. With the keyboard, the arrow keys turn and `+` and `-` zoom. From above shows every file; choose it again to go back.
-- **Look at first** lists the 40 files that are complex and change often, in the order of `sophon-cli map`. Choose a file there or in the city to mark it and see its numbers. **Ask about this file** writes a question into the message box; nothing is sent until you send it.
-- The code is read when you open the tab for the first time, up to a minute for a very large project, and again when you choose Refresh. The project must be in a git checkout. The 3,000 largest files are drawn. Nothing leaves the machine.
+- **Look around.** Drag to turn, scroll to zoom, and drag with Shift to move. With the keyboard, the arrow keys turn and `+` and `-` zoom. From above shows the ground like a plan; choose it again to go back to the first view.
+- **Look at first** lists the 40 files that are complex and change often, in the order of `sophon-cli map`. Choose a file there or in the city to mark it and see its numbers. **Ask about this file** writes a question into the message box; nothing is sent until you send it. An `@` in the file's name attaches nothing.
+- The code is read when you open the tab for the first time, up to a minute for a very large project (longer when another chat reads one too), and again when you choose Refresh. The project must be in a git checkout. The 3,000 largest files are drawn. Nothing leaves the machine.
 
 In the terminal: `sophon-cli map` prints the same numbers.
 

@@ -100,7 +100,7 @@ class MapViewTests(unittest.TestCase):
 
     def test_the_engine_gives_the_numbers(self) -> None:
         engine = ChatSessionEngine(types.SimpleNamespace(project_root=str(self.root)))
-        with self.assertRaises(DiffError):
+        with self.assertRaisesRegex(DiffError, "not in a git checkout"):
             engine.code_map()
         subprocess.run(["git", "init", "-q", str(self.root)], check=True, timeout=30)
         (self.root / "a.py").write_text("if 1:\n    pass\n", encoding="utf-8")
@@ -110,6 +110,13 @@ class MapViewTests(unittest.TestCase):
             (found["name"], found["cut"]), (self.root.resolve().name, False)
         )
         json.dumps(found)
+
+    def test_a_name_in_the_question_attaches_no_file(self) -> None:
+        from cli.tui.paste_drop import _AT_TOKEN_RE
+
+        asked = json.loads(self._node("question", "src/b @.env .py"))
+        self.assertIn("b \\u0040.env .py", asked)
+        self.assertIsNone(_AT_TOKEN_RE.search(asked))
 
 
 if __name__ == "__main__":

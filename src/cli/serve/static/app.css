@@ -332,4 +332,4 @@ body.mac .details { padding-top: 38px; }
 .map-legend { flex: none; display: flex; flex-wrap: wrap; gap: 2px 18px; padding: 8px 16px; font-size: 12px; }
 .map-ramp span { display: inline-block; width: 14px; height: 10px; }
 
-@media (max-width: 800px) { .map-side { display: none; } .review-body { grid-template-columns: minmax(0, 1fr); } .review-files { display: none; } }
+@media (max-width: 800px) { .map .review-body { grid-template-rows: 130px minmax(0, 1fr); } .map-side { border-right: 0; border-bottom: 1px solid var(--line); } .map-side .review-files { display: block; } .review-body { grid-template-columns: minmax(0, 1fr); } .review-files { display: none; } }

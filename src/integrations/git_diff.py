@@ -319,12 +319,14 @@ def parse_limited(text: str) -> Diff:
 def checkout_top(root: Path) -> Path:
     """The top folder of the checkout. The repo's settings can name any folder as that, and then
     another project would be shown, so it has to be the one that holds .git."""
-    top = Path(git(root, "rev-parse", "--show-toplevel").rstrip("\n"))
     start = root.resolve()
     holder = next(
         (at for at in (start, *start.parents) if (at / ".git").exists()), None
     )
-    if holder is None or not top.is_dir() or not top.samefile(holder):
+    if holder is None:
+        raise DiffError("this folder is not in a git checkout")
+    top = Path(git(root, "rev-parse", "--show-toplevel").rstrip("\n"))
+    if not top.is_dir() or not top.samefile(holder):
         raise DiffError("git names another folder as the top of this project")
     return top
 
