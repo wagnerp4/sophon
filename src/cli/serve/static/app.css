@@ -57,11 +57,22 @@ code, pre, kbd { font-family: var(--mono); }
 .new-chat span { flex: 1; }
 kbd { font-size: 11px; color: var(--muted); }
 .session-list { flex: 1; min-height: 0; overflow-y: auto; margin: 12px 0; display: flex; flex-direction: column; gap: 2px; }
-.session-list button { position: relative; width: 100%; padding: 6px 24px 6px 8px; border: 0; border-radius: 7px; background: none; color: var(--soft); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.session-list button:hover { background: var(--raised); }
-.session-list button[aria-current="true"] { background: var(--hover); color: var(--text); }
-.session-list button:not([data-state="idle"])::after { content: ""; position: absolute; right: 9px; top: 50%; width: 7px; height: 7px; margin-top: -3px; border-radius: 50%; background: var(--blue-text); }
-.session-list button[data-state="attention"]::after { background: var(--amber); }
+.session-list li { position: relative; }
+.session-list .chat { position: relative; width: 100%; padding: 6px 24px 6px 8px; border: 0; border-radius: 7px; background: none; color: var(--soft); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-list .chat:hover { background: var(--raised); }
+.session-list .chat[aria-current="true"] { background: var(--hover); color: var(--text); }
+.session-list .chat:not([data-state="idle"])::after { content: ""; position: absolute; right: 9px; top: 50%; width: 7px; height: 7px; margin-top: -3px; border-radius: 50%; background: var(--blue-text); }
+.session-list .chat[data-state="attention"]::after { background: var(--amber); }
+.row-action { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: var(--hover); color: var(--muted); opacity: 0; }
+.row-action:nth-of-type(2) { right: 28px; }
+.row-action:hover { color: var(--text); }
+.session-list li:is(:hover, :focus-within) .row-action { opacity: 1; }
+.session-list li:is(:hover, :focus-within) .chat { padding-right: 56px; background: var(--hover); }
+.session-list li:is(:hover, :focus-within) .chat::after { display: none; }
+.chat-name { outline: none; width: 100%; padding: 5px 7px; border: 1px solid var(--blue-text); border-radius: 7px; background: var(--raised); color: var(--text); font: inherit; }
+.delete-chat { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 7px; background: var(--raised); font-size: 12px; }
+.delete-chat span { flex: 1; min-width: 0; }
+.danger { color: var(--red); }
 .project-card { display: flex; align-items: center; gap: 10px; padding: 10px 8px 4px; border-top: 1px solid var(--line); color: var(--muted); }
 .project-card div { min-width: 0; line-height: 1.35; }
 .project, .branch { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -227,7 +238,8 @@ body.mac .details { padding-top: 38px; }
   .sidebar { flex-direction: row; align-items: center; gap: 8px; padding: 8px 12px; border-right: 0; border-bottom: 1px solid var(--line); }
   .brand { padding: 0; }
   .session-list { flex-direction: row; margin: 0; overflow-x: auto; }
-  .session-list button { max-width: 160px; }
+  .session-list li { position: relative; }
+.session-list .chat { max-width: 160px; }
   .project-card, .new-chat kbd { display: none; }
 }
 

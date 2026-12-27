@@ -1,7 +1,7 @@
 // Checks the workspace page's pure modules: the event reducer and the SSE frame parser.
 // Run by tests/test_serve_ui_js.py when node is installed. Exits non-zero on the first failure.
 import assert from "node:assert/strict";
-import { applyRecord, emptyView, pendingApprovals, persistAllowed } from "../../src/cli/serve/static/js/model.js";
+import { RUN_END, applyRecord, emptyView, pendingApprovals, persistAllowed } from "../../src/cli/serve/static/js/model.js";
 import { parseBlocks, parseInline } from "../../src/cli/serve/static/js/markdown.js";
 import { commandText, otherHost, renderTerminal, renderTranscript, showHidden, visibleItems } from "../../src/cli/serve/static/js/render.js";
 import { parseFrame } from "../../src/cli/serve/static/js/api.js";
@@ -298,6 +298,13 @@ function run(records) {
   applyRecord(view, record("tool.start", { name: "shell_exec" }, { span_id: "u", parent_span_id: "sub" }));
   live("tool.partial", "u", { text: "inner" }, "sub");
   assert.equal(view.items.at(-1).output, "inner");
+}
+
+// A turn that a crash cut off is over, and can be continued.
+{
+  const view = run([record("turn.start"), record("run.end", { status: "closed" }), record("turn.end")]);
+  assert.equal(view.running, false);
+  assert.deepEqual(RUN_END.closed.actions, ["continue"]);
 }
 
 // Rendering, on just enough of a document to build the nodes.

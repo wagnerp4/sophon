@@ -2,6 +2,7 @@
 // The page holds no rules and no settings of its own; every change is a request to the engine.
 
 import { ApiError, api, openEventStream, takeTokenFromLink } from "./api.js";
+import { renderChatList } from "./chats.js";
 import { renderDetails } from "./details.js";
 import { applyRecord, emptyView, pendingApprovals, persistAllowed } from "./model.js";
 import { el, renderTerminal, renderTranscript, showQuestion, tickTimers } from "./render.js";
@@ -9,7 +10,7 @@ import { el, renderTerminal, renderTranscript, showQuestion, tickTimers } from "
 const $ = (id) => document.getElementById(id);
 const REFRESH_LIST_MS = 5000;
 const RENDER_BATCH_MS = 16;
-const TITLE_CHARS = 120;
+const TITLE_CHARS = 80;
 const STRAY_KEY_MS = 600;
 const ON_MAC = /Mac/.test(navigator.platform);
 
@@ -30,6 +31,17 @@ const state = {
 const handlers = {
   answer: (requestId, decision) => answerApproval(requestId, decision),
   continue: () => sendText("Continue from where you stopped."),
+};
+
+const chatActions = {
+  select: (id) => select(id).catch(report),
+  rename: (id, title) => {
+    const session = state.sessions.find((entry) => entry.id === id);
+    if (session) session.title = title;
+    renderStatus();
+    return changeChat(id, "rename", { title });
+  },
+  remove: (id) => changeChat(id, "delete", {}),
 };
 
 function start() {
@@ -72,7 +84,11 @@ function start() {
   }
   document.addEventListener("keydown", onKey);
   loadSessions()
-    .then(() => (state.sessions.length === 0 ? createSession() : select(state.sessions[0].id)))
+    .then(() => {
+      // A reload goes on with the chat it left. A new window starts a new chat; the others are in the list.
+      const open = state.sessions.find((session) => session.open);
+      return open ? select(open.id) : createSession();
+    })
     .catch(report);
   // A missed refresh is retried by the next one; the stream reports a server that is gone.
   setInterval(() => loadSessions().catch(() => {}), REFRESH_LIST_MS);
@@ -103,12 +119,32 @@ function newChat() {
   (empty ? select(empty.id) : createSession()).then(() => $("message").focus()).catch(report);
 }
 
-async function select(id) {
-  if (state.currentId === id) return;
+async function changeChat(id, action, body) {
+  try {
+    await api("POST", `/api/sessions/${encodeURIComponent(id)}/${action}`, body);
+    if (action === "delete") {
+      if (id === state.currentId) closeStream();
+      state.views.delete(id);
+      state.facts.delete(id);
+    }
+    await loadSessions();
+    if (action === "delete" && id === state.currentId) newChat();
+  } catch (error) {
+    report(error);
+    loadSessions().catch(() => {}); // the list shows what is true again
+  }
+}
+
+function closeStream() {
   if (state.stream) state.stream.close();
   state.stream = null;
   state.streamState = "closed";
   state.selection += 1;
+}
+
+async function select(id) {
+  if (state.currentId === id) return;
+  closeStream();
   const selection = state.selection;
   state.currentId = id;
   if (!state.views.has(id)) state.views.set(id, Object.assign(emptyView(), { id }));
@@ -305,11 +341,11 @@ function renderStatus() {
   $("title").textContent = chatTitle(state.sessions.find((session) => session.id === state.currentId));
 }
 
-// A chat is named after its first message.
+// The server names a chat after its first message. Until its list says so, the page does the same.
 function chatTitle(session) {
+  if (session?.turns > 0) return session.title;
   const first = session && state.views.get(session.id)?.items.find((item) => item.kind === "user");
-  if (first) return first.text.replace(/\s+/g, " ").slice(0, TITLE_CHARS);
-  return session && session.turns > 0 ? session.title : "New chat";
+  return first ? first.text.replace(/\s+/g, " ").slice(0, TITLE_CHARS) : "New chat";
 }
 
 function renderList() {
@@ -319,22 +355,15 @@ function renderList() {
     const live = Boolean(view && view.seq > 0 && session.id === state.currentId && state.streamState === "live");
     const asking = live ? pendingApprovals(view).length > 0 : session.asking;
     const running = live ? isRunning(view) : session.running;
-    const button = el("button", "", chatTitle(session));
-    button.type = "button";
-    button.title = button.textContent;
-    button.dataset.state = asking ? "attention" : running ? "running" : "idle";
-    if (asking || running) button.appendChild(el("span", "visually-hidden", asking ? " (needs your answer)" : " (working)"));
-    if (session.id === state.currentId) button.setAttribute("aria-current", "true");
-    button.addEventListener("click", () => select(session.id).catch(report));
-    const item = el("li");
-    item.appendChild(button);
-    return item;
+    return {
+      id: session.id,
+      title: chatTitle(session),
+      state: asking ? "attention" : running ? "running" : "idle",
+      current: session.id === state.currentId,
+      editable: session.turns > 0,
+    };
   });
-  const list = $("session-list");
-  const signature = JSON.stringify(state.sessions.map((s, i) => [s.id, s.id === state.currentId, rows[i].textContent, rows[i].firstChild.dataset.state]));
-  if (list.signature === signature) return; // keeps the keyboard focus on the list
-  list.signature = signature;
-  list.replaceChildren(...rows);
+  renderChatList($("session-list"), rows, chatActions);
 }
 
 function renderSettings(facts) {

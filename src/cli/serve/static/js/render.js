@@ -33,7 +33,7 @@ export function el(tag, className, text) {
   return node;
 }
 
-function icon(name) {
+export function icon(name) {
   return document.getElementById(`icon-${name}`).content.cloneNode(true);
 }
 

@@ -14,7 +14,7 @@ _SRC = ROOT / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from cli.serve.static import _ASSETS, STATIC_DIR
+from cli.serve.static import _ASSETS, STATIC_DIR, read_asset
 
 HTML_SINKS = (
     "innerHTML",
@@ -58,6 +58,13 @@ class _Refs(HTMLParser):
 
 
 class UiBundleTests(unittest.TestCase):
+    def test_every_file_of_the_page_is_served(self) -> None:
+        for path in _static_text_files():
+            name = "/" + path.relative_to(STATIC_DIR).as_posix()
+            with self.subTest(name):
+                served = read_asset("/" if name == "/index.html" else name)
+                self.assertEqual(served[0] if served else None, path.read_bytes())
+
     def setUp(self) -> None:
         self.index = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
         self.parser = _Refs()

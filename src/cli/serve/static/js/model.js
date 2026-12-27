@@ -12,6 +12,7 @@ export const RUN_END = {
   timeout: { title: "Out of time", detail: "The time budget ran out. Work so far is kept.", actions: ["continue"] },
   "max-rounds": { title: "Out of rounds", detail: "The round limit was reached with no final answer.", actions: ["continue"] },
   cancelled: { title: "Stopped by you", detail: "No file is left half-written.", actions: ["continue"] },
+  closed: { title: "Interrupted", detail: "Sophon was closed before this was done.", actions: ["continue"] },
   error: { title: "Error", detail: "The run stopped on an error.", actions: ["continue"] },
   overflow: { title: "Context full", detail: "The conversation no longer fits the model's window.", actions: [] },
   "malformed-call": { title: "Malformed tool call", detail: "The model sent a tool call that could not be read.", actions: ["continue"] },
