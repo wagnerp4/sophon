@@ -4,7 +4,7 @@
 
 ## Orca
 
-Orca's native chat offers a fixed list of agents, and Sophon is not one of them. But the program behind an agent can be changed. Two agents on the list start as `<command> acp`, which is what Sophon needs: **Kilo Code** and **MiMo Code**. Pick the one you do not use.
+Orca's native chat offers a fixed list of agents, and Sophon is not one of them. But the program behind an agent can be changed. Some of them start as `<command> acp`, which is what Sophon needs. Two of those do not ask for a minimum version: **Kilo Code** and **MiMo Code**. Pick the one you do not use.
 
 1. Find the full path of Sophon's command. In the Sophon folder, run:
 
@@ -39,7 +39,7 @@ If you do not want to change an agent, this works in any Orca terminal: `uv run 
 - **One project for each process.** A second project needs a second process.
 - **One place at a time.** Do not use the same chat in Orca and in the app at once.
 - **MCP servers** that the client offers are not used. Sophon uses its [own](../mcp/README.md).
-- A command that is already running is not killed by Stop.
+- A command that is already running is not killed by Stop, nor when the client closes.
 
 ## Options
 

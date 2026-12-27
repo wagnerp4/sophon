@@ -10,23 +10,26 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
+from serve_fakes import ScriptedEngine
+
 from cli.acp.rpc import Connection
 from cli.acp.server import AcpServer
+from cli.rules_commands import UNTRUSTED_NOTE
+from cli.serve.bus import EventBus
 from cli.serve.controls import ChangeRefused
-from cli.serve.sessions import SessionStore
-from serve_fakes import ScriptedEngine
+from cli.serve.sessions import Session, SessionStore
 
 
 class AcpEngine(ScriptedEngine):
     """The scripted engine, with menus, and turns that stream, ask with a tool, and fail."""
 
     model = "ollama:one"
-    trusted = True
 
     def options(self) -> dict:
         return {
@@ -38,8 +41,7 @@ class AcpEngine(ScriptedEngine):
                 "locked": False,
                 "profiles": [{"name": "full", "network": True, "current": True}],
             },
-            "rules": {"found": True, "enabled": True, "trusted": self.trusted},
-        }  # fmt: skip
+                    }  # fmt: skip
 
     def change(self, kind: str, value: dict) -> None:
         if value["name"] not in ("ollama:one", "ollama:two"):
@@ -126,12 +128,12 @@ class Client:
             self.opened.append(folder)
             return SessionStore(engine, approval_timeout_s=3.0)
 
-        self._server = AcpServer(
+        self.server = AcpServer(
             Connection(os.fdopen(to_agent, "rb"), os.fdopen(from_agent, "wb")),
             open_store,
             version="1",
         )
-        self.thread = threading.Thread(target=self._server.run, daemon=True)
+        self.thread = threading.Thread(target=self.server.run, daemon=True)
         self.thread.start()
         threading.Thread(target=self._read, daemon=True).start()
 
@@ -351,14 +353,68 @@ class AcpServerTests(unittest.TestCase):
         self.new()
         self.assertEqual(self.client.opened, [self.folder])
 
-    def test_the_user_hears_that_the_rules_are_not_followed(self) -> None:
-        AcpEngine.trusted = False
-        self.addCleanup(setattr, AcpEngine, "trusted", True)
+    def test_notes_of_the_start_are_shown_once_also_after_a_change(self) -> None:
         name = self.new()
+        self.client.engines[0]._publish("chat.note", text=UNTRUSTED_NOTE)
+        self.choose(name, "ollama:two")
         self.prompt(name, "hello")
         self.prompt(name, "hello")
-        self.assertIn("AGENTS.md", self.said()[0])
+        self.assertIn("/rules trust", self.said()[0])
         self.assertEqual(self.said()[1:], ["hi", "hi"])
+
+    def choose(self, name: str, value: str) -> dict:
+        return self.client.call(
+            "session/set_config_option", sessionId=name, configId="model", value=value
+        )
+
+    def reopen(self, name: str) -> None:
+        """What the store does with an idle chat when there are too many."""
+        store = self.client.server._store
+        old = store._sessions[name]
+        bus = EventBus(restored=old.bus.read_after(0)[0])
+        store._sessions[name] = Session(
+            name, "", "", bus, old.approvals, AcpEngine(bus, old.approvals)
+        )
+        self.client.engines.append(store._sessions[name].engine)
+
+    def test_a_chat_that_opens_again_keeps_its_choices(self) -> None:
+        name = self.new()
+        self.choose(name, "ollama:two")
+        self.reopen(name)
+        self.assertIn("result", self.prompt(name, "hello"))
+        self.assertEqual(self.client.engines[-1].model, "ollama:two")
+        self.assertEqual(self.said(), ["hi"])
+
+    def test_nothing_runs_when_a_choice_cannot_be_kept(self) -> None:
+        name = self.new()
+        self.choose(name, "ollama:two")
+        with patch.object(AcpEngine, "change", side_effect=ChangeRefused("gone")):
+            self.reopen(name)
+            self.assertIn(
+                "Check both menus", self.prompt(name, "hello")["error"]["message"]
+            )
+        self.assertEqual(self.client.engines[-1].remembered, [])
+        self.assertEqual(
+            self.client.updates[-1]["sessionUpdate"], "config_option_update"
+        )
+        self.assertIn("result", self.prompt(name, "hello"))
+
+    def test_a_message_that_a_hook_refused_ends_the_turn(self) -> None:
+        def refuse(engine: AcpEngine, _text: str) -> None:
+            engine._publish("chat.note", text="blocked by hook")
+
+        name = self.new()
+        with patch.object(AcpEngine, "run_turn", refuse):
+            self.assertEqual(
+                self.prompt(name, "x")["result"], {"stopReason": "end_turn"}
+            )
+        self.assertEqual(self.said(), ["blocked by hook"])
+
+    def test_a_program_that_wants_to_exit_does_not_end_the_worker(self) -> None:
+        name = self.new()
+        with patch.object(SessionStore, "get", side_effect=SystemExit(2)):
+            self.assertIn("error", self.prompt(name, "x"))
+        self.assertIn("result", self.prompt(name, "hello"))
 
     def test_files_in_a_message(self) -> None:
         name = self.new()

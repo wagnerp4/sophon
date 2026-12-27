@@ -48,7 +48,7 @@ class Choices:
     """
 
     def __init__(self, path: Path | None = None, *, keep: bool = True) -> None:
-        """keep: False reads the file but leaves it alone, where another program has the choice."""
+        """keep: False takes the model from the file, but a choice in one chat stays in that chat."""
         self._path = path
         self._keep = keep
         self._lock = threading.Lock()
@@ -82,9 +82,15 @@ class Choices:
         """The command line names a model, which wins over the one in the file."""
         self.model, self._kept = None, False
 
+    def choose_access(self, name: str) -> None:
+        if self._keep:
+            self.access = name
+
     def choose_model(self, model: str) -> None:
+        if not self._keep:
+            return
         self.model, self._kept = model, False
-        if self._path is None or not self._keep:
+        if self._path is None:
             return
         with self._lock:
             self._path.parent.mkdir(parents=True, exist_ok=True)
@@ -340,5 +346,5 @@ def change(state: Any, choices: Choices, kind: str, value: dict[str, Any]) -> st
             return f"{note} It could not be kept for the next start: {exc.strerror}.".strip()
         return note
     note = set_access(state, name)
-    choices.access = name
+    choices.choose_access(name)
     return note

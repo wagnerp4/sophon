@@ -18,6 +18,8 @@ if TYPE_CHECKING:
     from cli.serve.sessions import SessionStore
 
 DEFAULT_APPROVAL_TIMEOUT_S = 300.0
+# More than the app: a client does not say when it is done with a chat.
+MAX_CHATS = 32
 
 
 @click.command(
@@ -82,9 +84,11 @@ def _enter(folder: Path, start_env: dict[str, str] | None) -> None:
     from cli.host.open_project import project_root_for
     from cli.native.switch import enter_project
 
-    if start_env is not None and project_root_for(Path.cwd()) != project_root_for(
-        folder
-    ):
+    try:
+        started_in = project_root_for(Path.cwd())
+    except OSError:
+        started_in = None  # that folder is gone
+    if start_env is not None and started_in != project_root_for(folder):
         os.environ.clear()
         os.environ.update(start_env)
     enter_project(folder)
@@ -102,5 +106,6 @@ def _store(chat_argv: list[str], approval_timeout_s: float) -> SessionStore:
     return SessionStore(
         chat_engine_factory(params, Choices(settings_path(), keep=False)),
         approval_timeout_s=approval_timeout_s,
+        max_sessions=MAX_CHATS,
         chats=default_chat_folder(params.memory_db),
     )

@@ -27,8 +27,9 @@ from cli.acp.rpc import (
     Connection,
     RpcError,
 )
-from cli.acp.translate import Translator, ending, message
+from cli.acp.translate import Translator, ending, message, plain
 from cli.host.open_project import project_root_for
+from cli.rules_commands import UNTRUSTED_NOTE
 from cli.serve.controls import ChangeRefused
 from cli.serve.sessions import Session, SessionBusy, SessionLimit, SessionStore
 
@@ -41,10 +42,7 @@ _ACCESS_NAMES = {
     "workspace-write": "Project only",
     "read-only": "Read only",
 }
-_UNTRUSTED = (
-    "This project has an AGENTS.md that Sophon does not follow yet. To trust it, open the project "
-    "in the Sophon app, or run `/rules trust` in `sophon-cli chat`.\n\n"
-)
+_HOW_TO_TRUST = " To trust it, open the project in the Sophon app, or run `/rules trust` in `sophon-cli chat`."
 
 
 @dataclass
@@ -55,12 +53,14 @@ class _Chat:
     translator: Translator = field(default_factory=Translator)
     seen: int = 0  # the last record that was sent
     live: int = 0
-    note: str = ""  # shown with the next reply
+    quiet: set[int] = field(default_factory=set)  # records the client need not see
+    chosen: dict[str, str] = field(default_factory=dict)  # its access level and model
 
 
 @dataclass
 class _Turn:
     cancelled: bool = False
+    started: bool = False
 
 
 class AcpServer:
@@ -193,7 +193,7 @@ class AcpServer:
         return {"sessionId": session.session_id, "configOptions": self._options(chat)}
 
     def _load(self, params: dict[str, Any]) -> dict[str, Any]:
-        chat = self._find(self._enter(params), str(params.get("sessionId")))
+        chat = self._find_idle(self._enter(params), params)
         chat.translator = Translator()
         records, _lost = chat.session.bus.read_after(0)
         for record in records:
@@ -203,10 +203,11 @@ class AcpServer:
         return {"configOptions": self._options(chat)}
 
     def _set_option(self, params: dict[str, Any]) -> dict[str, Any]:
-        chat = self._find(self._store, str(params.get("sessionId")))
+        chat = self._find_idle(self._store, params)
         kind, value = params.get("configId"), params.get("value")
         if kind not in ("model", "access") or not isinstance(value, str):
             raise RpcError(INVALID_PARAMS, "Sophon has no such option")
+        before = chat.session.bus.last_seq
         try:
             chat.session.change(kind, {"name": value})
         except SessionBusy as exc:
@@ -216,8 +217,18 @@ class AcpServer:
         except ChangeRefused as exc:
             raise RpcError(INVALID_PARAMS, str(exc)) from exc
         # The answer says what is chosen now, so the engine's note about it is not needed.
-        chat.seen = chat.session.bus.last_seq
+        chat.quiet.update(range(before + 1, chat.session.bus.last_seq + 1))
+        chat.chosen[kind] = value
         return {"configOptions": self._options(chat)}
+
+    def _find_idle(self, store: SessionStore | None, params: dict[str, Any]) -> _Chat:
+        """The chat of a request that must wait until its turn was sent in full."""
+        name = str(params.get("sessionId"))
+        with self._lock:
+            turn = self._turns.get(name)
+        if turn is not None and turn.started:
+            raise RpcError(INVALID_REQUEST, "wait for the reply, or stop it first")
+        return self._find(store, name)
 
     def _enter(self, params: dict[str, Any]) -> SessionStore:
         """The chats of the project that holds cwd. It must be the one this process works in."""
@@ -242,16 +253,32 @@ class AcpServer:
             raise RpcError(NOT_FOUND, "there is no such chat in this project")
         chat = self._chats.get(name)
         if chat is None or chat.session is not session:
+            chosen = chat.chosen if chat is not None else {}
             chat = self._chats[name] = _Chat(session, seen=session.bus.last_seq)
+            self._choose_again(chat, chosen)
         return chat
+
+    def _choose_again(self, chat: _Chat, chosen: dict[str, str]) -> None:
+        """Give a chat that opened again what was chosen in it. The client's menus still show that,
+        so when it is gone they change, and nothing runs until the user has seen it."""
+        try:
+            for kind in ("access", "model"):
+                if kind in chosen:
+                    chat.session.change(kind, {"name": chosen[kind]})
+                    chat.chosen[kind] = chosen[kind]
+        except (ChangeRefused, SessionBusy) as exc:
+            menus = {"configOptions": self._options(chat)}
+            self._update(chat, {"sessionUpdate": "config_option_update", **menus})
+            raise RpcError(
+                INVALID_PARAMS,
+                f"The access level or model of this chat could not be set again: {exc}. "
+                "Check both menus, then send the message again.",
+            ) from exc
+        chat.seen = chat.session.bus.last_seq
 
     def _options(self, chat: _Chat) -> list[dict[str, Any]]:
         """The model and the access level, as the client's menus want them."""
         offered = chat.session.engine.options()
-        rules = offered["rules"]
-        untrusted = rules["found"] and rules["enabled"] and not rules["trusted"]
-        if untrusted and not chat.session.turns:
-            chat.note = _UNTRUSTED
         models = [
             {"value": item["id"], "name": item["name"], "description": item["backend"]}
             for item in offered["models"]
@@ -305,6 +332,7 @@ class AcpServer:
                 raise RpcError(
                     INVALID_REQUEST, "wait for the reply, or stop it first"
                 ) from exc
+            turn.started = True
             if turn.cancelled:  # it came before the turn could be stopped
                 chat.session.interrupt()
             return chat
@@ -321,7 +349,7 @@ class AcpServer:
 
         try:
             chat = start()
-        except Exception as exc:  # noqa: BLE001 - reported to the client by finish
+        except (Exception, SystemExit) as exc:  # noqa: BLE001 - finish tells the client
             failure = exc
 
             def fail() -> dict[str, Any]:
@@ -341,16 +369,15 @@ class AcpServer:
 
     def _stream(self, chat: _Chat, turn: _Turn) -> dict[str, Any]:
         """Send the turn as it happens. Returns the answer to session/prompt."""
-        if chat.note:
-            self._update(chat, message("agent_message_chunk", chat.note, "sophon-note"))
-            chat.note = ""
         end: dict[str, Any] | None = None
+        kinds: set[str] = set()
         while True:
             running = chat.session.running  # before reading: nothing comes after it
             records, _lost = chat.session.bus.read_after(chat.seen)
             for record in records:
                 self._record(chat, record)
                 chat.seen = int(record["seq"])
+                kinds.add(record["type"])
                 if record["type"] == "run.end":
                     end = record.get("data") or {}
             chat.live, updates = chat.session.bus.read_live(chat.live, chat.seen)
@@ -361,6 +388,10 @@ class AcpServer:
             chat.session.bus.wait_after(chat.seen, _POLL_S, chat.live)
         if turn.cancelled:
             return {"stopReason": "cancelled"}
+        if "turn.start" not in kinds and "chat.note" in kinds:
+            return {
+                "stopReason": "end_turn"
+            }  # a hook refused the message; the note says why
         if end is None:
             raise RpcError(INTERNAL_ERROR, "The turn stopped on an error.")
         reason, note = ending(end)
@@ -374,8 +405,13 @@ class AcpServer:
         return {"stopReason": reason}
 
     def _record(self, chat: _Chat, record: dict[str, Any]) -> None:
-        if record["type"] == "approval.request":
+        if record["seq"] in chat.quiet:
+            chat.quiet.discard(record["seq"])
+        elif record["type"] == "approval.request":
             self._ask(chat, record)
+        elif plain((record.get("data") or {}).get("text")) == UNTRUSTED_NOTE:
+            data = {"text": UNTRUSTED_NOTE + _HOW_TO_TRUST}
+            self._send_all(chat, {**record, "data": data})
         else:
             self._send_all(chat, record)
 

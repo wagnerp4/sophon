@@ -124,6 +124,15 @@ class ControlsTests(unittest.TestCase):
         again = Choices(self.root / "settings.json")
         self.assertIsNone(again.access, "it is not kept in a file")
 
+    def test_a_choice_can_stay_in_its_chat(self) -> None:
+        kept = self.root / "settings.json"
+        Choices(kept).choose_model("ollama:one")
+        choices = Choices(kept, keep=False)
+        choices.choose_model("ollama:two")
+        choices.choose_access("full")
+        self.assertEqual((choices.model, choices.access), ("ollama:one", None))
+        self.assertEqual(Choices(kept).model, "ollama:one")
+
     def test_a_locked_sandbox_stays(self) -> None:
         policy = self.project / ".sophon"
         policy.mkdir()

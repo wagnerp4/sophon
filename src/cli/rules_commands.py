@@ -29,6 +29,12 @@ _SHOW_FOOTER = (
 )
 
 
+# Where the user cannot type slash commands.
+UNTRUSTED_NOTE = (
+    "This project has an AGENTS.md that Sophon does not follow yet, because you have not trusted it."
+)
+
+
 def _emit(msg: str) -> None:
     from cli.chat import _emit as emit  # looked up at call time so tests can patch it
 
@@ -178,7 +184,7 @@ def _untrusted_note() -> str:
 
     if active_io().takes_commands:
         return "rules: this repo has an AGENTS.md that is not trusted. /rules shows it; /rules trust loads it."
-    return "This project has an AGENTS.md that Sophon does not follow yet, because you have not trusted it."
+    return UNTRUSTED_NOTE
 
 
 def build_rules_block(state: Any) -> str | None:
