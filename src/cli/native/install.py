@@ -128,12 +128,20 @@ def write_macos_app(
         _check_ours(app_dir)
     app_dir.parent.mkdir(parents=True, exist_ok=True)
     # Built next to its final place, so a failed install leaves neither a partial app nor no app.
-    with tempfile.TemporaryDirectory(dir=app_dir.parent, prefix=".sophon-") as staging:
+    with tempfile.TemporaryDirectory(
+        dir=app_dir.parent, prefix=".sophon-", ignore_cleanup_errors=True
+    ) as staging:
         staged = Path(staging) / app_dir.name
         written = _write_bundle(spec, staged, make_icns)
+        earlier = Path(staging) / "earlier.app"
         if app_dir.exists():
-            shutil.rmtree(app_dir)
-        staged.rename(app_dir)
+            app_dir.rename(earlier)
+        try:
+            staged.rename(app_dir)
+        except OSError:
+            if earlier.exists():
+                earlier.rename(app_dir)
+            raise
     return [app_dir / path.relative_to(staged) for path in written]
 
 

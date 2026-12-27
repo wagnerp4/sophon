@@ -91,8 +91,11 @@ def save_geometry(path: Path, geometry: WindowGeometry) -> None:
     # Two windows are two processes, so each needs a temporary file of its own.
     temporary = path.with_suffix(f".{os.getpid()}.tmp")
     with _save_lock:
-        temporary.write_text(json.dumps(geometry.to_json()), encoding="utf-8")
-        os.replace(temporary, path)
+        try:
+            temporary.write_text(json.dumps(geometry.to_json()), encoding="utf-8")
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
 
 
 def lock_path_for(project_root: Path, state_dir: Path) -> Path:

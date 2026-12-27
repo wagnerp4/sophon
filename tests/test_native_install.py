@@ -171,6 +171,23 @@ class MacOSAppTests(unittest.TestCase):
         self.assertEqual(list(self.app.parent.iterdir()), [self.app])
         self.assertTrue((self.app / "Contents" / "Info.plist").is_file())
 
+    def test_a_failed_swap_puts_the_earlier_app_back(self) -> None:
+        write_macos_app(SPEC, self.app, make_icns=self._fake_icns)
+        rename = Path.rename
+
+        def fail_for_the_new_app(source: Path, target: Path) -> Path:
+            if source.name == self.app.name and source != self.app:
+                raise OSError("no")
+            return rename(source, target)
+
+        with (
+            mock.patch.object(Path, "rename", fail_for_the_new_app),
+            self.assertRaises(OSError),
+        ):
+            write_macos_app(SPEC, self.app, make_icns=self._fake_icns)
+        self.assertEqual(list(self.app.parent.iterdir()), [self.app])
+        self.assertTrue((self.app / "Contents" / "MacOS" / "Sophon").is_file())
+
     def test_a_different_environment_replaces_the_launcher(self) -> None:
         write_macos_app(SPEC, self.app, make_icns=self._fake_icns)
         other = LauncherSpec(python=Path("/opt/other/bin/python"), version="0.2.0")
