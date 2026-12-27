@@ -25,15 +25,18 @@ _CODE = (
     ".java", ".kt", ".swift", ".rb", ".php", ".cs", ".scala", ".lua", ".sh", ".ps1", ".sql",
     ".vue", ".svelte", ".zig", ".dart", ".ex", ".hs", ".jl", ".r",
 )  # fmt: skip
-_KEY_BLOCK = re.compile(
-    r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY[A-Z ]{0,10}-----.*?"
-    r"(-----END [A-Z ]{0,40}PRIVATE KEY[A-Z ]{0,10}-----|$)"
+_KEY_EDGE = re.compile(r"-----(BEGIN|END) [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----")
+_KEY_HEAD = re.compile(
+    r"\W*(?:(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset):.*)?"
 )
-_KEY_END = re.compile(r".*?-----END [A-Z ]{0,40}PRIVATE KEY[A-Z ]{0,10}-----")
-_KEY_TEXT = re.compile(r"[A-Za-z0-9+/=]*|(?:Proc-Type|DEK-Info|Version|Comment):.*")
-_LONE_KEY_LINE = re.compile(
-    r"(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])\s*[A-Za-z0-9+/]{60,}={0,2}\s*"
+_KEY_CHAR = r"(?:[A-Za-z0-9+/=]|\\{1,4}[nr/])"  # also as it is written in a string
+_KEY_RUN = re.compile(_KEY_CHAR + "{24,}")
+_KEY_TAIL = re.compile(_KEY_CHAR + r"{1,80}(?=\s{0,8}$)")
+_KEY_LAST_LINE = re.compile(
+    rf"""([\s"'`+,>#*/|]*(?:[bfr]{{1,2}}["'`])?){_KEY_CHAR}{{1,80}}([\s"'`+,;)\\]*)"""
 )
+_QUOTING = frozenset(" \t\r\"'`+,>#*/|\\;()bfrn")
+_BLANK = frozenset((0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x2800, 0x3164, 0xFFA0))
 _USAGE = "usage: /review [changes | branch | pr NUMBER]"
 _WHAT = {
     "changes": "what is not committed yet",
@@ -110,27 +113,54 @@ def _masked(review: Review) -> Review:
 
 
 def mask_lines(lines: list[str]) -> list[str]:
-    """The lines without what looks like a key, also when a private key spans many of them. Only
-    lines that can be part of a key are hidden, so that nobody can hide code behind its first line."""
+    """The lines without what looks like a key, also when a private key spans many of them. Only the
+    key's own characters are hidden, never what stands around them: a stranger could write the first
+    line of a key to hide code from the person and the model."""
     out, inside = [], False
-    for line in lines:
-        if inside and (end := _KEY_END.match(line)):
-            line, inside = REDACTED + line[end.end() :], False
-        elif inside and _part_of_key(line):
-            out.append(REDACTED if line.strip() else line)
-            continue
-        elif _LONE_KEY_LINE.fullmatch(line):  # the start of the key is not in view
-            out.append(REDACTED)
-            continue
-        inside = any(not match[1] for match in _KEY_BLOCK.finditer(line))
-        out.append(redact_text(_KEY_BLOCK.sub(REDACTED, line)))
+    for at, line in enumerate(lines):
+        edges = _KEY_EDGE.findall(line)
+        run = _KEY_RUN.search(line)
+        if inside or edges:
+            line = _mask_tails(_KEY_RUN.sub(_mask_run, line))
+        elif (
+            run and len(run[0]) >= 60 and _QUOTING.issuperset(line.replace(run[0], ""))
+        ):
+            line = _KEY_RUN.sub(_mask_run, line)  # the start of the key is not in view
+        if not edges and len(line) < 200 and at + 1 < len(lines):
+            following = _KEY_EDGE.search(lines[at + 1])
+            if (
+                following and following[1] == "END"
+            ):  # the last line of a key can be short
+                line = (
+                    _KEY_LAST_LINE.sub(rf"\1{REDACTED}\2", line)
+                    if _KEY_LAST_LINE.fullmatch(line)
+                    else line
+                )
+        if edges:
+            inside = edges[-1] == "BEGIN"
+        elif inside and not run:
+            inside = _KEY_HEAD.fullmatch(line) is not None
+        out.append(redact_text(line))
     return out
 
 
-def _part_of_key(line: str) -> bool:
-    """If the line can stand inside a private key, also as a quoted string or in a comment."""
-    text = line.replace("\\n", "").replace("\\r", "").strip(" \t\"'+,>#*\\")
-    return _KEY_TEXT.fullmatch(text) is not None
+def _mask_tails(line: str) -> str:
+    """The end of a key on one line is too short to look like one, so what touches the end mark is
+    hidden. Only the last characters are searched: a line can be megabytes long."""
+    *before, last = line.split("-----END ")
+    ends = [part[:-90] + _KEY_TAIL.sub(REDACTED, part[-90:]) for part in before]
+    return "-----END ".join([*ends, last])
+
+
+def _mask_run(match: re.Match[str]) -> str:
+    """Key data mixes capitals, small letters and digits; a long name or path seldom does."""
+    text = match[0]
+    mixed = (
+        any(map(str.isupper, text))
+        and any(map(str.islower, text))
+        and any(map(str.isdigit, text))
+    )
+    return REDACTED if mixed else text
 
 
 def plain(text: str) -> str:
@@ -138,8 +168,14 @@ def plain(text: str) -> str:
 
     def shown(match: re.Match[str]) -> str:
         code = ord(match[0])
-        if unicodedata.category(match[0]) not in ("Cc", "Cf", "Cs", "Zl", "Zp"):
+        kind = unicodedata.category(match[0])
+        if (
+            kind not in ("Cc", "Cf", "Cs", "Cn", "Co", "Zl", "Zp", "Zs")
+            and code not in _BLANK
+        ):
             return match[0]
+        if code > 0xFFFF:
+            return f"\\u{{{code:x}}}"
         return f"\\x{code:02x}" if code < 256 else f"\\u{code:04x}"
 
     return re.sub(r"[^\t\x20-\x7e]", shown, text)

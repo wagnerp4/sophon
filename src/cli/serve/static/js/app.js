@@ -519,7 +519,8 @@ function setMode(mode) {
     button.setAttribute("aria-selected", String(button.dataset.view === state.mode));
   }
   renderAll();
-  $("message").focus();
+  // An approval that came while the chat was hidden has the focus now.
+  if (!document.activeElement?.closest(".approval")) $("message").focus();
 }
 
 function notice(text) {

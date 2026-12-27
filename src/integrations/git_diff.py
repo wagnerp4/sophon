@@ -278,8 +278,7 @@ def _filters_off(root: Path) -> dict[str, str]:
     }
     return {
         f"filter.{name}.{key}": value
-        for name in names
-        if name
+        for name in names  # an empty name is a filter too
         for key, value in (("clean", ""), ("process", ""), ("required", "false"))
     }
 
@@ -310,9 +309,22 @@ def parse_limited(text: str) -> Diff:
     return diff
 
 
+def _top(root: Path) -> Path:
+    """The top folder of the checkout. The repo's settings can name any folder as that, and then
+    another project would be shown, so it has to be the one that holds .git."""
+    top = Path(git(root, "rev-parse", "--show-toplevel").rstrip("\n"))
+    start = root.resolve()
+    holder = next(
+        (at for at in (start, *start.parents) if (at / ".git").exists()), None
+    )
+    if holder is None or not top.is_dir() or not top.samefile(holder):
+        raise DiffError("the settings of this repo name another folder as its checkout")
+    return top
+
+
 def uncommitted(root: Path) -> Diff:
     """What differs from the last commit: staged, not staged, and files git does not know yet."""
-    top = Path(git(root, "rev-parse", "--show-toplevel").rstrip("\n"))
+    top = _top(root)
     start = "HEAD"
     if not _exists(top, "HEAD"):  # there is no commit yet, so everything is new
         start = git(top, "hash-object", "-t", "tree", "--stdin").strip()
@@ -390,5 +402,6 @@ def base_branch(root: Path) -> str:
 
 def branch(root: Path) -> tuple[str, Diff]:
     """The base branch, and what the commits of this branch change since it left that one."""
+    root = _top(root)
     base = base_branch(root)
     return base, _diff(root, f"{base}...HEAD")
