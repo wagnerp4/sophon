@@ -6,6 +6,7 @@ installed code and needs no bundled Python. The writers take explicit paths, so 
 
 from __future__ import annotations
 
+import logging
 import os
 import plistlib
 import shlex
@@ -19,6 +20,7 @@ from pathlib import Path
 
 APP_NAME = "Sophon"
 BUNDLE_ID = "dev.sophon.app"
+_MAX_PLIST_BYTES = 1_000_000
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 PNG_1024 = ASSETS_DIR / "sophon-1024.png"
 PNG_MACOS_1024 = ASSETS_DIR / "sophon-macos-1024.png"
@@ -40,6 +42,12 @@ ICONSET_SIZES = (
     ("icon_512x512.png", 512),
     ("icon_512x512@2x.png", 1024),
 )
+
+log = logging.getLogger(__name__)
+
+
+class ForeignApp(RuntimeError):
+    """Another app has the name Sophon.app; it is not this command's to replace or remove."""
 
 
 class UnsupportedPlatform(RuntimeError):
@@ -116,9 +124,31 @@ def write_macos_app(
     make_icns: Callable[[Path, Path], None] = make_icns_on_macos,
 ) -> list[Path]:
     """Write Sophon.app. Replaces an earlier one of the same name, so a second install is the same."""
-    if app_dir.exists():
-        shutil.rmtree(app_dir)
-    contents = app_dir / "Contents"
+    if app_dir.exists() or app_dir.is_symlink():
+        _check_ours(app_dir)
+    app_dir.parent.mkdir(parents=True, exist_ok=True)
+    # Built next to its final place, so a failed install leaves neither a partial app nor no app.
+    with tempfile.TemporaryDirectory(
+        dir=app_dir.parent, prefix=".sophon-", ignore_cleanup_errors=True
+    ) as staging:
+        staged = Path(staging) / app_dir.name
+        written = _write_bundle(spec, staged, make_icns)
+        earlier = Path(staging) / "earlier.app"
+        if app_dir.exists():
+            app_dir.rename(earlier)
+        try:
+            staged.rename(app_dir)
+        except OSError:
+            if earlier.exists():
+                earlier.rename(app_dir)
+            raise
+    return [app_dir / path.relative_to(staged) for path in written]
+
+
+def _write_bundle(
+    spec: LauncherSpec, bundle: Path, make_icns: Callable[[Path, Path], None]
+) -> list[Path]:
+    contents = bundle / "Contents"
     executable_dir = contents / "MacOS"
     resources_dir = contents / "Resources"
     executable_dir.mkdir(parents=True)
@@ -131,6 +161,30 @@ def write_macos_app(
     icns = resources_dir / f"{APP_NAME}.icns"
     make_icns(PNG_MACOS_1024, icns)
     return [plist, launcher, icns]
+
+
+def _check_ours(app_dir: Path) -> None:
+    """Raise ForeignApp unless app_dir is a bundle that --install wrote, not a link or a file."""
+    if app_dir.is_symlink() or _bundle_id(app_dir) != BUNDLE_ID:
+        raise ForeignApp(
+            f"{app_dir} was not made by `sophon-cli app --install`. Rename or move it, then try again."
+        )
+
+
+def _bundle_id(app_dir: Path) -> object:
+    """The bundle's identifier, or None when its Info.plist is missing, too large or damaged."""
+    path = app_dir / "Contents" / "Info.plist"
+    try:
+        # A pipe would block the read, and no Info.plist of ours is near the limit.
+        if not path.is_file() or path.stat().st_size > _MAX_PLIST_BYTES:
+            return None
+        plist = plistlib.loads(path.read_bytes())
+    except Exception as exc:  # noqa: BLE001
+        # plistlib raises many types on damaged input (AttributeError, LookupError, RecursionError).
+        # Not knowing the owner is safe: the caller then refuses to touch the app.
+        log.warning("could not read %s: %s", path, exc)
+        return None
+    return plist.get("CFBundleIdentifier") if isinstance(plist, dict) else None
 
 
 def write_linux_entry(
@@ -290,10 +344,12 @@ def uninstall(*, home: Path, state_dir: Path) -> list[Path]:
     else:
         raise UnsupportedPlatform(f"no double-click entry for {sys.platform}")
     for path in candidates:
-        if path.is_dir() and not path.is_symlink():
+        if not path.exists() and not path.is_symlink():
+            continue
+        if sys.platform == "darwin":
+            _check_ours(path)
             shutil.rmtree(path)
-            removed.append(path)
-        elif path.exists() or path.is_symlink():
+        else:
             path.unlink()
-            removed.append(path)
+        removed.append(path)
     return removed

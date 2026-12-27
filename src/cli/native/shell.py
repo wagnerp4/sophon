@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import sys
+import threading
 import webbrowser
 from collections.abc import Callable
 from dataclasses import replace
@@ -32,11 +33,30 @@ class ShellMissing(RuntimeError):
 
 def load_webview() -> ModuleType:
     """Import pywebview, or raise ShellMissing with the install command."""
+    name_macos_app()
     try:
         import webview
     except ImportError as exc:
         raise ShellMissing(MISSING_SHELL_MESSAGE) from exc
     return webview
+
+
+def name_macos_app() -> None:
+    """Call the process Sophon in the menu bar when it was started from a terminal (macOS only).
+
+    The menu takes its name from the main bundle, which is Python's there. pywebview copies the name
+    when it is imported, so this runs first.
+    """
+    if sys.platform != "darwin":
+        return
+    try:
+        from Foundation import NSBundle
+    except ImportError:
+        return  # no PyObjC: load_webview reports the missing extra
+    bundle = NSBundle.mainBundle()
+    info = bundle.localizedInfoDictionary() or bundle.infoDictionary()
+    if info is not None:
+        info["CFBundleName"] = WINDOW_TITLE
 
 
 class WindowCloser:
@@ -99,9 +119,14 @@ def run_window(
     )
     closer.window = window
 
-    def remember(**changes: int) -> None:
-        state["geometry"] = replace(state["geometry"], **changes)
-        save_geometry(save_path, state["geometry"])
+    changing = threading.Lock()
+
+    def remember(**changes: float) -> None:
+        # macOS reports positions as floats, and calls this from a new thread for each event.
+        with changing:
+            whole = {name: round(value) for name, value in changes.items()}
+            state["geometry"] = replace(state["geometry"], **whole)
+            save_geometry(save_path, state["geometry"])
 
     window.events.resized += lambda width, height: remember(width=width, height=height)
     window.events.moved += lambda x, y: remember(x=x, y=y)

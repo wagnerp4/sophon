@@ -78,13 +78,18 @@ def app_command(
 
 def run_install() -> int:
     """Write the double-click entry for this installation. Returns the exit code."""
-    from cli.native.install import LauncherSpec, UnsupportedPlatform, install
+    from cli.native.install import (
+        ForeignApp,
+        LauncherSpec,
+        UnsupportedPlatform,
+        install,
+    )
     from cli.native.state import native_state_dir
 
     spec = LauncherSpec(python=Path(sys.executable), version=_package_version())
     try:
         written = install(spec, home=Path.home(), state_dir=native_state_dir())
-    except UnsupportedPlatform as exc:
+    except (ForeignApp, UnsupportedPlatform) as exc:
         print(exc, file=sys.stderr)
         return 1
     except (OSError, subprocess.SubprocessError) as exc:
@@ -97,12 +102,12 @@ def run_install() -> int:
 
 def run_uninstall() -> int:
     """Remove the double-click entry. Running it again removes nothing and succeeds."""
-    from cli.native.install import UnsupportedPlatform, uninstall
+    from cli.native.install import ForeignApp, UnsupportedPlatform, uninstall
     from cli.native.state import native_state_dir
 
     try:
         removed = uninstall(home=Path.home(), state_dir=native_state_dir())
-    except UnsupportedPlatform as exc:
+    except (ForeignApp, UnsupportedPlatform) as exc:
         print(exc, file=sys.stderr)
         return 1
     except OSError as exc:
