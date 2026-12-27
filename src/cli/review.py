@@ -229,7 +229,8 @@ def as_data(review: Review) -> dict[str, Any]:
 
 
 def _patch(file: FileDiff) -> str:
-    """A file's change with the new line numbers, so that a finding can name them."""
+    """A file's change with the new line numbers, so that a finding can name them. Text that a
+    stranger hid is written out, so that the model sees it too."""
     renamed = f" (was {file.old_path})" if file.old_path else ""
     out = [f"=== {file.path}{renamed} [{file.status}, +{file.added} -{file.removed}]"]
     if file.note:
@@ -240,7 +241,7 @@ def _patch(file: FileDiff) -> str:
             f"{ln.new if ln.new is not None else '':>6} {ln.kind}{ln.text}"
             for ln in hunk.lines
         ]
-    return "\n".join(out)
+    return "\n".join(map(plain, out))
 
 
 def _rank(file: FileDiff) -> int:
@@ -258,9 +259,10 @@ def model_task(review: Review, *, window: int, focus: str = "") -> tuple[str, in
         raise DiffError("there are no changes to review")
     from_github = review.source.startswith("pr:")
     room = window * _CHARS_PER_TOKEN // 2
-    parts = [f"Title: {short(review.title)}"]
+    parts = [f"Title: {plain(short(review.title))}"]
     if review.note:
-        parts.append(review.note[: min(_MAX_BODY_CHARS, room // 8)])
+        note = "\n".join(map(plain, review.note[:_MAX_BODY_CHARS].splitlines()))
+        parts.append(note[: min(_MAX_BODY_CHARS, room // 8)])
     room -= sum(map(len, parts))
     left_out = []
     for file in sorted(review.diff.files, key=_rank):  # what matters most gets the room
@@ -272,7 +274,9 @@ def model_task(review: Review, *, window: int, focus: str = "") -> tuple[str, in
         parts.append(text)
     missing = ""
     if left_out:
-        parts.append("=== Too large to include:\n" + "\n".join(left_out)[:2000])
+        parts.append(
+            "=== Too large to include:\n" + "\n".join(map(plain, left_out))[:2000]
+        )
         do = "Say that you did not review them"
         if not from_github:
             do = "Read them in the project, or say that you did not review them"

@@ -103,10 +103,27 @@ class ControlsTests(unittest.TestCase):
         engine = self.engine()
         loaded = "backend.ollama.context_size._loaded_context"
         for found, window, known in ((8192, 8192, True), (None, 32_768, False), (OSError(), 32_768, False)):
-            with self.subTest(found=found), mock.patch(loaded, side_effect=[found, found]):
+            with self.subTest(found=found), mock.patch(loaded, side_effect=[found]):
                 context = engine.facts()["context"]
                 self.assertEqual((context["window"], context["window_known"]), (window, known))
-                self.assertIn(f"window {window}{'' if known else ' assumed'})", section_lines(engine._state)[0])
+                self.assertIn(f"window {window}{'' if known else ' assumed'})", section_lines(engine._state, window, known)[0])
+
+    def test_the_tokens_command_names_one_size(self) -> None:
+        from cli import chat
+
+        state = self.engine()._state
+        state.stats.last_ctx_tokens = 4096
+        for found, first in ((8192, "context: 4096 / 8192 tokens (50.0%)"), (None, "context: 4096 / about 32768 tokens from")):
+            with (
+                self.subTest(found=found),
+                mock.patch("backend.ollama.context_size._loaded_context", return_value=found) as asked,
+                mock.patch.object(chat, "_emit") as said,
+            ):
+                chat._cmd_tokens(state, "")
+                lines = "\n".join(call.args[0] for call in said.call_args_list)
+                self.assertIn(first, lines)
+                self.assertIn(f"window {found or 32768}", lines)
+                asked.assert_called_once()
 
     def test_a_server_that_settles_on_another_size_or_hangs(self) -> None:
         from backend.ollama import context_size

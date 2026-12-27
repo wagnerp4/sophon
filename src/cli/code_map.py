@@ -197,7 +197,7 @@ def table(found: CodeMap, limit: int) -> list[str]:
     if not any(file.commits for file in files):
         lines += ["", "(no commits since then)"]  # also what a mistyped date looks like
     if any(file.estimated for file in rows):
-        lines += ["", "~ estimated from keywords; only Python is parsed"]
+        lines += ["", "~ estimated from keywords, not parsed"]
     if found.cut:
         lines += ["", "(there is more than this; name a folder, or a later --since)"]
     return lines
