@@ -128,7 +128,7 @@ When the engine would run a call that needs a person's answer, it emits `approva
 
 The two names below the message box are menus. They change this chat from the next message on, and the chats that open later. Chats that are open already keep theirs.
 
-- **Model.** The models that Ollama and LM Studio have now. The chat goes on with the new model; nothing is cleared. The choice is kept in `~/.sophon/app-settings.json` for the next start, unless `--model` or `--preset` names one. A cloud model shows only when the chat is on it already: use `/energy api` in the terminal to change to the cloud.
+- **Model.** The models that Ollama and LM Studio have now. The chat goes on with the new model; nothing is cleared. The choice is kept in `~/.sophon/app-settings.json` for the next start, unless `--model` or `--preset` names one. Models of a cloud provider show only when the chat uses that provider already: use `/energy api` in the terminal to change to the cloud.
 - **Access.** Read only, Project only, Full access, and the sandboxes that the project defines. The choice lasts until Sophon closes: it is not kept in a file, because a command could change that file. The VM needs `/sandbox vm` in the terminal. A sandbox that the project locks to the model cannot be changed here. When a sandbox you chose no longer exists, new chats can only read.
 - **AGENTS.md.** When the project has one that you have not trusted, a bar above the message box offers to show it. Sophon follows it only after you say so. As with `/rules trust`, the project's own skills and Sophon settings then apply too. Details shows the file again and can stop it.
 
