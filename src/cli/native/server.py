@@ -36,6 +36,12 @@ class RunningServer:
         """The address the window loads first. The token rides in the fragment, as with serve."""
         return f"{self.app_url}#token={self.token}"
 
+    @property
+    def blank_url(self) -> str:
+        """An empty page of this server. Not about:blank, which pywebview takes for a local file: it
+        would then share the folder the app was started in, without a token."""
+        return f"http://127.0.0.1:{self.port}/blank.html"
+
     def stop(self) -> None:
         """Stop accepting requests, end open sessions, and release the port."""
         self._server.shutdown()

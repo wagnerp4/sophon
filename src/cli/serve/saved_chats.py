@@ -296,18 +296,18 @@ class ChatFolder:
         project: Callable[[], str],
         *,
         logs: Path | None = None,
-        forget: Callable[[str, str], None] | None = None,
+        forget: Callable[[str], None] | None = None,
     ) -> None:
-        """forget(chat id, project) removes what the memory of past chats holds of a chat."""
+        """forget(chat id) removes what the memory of past chats holds of a chat."""
         self.folder = folder
         self.project = project
         self.logs = logs
         self._forget = forget
 
-    def delete(self, chat: SavedChat, project_root: str) -> None:
+    def delete(self, chat: SavedChat) -> None:
         """Remove a chat from the memory, then its files. Raises OSError; the chat then stays."""
         if self._forget is not None:
-            self._forget(chat.folder.name, project_root)
+            self._forget(chat.folder.name)
         chat.delete(self.logs)
 
     def chat(self, chat_id: str) -> SavedChat:
@@ -340,13 +340,17 @@ class ChatFolder:
                 yield found[1]
 
 
-def forget_chat(chat_id: str, project_root: str, memory_db: str | None = None) -> None:
+def forget_chat(chat_id: str, memory_db: str | None = None) -> None:
     """Remove the turns, summaries, notes and sound clips kept under a chat's id. Raises OSError."""
     import sqlite3
 
     from processing.text.memory.factory import open_memory_store
     from processing.text.memory.markdown_store import MarkdownMemoryStore
-    from utils.device.env_bootstrap import sophon_chat_audio_dir, sophon_memory_dir
+    from utils.device.env_bootstrap import (
+        sophon_chat_audio_dir,
+        sophon_memory_dir,
+        sophon_project_root,
+    )
 
     try:
         store = open_memory_store(memory_db)
@@ -357,7 +361,8 @@ def forget_chat(chat_id: str, project_root: str, memory_db: str | None = None) -
                 store.close()
     except sqlite3.Error as exc:
         raise OSError(0, f"the memory of past chats: {exc}") from exc
-    notes = MarkdownMemoryStore(sophon_memory_dir(Path(project_root)))
+    # The memory stays with the installation, whatever project a chat works in.
+    notes = MarkdownMemoryStore(sophon_memory_dir(sophon_project_root()))
     notes.scratch_path(chat_id).unlink(missing_ok=True)
     clips = sophon_chat_audio_dir() / chat_id
     if clips.is_dir():
@@ -381,5 +386,5 @@ def default_chat_folder(memory_db: str | None = None) -> ChatFolder | None:
         logs.with_name("chats"),
         lambda: str(project_root_for(Path.cwd())),
         logs=logs,
-        forget=lambda chat_id, root: forget_chat(chat_id, root, memory_db),
+        forget=lambda chat_id: forget_chat(chat_id, memory_db),
     )

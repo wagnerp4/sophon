@@ -238,8 +238,7 @@ body.mac .details { padding-top: 38px; }
   .sidebar { flex-direction: row; align-items: center; gap: 8px; padding: 8px 12px; border-right: 0; border-bottom: 1px solid var(--line); }
   .brand { padding: 0; }
   .session-list { flex-direction: row; margin: 0; overflow-x: auto; }
-  .session-list li { position: relative; }
-.session-list .chat { max-width: 160px; }
+  .session-list .chat { max-width: 160px; }
   .project-card, .new-chat kbd { display: none; }
 }
 

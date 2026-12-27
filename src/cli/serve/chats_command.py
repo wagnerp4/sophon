@@ -58,6 +58,6 @@ def delete_chat(chat_id: str, yes: bool) -> None:
     if not yes:
         click.confirm(f"Delete {meta.title!r}?", abort=True)
     try:
-        folder.delete(chat, meta.project_root)
+        folder.delete(chat)
     except OSError as exc:
         raise click.ClickException(f"it could not be removed: {exc}") from exc

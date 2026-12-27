@@ -81,6 +81,10 @@ The Qt backend uses the desktop's own window frame, so the title bar and window 
 - **Developer tools** are off. `--debug` turns them on for one run.
 - **Logs.** A window started from a terminal writes its log to `~/.sophon/native/logs/app.log`. Errors that happen during startup are printed to the terminal and written there too.
 
+## Saved chats
+
+The chats of a project are in the list again after a restart. A new window starts a new chat. Where they are kept and what Delete removes: [serve](serve.md#saved-chats).
+
 ## Keys
 
 | Key | macOS | Windows and Linux |

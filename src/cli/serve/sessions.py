@@ -335,16 +335,15 @@ class SessionStore:
             found = self._chats.find(session_id) if self._chats is not None else None
             if session is not None:
                 session.retire()
-                if session.chat is not None:
-                    session.engine.restore(
-                        []
-                    )  # nothing of it goes into the memory of past chats
+                session.engine.restore(
+                    []
+                )  # nothing of it goes into the memory of past chats
                 self._close(session)
             if found is not None:
-                self._chats.delete(found[0], found[1].project_root)
+                self._chats.delete(found[0])
             elif session is not None and session.chat is not None:
                 # Its details are damaged, or the app went to another project.
-                self._chats.delete(session.chat, session.project_root)
+                self._chats.delete(session.chat)
             return session is not None or found is not None
 
     def all(self) -> list[Session]:

@@ -311,7 +311,7 @@ def _ask_for_project(context: _Context) -> int:
                 debug=context.debug,
                 closer=closer,
                 hidden=True,
-                first_url="about:blank",  # the page starts a chat, which needs the project
+                first_url=server.blank_url,  # the page starts a chat, which needs the project
                 on_ready=on_ready,
             )
         finally:

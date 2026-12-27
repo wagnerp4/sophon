@@ -8,6 +8,7 @@ import os
 import sys
 import tempfile
 import unittest
+from importlib.util import find_spec
 from pathlib import Path
 from unittest import mock
 
@@ -23,6 +24,7 @@ from test_native_shell import FakeWebview
 from cli.native import command as native_command
 from cli.native.lock import project_lock
 from cli.native.recent import remember
+from cli.native.server import RunningServer
 from cli.native.state import lock_path_for
 
 
@@ -83,13 +85,22 @@ class LauncherTests(unittest.TestCase):
         window = self.webview.windows[0]
         self.assertTrue(window.kwargs["hidden"])
         # The page starts a chat, so it must not load before the project is known.
-        self.assertEqual(window.kwargs["url"], "about:blank")
+        self.assertRegex(window.kwargs["url"], r"^http://127\.0\.0\.1:\d+/blank\.html$")
         self.assertEqual(len(window.loads), 1)
         self.assertIn("#token=", window.loads[0])
         self.assertEqual(len(window.dialog_calls), 1)
         self.assertTrue(window.shown)
         self.assertEqual(os.getcwd(), str(self.project))
         self.assertIn(str(self.project), self.recent.read_text(encoding="utf-8"))
+
+    @unittest.skipIf(find_spec("webview") is None, "pywebview is not installed")
+    def test_no_address_makes_pywebview_share_a_folder(self) -> None:
+        from webview.util import is_local_url
+
+        server = RunningServer(51234, "t", mock.Mock(), mock.Mock(), mock.Mock())
+        for url in (server.blank_url, server.start_url):
+            self.assertFalse(is_local_url(url), url)
+        self.assertTrue(is_local_url("about:blank"), "why the empty page is our own")
 
     @unittest.skipIf(os.name == "nt", "the lock test uses POSIX flock semantics")
     def test_cancelling_the_dialog_closes_the_app_quietly(self) -> None:

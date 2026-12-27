@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import sqlite3
 import sys
 import tempfile
 import time
@@ -240,7 +241,7 @@ class ChangeTests(_Case):
         self.assertEqual(list(self.chats.folder.iterdir()), [])
 
     def test_a_chat_that_the_memory_cannot_forget_stays(self) -> None:
-        def forget(_chat_id: str, _project: str) -> None:
+        def forget(_chat_id: str) -> None:
             raise OSError(0, "locked")
 
         self.chats = ChatFolder(
@@ -260,14 +261,35 @@ class ChangeTests(_Case):
             memory.append_turn(scope, "user", f"ORANGE {name}")
             memory.add_episode(scope, f"ORANGE summary {name}", 1)
         memory.close()
-        with mock.patch(
-            "utils.device.env_bootstrap.sophon_chat_audio_dir", lambda: self.root
+        notes = self.root / ".sophon" / "memory" / "scratch"
+        notes.mkdir(parents=True)
+        for name in ("a", "b"):
+            (notes / f"ses_00000000000{name}.md").touch()
+        env = "utils.device.env_bootstrap."
+        with (
+            mock.patch(f"{env}sophon_chat_audio_dir", lambda: self.root),
+            mock.patch(f"{env}sophon_project_root", lambda: self.root),
+            mock.patch.dict(os.environ, {"SOPHON_MEMORY_DIR": ""}),
         ):
-            forget_chat("ses_00000000000a", str(self.root), str(path))
+            forget_chat("ses_00000000000a", str(path))
+        self.assertEqual([p.name for p in notes.iterdir()], ["ses_00000000000b.md"])
         held = b"".join(p.read_bytes() for p in self.root.glob("memory.db*"))
         self.assertNotIn(b"ses_00000000000a", held)
         self.assertIn(b"ORANGE ses_00000000000b", held)
         self.assertIn(b"ORANGE summary ses_00000000000b", held)
+
+    def test_the_memory_says_when_another_program_keeps_the_text(self) -> None:
+        path = self.root / "memory.db"
+        memory = SqliteMemoryStore(path)
+        self.addCleanup(memory.close)
+        memory._conn.execute("PRAGMA busy_timeout = 50;")
+        memory.append_turn(MemoryScope(session_id="s", user_id=None), "user", "x")
+        reader = sqlite3.connect(path)
+        self.addCleanup(reader.close)
+        reader.execute("BEGIN")
+        reader.execute("SELECT * FROM messages").fetchall()
+        with self.assertRaises(sqlite3.OperationalError):
+            memory.forget_session("s")
 
     def test_a_chat_that_works_is_not_deleted(self) -> None:
         store = self.store()

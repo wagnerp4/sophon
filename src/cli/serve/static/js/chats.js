@@ -12,6 +12,7 @@ if (typeof document !== "undefined") {
 // rows: [{ id, title, state, current }]; state is idle, running or attention.
 // actions: select(id), rename(id, title) and remove(id); the last two return promises.
 export function renderChatList(list, rows, actions) {
+  list.current = rows;
   const edited = list.editing && rows.find((row) => row.id === list.editing.id);
   if (list.editing && !edited) list.editing = null; // the chat is gone
   const signature = JSON.stringify([rows, list.editing]);
@@ -25,8 +26,11 @@ export function renderChatList(list, rows, actions) {
     renderChatList(list, rows, actions);
     if (back) list.querySelector(`[data-chat="${CSS.escape(back)}"]`)?.focus();
   };
-  edit.open = () => list.editing !== null;
+  edit.open = (id) => list.editing?.id === id && list.editing.mode === "rename";
+  edit.gone = (id) => !list.current.some((entry) => entry.id === id);
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.chat : "";
   list.replaceChildren(...rows.map((row) => chatRow(row, row === edited ? list.editing.mode : "", edit, actions)));
+  if (focused) list.querySelector(`[data-chat="${CSS.escape(focused)}"]`)?.focus();
   list.querySelector("[data-first]")?.focus();
   list.querySelector("input")?.select();
 }
@@ -71,14 +75,14 @@ function nameField(row, edit, actions) {
   input.setAttribute("aria-label", "Name of the chat");
   let done = false;
   const finish = (save, back) => {
-    if (done || !edit.open()) return; // the chat can be gone meanwhile
+    if (done || edit.gone(row.id)) return; // the chat can be gone meanwhile
     done = true; // removing the field makes it lose the focus, which calls this again
     const title = input.value.trim();
     if (save && title && title !== row.title) {
       row.title = title;
       actions.rename(row.id, title);
     }
-    edit(null, "", back);
+    if (edit.open(row.id)) edit(null, "", back); // not when another row is edited by now
   };
   input.addEventListener("blur", () => {
     // The list is built anew after the press that took the focus, or its click would be lost.
@@ -87,7 +91,9 @@ function nameField(row, edit, actions) {
   });
   onEscape(input, () => finish(false, row.id));
   input.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.isComposing) finish(true, row.id);
+    if (event.key !== "Enter" || event.isComposing) return;
+    event.preventDefault(); // or the chat that gets the focus opens
+    finish(true, row.id);
   });
   return input;
 }
