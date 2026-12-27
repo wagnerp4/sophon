@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import random
 import sys
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,6 +16,7 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from backend import model_tuning
+from backend.cancellable import RequestCancelled, cancel_scope
 from backend.chat_resolve import server_chat_complete
 from backend.model_tuning import Abilities, Tuning, abilities, parse_tuning, tuning_of
 from backend.ollama import context_size
@@ -22,6 +24,7 @@ from cli.serve.engine import serve_io
 from cli.tuning_commands import (
     handle_context,
     handle_thinking,
+    keep_offered,
     set_context,
     set_reasoning,
     tuning_options,
@@ -143,6 +146,12 @@ class ChoiceTests(unittest.TestCase):
         with _shows(SWITCH):
             tuning_options(state)
         self.assertEqual(tuning_of(state), Tuning())
+        self.assertIn("a no longer offers", state.said[0])
+        state.tuning = {"ollama:b": Tuning(200_000, "high")}
+        keep_offered(
+            state, "ollama:a", Abilities()
+        )  # the answer for a, after a change to b
+        self.assertEqual(state.tuning["ollama:b"], Tuning(200_000, "high"))
         state.tuning = {"ollama:a": Tuning(8192, "on")}
         with mock.patch.object(model_tuning, "_ollama_show", side_effect=OSError):
             tuning_options(state)
@@ -284,7 +293,24 @@ class ContextSizeTests(unittest.TestCase):
         self.limit = 65_536
         for _ in range(4):
             self.assertEqual(self._message(131_072), 65_536)
-        self.assertEqual(self.unloads, 1)
+        self.assertEqual(self.unloads, 2)  # once can be another program
+
+    def test_a_busy_model_is_tried_again(self) -> None:
+        self.lag = 10**9
+        with mock.patch.object(context_size, "_UNLOAD_WAIT_S", 0.1):
+            self.assertEqual(self._message(131_072), 32_768)
+        self.lag, self.leaving = 0, None  # the other chat is done
+        self.assertEqual(self._message(131_072), 131_072)
+
+    def test_a_stop_ends_the_wait_for_another_chat(self) -> None:
+        stop = threading.Event()
+        threading.Timer(0.1, stop.set).start()
+        with (
+            context_size._locks[("http://x", "a")],
+            cancel_scope(stop),
+            self.assertRaises(RequestCancelled),
+        ):
+            context_size.ensure_context("http://x", "a", 8192)
 
     def test_a_server_that_is_off_or_odd_changes_nothing(self) -> None:
         for loaded in (

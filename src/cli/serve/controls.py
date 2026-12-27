@@ -428,7 +428,7 @@ def tuning_facts(state: Any, known: dict[str, Any]) -> dict[str, Any]:
         offered = abilities(str(state.backend_id), str(state.server_model or ""))
         if offered.answered:
             known[model] = offered
-    keep_offered(state, offered)
+    keep_offered(state, model, offered)
     chosen = tuning_of(state)
     return {
         "context": {"offered": offered.max_context is not None, "tokens": chosen.context_tokens},

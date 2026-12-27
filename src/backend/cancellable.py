@@ -42,6 +42,13 @@ def cancel_scope(event: object) -> Iterator[None]:
         _cancel.reset(token)
 
 
+def raise_if_cancelled() -> None:
+    """For work between two requests: raises RequestCancelled after a stop."""
+    cancel = _cancel.get()
+    if cancel is not None and cancel.is_set():
+        raise RequestCancelled
+
+
 def read_response(request: urllib.request.Request, *, timeout_s: float) -> bytes:
     """The response body. Raises what urlopen raises, or RequestCancelled after a stop."""
     cancel = _cancel.get()

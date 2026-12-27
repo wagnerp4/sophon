@@ -17,8 +17,9 @@ DEFAULT = "default"
 
 def tuning_options(state: Any) -> dict[str, Any]:
     """What can be chosen for the model of now, with what is chosen."""
+    model = model_id(state)
     offered = _offered(state)
-    keep_offered(state, offered)
+    keep_offered(state, model, offered)
     chosen = tuning_of(state)
     reasoning = [DEFAULT, *offered.reasoning] if offered.reasoning else []
     sizes = offered.context_choices()
@@ -69,11 +70,19 @@ def set_reasoning(state: Any, text: str) -> str:
     return f"Thinking is now: {name}."
 
 
-def keep_offered(state: Any, offered: Abilities) -> None:
-    """Drop a choice that the model does not offer any more, such as one from an old file."""
-    chosen = tuning_of(state)
-    if offered.allowed(chosen) != chosen:
-        _keep(state, offered.allowed(chosen))
+def keep_offered(state: Any, model: str, offered: Abilities) -> None:
+    """Drop a choice for this model that it does not offer any more, such as one from an old file.
+    model: the one that offered belongs to; the chat can have changed to another since."""
+    from cli.session_io import session_io
+
+    chosen = state.tuning.get(model)
+    if chosen is None or offered.allowed(chosen) == chosen:
+        return
+    state.tuning = {**state.tuning, model: offered.allowed(chosen)}
+    session_io(state).emit(
+        f"{model.partition(':')[2]} no longer offers the context size or thinking chosen for it, "
+        "so its default applies."
+    )
 
 
 def short_tokens(count: int) -> str:

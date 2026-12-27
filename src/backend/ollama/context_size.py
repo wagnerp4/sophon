@@ -14,16 +14,18 @@ import urllib.request
 from collections import defaultdict
 from http.client import HTTPException
 
-from backend.cancellable import read_response
+from backend.cancellable import raise_if_cancelled, read_response
 
 _TIMEOUT_S = 3.0
 _UNLOAD_WAIT_S = 5.0
 _POLL_S = 0.05
 _FAILURES = (OSError, HTTPException, ValueError, RecursionError)
 _locks: defaultdict[tuple[str, str], threading.Lock] = defaultdict(threading.Lock)
-# The size a server chose itself for a size it was asked for: (asked, chosen). A server that does
-# so must not load the model again for every message.
-_settled: dict[tuple[str, str], tuple[int, int]] = {}
+# The size a server chose itself for a size it was asked for, and how often: (asked, chosen, times).
+# A server that does so must not load the model again for every message. Once can also be another
+# program that loaded the model in between.
+_settled: dict[tuple[str, str], tuple[int, int, int]] = {}
+_SURE = 2
 
 
 def ensure_context(base_url: str, model: str, tokens: int) -> bool:
@@ -31,19 +33,25 @@ def ensure_context(base_url: str, model: str, tokens: int) -> bool:
     unloaded, and note_loaded must follow the request. Raises only RequestCancelled, after a stop:
     the request that follows reports a server that is off."""
     key = (base_url, model)
-    with _locks[key]:
+    lock = _locks[key]
+    while not lock.acquire(timeout=_POLL_S):
+        raise_if_cancelled()
+    try:
         try:
             loaded = _loaded_context(base_url, model)
-            if loaded in (None, tokens) or _settled.get(key) == (tokens, loaded):
+            if loaded in (None, tokens) or _settled.get(key) == (tokens, loaded, _SURE):
                 return False
             _call(f"{base_url}/api/generate", {"model": model, "keep_alive": 0})
             deadline = time.monotonic() + _UNLOAD_WAIT_S
             while _loaded_context(base_url, model) == loaded:
                 if time.monotonic() > deadline:
-                    break  # another chat still uses it
+                    return False  # another chat still uses it; the next message tries again
+                raise_if_cancelled()
                 time.sleep(_POLL_S)
         except _FAILURES:
             return False
+    finally:
+        lock.release()
     return True
 
 
@@ -57,7 +65,9 @@ def note_loaded(base_url: str, model: str, tokens: int) -> None:
     if loaded is None or loaded == tokens:
         _settled.pop(key, None)
     else:
-        _settled[key] = (tokens, loaded)
+        asked, chosen, times = _settled.get(key, (0, 0, 0))
+        again = (asked, chosen) == (tokens, loaded)
+        _settled[key] = (tokens, loaded, min(times + 1, _SURE) if again else 1)
 
 
 def _loaded_context(base_url: str, model: str) -> int | None:

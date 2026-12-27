@@ -135,7 +135,7 @@ The names below the message box are menus. They change this chat from the next m
 - **Access.** Read only, Project only, Full access, and the sandboxes that the project defines. The choice lasts until Sophon closes: it is not kept in a file, because a command could change that file. The VM needs `/sandbox vm` in the terminal. A sandbox that the project locks to the model cannot be changed here. When a sandbox you chose no longer exists, new chats can only read.
 - **AGENTS.md.** When the project has one that you have not trusted, a bar above the message box offers to show it. Sophon follows it only after you say so. As with `/rules trust`, the project's own skills and Sophon settings then apply too. Details shows the file again and can stop it.
 
-While a turn runs, nothing can be changed. Thinking and context belong to one model and are kept with it in `~/.sophon/app-settings.json`. In the terminal `/model`, `/thinking`, `/context`, `/sandbox` and `/rules` change the same things for the running chat; that file is only for the app and `serve`.
+While a turn runs, nothing can be changed. Thinking and context belong to one model and are kept with it in `~/.sophon/app-settings.json`. In the terminal `/model`, `/thinking`, `/context`, `/sandbox` and `/rules` change the same things for the running chat; the terminal does not read or write that file. In Orca, new chats start with what it holds.
 
 ## Saved chats
 
