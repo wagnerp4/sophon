@@ -15,6 +15,7 @@ from collections.abc import Callable
 from backend.live_text import whole_characters
 from cli.host.event_log import redact_text
 from cli.live_reply import CHARS_PER_EXTRA_S, MIN_INTERVAL_S
+from integrations.shell.live_output import FIRST_WORDS
 
 SHOWN_CHARS = 4_000
 _KEPT_CHARS = 64_000
@@ -22,6 +23,7 @@ _KEPT_CHARS = 64_000
 _ESCAPES = re.compile(
     r"\x1b(?:\[[0-?]*[ -/]*(?:[@-~]|$)|\][^\x07\x1b]*(?:\x07|\x1b\\|\x1b?$)|[ -/]*[0-~]?)"
 )
+_CUT_WORDS = re.compile(rf"\A{FIRST_WORDS}", re.IGNORECASE)
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 
@@ -74,8 +76,7 @@ class LiveThinking:
     def __call__(self, piece: str) -> None:
         self._text += piece
         if len(self._text) > 2 * _KEPT_CHARS:
-            # Two words more than the cut: half a key would not be seen as one any more.
-            self._text = re.sub(r"\A\S*\s+\S*", "", self._text[-_KEPT_CHARS:])
+            self._text = _CUT_WORDS.sub("", self._text[-_KEPT_CHARS:])
         now = self._clock()
         if now < self._next:
             return

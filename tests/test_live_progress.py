@@ -18,7 +18,14 @@ if str(_SRC) not in sys.path:
 from backend.live_text import OllamaStream, OpenAiStream, live_text
 from cli.chat_events import ChatEvents, model_span
 from cli.host.event_log import EventLog
-from cli.live_progress import SHOWN_CHARS, LiveOutput, LiveThinking, output_text, recent
+from cli.live_progress import (
+    _KEPT_CHARS,
+    SHOWN_CHARS,
+    LiveOutput,
+    LiveThinking,
+    output_text,
+    recent,
+)
 from cli.serve.bus import EventBus
 from cli.turn_events import live_tool_output
 from integrations.shell.live_output import (
@@ -32,6 +39,13 @@ from integrations.shell.runner import ShellSession
 from integrations.shell.sandbox import popen_captured
 
 KEY = "sk-" + "a1B2c3D4" * 5
+HALF_KEY = "a1B2|B2c3|c3D4|D4a1"
+SECRET_LINES = (
+    f"key {KEY} end\n",
+    f"> Authorization: Bearer {KEY[3:]}\n",
+    f'{{"Authorization": "Bearer {KEY[3:]}"}}\n',
+    f"key: bearer \n {KEY[3:]} end\n",
+)
 
 
 class RecentTests(unittest.TestCase):
@@ -77,24 +91,26 @@ class RecentTests(unittest.TestCase):
         LiveOutput(shown.append)(b"Authorization: Bearer ", f"{KEY[3:]}\n".encode())
         self.assertNotIn("a1B2", shown[0])
 
-    def test_half_a_key_at_the_start_of_the_window_does_not_show(self) -> None:
-        shown: list[str] = []
-        show = LiveOutput(shown.append)
-        for secret in (KEY, f"Bearer {KEY[3:]}"):
-            start = f"key {secret} end\n".encode()
-            for cut in range(len(start) + 2):
-                redraws = (
-                    b"\r12%" * ((KEPT_BYTES + cut - len(start)) // 4) + b"\rdone \n"
+    def test_no_cut_through_a_line_with_a_secret_shows_it(self) -> None:
+        for line in SECRET_LINES:
+            for cut in range(len(line) + 1):
+                # The redraws shrink to one line, so the start of the window is in view.
+                redraws = b"\r12%" * (KEPT_BYTES // 4)
+                redraws = redraws[: KEPT_BYTES - (len(line) - cut) - 6] + b"\ndone\n"
+                stream = line.encode() + redraws
+                self.assertEqual(
+                    stream[-KEPT_BYTES:][:8], (line[cut:].encode() + redraws)[:8]
                 )
-                stream = start + redraws
-                for size in (4096, len(stream)):
-                    recent_output = RecentOutput(show)
-                    for at in range(0, len(stream), size):
-                        recent_output.feed(stream[at : at + size])
-                    recent_output.tick()
-                show(_end(stream))
-        self.assertIn("done", shown[-1])
-        self.assertNotRegex("".join(shown), "a1B2|B2c3|D4a1")
+                shown: list[str] = []
+                LiveOutput(shown.append)(_end(stream))
+                piecewise = RecentOutput(LiveOutput(shown.append))
+                for at in range(0, len(stream), 8192):
+                    piecewise.feed(stream[at : at + 8192])
+                piecewise.tick()
+                with self.subTest(line=line, cut=cut):
+                    self.assertTrue(shown[0].endswith("done"))
+                    self.assertEqual(len(shown), 2)
+                    self.assertNotRegex("".join(shown), HALF_KEY)
         self.assertEqual(_end(b"x" * (KEPT_BYTES + 1)), b"")
 
     def test_hostile_output_does_not_take_long(self) -> None:
@@ -128,14 +144,20 @@ class ThinkingTests(unittest.TestCase):
         self.assertLessEqual(len(out), 11)
         self.assertTrue(out[-1].startswith("w0 w1 "))
 
-    def test_half_a_key_in_long_thinking_does_not_show(self) -> None:
-        for cut in range(50):
-            out: list[str] = []
-            live = LiveThinking(out.append, clock=itertools.count().__next__)
-            live(f"key {KEY} end")
-            live("\n" * (64_000 - 50 + cut) + "x " + "\n" * 64_000 + "y ")
-            live("z ")
-            self.assertNotRegex("".join(out), "a1B2|B2c3|D4a1")
+    def test_no_cut_through_long_thinking_shows_a_secret(self) -> None:
+        for line in SECRET_LINES:
+            for cut in range(len(line) + 1):
+                out: list[str] = []
+                live = LiveThinking(
+                    out.append, clock=itertools.count(step=100).__next__
+                )
+                end = "\n" * (_KEPT_CHARS - (len(line) - cut))
+                live("x " * (_KEPT_CHARS // 2))
+                live(
+                    line + end
+                )  # past twice the limit: the cut comes at this place in the line
+                with self.subTest(line=line, cut=cut):
+                    self.assertNotRegex("".join(out), HALF_KEY)
 
     def test_thinking_stops_showing_once_the_reply_shows(self) -> None:
         log, bus = EventLog(None, "s"), EventBus()

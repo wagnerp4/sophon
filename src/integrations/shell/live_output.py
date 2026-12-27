@@ -22,7 +22,10 @@ KEPT_BYTES = 64 * 1024
 # communicate() joins all output for each update, so a command that writes a lot gets fewer.
 _BYTES_PER_EXTRA_S = 40_000_000
 
-_FIRST_WORDS = re.compile(rb"\S*\s+\S*")
+# What a cut may have made unrecognisable: half a key, or a token whose "Bearer" is gone. A whole
+# "Bearer" as the second word stays, or its token would be left alone.
+FIRST_WORDS = r"\S*\s+(?:(?!\S*bearer(?:\s|$))\S*)?"
+_FIRST_WORDS = re.compile(FIRST_WORDS.encode(), re.IGNORECASE)
 
 _on_output: ContextVar[OnOutput | None] = ContextVar("sophon_live_output", default=None)
 
@@ -43,8 +46,7 @@ def live_output_sink() -> OnOutput | None:
 
 
 def _end(stream: bytes | bytearray, cut: bool = False) -> bytes:
-    """The end of a stream. When its start is cut off, the first two words go too: half a key, or a
-    token without the "Bearer" before it, would not be seen as a secret any more."""
+    """The end of a stream. When its start is cut off, the first words go too: see FIRST_WORDS."""
     if not cut and len(stream) <= KEPT_BYTES:
         return bytes(stream)
     end = bytes(stream[-KEPT_BYTES:])
