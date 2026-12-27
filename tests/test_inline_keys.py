@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import os
+import select
 import sys
 import threading
 import time
@@ -64,6 +65,11 @@ class KeyWatcherOnPtyTests(unittest.TestCase):
         finally:
             watcher.stop()
         self.assertEqual(seen, [ESC, CTRL_C])
+        # macOS sets PENDIN when canonical mode returns until the next input.
+        # Exercise that input before comparing every restored terminal setting.
+        os.write(self.master, b"ok\n")
+        self.assertTrue(select.select([self.slave], [], [], 3)[0])
+        self.assertEqual(os.read(self.slave, 3), b"ok\n")
         self.assertEqual(termios.tcgetattr(self.slave), before)
 
     def test_watch_supported_needs_a_terminal(self) -> None:
