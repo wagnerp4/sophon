@@ -8,7 +8,7 @@ sandbox profiles and permission modes never come from the client.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, BinaryIO
 from urllib.parse import unquote
@@ -56,10 +56,19 @@ def json_reply(status: int, payload: Mapping[str, Any]) -> Reply:
 class ServeApp:
     """Routes one request. Holds the token and the sessions; the transport calls handle()."""
 
-    def __init__(self, *, token: str, port: int, store: SessionStore) -> None:
+    def __init__(
+        self,
+        *,
+        token: str,
+        port: int,
+        store: SessionStore,
+        on_quit: Callable[[], None] | None = None,
+    ) -> None:
         self.token = token
         self.port = port
         self.store = store
+        # Set only by the native window (sophon-cli app): plain serve has no quit route.
+        self.on_quit = on_quit
 
     def handle(
         self,
@@ -88,7 +97,23 @@ class ServeApp:
             )
         if parts[:1] == ["approval"] and len(parts) == 2:
             return self._approval(method, parts[1], headers, rfile)
+        if parts == ["app", "quit"] and self.on_quit is not None:
+            return self._quit(method, headers, rfile, self.on_quit)
         raise RequestRefused(404, "no such route")
+
+    def _quit(
+        self,
+        method: str,
+        headers: Mapping[str, str],
+        rfile: BinaryIO,
+        on_quit: Callable[[], None],
+    ) -> Reply:
+        if method != "POST":
+            raise RequestRefused(405, "method not allowed")
+        check_json_post(headers, self.port)
+        read_json_body(rfile, headers)
+        on_quit()
+        return json_reply(200, {"ok": True})
 
     def _static(self, method: str, path: str) -> Reply:
         if method != "GET":

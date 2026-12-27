@@ -72,6 +72,12 @@ tui = [
     "google-auth-httplib2>=0.2.0",
 ]
 finetune = ["datasets>=3.0.0", "peft>=0.14.0", "trl>=0.15.0"]
+# The native window (`sophon-cli app`). Linux uses the Qt backend, which installs from wheels;
+# macOS (WKWebView) and Windows (WebView2) use their system webview with no extra download.
+app = [
+    "pywebview[qt]>=6.2.1; sys_platform == 'linux'",
+    "pywebview>=6.2.1; sys_platform != 'linux'",
+]
 # Apple Silicon engine for local HF models: 4-bit MLX weights instead of bf16 PyTorch on MPS.
 mlx = ["mlx-lm==0.32.2; sys_platform == 'darwin' and platform_machine == 'arm64'"]
 finetune-unsloth = ["unsloth"]
@@ -94,6 +100,7 @@ packages = [
     "sophon.cli.flags",
     "sophon.cli.host",
     "sophon.cli.serve",
+    "sophon.cli.native",
     "sophon.cli.tui",
     "sophon.cli.tui.screens",
     "sophon.cli.tui.tiles",

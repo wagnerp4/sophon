@@ -34,6 +34,19 @@ function start() {
     $("send").disabled = true;
     return;
   }
+  // The native window (sophon-cli app) loads the same page with ?shell=app.
+  if (new URLSearchParams(location.search).get("shell") === "app") {
+    document.body.classList.add("native");
+    // macOS quits with Cmd+Q from the app menu; elsewhere the page offers Ctrl+Q.
+    if (!/Mac/.test(navigator.platform)) {
+      document.addEventListener("keydown", (event) => {
+        if (event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "q") {
+          event.preventDefault();
+          api("POST", "/api/app/quit", {}).catch((error) => notice(error.message));
+        }
+      });
+    }
+  }
   $("composer").addEventListener("submit", (event) => {
     event.preventDefault();
     const text = $("message").value.trim();

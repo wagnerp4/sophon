@@ -1,0 +1,64 @@
+"""The serve layer, started inside the app process for the native window only."""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from cli.serve.app import ServeApp
+from cli.serve.http import ServeHTTPServer
+from cli.serve.security import new_token
+from cli.serve.sessions import EngineFactory, SessionStore
+
+SERVE_POLL_INTERVAL_S = 0.5
+SHUTDOWN_JOIN_S = 5.0
+
+
+@dataclass
+class RunningServer:
+    """A serve server on 127.0.0.1 with its own token. Call stop() when the window closes."""
+
+    port: int
+    token: str
+    _server: ServeHTTPServer
+    _thread: threading.Thread
+    _store: SessionStore
+
+    @property
+    def app_url(self) -> str:
+        """The page address. It names no secret; the window adds the token in the fragment."""
+        return f"http://127.0.0.1:{self.port}/?shell=app"
+
+    @property
+    def start_url(self) -> str:
+        """The address the window loads first. The token rides in the fragment, as with serve."""
+        return f"{self.app_url}#token={self.token}"
+
+    def stop(self) -> None:
+        """Stop accepting requests, end open sessions, and release the port."""
+        self._server.shutdown()
+        self._thread.join(timeout=SHUTDOWN_JOIN_S)
+        self._store.close()
+        self._server.server_close()
+
+
+def start_server(
+    factory: EngineFactory,
+    *,
+    approval_timeout_s: float,
+    on_quit: Callable[[], None],
+) -> RunningServer:
+    """Bind an ephemeral loopback port and serve in a background thread."""
+    server = ServeHTTPServer(0)
+    token = new_token()
+    store = SessionStore(factory, approval_timeout_s=approval_timeout_s)
+    server.app = ServeApp(token=token, port=server.port, store=store, on_quit=on_quit)
+    thread = threading.Thread(
+        target=server.serve_forever,
+        kwargs={"poll_interval": SERVE_POLL_INTERVAL_S},
+        name="sophon-native-serve",
+        daemon=True,
+    )
+    thread.start()
+    return RunningServer(server.port, token, server, thread, store)

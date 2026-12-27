@@ -232,3 +232,15 @@ ul, dl { margin: 0; padding: 0; list-style: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+/* The native window: chrome is not text, so it does not highlight or bounce. The transcript
+   stays selectable so messages and tool output can be copied. */
+body.native { overscroll-behavior: none; }
+body.native .topbar,
+body.native .rail,
+body.native .inspector,
+body.native button,
+body.native .chip,
+body.native .pill { -webkit-user-select: none; user-select: none; }
+body.native ::selection { background: #2a66e0; color: #ffffff; }
+

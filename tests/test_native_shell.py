@@ -1,0 +1,236 @@
+"""The native window, with pywebview replaced by a fake: options, saved size, link policy, quit."""
+
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import ModuleType
+from unittest import mock
+
+_SRC = Path(__file__).resolve().parents[1] / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+from cli.native import shell
+from cli.native.shell import (
+    BACKGROUND_COLOUR,
+    MISSING_SHELL_MESSAGE,
+    ShellMissing,
+    WindowCloser,
+    load_webview,
+    run_window,
+)
+from cli.native.state import MIN_SIZE, WindowGeometry, load_geometry
+
+START_URL = "http://127.0.0.1:51234/?shell=app#token=t0k3n"
+PORT = 51234
+
+
+class _Event:
+    def __init__(self) -> None:
+        self.handlers: list = []
+
+    def __iadd__(self, handler):  # type: ignore[no-untyped-def]
+        self.handlers.append(handler)
+        return self
+
+    def fire(self, *args: object) -> None:
+        for handler in list(self.handlers):
+            handler(*args)
+
+
+class _Events:
+    def __init__(self) -> None:
+        self.resized = _Event()
+        self.moved = _Event()
+        self.loaded = _Event()
+
+
+class FakeWindow:
+    def __init__(self, title: str, **kwargs: object) -> None:
+        self.title = title
+        self.kwargs = kwargs
+        self.events = _Events()
+        self.current_url = ""
+        self.loads: list[str] = []
+        self.destroyed = False
+
+    def get_current_url(self) -> str:
+        return self.current_url
+
+    def load_url(self, url: str) -> None:
+        self.loads.append(url)
+
+    def destroy(self) -> None:
+        self.destroyed = True
+
+
+class FakeWebview(ModuleType):
+    def __init__(self) -> None:
+        super().__init__("webview")
+        self.windows: list[FakeWindow] = []
+        self.start_debug: list[bool] = []
+
+    def create_window(self, title: str, **kwargs: object) -> FakeWindow:
+        window = FakeWindow(title=title, **kwargs)
+        self.windows.append(window)
+        return window
+
+    def start(self, debug: bool = False) -> None:
+        self.start_debug.append(debug)
+
+
+class WindowOptionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._dir = tempfile.TemporaryDirectory()
+        self.save_path = Path(self._dir.name) / "window.json"
+        self.webview = FakeWebview()
+
+    def tearDown(self) -> None:
+        self._dir.cleanup()
+
+    def _open(
+        self, geometry: WindowGeometry | None = None, debug: bool = False
+    ) -> FakeWindow:
+        run_window(
+            self.webview,
+            start_url=START_URL,
+            app_port=PORT,
+            geometry=geometry or WindowGeometry(),
+            save_path=self.save_path,
+            debug=debug,
+            closer=WindowCloser(),
+        )
+        return self.webview.windows[0]
+
+    def test_the_window_is_sophon_on_the_app_page_with_a_dark_background(self) -> None:
+        window = self._open()
+        self.assertEqual(window.title, "Sophon")
+        self.assertEqual(window.kwargs["url"], START_URL)
+        self.assertEqual(window.kwargs["background_color"], BACKGROUND_COLOUR)
+        self.assertEqual(BACKGROUND_COLOUR, "#07090d")
+
+    def test_the_window_keeps_the_native_selection_and_no_drag_by_body(self) -> None:
+        window = self._open()
+        self.assertFalse(window.kwargs["easy_drag"])
+        self.assertTrue(window.kwargs["text_select"])
+        self.assertFalse(window.kwargs["zoomable"])
+        self.assertFalse(window.kwargs["confirm_close"])
+        self.assertEqual(window.kwargs["min_size"], MIN_SIZE)
+
+    def test_the_saved_size_and_position_open_the_window(self) -> None:
+        window = self._open(WindowGeometry(width=1500, height=950, x=80, y=30))
+        self.assertEqual(
+            (
+                window.kwargs["width"],
+                window.kwargs["height"],
+                window.kwargs["x"],
+                window.kwargs["y"],
+            ),
+            (1500, 950, 80, 30),
+        )
+
+    def test_the_dev_tools_stay_off_unless_the_debug_flag_is_set(self) -> None:
+        self._open()
+        self.assertEqual(self.webview.start_debug, [False])
+        self.webview.start_debug.clear()
+        self.webview.windows.clear()
+        self._open(debug=True)
+        self.assertEqual(self.webview.start_debug, [True])
+
+
+class WindowEventTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._dir = tempfile.TemporaryDirectory()
+        self.save_path = Path(self._dir.name) / "window.json"
+        self.webview = FakeWebview()
+
+    def tearDown(self) -> None:
+        self._dir.cleanup()
+
+    def _open(self) -> FakeWindow:
+        run_window(
+            self.webview,
+            start_url=START_URL,
+            app_port=PORT,
+            geometry=WindowGeometry(),
+            save_path=self.save_path,
+            debug=False,
+            closer=WindowCloser(),
+        )
+        return self.webview.windows[0]
+
+    def test_a_resize_is_saved_and_reopened(self) -> None:
+        window = self._open()
+        window.events.resized.fire(1500, 950)
+        self.assertEqual(load_geometry(self.save_path).width, 1500)
+        self.assertEqual(load_geometry(self.save_path).height, 950)
+
+    def test_a_move_is_saved_and_keeps_the_size(self) -> None:
+        window = self._open()
+        window.events.resized.fire(1100, 720)
+        window.events.moved.fire(40, 60)
+        saved = load_geometry(self.save_path)
+        self.assertEqual(
+            (saved.width, saved.height, saved.x, saved.y), (1100, 720, 40, 60)
+        )
+
+    def test_the_app_page_loads_and_nothing_else_happens(self) -> None:
+        window = self._open()
+        window.current_url = START_URL
+        with mock.patch.object(shell.webbrowser, "open") as opened:
+            window.events.loaded.fire()
+        self.assertEqual(window.loads, [])
+        opened.assert_not_called()
+
+    def test_a_web_link_opens_in_the_system_browser_and_the_window_goes_back(
+        self,
+    ) -> None:
+        window = self._open()
+        window.current_url = "https://example.org/page"
+        with mock.patch.object(shell.webbrowser, "open") as opened:
+            window.events.loaded.fire()
+        opened.assert_called_once_with("https://example.org/page")
+        self.assertEqual(window.loads, [START_URL])
+
+    def test_a_non_web_address_is_refused_and_the_window_goes_back(self) -> None:
+        window = self._open()
+        window.current_url = "file:///etc/passwd"
+        with (
+            mock.patch.object(shell.webbrowser, "open") as opened,
+            self.assertLogs("cli.native.shell", level="WARNING"),
+        ):
+            window.events.loaded.fire()
+        opened.assert_not_called()
+        self.assertEqual(window.loads, [START_URL])
+
+
+class QuitAndMissingShellTests(unittest.TestCase):
+    def test_a_close_request_destroys_the_window_and_is_safe_without_one(self) -> None:
+        closer = WindowCloser()
+        closer.request_close()
+        window = FakeWindow("Sophon")
+        closer.window = window
+        closer.request_close()
+        self.assertTrue(window.destroyed)
+
+    def test_a_missing_webview_names_the_install_command(self) -> None:
+        with (
+            mock.patch.dict(sys.modules, {"webview": None}),
+            self.assertRaises(ShellMissing) as caught,
+        ):
+            load_webview()
+        self.assertEqual(str(caught.exception), MISSING_SHELL_MESSAGE)
+        self.assertIn("uv sync --extra app", str(caught.exception))
+        self.assertIn("sophon-cli serve", str(caught.exception))
+
+    def test_the_webview_module_is_returned_when_installed(self) -> None:
+        fake = FakeWebview()
+        with mock.patch.dict(sys.modules, {"webview": fake}):
+            self.assertIs(load_webview(), fake)
+
+
+if __name__ == "__main__":
+    unittest.main()
