@@ -420,6 +420,7 @@ def _kept(note: str, keep: Callable[[], None]) -> str:
 def tuning_facts(state: Any, known: dict[str, Any]) -> dict[str, Any]:
     """What the page shows about the model's context and thinking without a menu open. known: what
     the models offer, as far as it was asked; the facts are read often, the server is asked once."""
+    from cli.context_window import context_window
     from cli.tuning_commands import keep_offered
 
     model = _model_of(state)
@@ -430,8 +431,14 @@ def tuning_facts(state: Any, known: dict[str, Any]) -> dict[str, Any]:
             known[model] = offered
     keep_offered(state, model, offered)
     chosen = tuning_of(state)
+    window, window_known = context_window(state)
     return {
-        "context": {"offered": offered.max_context is not None, "tokens": chosen.context_tokens},
+        "context": {
+            "offered": offered.max_context is not None,
+            "tokens": chosen.context_tokens,
+            "window": window,
+            "window_known": window_known,
+        },
         "reasoning": {
             "offered": bool(offered.reasoning),
             "name": chosen.reasoning or offered.default_reasoning,

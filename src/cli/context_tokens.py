@@ -55,16 +55,12 @@ def section_texts(state: _SessionState) -> dict[str, str]:
 
 def section_lines(state: _SessionState) -> list[str]:
     """Report lines for /tokens: per-section tokens and their share of the window."""
-    from cli import chat
+    from cli.context_window import context_window
 
-    mx = state.stats.max_position_embeddings
-    if mx:
-        window, note = int(mx), ""
-    else:
-        window, note = chat._context_length_for(state), " assumed"
+    window, known = context_window(state)
     report = build_report(
         section_texts(state),
         window=window,
         counter=tokenizer_counter(state.processor),
     )
-    return format_report(report, window_note=note)
+    return format_report(report, window_note="" if known else " assumed")

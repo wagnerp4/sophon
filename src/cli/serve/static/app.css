@@ -199,6 +199,14 @@ details[open] > .tool-head .chevron { transform: rotate(90deg); }
 .composer textarea::placeholder { color: var(--muted); }
 .composer-row { display: flex; align-items: center; gap: 14px; margin-top: 8px; }
 .setting { padding: 2px 6px; margin: 0 -6px; border: 0; border-radius: 6px; background: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
+.context-meter { display: flex; align-items: center; gap: 6px; flex: none; margin-left: auto; padding: 2px 6px; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.context-meter[hidden] { display: none; }
+.context-meter:hover { background: var(--hover); color: var(--text); }
+.context-meter svg { width: 16px; height: 16px; transform: rotate(-90deg); fill: none; stroke: var(--line-strong); stroke-width: 2.500; }
+.context-meter .used { stroke: var(--blue-text); stroke-dasharray: var(--share, 0) 100; }
+.context-meter.high .used { stroke: var(--amber); }
+.context-meter.full .used { stroke: var(--red); }
+.context-meter:not([hidden]) + .send { margin-left: 0; }
 .send { display: grid; place-items: center; flex: none; width: 30px; height: 30px; margin-left: auto; border: 0; border-radius: 50%; background: var(--blue); color: #fff; }
 .send:hover { background: var(--blue-hover); }
 .send:disabled { background: var(--line-strong); color: var(--muted); cursor: default; }
@@ -260,6 +268,7 @@ body.mac .details { padding-top: 38px; }
   .with-details .sidebar { display: none; }
   .mac .with-details .topbar { padding-left: 84px; }
 }
+@media (max-width: 860px) { .context-meter span { display: none; } }
 @media (max-width: 680px) {
   .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .shell.with-details { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 40vh; }

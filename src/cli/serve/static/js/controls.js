@@ -48,6 +48,18 @@ export function contextLabel(context) {
   return context.tokens ? `${tokenCount(context.tokens)} context` : "Default context";
 }
 
+// How full the model's context is: { text, share in percent, level, title }.
+export function contextUse(filled, context) {
+  const size = Math.max(1, Number(context.window) || 1);
+  const share = Math.min(100, (filled / size) * 100);
+  const count = (tokens) => (tokens < 1024 ? String(tokens) : `${Math.round(tokens / 1024)}k`);
+  const about = context.window_known ? "" : "about ";
+  const title = filled
+    ? `The model's last reply used ${filled.toLocaleString("en")} of ${about}${size.toLocaleString("en")} tokens (${Math.round(share)}%). Click for details.`
+    : `The model can see ${about}${size.toLocaleString("en")} tokens at once. Its use shows after the first reply.`;
+  return { text: `${count(filled)}/${count(size)}`, share, level: share >= 90 ? "full" : share >= 70 ? "high" : "", title };
+}
+
 export function reasoningLabel(reasoning) {
   return reasoning.name ? `Thinking ${(known(LEVELS, reasoning.name) || reasoning.name).toLowerCase()}` : "Thinking";
 }

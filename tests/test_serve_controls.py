@@ -82,18 +82,30 @@ class ControlsTests(unittest.TestCase):
             engine = self.engine(Choices(settings_path()))
             facts = engine.facts()
             self.assertEqual(facts["reasoning"], {"offered": True, "name": "on"})
-            self.assertEqual(facts["context"], {"offered": True, "tokens": None})
+            self.assertEqual((facts["context"]["offered"], facts["context"]["tokens"]), (True, None))
             engine.change("context", {"name": "65536"})
             engine.change("reasoning", {"name": "off"})
             for kind, name in (("context", "1"), ("reasoning", "high"), ("context", 5)):
                 with self.assertRaises(ChangeRefused):
                     engine.change(kind, {"name": name})
-            self.assertEqual(engine.facts()["context"]["tokens"], 65_536)
+            context = engine.facts()["context"]
+            self.assertEqual((context["tokens"], context["window"], context["window_known"]), (65_536, 65_536, True))
             engine.change("model", {"name": "ollama:big:26b"})
             self.assertIsNone(engine.facts()["context"]["tokens"])
             later = self.engine(Choices(settings_path()))
             self.assertEqual(later.facts()["reasoning"]["name"], "off")
             self.assertEqual(later.facts()["context"]["tokens"], 65_536)
+
+    def test_the_window_is_what_the_server_loaded(self) -> None:
+        from cli.context_tokens import section_lines
+
+        engine = self.engine()
+        loaded = "backend.ollama.context_size._loaded_context"
+        for found, window, known in ((8192, 8192, True), (None, 32_768, False), (OSError(), 32_768, False)):
+            with self.subTest(found=found), mock.patch(loaded, side_effect=[found, found]):
+                context = engine.facts()["context"]
+                self.assertEqual((context["window"], context["window_known"]), (window, known))
+                self.assertIn(f"window {window}{'' if known else ' assumed'})", section_lines(engine._state)[0])
 
     def test_a_cloud_model_needs_a_yes_and_stays_in_its_chat(self) -> None:
         listed = {**MODELS, "openai": ["gpt-5"]}

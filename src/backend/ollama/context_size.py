@@ -70,6 +70,16 @@ def note_loaded(base_url: str, model: str, tokens: int) -> None:
         _settled[key] = (tokens, loaded, min(times + 1, _SURE) if again else 1)
 
 
+def loaded_context(model: str) -> int | None:
+    """The size the model is loaded with now. None: it is not loaded, or the server does not say."""
+    from backend.ollama.backend import ollama_base_url
+
+    try:
+        return _loaded_context(ollama_base_url(), model)
+    except _FAILURES:
+        return None
+
+
 def _loaded_context(base_url: str, model: str) -> int | None:
     shown = _call(f"{base_url}/api/ps")
     models = shown.get("models") if isinstance(shown, dict) else None
