@@ -120,11 +120,11 @@ class _Handler(BaseHTTPRequestHandler):
                 for record in records:
                     self._frame(str(record["type"]), record, int(record["seq"]))
                     after = int(record["seq"])
-                live_seen, update = bus.read_live(live_seen, after)
-                if update is not None:
+                live_seen, updates = bus.read_live(live_seen, after)
+                for update in updates:
                     # No id: a client that reconnects resumes after the last record.
                     self._frame(str(update["type"]), update, None)
-                if not records and update is None and lost_from is None:
+                if not records and not updates and lost_from is None:
                     if bus.closed:
                         break
                     if not bus.wait_after(after, PING_INTERVAL_S, live_seen):

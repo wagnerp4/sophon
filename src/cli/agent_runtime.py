@@ -40,6 +40,7 @@ from cli.turn_budget import TurnBudget, fit_request, tools_overhead
 from cli.turn_events import (
     begin_tool_call,
     call_refused,
+    live_tool_output,
     mark_refused,
     spend_usd_today,
     tool_started,
@@ -241,7 +242,9 @@ def complete_chat_turn(state: object, messages: list[dict[str, object]], tools: 
         else:
             from backend.chat_resolve import server_chat_complete
 
-            with cancel_scope(getattr(state, "turn_cancel", None)), live_text(call.live):
+            with cancel_scope(getattr(state, "turn_cancel", None)), live_text(
+                call.live, call.live_thinking
+            ):
                 result = server_chat_complete(
                     backend_id,
                     model=str(getattr(state, "server_model", None) or ""),
@@ -630,7 +633,8 @@ def run_tool_loop(
                     args=loggable_args(name, args),
                     span_id=tool_span,
                 )
-                result = execute_tool(state, call)
+                with live_tool_output(state, tool_span):
+                    result = execute_tool(state, call)
             refusal = take_refusal(shell_session) if shell_session is not None else None
             if refusal is not None:
                 refusals.record(refusal)

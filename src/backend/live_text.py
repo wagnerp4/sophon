@@ -1,9 +1,10 @@
 """The text of a reply while the model still writes it.
 
 Inside live_text(callback) an adapter that can stream asks the server for a stream and hands each
-new piece of answer text to the callback. The reply it returns is the same as without a stream:
-the pieces are for showing, the returned result is what counts. Adapters that cannot stream ignore
-the scope, and so does every request made outside one.
+new piece of answer text to the callback, and each piece of the model's thinking to a second one if
+there is one. The reply it returns is the same as without a stream: the pieces are for showing, the
+returned result is what counts. Adapters that cannot stream ignore the scope, and so does every
+request made outside one.
 """
 
 from __future__ import annotations
@@ -17,21 +18,32 @@ from typing import Any
 OnText = Callable[[str], None]
 
 _on_text: ContextVar[OnText | None] = ContextVar("sophon_live_text", default=None)
+_on_thinking: ContextVar[OnText | None] = ContextVar(
+    "sophon_live_thinking", default=None
+)
 
 
 @contextmanager
-def live_text(on_text: OnText | None) -> Iterator[None]:
-    """Requests made in this block stream their answer text to on_text. None changes nothing."""
-    token = _on_text.set(on_text)
+def live_text(
+    on_text: OnText | None, on_thinking: OnText | None = None
+) -> Iterator[None]:
+    """Requests made in this block stream their answer text to on_text and their thinking to
+    on_thinking. Without on_text nothing streams."""
+    token, thinking_token = _on_text.set(on_text), _on_thinking.set(on_thinking)
     try:
         yield
     finally:
+        _on_thinking.reset(thinking_token)
         _on_text.reset(token)
 
 
 def live_text_sink() -> OnText | None:
     """Where the current request streams its text, or None when nobody watches."""
     return _on_text.get()
+
+
+def _ignore(piece: str) -> None:
+    """Thinking that nobody watches."""
 
 
 class StreamError(RuntimeError):
@@ -80,6 +92,7 @@ class OllamaStream:
 
     def __init__(self, on_text: OnText) -> None:
         self._on_text = on_text
+        self._on_thinking = _on_thinking.get() or _ignore
         self._content: list[str] = []
         self._thinking: list[str] = []
         self._calls: list[Any] = []
@@ -97,8 +110,10 @@ class OllamaStream:
         message = item.get("message")
         if isinstance(message, dict):
             self._role = str(message.get("role") or self._role)
-            if isinstance(message.get("thinking"), str):
-                self._thinking.append(message["thinking"])
+            thinking = message.get("thinking")
+            if isinstance(thinking, str) and thinking:
+                self._thinking.append(thinking)
+                self._on_thinking(thinking)
             if isinstance(message.get("tool_calls"), list):
                 self._calls += message["tool_calls"]
             text = message.get("content")
@@ -130,9 +145,12 @@ class OpenAiStream:
     """
 
     _TEXT_KEYS = ("content", "refusal", "reasoning_content", "reasoning")
+    _THINKING_KEYS = ("reasoning_content", "reasoning")
 
     def __init__(self, on_text: OnText) -> None:
         self._on_text = on_text
+        self._on_thinking = _on_thinking.get() or _ignore
+        self._thinking_key = ""
         self._parts: dict[str, list[str]] = {key: [] for key in self._TEXT_KEYS}
         self._calls: list[dict[str, Any]] = []
         self._finish: object = None
@@ -186,6 +204,10 @@ class OpenAiStream:
                 parts.append(text)
                 if key == "content":
                     self._on_text(text)
+                elif key in self._THINKING_KEYS:
+                    self._thinking_key = self._thinking_key or key
+                    if key == self._thinking_key:  # some servers send it under both names
+                        self._on_thinking(text)
         calls = source.get("tool_calls")
         for call in calls if isinstance(calls, list) else []:
             if isinstance(call, dict) and not (whole and self._has(call)):

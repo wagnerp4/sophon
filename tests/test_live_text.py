@@ -535,15 +535,15 @@ class ModelPartialTests(unittest.TestCase):
         self.log.set_live_listener(self.bus.publish_live)
         with self.span() as call:
             call.live("Hello there ")
-            count, update = self.bus.read_live(0, 99)
+            count, [update] = self.bus.read_live(0, 99)
             self.assertEqual(
                 (update["type"], update["data"]),
                 ("model.partial", {"text": "Hello there"}),
             )
             self.assertNotIn("seq", update)
-            self.assertEqual(self.bus.read_live(count, 99), (count, None))
+            self.assertEqual(self.bus.read_live(count, 99), (count, []))
             call.record(SimpleNamespace(text="Hello there you"))
-        self.assertIsNone(self.bus.read_live(0, 99)[1])
+        self.assertEqual(self.bus.read_live(0, 99)[1], [])
         self.assertNotIn("model.partial", self.file.getvalue())
         records, _lost = self.bus.read_after(0)
         self.assertEqual(records[-1]["data"]["text"]["text"], "Hello there you")
@@ -562,8 +562,8 @@ class ModelPartialTests(unittest.TestCase):
     def test_an_update_waits_until_the_reader_has_the_records_before_it(self) -> None:
         self.bus.publish({"seq": 1, "type": "subagent.start"})
         self.bus.publish_live({"type": "model.partial"})
-        self.assertEqual(self.bus.read_live(0, 0), (0, None))
-        self.assertEqual(self.bus.read_live(0, 1)[1], {"type": "model.partial"})
+        self.assertEqual(self.bus.read_live(0, 0), (0, []))
+        self.assertEqual(self.bus.read_live(0, 1)[1], [{"type": "model.partial"}])
 
     def test_an_update_wakes_a_waiting_reader(self) -> None:
         threading.Timer(

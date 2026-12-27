@@ -12,6 +12,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from integrations.shell.live_output import communicate, live_output_sink
+
 SANDBOX_MODES = ("read-only", "workspace-write", "full", "vm")
 _LANDLOCK_LAUNCHER = Path(__file__).with_name("landlock.py")
 # Taken once, before any confined command runs. When sophon's own checkout is the workspace,
@@ -897,7 +899,7 @@ def popen_captured(
     except Exception as exc:
         return 1, f"error: {exc}"
     try:
-        stdout, stderr = proc.communicate(timeout=timeout_s)
+        stdout, stderr = communicate(proc, timeout_s, live_output_sink())
     except subprocess.TimeoutExpired:
         _kill(proc, group=isolate)
         return 124, f"error: command timed out after {timeout_s:.0f}s"

@@ -21,6 +21,7 @@ from cli.host.event_log import (
     request_capture_enabled,
 )
 from cli.host.request_log import RequestCapture
+from cli.live_progress import LiveThinking
 from cli.live_reply import LiveReply
 
 EventListener = Callable[[dict[str, Any]], None]
@@ -42,6 +43,7 @@ class ModelCall:
     tool_call_path: str | None = None  # "structured" or "text": which path produced the calls
     error: str | None = None
     live: LiveReply | None = None  # takes the text while it is written, when a view shows it
+    live_thinking: LiveThinking | None = None  # the same for the thinking before it
 
     def record(self, result: object) -> None:
         """Copy the fields a ChatCompletionResult-shaped object carries."""
@@ -294,10 +296,14 @@ class ChatEvents:
         self.log.emit("model.request", span_id=span, parent_span_id=parent, data=data)
         call = ModelCall()
         if purpose == "chat" and self.log.has_live_listener:
-            call.live = LiveReply(
-                lambda text: self.log.emit_live(
-                    "model.partial", span_id=span, parent_span_id=parent, data={"text": text}
-                )
+
+            def show(**data: str) -> None:
+                self.log.emit_live("model.partial", span_id=span, parent_span_id=parent, data=data)
+
+            live = call.live = LiveReply(lambda text: show(text=text))
+            # Once some of the reply is shown, that is what the user reads.
+            call.live_thinking = LiveThinking(
+                lambda thinking: None if live.shown else show(text="", thinking=thinking)
             )
         t0 = time.perf_counter()
         try:

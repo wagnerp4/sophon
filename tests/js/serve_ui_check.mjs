@@ -275,6 +275,31 @@ function run(records) {
   assert.equal(view.partial, null);
 }
 
+// The thinking shows until some of the reply does, and a command's output until its result.
+{
+  const view = run([record("turn.start"), record("model.request", {}, { span_id: "m" })]);
+  const live = (type, span, data, parent = null) => applyRecord(view, { type, span_id: span, parent_span_id: parent, data });
+  live("model.partial", "m", { text: "", thinking: "Let me see" });
+  assert.deepEqual(visibleItems(view).map((item) => [item.kind, item.output]), [["thinking", "Let me see"]]);
+  live("model.partial", "m", { text: "Here" });
+  assert.deepEqual(visibleItems(view).map((item) => [item.kind, item.text]), [["assistant", "Here"]]);
+  applyRecord(view, record("model.response", { text: "", tool_calls: 1 }, { span_id: "m" }));
+  live("tool.partial", "t", { text: "too early" });
+  applyRecord(view, record("tool.start", { name: "shell_exec", arguments: { command: "make" } }, { span_id: "t" }));
+  live("tool.partial", "t", { text: "one\ntwo" });
+  assert.deepEqual(visibleItems(view).map((item) => [item.kind, item.output]), [["tool", "one\ntwo"]]);
+  applyRecord(view, record("tool.call", { name: "shell_exec", result: "all of it", ok: true }, { span_id: "t" }));
+  assert.equal(view.items[0].output, undefined);
+  live("tool.partial", "t", { text: "late" });
+  assert.equal(view.items[0].output, undefined);
+
+  // A subagent's command shows its output too.
+  applyRecord(view, record("subagent.start", {}, { span_id: "sub" }));
+  applyRecord(view, record("tool.start", { name: "shell_exec" }, { span_id: "u", parent_span_id: "sub" }));
+  live("tool.partial", "u", { text: "inner" }, "sub");
+  assert.equal(view.items.at(-1).output, "inner");
+}
+
 // Rendering, on just enough of a document to build the nodes.
 {
   class Node {
@@ -287,10 +312,11 @@ function run(records) {
     append(...nodes) { this.children.push(...nodes); }
     replaceChildren(...nodes) { this.children = nodes; }
     insertBefore(node, there) {
+      Object.defineProperty(node, "parent", { value: this, configurable: true });
       this.children = this.children.filter((child) => child !== node);
       this.children.splice(there ? this.children.indexOf(there) : this.children.length, 0, node);
     }
-    replaceWith() { throw new Error("not needed here"); }
+    replaceWith(node) { this.parent.insertBefore(node, this); this.parent.children = this.parent.children.filter((child) => child !== this); }
     setAttribute(name, value) { this[name] = value; }
     removeAttribute(name) { delete this[name]; }
     isEqualNode(other) { return JSON.stringify(this) === JSON.stringify(other); }
@@ -335,6 +361,27 @@ function run(records) {
   assert.equal(live.children[0], reply);
   assert.equal(reply.textContent, "First part.Second part. Done.");
   assert.equal(reply["aria-busy"], undefined);
+
+  // Thinking and output grow in place, so the line around them does not start over.
+  const busy = run([record("turn.start"), record("model.request", {}, { span_id: "b" })]);
+  const place = new Node("div");
+  const show = (type, span, data) => {
+    applyRecord(busy, { type, span_id: span, data });
+    renderTranscript(place, busy, {});
+    return place.children[0];
+  };
+  const thought = show("model.partial", "b", { text: "", thinking: "one" });
+  assert.equal(show("model.partial", "b", { text: "", thinking: "one two" }), thought);
+  assert.equal(thought.liveText.textContent, "one two");
+  applyRecord(busy, record("model.response", { text: "" }, { span_id: "b" }));
+  applyRecord(busy, record("tool.start", { name: "shell_exec", arguments: { command: "make" } }, { span_id: "c" }));
+  const running = show("tool.partial", "c", { text: "<b>1</b>" });
+  assert.notEqual(running, thought);
+  assert.equal(show("tool.partial", "c", { text: "<b>1</b>\n2" }), running);
+  assert.equal(running.liveText.textContent, "<b>1</b>\n2");
+  applyRecord(busy, record("tool.call", { name: "shell_exec", result: "1\n2\n3", ok: true }, { span_id: "c" }));
+  renderTranscript(place, busy, {});
+  assert.notEqual(place.children[0], running);
 
   const box = draw(view);
   assert.equal(box.children.length, 2);

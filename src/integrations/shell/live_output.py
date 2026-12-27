@@ -1,0 +1,97 @@
+"""The output of a command while it still runs.
+
+Inside live_output(callback) a running command now and then hands over the end of what it has
+written so far, one bytes object for each stream it has. What a command returns is the same as
+without a callback: these updates are for showing.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+
+OnOutput = Callable[..., None]
+
+INTERVAL_S = 0.25
+# Handed over at most: far more than a view shows, so what is cut at its start is never seen.
+KEPT_BYTES = 64 * 1024
+# communicate() joins all output for each update, so a command that writes a lot gets fewer.
+_BYTES_PER_EXTRA_S = 40_000_000
+
+_on_output: ContextVar[OnOutput | None] = ContextVar("sophon_live_output", default=None)
+
+
+@contextmanager
+def live_output(on_output: OnOutput | None) -> Iterator[None]:
+    """Commands run in this block hand their output so far to on_output. None changes nothing."""
+    token = _on_output.set(on_output)
+    try:
+        yield
+    finally:
+        _on_output.reset(token)
+
+
+def live_output_sink() -> OnOutput | None:
+    """Where the current command shows its output, or None when nobody watches."""
+    return _on_output.get()
+
+
+class RecentOutput:
+    """The end of one stream. tick() hands it on when it changed and the last time was long enough ago."""
+
+    def __init__(self, sink: OnOutput | None) -> None:
+        self._sink = sink
+        self._kept = bytearray()
+        self._changed = False
+        self._next = 0.0
+
+    def feed(self, data: bytes) -> None:
+        if self._sink is None:
+            return
+        self._kept += data
+        del self._kept[:-KEPT_BYTES]
+        self._changed = True
+
+    def tick(self) -> None:
+        """Call this often, also while nothing arrives, so the last piece is not kept back."""
+        now = time.monotonic()
+        if self._sink is None or not self._changed or now < self._next:
+            return
+        self._next = now + INTERVAL_S
+        self._changed = False
+        self._sink(bytes(self._kept))
+
+
+def _seen(output: bytes | str | None) -> bytes:
+    if isinstance(output, str):
+        output = output.encode("utf-8", "replace")
+    return output or b""
+
+
+def communicate(
+    proc: subprocess.Popen[str], timeout_s: float, sink: OnOutput | None
+) -> tuple[str, str]:
+    """proc.communicate(), with the output so far handed to sink. Raises TimeoutExpired like it.
+
+    On Windows Python does not say what arrived before the end, so nothing is shown there.
+    """
+    if sink is None:
+        return proc.communicate(timeout=timeout_s)
+    deadline = time.monotonic() + timeout_s
+    interval, shown = INTERVAL_S, 0
+    while True:
+        remaining = deadline - time.monotonic()
+        try:
+            return proc.communicate(timeout=max(0.0, min(interval, remaining)))
+        except subprocess.TimeoutExpired as exc:
+            if remaining <= interval:
+                raise
+            streams = _seen(exc.stdout), _seen(exc.stderr)
+        size = sum(map(len, streams))
+        interval = INTERVAL_S + size / _BYTES_PER_EXTRA_S
+        if size > shown:
+            shown = size
+            sink(*(stream[-KEPT_BYTES:] for stream in streams if stream))
