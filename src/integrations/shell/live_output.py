@@ -7,6 +7,7 @@ without a callback: these updates are for showing.
 
 from __future__ import annotations
 
+import re
 import subprocess
 import time
 from collections.abc import Callable, Iterator
@@ -16,10 +17,12 @@ from contextvars import ContextVar
 OnOutput = Callable[..., None]
 
 INTERVAL_S = 0.25
-# Handed over at most: far more than a view shows, so what is cut at its start is never seen.
+# Handed over at most. A view shows less, but escape codes and redrawn lines can shrink it a lot.
 KEPT_BYTES = 64 * 1024
 # communicate() joins all output for each update, so a command that writes a lot gets fewer.
 _BYTES_PER_EXTRA_S = 40_000_000
+
+_FIRST_WORDS = re.compile(rb"\S*\s+\S*")
 
 _on_output: ContextVar[OnOutput | None] = ContextVar("sophon_live_output", default=None)
 
@@ -39,12 +42,23 @@ def live_output_sink() -> OnOutput | None:
     return _on_output.get()
 
 
+def _end(stream: bytes | bytearray, cut: bool = False) -> bytes:
+    """The end of a stream. When its start is cut off, the first two words go too: half a key, or a
+    token without the "Bearer" before it, would not be seen as a secret any more."""
+    if not cut and len(stream) <= KEPT_BYTES:
+        return bytes(stream)
+    end = bytes(stream[-KEPT_BYTES:])
+    words = _FIRST_WORDS.match(end)
+    return end[words.end() :] if words else b""
+
+
 class RecentOutput:
     """The end of one stream. tick() hands it on when it changed and the last time was long enough ago."""
 
     def __init__(self, sink: OnOutput | None) -> None:
         self._sink = sink
         self._kept = bytearray()
+        self._cut = False
         self._changed = False
         self._next = 0.0
 
@@ -52,6 +66,7 @@ class RecentOutput:
         if self._sink is None:
             return
         self._kept += data
+        self._cut = self._cut or len(self._kept) > KEPT_BYTES
         del self._kept[:-KEPT_BYTES]
         self._changed = True
 
@@ -62,7 +77,7 @@ class RecentOutput:
             return
         self._next = now + INTERVAL_S
         self._changed = False
-        self._sink(bytes(self._kept))
+        self._sink(_end(self._kept, self._cut))
 
 
 def _seen(output: bytes | str | None) -> bytes:
@@ -94,4 +109,4 @@ def communicate(
         interval = INTERVAL_S + size / _BYTES_PER_EXTRA_S
         if size > shown:
             shown = size
-            sink(*(stream[-KEPT_BYTES:] for stream in streams if stream))
+            sink(*(_end(stream) for stream in streams if stream))

@@ -98,7 +98,7 @@ Be clear about what has been run and what has not:
 - **Run here (Linux, WSLg, no model):** `sophon-cli app` started the server, opened one window on the Qt backend, loaded the page with no token in the address, and closed when the quit route was called. The run returned 0. A screenshot of the window was not captured: WSLg does not allow a screen grab of the root window from this session. What the window looks like has not been checked by eye on this run.
 - **Run on macOS with Ollama (gemma4:26b):** the window and its look, a reply, reading a file, an approval allowed and denied with the buttons, a running command in the opened project, Stop during a reply, Cmd+W, the refusal of a second window, and size and position across runs. That a click on the title strip reaches the strip was checked; the drag itself was not done by hand.
 - **Not run:** Windows, or a Linux desktop; LM Studio; the 1/2/3 keys and Cmd+Q in the window.
-- **Known gaps:** no focus of an existing window for a second `app` (it refuses instead); tool output appears when a command finishes, the same as `serve`.
+- **Known gaps:** no focus of an existing window for a second `app` (it refuses instead); on Windows without WSL a command's output appears only when it finishes, the same as `serve`.
 
 ## Double-click app
 

@@ -48,7 +48,9 @@ def _overwritten(line: str) -> str:
 def output_text(stream: bytes) -> str:
     """The output of a running command as text to show."""
     text = codecs.getincrementaldecoder("utf-8")("replace").decode(stream)
-    text = _ESCAPES.sub("", text).replace("\r\n", "\n")
+    # Masked here as the record is, and again in recent(): without its control codes a key can stop
+    # looking like one, or start to.
+    text = _ESCAPES.sub("", redact_text(text)).replace("\r\n", "\n")
     if "\r" in text:
         text = "\n".join(map(_overwritten, text.split("\n")))
     return recent(_CONTROL.sub("", text))
@@ -70,7 +72,10 @@ class LiveThinking:
         self._shown = ""
 
     def __call__(self, piece: str) -> None:
-        self._text = (self._text + piece)[-_KEPT_CHARS:]
+        self._text += piece
+        if len(self._text) > 2 * _KEPT_CHARS:
+            # Two words more than the cut: half a key would not be seen as one any more.
+            self._text = re.sub(r"\A\S*\s+\S*", "", self._text[-_KEPT_CHARS:])
         now = self._clock()
         if now < self._next:
             return
@@ -89,7 +94,9 @@ class LiveOutput:
         self._shown = ""
 
     def __call__(self, *streams: bytes) -> None:
-        text = "\n".join(filter(None, map(output_text, streams)))[-SHOWN_CHARS:]
+        # Masked once more: a record has the streams one after the other.
+        text = redact_text("\n".join(filter(None, map(output_text, streams))))
+        text = text[-SHOWN_CHARS:]
         if text and text != self._shown:
             self._shown = text
             self._publish(text)

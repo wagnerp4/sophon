@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import subprocess
 import sys
 import tempfile
@@ -20,7 +21,13 @@ from cli.host.event_log import EventLog
 from cli.live_progress import SHOWN_CHARS, LiveOutput, LiveThinking, output_text, recent
 from cli.serve.bus import EventBus
 from cli.turn_events import live_tool_output
-from integrations.shell.live_output import live_output, live_output_sink
+from integrations.shell.live_output import (
+    KEPT_BYTES,
+    RecentOutput,
+    _end,
+    live_output,
+    live_output_sink,
+)
 from integrations.shell.runner import ShellSession
 from integrations.shell.sandbox import popen_captured
 
@@ -55,6 +62,41 @@ class RecentTests(unittest.TestCase):
             with self.subTest(raw):
                 self.assertEqual(output_text(raw), shown)
 
+    def test_a_key_that_control_codes_touch_is_masked_as_in_the_record(self) -> None:
+        for raw in (
+            f"Bearer\r{KEY[3:]} \n",
+            f"Bearer\x0c{KEY[3:]}\n",
+            f"x\x07Bearer {KEY[3:]}\n",
+            f"\x1b{KEY}\n",
+            f"\x1b[{KEY}\n",
+            f"sk-\x1b[1m{KEY[3:]}\x1b[0m\n",
+        ):
+            with self.subTest(repr(raw)):
+                self.assertNotIn("a1B2", output_text(raw.encode()))
+        shown: list[str] = []
+        LiveOutput(shown.append)(b"Authorization: Bearer ", f"{KEY[3:]}\n".encode())
+        self.assertNotIn("a1B2", shown[0])
+
+    def test_half_a_key_at_the_start_of_the_window_does_not_show(self) -> None:
+        shown: list[str] = []
+        show = LiveOutput(shown.append)
+        for secret in (KEY, f"Bearer {KEY[3:]}"):
+            start = f"key {secret} end\n".encode()
+            for cut in range(len(start) + 2):
+                redraws = (
+                    b"\r12%" * ((KEPT_BYTES + cut - len(start)) // 4) + b"\rdone \n"
+                )
+                stream = start + redraws
+                for size in (4096, len(stream)):
+                    recent_output = RecentOutput(show)
+                    for at in range(0, len(stream), size):
+                        recent_output.feed(stream[at : at + size])
+                    recent_output.tick()
+                show(_end(stream))
+        self.assertIn("done", shown[-1])
+        self.assertNotRegex("".join(shown), "a1B2|B2c3|D4a1")
+        self.assertEqual(_end(b"x" * (KEPT_BYTES + 1)), b"")
+
     def test_hostile_output_does_not_take_long(self) -> None:
         started = time.perf_counter()
         for piece in (b"a", b".", b"\x1b[", b"\x1b]0;", b"x\r", b"sk-", b"\n"):
@@ -85,6 +127,15 @@ class ThinkingTests(unittest.TestCase):
             live(f"w{index} ")
         self.assertLessEqual(len(out), 11)
         self.assertTrue(out[-1].startswith("w0 w1 "))
+
+    def test_half_a_key_in_long_thinking_does_not_show(self) -> None:
+        for cut in range(50):
+            out: list[str] = []
+            live = LiveThinking(out.append, clock=itertools.count().__next__)
+            live(f"key {KEY} end")
+            live("\n" * (64_000 - 50 + cut) + "x " + "\n" * 64_000 + "y ")
+            live("z ")
+            self.assertNotRegex("".join(out), "a1B2|B2c3|D4a1")
 
     def test_thinking_stops_showing_once_the_reply_shows(self) -> None:
         log, bus = EventLog(None, "s"), EventBus()
