@@ -94,6 +94,7 @@ packages = [
     "sophon.cli.flags",
     "sophon.cli.host",
     "sophon.cli.serve",
+    "sophon.cli.native",
     "sophon.cli.tui",
     "sophon.cli.tui.screens",
     "sophon.cli.tui.tiles",
