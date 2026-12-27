@@ -171,7 +171,9 @@ class OpenAiStream:
         delta = choice.get("delta")
         if not isinstance(delta, dict):
             # Some servers put a whole message, or plain text, where the pieces belong.
-            delta = choice.get("message")
+            # After pieces it only repeats them.
+            begun = self._calls or any(self._parts.values())
+            delta = {} if begun else choice.get("message")
         if not isinstance(delta, dict):
             delta = {"content": choice.get("text")}
         for key, parts in self._parts.items():
@@ -216,7 +218,13 @@ class OpenAiStream:
     ) -> dict[str, Any] | None:
         """The call this piece goes on with, or None for a new one. In doubt it is a new one: two
         calls taken for one would run a tool with the arguments of another."""
-        known = [held for held in self._calls if call_id and held["id"] == call_id]
+        known = [
+            held
+            for held in self._calls
+            if call_id
+            and held["id"] == call_id
+            and (index is None or held["index"] in (None, index))
+        ]
         if known or (call_id and name):
             return known[0] if known else None
         same = [held for held in self._calls if index is None or held["index"] == index]
@@ -246,7 +254,7 @@ class OpenAiStream:
                         "name": held["name"],
                         "arguments": held["other"]
                         if held["other"] is not None
-                        else "".join(held["arguments"]),
+                        else whole_characters("".join(held["arguments"])),
                     },
                 }
                 for held in self._calls

@@ -260,6 +260,11 @@ class OpenAiStreamTests(_ServerCase):
                 piece(**rest),
             ],
             "no index or id": [piece(**first), piece(**second), piece(**rest)],
+            "one id for all": [
+                piece(index=0, id="a", **first),
+                piece(index=1, id="a", **second),
+                piece(index=1, id="a", **rest),
+            ],
             "a new id with each piece": [
                 piece(index=0, id="a", **first),
                 piece(index=1, id="b", **second),
@@ -298,6 +303,27 @@ class OpenAiStreamTests(_ServerCase):
             "not a JSON object",
             self.ask(self.serve(chunks)[1], []).tool_calls[0].parse_error,
         )
+
+    def test_a_message_that_repeats_the_pieces_does_not_double_them(self) -> None:
+        last = {"choices": [{"message": {"content": "hi"}, "finish_reason": "stop"}]}
+        chunks = _sse(_delta(content="hi"), last)
+        self.assertEqual(self.ask(self.serve(chunks)[1], []).text, "hi")
+
+    def test_a_character_cut_in_two_in_the_arguments_is_put_together(self) -> None:
+        def call(arguments: str, **fields: object) -> dict:
+            return _delta(
+                tool_calls=[
+                    {"index": 0, "function": {**fields, "arguments": arguments}}
+                ]
+            )
+
+        chunks = _sse(
+            call('{"command":"\ud83d', name="shell_exec"),
+            call('\ude00"}'),
+            _delta("tool_calls"),
+        )
+        result = self.ask(self.serve(chunks)[1], [])
+        self.assertEqual(result.tool_calls[0].arguments, {"command": "\U0001f600"})
 
     def test_other_shapes_of_text_are_read(self) -> None:
         for choice in (
