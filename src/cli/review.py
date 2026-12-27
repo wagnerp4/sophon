@@ -21,7 +21,7 @@ from integrations.git_diff import Diff, DiffError, FileDiff, branch, short, unco
 MAX_FOCUS_CHARS = 2000
 _MAX_BODY_CHARS = 4000
 _CHARS_PER_TOKEN = 3  # code has shorter tokens than prose
-_CODE = (
+CODE_SUFFIXES = (
     ".py", ".js", ".mjs", ".ts", ".tsx", ".jsx", ".rs", ".go", ".c", ".h", ".cc", ".cpp", ".hpp",
     ".java", ".kt", ".swift", ".rb", ".php", ".cs", ".scala", ".lua", ".sh", ".ps1", ".sql",
     ".vue", ".svelte", ".zig", ".dart", ".ex", ".hs", ".jl", ".r",
@@ -246,7 +246,7 @@ def _patch(file: FileDiff) -> str:
 def _rank(file: FileDiff) -> int:
     """Code first, then tests, then documents and data."""
     path = file.path.lower()
-    if not path.endswith(_CODE):
+    if not path.endswith(CODE_SUFFIXES):
         return 2
     return 1 if re.search(r"(^|[/_.-])(tests?|specs?)([/_.-]|$)", path) else 0
 

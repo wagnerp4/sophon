@@ -56,6 +56,21 @@ The app is used on macOS. It is written for Windows and Linux too, but has not b
 - **Follows your rules.** It reads a project's `AGENTS.md` once you trust it.
 - **Connects.** Obsidian, Zotero, arXiv, GitHub and MCP servers. It can also [fine-tune models](docs/reference/features.md#commands).
 
+## See a whole codebase
+
+<p align="center">
+  <img src="data/assets/code-map.svg" alt="Sophon's own source code drawn as a city: every block is a file, and the tallest, brightest one is chat.py" width="920">
+</p>
+
+Every block is a file. Its ground is the lines, its height how often it changed, and its color how complex it is. Tall, bright blocks are where bugs tend to hide. This is Sophon's own code; run it on yours:
+
+```bash
+uv run sophon-cli map ~/path/to/your/project                  # the files to look at first
+uv run sophon-cli map ~/path/to/your/project --svg city.svg   # this picture
+```
+
+[More about the map](docs/reference/code-map.md)
+
 ## Terminal-Bench
 
 [Terminal-Bench 2.0](https://github.com/harbor-framework/harbor) gives an agent real tasks in a container and checks the result with tests. These are small samples of up to 10 tasks, not leaderboard scores.
@@ -79,6 +94,7 @@ All reports are in [results](docs/results/README.md), with logs and settings for
 | [Orca and other ACP clients](docs/integrations/orca/README.md) | Use Sophon as the agent in another chat window |
 | [Features and switches](docs/reference/features.md) | Backends, integrations, speech, fine-tuning |
 | [Sandbox workflows](docs/reference/sandbox-workflows.md) | From read-only review to a throwaway VM |
+| [Code map](docs/reference/code-map.md) | Where a codebase is large, complex and changed often |
 | [Runs without a person](docs/reference/headless-run.md) | `sophon-cli run` for scripts and benchmarks |
 | [Command line](docs/reference/cli.md) · [Settings](docs/reference/setup.md) | Reference |
 | [Vision](docs/VISION.md) | Where this is going |
