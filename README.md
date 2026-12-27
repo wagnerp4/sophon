@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>A coding agent that runs on your own computer, with your own models.</b><br>
-  It reads your project, changes files and runs commands. You decide what it may do.
+  It reads your project, proposes changes and runs commands. You decide what it may do.
 </p>
 
 <p align="center">
@@ -25,14 +25,15 @@
 You need Python 3.11 or newer, [uv](https://docs.astral.sh/uv/), and [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai) with a model that can call tools.
 
 ```bash
+git clone https://github.com/wagnerp4/sophon.git && cd sophon
 uv sync --extra tui --extra app
-cp .env.example .env      # set SOPHON_SHELL_TOOLS=1 here so it can run commands
-uv run sophon-cli app
+cp .env.example .env      # set SOPHON_SHELL_TOOLS=1 in it, to browse the project and run commands
+uv run sophon-cli app --project ~/path/to/your/project
 ```
 
-`uv run sophon-cli app --install` adds a Sophon you can open with a double-click. `uv run sophon-cli serve` opens the same chat in your browser.
+Then pick your model under the message box. `uv run sophon-cli app --install` adds a Sophon you can open with a double-click. `uv run sophon-cli serve` opens the same chat in your browser.
 
-The app is used on macOS. It is written for Windows and Linux too, but has had little testing there: see [what was tested](docs/reference/app.md#what-was-tested). For other setups, read [install and deploy](docs/reference/install.md).
+The app is used on macOS. It is written for Windows and Linux too, but has not been tried on a Windows or Linux desktop yet: see [what was tested](docs/reference/app.md#what-was-tested). For other setups, read [install and deploy](docs/reference/install.md).
 
 ## What it does
 
@@ -43,12 +44,13 @@ The app is used on macOS. It is written for Windows and Linux too, but has had l
   </tr>
   <tr>
     <td valign="top"><b>Shows its work.</b> Replies, thinking and command output appear as they happen. <kbd>Esc</kbd> stops the model.</td>
-    <td valign="top"><b>Stays inside your limits.</b> You choose what commands may do, and a sandbox enforces it, unless you choose full access.</td>
+    <td valign="top"><b>Lets you set limits.</b> Commands start with full access and ask first. Choose Read only or Project only, and a sandbox enforces it.</td>
   </tr>
 </table>
 
 - **Local first.** Models run through Ollama, LM Studio, Hugging Face or MLX. Cloud models are used only if you set them up.
 - **Asks first.** When a step needs your OK, you see the whole command and its folder, then allow or deny it.
+- **Proposes edits.** The app cannot apply them yet: for now, that needs the terminal interface (`/assist accept`).
 - **Keeps your chats.** Close the app and carry on later, with several chats side by side.
 - **Switches quickly.** Change the model, the access level or the project from the window.
 - **Follows your rules.** It reads a project's `AGENTS.md` once you trust it.
@@ -62,10 +64,11 @@ The app is used on macOS. It is written for Windows and Linux too, but has had l
 | --- | --- | --- | --- |
 | Gemma 4 26B, on a Mac | Sophon | *running, result to follow* | 10 tasks, 1 attempt each |
 | Gemma 12B | Sophon | 0 of 5 | [report](docs/results/gemma-12b-first-runs.md) |
+| Nemotron 4B | Sophon, 3 attempts each | 0 of 10 | [report](docs/results/nemotron-4b-baseline.md) |
 | Nemotron 4B | Sophon | 0 of 10 | [report](docs/results/nemotron-4b-rerun-and-terminus.md) |
 | Nemotron 4B | Terminus 2, for comparison | 0 of 10 | [report](docs/results/nemotron-4b-rerun-and-terminus.md) |
 
-All runs, with their logs and settings, are in [results](docs/results/README.md). To run it yourself, see [Terminal-Bench with Harbor](docs/integrations/terminal-bench/README.md).
+All reports are in [results](docs/results/README.md), with logs and settings for some of the runs. To run it yourself, see [Terminal-Bench with Harbor](docs/integrations/terminal-bench/README.md).
 
 ## Documentation
 

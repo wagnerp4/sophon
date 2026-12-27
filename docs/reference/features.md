@@ -14,6 +14,7 @@ What Sophon can do beyond the chat, and how to turn each part on or off. The [re
 sophon-cli app [--project FOLDER] [--model M]   # the chat in its own window (needs --extra app)
 sophon-cli serve [--port N] [--no-open]         # the same chat in a browser on this machine
 sophon-cli chat [--windows] [--preset gemma4_12b_it] [--interface repl|toad|inline]
+sophon-cli chats list|rename|delete             # the saved chats of this project
 sophon-cli run                                  # one task without a person, see headless-run.md
 sophon-cli deploy-windows                       # WSL checkout -> Windows deploy tree + Terminal profile
 sophon-cli finetune --preset llama2_7b_chat --dataset gsm8k_instructions
@@ -34,7 +35,7 @@ Some local models put a tool call in the reply text instead of the server's `too
 
 ## Generation settings
 
-`/params`, `/temp`, `/top-p`, `/max`, `/seed`, `/rep`. Tool-loop rounds default to unlimited (`/tool-rounds N`).
+`/params`, `/temp`, `/top-p`, `/max`, `/seed`, `/rep`. Tool-loop rounds default to 25 (`/tool-rounds N`, or `/unlimited`).
 
 ## Features
 
