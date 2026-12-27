@@ -74,9 +74,12 @@ class Session:
     engine: SessionEngine
     turns: int = 0
     updated_at: str = ""
-    named: bool = False  # its title was chosen, so the first message does not become the title
+    named: bool = (
+        False  # its title was chosen, so the first message does not become the title
+    )
     chat: SavedChat | None = None  # where it is saved, when chats are
     project_root: str = ""
+    opened_at: str = field(default_factory=now)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _running: bool = False
 
@@ -202,7 +205,9 @@ class SessionStore:
         self._max = max_sessions
         self._chats = chats
         self._lock = threading.Lock()
-        self._changing = threading.Lock()  # held while a session opens, closes or is deleted
+        self._changing = (
+            threading.Lock()
+        )  # held while a session opens, closes or is deleted
         self._sessions: dict[str, Session] = {}
         self._count = 0
 
@@ -226,12 +231,17 @@ class SessionStore:
         self, meta: ChatMeta, chat: SavedChat | None, *, named: bool = True
     ) -> Session:
         """Start a session, which goes on with what its chat holds."""
-        records, cut = chat.records() if chat is not None and meta.turns else ([], False)
+        records, cut = (
+            chat.records() if chat is not None and meta.turns else ([], False)
+        )
         for record in missing_ends(records):
             chat.add(record)
             records.append(record)
         bus = EventBus(
-            restored=records, cut=cut, on_record=chat.add if chat is not None else None
+            restored=records,
+            cut=cut,
+            on_record=chat.add if chat is not None else None,
+            chat_id=meta.id,
         )
         approvals = ApprovalRegistry(self._timeout)
         engine = self._factory(bus, approvals)
@@ -260,7 +270,7 @@ class SessionStore:
         sessions = self.all()
         if len(sessions) < self._max:
             return
-        for session in sorted(sessions, key=lambda s: s.updated_at):
+        for session in sorted(sessions, key=lambda s: max(s.updated_at, s.opened_at)):
             if session.chat is None:
                 continue
             try:
@@ -326,10 +336,15 @@ class SessionStore:
             if session is not None:
                 session.retire()
                 if session.chat is not None:
-                    session.engine.restore([])  # nothing of it goes into the memory of past chats
+                    session.engine.restore(
+                        []
+                    )  # nothing of it goes into the memory of past chats
                 self._close(session)
             if found is not None:
-                found[0].delete(self._chats.logs)
+                self._chats.delete(found[0], found[1].project_root)
+            elif session is not None and session.chat is not None:
+                # Its details are damaged, or the app went to another project.
+                self._chats.delete(session.chat, session.project_root)
             return session is not None or found is not None
 
     def all(self) -> list[Session]:

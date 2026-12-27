@@ -125,9 +125,9 @@ When the engine would run a call that needs a person's answer, it emits `approva
 A chat is saved from its first message on, by `serve` and by the app. It is in the list again after a restart and goes on where it stopped: the transcript shows, and the model remembers what it knew. The list holds the chats of the project you are in. Point at a chat to rename or delete it.
 
 - **Where.** One folder for each chat in `data/chats/` of the Sophon checkout (on WSL with a checkout on the Windows side, `~/.cache/sophon/chats/`). Nothing leaves the machine. Secrets are masked in the files, so a key you typed is masked for the model too once the chat is reopened.
-- **Delete** removes the folder and the chat's [event logs](event-log.md) in the default log folder. The memory of past chats can still hold the short summary it made when the chat was closed before.
+- **Delete** removes the folder, the chat's [event logs](event-log.md) in the default log folder, and what the memory of past chats holds of it: turns, summaries, notes and sound clips. Facts that you promoted from it stay. With `--memory-session` all chats share one memory, and that memory stays. `sophon-cli chats delete` looks in the default memory file, not in one named by `--memory-db`.
 - **After a crash** the transcript is complete up to that moment and the turn shows as interrupted. The model remembers the turns that ended. When you quit in the middle of a turn, it also remembers your message.
-- **At most 8 chats are open at once.** The one that was idle longest closes when another one opens. It stays in the list.
+- **At most 8 chats are open at once.** The one that was not opened or used for the longest time closes when another one opens. It stays in the list.
 - A reopened chat uses the model and the sandbox that Sophon runs with now. Do not work in the same chat from two servers at once.
 - `SOPHON_SAVE_CHATS=0` turns saving off. Chats that were saved before then do not show.
 

@@ -71,7 +71,7 @@ def run_serve(
     store = SessionStore(
         chat_engine_factory(params),
         approval_timeout_s=approval_timeout_s,
-        chats=default_chat_folder(),
+        chats=default_chat_folder(params.memory_db),
     )
     server.app = ServeApp(token=token, port=server.port, store=store)
     # The token rides in the fragment: a browser never sends it to the server as part of the URL.

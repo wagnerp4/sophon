@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -24,16 +25,24 @@ from serve_fakes import ScriptedEngine
 
 from cli.serve import chats_command
 from cli.serve.bus import EventBus
-from cli.serve.engine import ChatSessionEngine
+from cli.serve.engine import ChatSessionEngine, chat_engine_factory
 from cli.serve.saved_chats import (
     ChatFolder,
     clean_title,
     default_chat_folder,
+    forget_chat,
     missing_ends,
 )
 from cli.serve.sessions import SessionBusy, SessionLimit, SessionStore
+from processing.text.memory import MemoryScope, SqliteMemoryStore
 
 KEY = "sk-" + "a1B2c3D4" * 5
+
+
+@dataclass(frozen=True)
+class _Params:
+    memory_session: str | None = None
+    project_root: Path | None = None
 
 
 class _Engine(ScriptedEngine):
@@ -121,6 +130,7 @@ class ReopenTests(_Case):
         store.close()
         again = self.store().get(session.session_id)
         self.assertEqual(again.engine.history()[0]["content"], "wait")
+        _wait_until_idle(session)  # its last save must not meet the cleanup
 
     def test_an_empty_chat_leaves_nothing_behind(self) -> None:
         store = self.store()
@@ -163,6 +173,14 @@ class ReopenTests(_Case):
             _wait_until_idle(session)
         self.assertEqual(store.get(old.session_id).title, "old")
 
+    def test_two_readers_of_old_chats_do_not_close_each_other(self) -> None:
+        store = self.store(max_sessions=2)
+        ids = [self.talk(store, f"chat {n}").session_id for n in range(4)]
+        first, second = store.get(ids[0]), store.get(ids[1])
+        for _ in range(3):
+            self.assertIs(store.get(ids[0]), first)
+            self.assertIs(store.get(ids[1]), second)
+
     def test_a_chat_that_cannot_be_written_goes_on(self) -> None:
         self.chats.folder.write_text("a file, not a folder")
         with mock.patch("sys.stderr") as err:
@@ -201,6 +219,56 @@ class ChangeTests(_Case):
         self.assertIsNone(store.get(session.session_id))
         self.assertTrue(session.bus.closed)
 
+    def test_delete_finds_the_logs_of_records_that_no_longer_show(self) -> None:
+        session = self.talk(self.store())
+        logs = [self.logs / f"events-{name * 8}.jsonl" for name in ("ab", "cd")]
+        lines = [{"type": "session.start", "session_id": "cd" * 8, "data": {}}]
+        lines += [{"type": "chat.note", "session_id": "ab" * 8, "data": {}}]
+        lines += [{"type": "chat.note", "session_id": "ef" * 8, "data": {}}] * 4100
+        for log in logs:
+            log.touch()
+        file = self.chats.folder / session.session_id / "records.jsonl"
+        file.write_text("\n".join(map(json.dumps, lines)))
+        self.store().delete(session.session_id)
+        self.assertEqual([log.exists() for log in logs], [False, False])
+
+    def test_delete_removes_an_open_chat_whose_details_are_damaged(self) -> None:
+        store = self.store()
+        session = self.talk(store)
+        (self.chats.folder / session.session_id / "meta.json").write_text("{")
+        self.assertTrue(store.delete(session.session_id))
+        self.assertEqual(list(self.chats.folder.iterdir()), [])
+
+    def test_a_chat_that_the_memory_cannot_forget_stays(self) -> None:
+        def forget(_chat_id: str, _project: str) -> None:
+            raise OSError(0, "locked")
+
+        self.chats = ChatFolder(
+            self.root / "chats", lambda: self.project, forget=forget
+        )
+        store = self.store()
+        session = self.talk(store)
+        with self.assertRaises(OSError):
+            store.delete(session.session_id)
+        self.assertEqual([meta.id for meta in store.saved()], [session.session_id])
+
+    def test_the_memory_forgets_one_chat_and_keeps_the_others(self) -> None:
+        path = self.root / "memory.db"
+        memory = SqliteMemoryStore(path)
+        for name in ("ses_00000000000a", "ses_00000000000b"):
+            scope = MemoryScope(session_id=name, user_id=None)
+            memory.append_turn(scope, "user", f"ORANGE {name}")
+            memory.add_episode(scope, f"ORANGE summary {name}", 1)
+        memory.close()
+        with mock.patch(
+            "utils.device.env_bootstrap.sophon_chat_audio_dir", lambda: self.root
+        ):
+            forget_chat("ses_00000000000a", str(self.root), str(path))
+        held = b"".join(p.read_bytes() for p in self.root.glob("memory.db*"))
+        self.assertNotIn(b"ses_00000000000a", held)
+        self.assertIn(b"ORANGE ses_00000000000b", held)
+        self.assertIn(b"ORANGE summary ses_00000000000b", held)
+
     def test_a_chat_that_works_is_not_deleted(self) -> None:
         store = self.store()
         session = store.create()
@@ -235,6 +303,7 @@ class ChangeTests(_Case):
         self.assertEqual(clean_title(" a\n\tb\x1b[1m\u202e "), "a b[1m")
         self.assertEqual(len(clean_title("x" * 500)), 80)
         self.assertNotIn("a1B2", clean_title(KEY))
+        self.assertNotIn("a1B2", clean_title(KEY[:3] + "\u200b" + KEY[3:]))
 
     def test_the_command_lists_renames_and_deletes(self) -> None:
         chat_id = self.talk(self.store(), "hello there").session_id
@@ -285,6 +354,11 @@ class DamagedFileTests(_Case):
         self.assertEqual(missing_ends(records + ends), [])
         told = records[:1] + [self.record(2, "run.end", status="completed")]
         self.assertEqual([r["type"] for r in missing_ends(told)], ["turn.end"])
+        # The start of a very long turn is older than the records that were read.
+        self.assertEqual(
+            [r["type"] for r in missing_ends(records[1:])],
+            ["approval.decision", "tool.call", "run.end"],
+        )
 
     def test_a_crash_in_a_turn_and_in_a_line_loses_only_that(self) -> None:
         session = self.talk(self.store())
@@ -383,6 +457,25 @@ class EngineHistoryTests(unittest.TestCase):
         engine.restore([{"role": "user", "content": "hi"}])
         self.assertEqual([m["content"] for m in state.messages], ["new rules", "hi"])
         self.assertEqual(engine.history(), [{"role": "user", "content": "hi"}])
+
+    def test_a_chat_that_was_only_looked_at_adds_no_summary(self) -> None:
+        state = SimpleNamespace(messages=[])
+        engine = ChatSessionEngine(state)
+        engine.restore([{"role": "user", "content": "hi"}])
+        with mock.patch("cli.chat.close_chat_session") as close:
+            engine.close()
+        close.assert_called_once_with(state)
+        self.assertEqual(state.messages, [])
+
+    def test_the_memory_keeps_the_turns_under_the_id_of_the_chat(self) -> None:
+        for named, expected in ((None, "ses_00000000000a"), ("mine", "mine")):
+            with mock.patch(
+                "cli.chat.prepare_chat_session_or_shell",
+                side_effect=lambda params: SimpleNamespace(messages=[], seen=params),
+            ):
+                make = chat_engine_factory(_Params(memory_session=named))
+                engine = make(EventBus(chat_id="ses_00000000000a"), mock.Mock())
+            self.assertEqual(engine._state.seen.memory_session, expected)
 
 
 if __name__ == "__main__":

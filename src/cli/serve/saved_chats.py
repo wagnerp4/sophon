@@ -31,7 +31,7 @@ MAX_TITLE_CHARS = 80
 MAX_RECORDS = 4000
 _MAX_FILE_BYTES = 200_000_000
 _VERSION = 1
-# They say how the server started, not what happened in the chat.
+# They say how the server started, not what happened in the chat; they still name its event log.
 _NOT_KEPT = frozenset({"session.start", "session.end"})
 _CLOSED = "Sophon closed before this ended."
 
@@ -42,8 +42,10 @@ def now() -> str:
 
 def clean_title(text: str) -> str:
     """A title from a message or a rename: one line, no secrets, not too long."""
-    line = " ".join(redact_text(text[:2000]).split())
-    return "".join(filter(str.isprintable, line))[:MAX_TITLE_CHARS].strip()
+    line = "".join(filter(str.isprintable, " ".join(text[:2000].split())))
+    return redact_text(line)[
+        :MAX_TITLE_CHARS
+    ].strip()  # nothing hidden splits a secret now
 
 
 @dataclass
@@ -89,7 +91,7 @@ def _record(value: Any, last_seq: int) -> dict[str, Any] | None:
     data, seq = value.get("data"), value.get("seq")
     if not isinstance(data, dict) or value["type"] in _NOT_KEPT:
         return None
-    known = type(seq) is int and last_seq < seq < 2**53
+    known = type(seq) is int and last_seq < seq < 2**52
     texts = {
         key: value[key] if isinstance(value.get(key), str) else None
         for key in ("ts", "session_id", "span_id", "parent_span_id")
@@ -125,7 +127,7 @@ def missing_ends(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
             asked[str(record["data"].get("request_id"))] = record
         elif kind == "approval.decision":
             asked.pop(str(record["data"].get("request_id")), None)
-    if not turns:
+    if not (turns or calls or asked):
         return []
     missing: list[tuple[str, dict, dict]] = []
     for request_id, record in asked.items():
@@ -140,6 +142,12 @@ def missing_ends(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 ("run.end", {**record, "span_id": None}, {"status": "closed"})
             )
         missing.append(("turn.end", record, {"outcome": "closed"}))
+    if (
+        not turns and not told
+    ):  # the turn's start is older than the records that were read
+        missing.append(
+            ("run.end", {**records[-1], "span_id": None}, {"status": "closed"})
+        )
     seq = records[-1]["seq"]
     return [
         {**record, "seq": seq + number, "type": kind, "data": data}
@@ -201,7 +209,7 @@ class SavedChat:
 
     def add(self, record: dict[str, Any]) -> None:
         """Add one record of the event log, which masked its secrets."""
-        if record.get("type") in _NOT_KEPT or not self.folder.is_dir():
+        if not self.folder.is_dir():
             return  # the folder comes with the first message
 
         def append() -> None:
@@ -244,7 +252,7 @@ class SavedChat:
         try:
             with self._lock:
                 action()
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RecursionError) as exc:
             if not self._failed:
                 self._failed = True
                 print(
@@ -255,24 +263,52 @@ class SavedChat:
             return False
         return True
 
+    def _sources(self) -> set[str]:
+        """The event logs that this chat's records came from, also those no longer shown."""
+        found = set()
+        try:
+            with open(
+                self.folder / "records.jsonl", encoding="utf-8", errors="replace"
+            ) as file:
+                for line in file:
+                    value = _parsed(line)
+                    source = value.get("session_id") if isinstance(value, dict) else ""
+                    if isinstance(source, str) and _LOG_ID.fullmatch(source):
+                        found.add(source)
+        except OSError:
+            pass
+        return found
+
     def delete(self, logs: Path | None = None) -> None:
         """Remove the chat and, in logs, the event logs its records came from. Raises OSError."""
-        sources = {record["session_id"] for record in self.records()[0]}
-        shutil.rmtree(self.folder)
-        for source in sources:
-            if logs is not None and source and _LOG_ID.fullmatch(source):
-                (logs / f"events-{source}.jsonl").unlink(missing_ok=True)
+        for source in self._sources() if logs is not None else ():
+            (logs / f"events-{source}.jsonl").unlink(missing_ok=True)
+        if self.folder.is_dir():
+            shutil.rmtree(self.folder)
 
 
 class ChatFolder:
     """All saved chats. project() names the folder the server works in now."""
 
     def __init__(
-        self, folder: Path, project: Callable[[], str], *, logs: Path | None = None
+        self,
+        folder: Path,
+        project: Callable[[], str],
+        *,
+        logs: Path | None = None,
+        forget: Callable[[str, str], None] | None = None,
     ) -> None:
+        """forget(chat id, project) removes what the memory of past chats holds of a chat."""
         self.folder = folder
         self.project = project
         self.logs = logs
+        self._forget = forget
+
+    def delete(self, chat: SavedChat, project_root: str) -> None:
+        """Remove a chat from the memory, then its files. Raises OSError; the chat then stays."""
+        if self._forget is not None:
+            self._forget(chat.folder.name, project_root)
+        chat.delete(self.logs)
 
     def chat(self, chat_id: str) -> SavedChat:
         """The files of a chat, which need not exist yet. Raises ValueError for another name."""
@@ -304,7 +340,31 @@ class ChatFolder:
                 yield found[1]
 
 
-def default_chat_folder() -> ChatFolder | None:
+def forget_chat(chat_id: str, project_root: str, memory_db: str | None = None) -> None:
+    """Remove the turns, summaries, notes and sound clips kept under a chat's id. Raises OSError."""
+    import sqlite3
+
+    from processing.text.memory.factory import open_memory_store
+    from processing.text.memory.markdown_store import MarkdownMemoryStore
+    from utils.device.env_bootstrap import sophon_chat_audio_dir, sophon_memory_dir
+
+    try:
+        store = open_memory_store(memory_db)
+        if store is not None:
+            try:
+                store.forget_session(chat_id)
+            finally:
+                store.close()
+    except sqlite3.Error as exc:
+        raise OSError(0, f"the memory of past chats: {exc}") from exc
+    notes = MarkdownMemoryStore(sophon_memory_dir(Path(project_root)))
+    notes.scratch_path(chat_id).unlink(missing_ok=True)
+    clips = sophon_chat_audio_dir() / chat_id
+    if clips.is_dir():
+        shutil.rmtree(clips)
+
+
+def default_chat_folder(memory_db: str | None = None) -> ChatFolder | None:
     """Where the app and serve keep chats, or None when SOPHON_SAVE_CHATS turns that off."""
     if os.environ.get("SOPHON_SAVE_CHATS", "1").strip().lower() in (
         "0",
@@ -318,5 +378,8 @@ def default_chat_folder() -> ChatFolder | None:
 
     logs = sophon_chat_logs_dir()
     return ChatFolder(
-        logs.with_name("chats"), lambda: str(project_root_for(Path.cwd())), logs=logs
+        logs.with_name("chats"),
+        lambda: str(project_root_for(Path.cwd())),
+        logs=logs,
+        forget=lambda chat_id, root: forget_chat(chat_id, root, memory_db),
     )

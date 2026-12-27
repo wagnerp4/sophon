@@ -82,6 +82,10 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(code, 0)
         window = self.webview.windows[0]
         self.assertTrue(window.kwargs["hidden"])
+        # The page starts a chat, so it must not load before the project is known.
+        self.assertEqual(window.kwargs["url"], "about:blank")
+        self.assertEqual(len(window.loads), 1)
+        self.assertIn("#token=", window.loads[0])
         self.assertEqual(len(window.dialog_calls), 1)
         self.assertTrue(window.shown)
         self.assertEqual(os.getcwd(), str(self.project))

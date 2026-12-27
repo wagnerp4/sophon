@@ -27,11 +27,13 @@ class EventBus:
         restored: list[dict[str, Any]] | None = None,
         cut: bool = False,
         on_record: Callable[[dict[str, Any]], None] | None = None,
+        chat_id: str = "",
     ) -> None:
         """restored: the records of a saved chat, which this one goes on with; cut: older ones are
-        gone. on_record gets each new record, in order."""
+        gone. on_record gets each new record, in order. chat_id: the chat the events belong to."""
         if capacity < 1:
             raise ValueError("capacity must be at least 1")
+        self.chat_id = chat_id
         restored = restored or []
         self._records: deque[dict[str, Any]] = deque(restored, maxlen=capacity)
         self._latest = {r["type"]: r for r in restored if r["type"] in LATEST_TYPES}

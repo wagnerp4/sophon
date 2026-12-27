@@ -1,5 +1,6 @@
 // The details panel: context use, changed files, checks and the settings the session runs with.
 
+import { plainText } from "./model.js";
 import { el } from "./render.js";
 
 export function renderDetails(view, facts) {
@@ -36,7 +37,7 @@ function renderChanges(list, files) {
 function renderChecks(checks) {
   document.getElementById("checks-section").hidden = !checks;
   if (!checks) return;
-  document.getElementById("checks").textContent = `${checks.checks ?? 0} of ${checks.max_checks ?? "?"} run · ${checks.outcome || "unknown"}`;
+  document.getElementById("checks").textContent = `${plainText(checks.checks) || 0} of ${plainText(checks.max_checks) || "?"} run · ${plainText(checks.outcome) || "unknown"}`;
 }
 
 function renderFacts(list, facts) {

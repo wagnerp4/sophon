@@ -49,7 +49,7 @@ def rename_chat(chat_id: str, title: str) -> None:
 @click.argument("chat_id")
 @click.option("--yes", is_flag=True, help="Do not ask.")
 def delete_chat(chat_id: str, yes: bool) -> None:
-    """Remove a chat and its event logs. Close it in the app first."""
+    """Remove a chat, its event logs and what the memory holds of it. Close it in the app first."""
     folder = _folder()
     found = folder.find(chat_id)
     if found is None:
@@ -58,6 +58,6 @@ def delete_chat(chat_id: str, yes: bool) -> None:
     if not yes:
         click.confirm(f"Delete {meta.title!r}?", abort=True)
     try:
-        chat.delete(folder.logs)
+        folder.delete(chat, meta.project_root)
     except OSError as exc:
         raise click.ClickException(f"it could not be removed: {exc}") from exc

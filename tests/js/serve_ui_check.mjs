@@ -300,6 +300,13 @@ function run(records) {
   assert.equal(view.items.at(-1).output, "inner");
 }
 
+// Records from a file that someone changed cannot flood the page or stop it.
+{
+  const view = emptyView();
+  applyRecord(view, { seq: 1, type: "model.response", span_id: "a", data: { text: { text: { toString: 1 } }, tool_calls: 1e7 } });
+  assert.equal(view.items.length, 100);
+}
+
 // A turn that a crash cut off is over, and can be continued.
 {
   const view = run([record("turn.start"), record("run.end", { status: "closed" }), record("turn.end")]);

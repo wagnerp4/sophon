@@ -18,10 +18,12 @@ export const RUN_END = {
   "malformed-call": { title: "Malformed tool call", detail: "The model sent a tool call that could not be read.", actions: ["continue"] },
 };
 
+const MAX_QUEUED = 100; // calls of one reply that are shown before they start
+
 // Long texts arrive as { text, truncated, chars }, short ones as a string.
 export function plainText(value) {
-  if (value && typeof value === "object") return String(value.text ?? "");
-  return value === null || value === undefined ? "" : String(value);
+  const text = value && typeof value === "object" ? value.text : value;
+  return ["string", "number", "boolean"].includes(typeof text) ? String(text) : "";
 }
 
 export function emptyView() {
@@ -87,7 +89,7 @@ function applyMainRecord(view, record, data) {
       if (view.innerCalls.delete(record.span_id)) return view;
       const text = plainText(data.text);
       if (text.trim()) view.items.push({ kind: "assistant", id: record.seq, text, round: view.round });
-      for (let index = 0; index < Number(data.tool_calls || 0); index += 1) {
+      for (let index = 0; index < Math.min(Number(data.tool_calls) || 0, MAX_QUEUED); index += 1) {
         const placeholder = { kind: "tool", id: `${record.seq}-q${index}`, name: "tool call", args: {}, status: "queued" };
         view.queued.push(placeholder);
         view.items.push(placeholder);

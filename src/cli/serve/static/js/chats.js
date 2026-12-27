@@ -2,6 +2,13 @@
 
 import { el, icon } from "./render.js";
 
+let pressed = false;
+if (typeof document !== "undefined") {
+  for (const type of ["pointerdown", "pointerup", "pointercancel"]) {
+    document.addEventListener(type, () => (pressed = type === "pointerdown"), true);
+  }
+}
+
 // rows: [{ id, title, state, current }]; state is idle, running or attention.
 // actions: select(id), rename(id, title) and remove(id); the last two return promises.
 export function renderChatList(list, rows, actions) {
@@ -13,10 +20,12 @@ export function renderChatList(list, rows, actions) {
   if (edited && list.shownEdit === JSON.stringify(list.editing)) return;
   list.signature = signature;
   list.shownEdit = JSON.stringify(list.editing);
-  const edit = (id, mode) => {
+  const edit = (id, mode, back) => {
     list.editing = id ? { id, mode } : null;
     renderChatList(list, rows, actions);
+    if (back) list.querySelector(`[data-chat="${CSS.escape(back)}"]`)?.focus();
   };
+  edit.open = () => list.editing !== null;
   list.replaceChildren(...rows.map((row) => chatRow(row, row === edited ? list.editing.mode : "", edit, actions)));
   list.querySelector("[data-first]")?.focus();
   list.querySelector("input")?.select();
@@ -30,6 +39,7 @@ function chatRow(row, mode, edit, actions) {
     const open = el("button", "chat", row.title);
     open.type = "button";
     open.title = row.title;
+    open.dataset.chat = row.id;
     open.dataset.state = row.state;
     if (row.state !== "idle") open.appendChild(el("span", "visually-hidden", row.state === "attention" ? " (needs your answer)" : " (working)"));
     if (row.current) open.setAttribute("aria-current", "true");
@@ -60,20 +70,24 @@ function nameField(row, edit, actions) {
   input.dataset.first = "";
   input.setAttribute("aria-label", "Name of the chat");
   let done = false;
-  const finish = (save) => {
-    if (done) return;
+  const finish = (save, back) => {
+    if (done || !edit.open()) return; // the chat can be gone meanwhile
     done = true; // removing the field makes it lose the focus, which calls this again
     const title = input.value.trim();
     if (save && title && title !== row.title) {
       row.title = title;
       actions.rename(row.id, title);
     }
-    edit(null);
+    edit(null, "", back);
   };
-  input.addEventListener("blur", () => finish(true));
-  onEscape(input, () => finish(false));
+  input.addEventListener("blur", () => {
+    // The list is built anew after the press that took the focus, or its click would be lost.
+    if (pressed) document.addEventListener("pointerup", () => setTimeout(() => finish(true)), { once: true });
+    else finish(true);
+  });
+  onEscape(input, () => finish(false, row.id));
   input.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.isComposing) finish(true);
+    if (event.key === "Enter" && !event.isComposing) finish(true, row.id);
   });
   return input;
 }
@@ -94,8 +108,8 @@ function deleteQuestion(row, edit, actions) {
     edit(null);
     actions.remove(row.id);
   });
-  answer("link-button", "Keep", () => edit(null)).dataset.first = "";
-  onEscape(box, () => edit(null));
+  answer("link-button", "Keep", () => edit(null, "", row.id)).dataset.first = "";
+  onEscape(box, () => edit(null, "", row.id));
   return box;
 }
 

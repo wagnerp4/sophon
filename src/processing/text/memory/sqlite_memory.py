@@ -189,6 +189,15 @@ class SqliteMemoryStore(MemoryStore):
             cur.close()
         return removed
 
+    def forget_session(self, session_id: str) -> None:
+        """Remove all that was kept under one session id: turns and summaries, also from the file."""
+        self._conn.execute("PRAGMA secure_delete = ON;")
+        for table in ("messages", "episodes", "sessions"):
+            self._conn.execute(
+                f"DELETE FROM {table} WHERE session_id = ?;", (session_id,)
+            )
+        self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE);").fetchall()
+
     def add_episode(self, scope: MemoryScope, summary: str, turn_count: int) -> None:
         text = str(summary or "").strip()
         if not text:

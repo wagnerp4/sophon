@@ -151,13 +151,15 @@ def run_app(
         print(exc, file=sys.stderr)
         return 1
     set_windows_app_id()
-    factory = chat_engine_factory(parse_chat_argv(chat_argv))
+    params = parse_chat_argv(chat_argv)
+    factory = chat_engine_factory(params)
     context = _Context(
         webview=webview,
         factory=factory,
         state_dir=state_dir,
         approval_timeout_s=approval_timeout_s,
         debug=debug,
+        memory_db=params.memory_db,
     )
     try:
         if not launcher:
@@ -190,7 +192,9 @@ class _Context:
         state_dir: Path,
         approval_timeout_s: float,
         debug: bool,
+        memory_db: str | None,
     ) -> None:
+        self.memory_db = memory_db
         self.webview = webview
         self.factory = factory
         self.state_dir = state_dir
@@ -223,7 +227,7 @@ def _run_in_project(context: _Context, project: Path) -> int:
                 context.factory,
                 approval_timeout_s=context.approval_timeout_s,
                 on_quit=closer.request_close,
-                chats=default_chat_folder(),
+                chats=default_chat_folder(context.memory_db),
             )
             try:
                 run_window(
@@ -272,7 +276,7 @@ def _ask_for_project(context: _Context) -> int:
             context.factory,
             approval_timeout_s=context.approval_timeout_s,
             on_quit=closer.request_close,
-            chats=default_chat_folder(),
+            chats=default_chat_folder(context.memory_db),
         )
         try:
 
@@ -295,6 +299,7 @@ def _ask_for_project(context: _Context) -> int:
                     )
                     return
                 remember(context.recent_path, folder)
+                window.load_url(server.start_url)
                 window.show()
 
             run_window(
@@ -306,6 +311,7 @@ def _ask_for_project(context: _Context) -> int:
                 debug=context.debug,
                 closer=closer,
                 hidden=True,
+                first_url="about:blank",  # the page starts a chat, which needs the project
                 on_ready=on_ready,
             )
         finally:

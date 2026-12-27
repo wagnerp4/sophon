@@ -95,17 +95,19 @@ def run_window(
     closer: WindowCloser,
     hidden: bool = False,
     on_ready: Callable[[Any], None] | None = None,
+    first_url: str | None = None,
 ) -> None:
     """Open the window and block until it closes. Size and position are saved as they change.
 
-    A hidden window with on_ready runs that function (with the window) on a background thread once
-    the page has loaded, and the window appears only when on_ready shows it. The double-click app
-    uses this to ask for a project folder before anything else is shown.
+    A hidden window with on_ready runs that function (with the window) on a background thread, and
+    the window appears only when on_ready shows it. The double-click app uses this to ask for a
+    project folder before anything else is shown. first_url is loaded in place of start_url; then
+    on_ready loads that one.
     """
     state = {"geometry": geometry}
     window = webview.create_window(
         WINDOW_TITLE,
-        url=start_url,
+        url=first_url or start_url,
         width=geometry.width,
         height=geometry.height,
         x=geometry.x,
