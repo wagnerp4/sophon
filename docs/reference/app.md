@@ -99,6 +99,26 @@ Be clear about what has been run and what has not:
 - **Not run:** on macOS, Windows, or a Linux desktop; the model paths (LM Studio and Ollama `--model`) for `app`; a live approval; a running command; Stop during a turn; the 1/2/3 keys; the window's size and position memory across runs on each OS.
 - **Known gaps:** no focus of an existing window for a second `app` (it refuses instead); no drag by the page; tool output appears when a command finishes, the same as `serve`.
 
+## Double-click app
+
+`sophon-cli app --install` adds a double-click Sophon for this installation. It starts the same window, from the same environment that ran `--install`, so it uses the installed code and needs no bundled Python. It is not an installer: nothing is signed, and the entry is removed with `--uninstall`.
+
+```bash
+uv run sophon-cli app --install      # or --uninstall
+```
+
+- **macOS:** `~/Applications/Sophon.app`, with the Sophon icon (a rounded tile with the system's padding, from `sips` and `iconutil`). The launcher starts without a Terminal window. Run `--install` on the Mac where the app is used.
+- **Windows:** a Start Menu entry, "Sophon", with the Sophon icon. It starts `pythonw.exe` so no console appears. The Start Menu entry is created with PowerShell and WScript.Shell.
+- **Linux:** `~/.local/share/applications/sophon.desktop`, the icon in `~/.local/share/icons/hicolor/1024x1024/apps/sophon.png`, and a launcher script in `~/.sophon/native/bin/sophon-app`. The desktop entry sets `StartupWMClass=Sophon`.
+
+**Which project opens.** A double-clicked Sophon opens the project it used last. With none remembered, a hidden window asks for a folder with the system's folder dialog and appears after you choose one. The list of recent projects is `~/.sophon/native/recent.json`, most recent first, up to eight. A project that is open in another window is named in the window, and nothing else starts.
+
+**When it fails.** A double-clicked app has no terminal, so a startup failure (for example a port that cannot be bound) shows a page in the window with the message and the log path. The log is `~/.sophon/native/logs/app.log`.
+
+**macOS details.** A bundle made by a command on this Mac is not quarantined, so the "unidentified developer" prompt is not expected for it. That is what macOS does for files it did not download; it was not tested on a Mac for this document. The Dock icon and menu name come from the bundle, and the Python process behind the window may still show as Python in some places; not checked.
+
+**What is not tested:** all three entries have only been written and removed by tests on Linux (contents, idempotent install and uninstall). The Windows shortcut, the taskbar grouping (`dev.sophon.app` is set at runtime), the macOS bundle and its icon, the Linux menu entry and its icon, and the folder dialog have not been run on their own systems.
+
 ## Packaging
 
-`sophon-cli app` runs from the repo's environment. It is not yet a double-clickable app with an icon. The options for that, and the work each one needs, are in the same section of [direction/chat-app.md](../direction/chat-app.md).
+The double-click entries above use the installed Sophon. A self-contained installer (a `.app` or `.dmg` that carries its own Python, an MSI, an AppImage) is a separate step. The comparison of the options for this repository, and what each needs, is in [app-packaging.md](app-packaging.md).
