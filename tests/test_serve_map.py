@@ -102,6 +102,15 @@ class MapViewTests(unittest.TestCase):
         engine = ChatSessionEngine(types.SimpleNamespace(project_root=str(self.root)))
         with self.assertRaisesRegex(DiffError, "not in a git checkout"):
             engine.code_map()
+        (self.root / "loop").symlink_to(self.root / "loop")
+        for name in ("gone", "loop"):
+            unreadable = types.SimpleNamespace(project_root=str(self.root / name))
+            with (
+                self.subTest(name),
+                self.assertRaisesRegex(DiffError, "cannot be read"),
+            ):
+                ChatSessionEngine(unreadable).code_map()
+        (self.root / "loop").unlink()
         subprocess.run(["git", "init", "-q", str(self.root)], check=True, timeout=30)
         (self.root / "a.py").write_text("if 1:\n    pass\n", encoding="utf-8")
         found = engine.code_map()

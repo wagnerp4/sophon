@@ -70,6 +70,8 @@ for (let turn = 0; turn < 24; turn += 1) {
   const front = faces({ x: 0, y: 0, w: 4, h: 4, tall: 5 }, { ...look, yaw: 0 }, flat);
   assert.deepEqual(front.map(([points]) => points[0]), [flat(4, 4), flat(0, 0, 5)]);
   assert.equal(turned(look, 0, -99).pitch, 0.25);
+  const quarter = lens({ ...look, yaw: Math.PI / 2 }, 900, 600);
+  assert.ok(quarter(9, 0)[1] > quarter(0, 0)[1] && quarter(0, 9)[0] < quarter(0, 0)[0]);
   assert.equal(zoomed(look, 1e9).zoom, 12);
   assert.equal(zoomed(look, 0).zoom, 0.6);
   const above = turned(look, 0, 99);
@@ -150,8 +152,10 @@ assert.equal(mapSummary([file("a", 1)], true), "1 file, 1 line. Not everything w
   assert.deepEqual(drawnAt(() => page["map-above"]["on click"]()), start);
   canvas.clientWidth = 0;
   page["map-reload"]["on click"]();
+  assert.equal(page["map-reload"].textContent, "Reading…");
   answers[2].resolve({ ...found, files: [] });
   await settle();
+  assert.equal(page["map-reload"].textContent, "Refresh");
   assert.match(page["map-note"].textContent, /no code files/);
   assert.equal(page["map-card"].hidden, true);
   // Another project while the first is still being read: the first answer must not stay.
