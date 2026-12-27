@@ -72,6 +72,63 @@ class ControlsTests(unittest.TestCase):
         records = self.bus.read_after(0)[0]
         return [r["data"]["text"] for r in records if r["type"] == "chat.note"]
 
+    def test_context_and_thinking_are_chosen_and_kept(self) -> None:
+        shown = {
+            "model_info": {"x.context_length": 131_072},
+            "thinking": {"values": [False, True], "default": True},
+        }
+        with mock.patch("backend.model_tuning._ollama_show", lambda _model: shown):
+            engine = self.engine(Choices(settings_path()))
+            facts = engine.facts()
+            self.assertEqual(facts["reasoning"], {"offered": True, "name": "on"})
+            self.assertEqual(facts["context"], {"offered": True, "tokens": None})
+            engine.change("context", {"name": "65536"})
+            engine.change("reasoning", {"name": "off"})
+            for kind, name in (("context", "1"), ("reasoning", "high"), ("context", 5)):
+                with self.assertRaises(ChangeRefused):
+                    engine.change(kind, {"name": name})
+            self.assertEqual(engine.facts()["context"]["tokens"], 65_536)
+            engine.change("model", {"name": "ollama:big:26b"})
+            self.assertIsNone(engine.facts()["context"]["tokens"])
+            later = self.engine(Choices(settings_path()))
+            self.assertEqual(later.facts()["reasoning"]["name"], "off")
+            self.assertEqual(later.facts()["context"]["tokens"], 65_536)
+
+    def test_a_cloud_model_needs_a_yes_and_stays_in_its_chat(self) -> None:
+        listed = {**MODELS, "openai": ["gpt-5"]}
+        patches = (
+            mock.patch.dict(MODELS, listed),
+            mock.patch.dict(os.environ, {"SOPHON_OPENAI_API_KEY": KEY}),
+        )
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        choices = Choices(settings_path())
+        engine = self.engine(choices)
+        asks = {item["id"]: item["asks"] for item in engine.options()["models"]}
+        self.assertEqual(asks["openai:gpt-5"], True)
+        self.assertEqual(asks["ollama:small:1b"], False)
+        engine.restore([{"role": "user", "content": "hello"}])
+        for body in ({}, {"cloud": "yes"}, {"cloud": 1}):
+            with self.assertRaises(ChangeRefused):
+                engine.change("model", {"name": "openai:gpt-5", **body})
+        self.assertEqual(engine.facts()["energy"]["regime"], "local")
+        engine.change("model", {"name": "openai:gpt-5", "cloud": True})
+        self.assertEqual(engine.facts()["model"], "gpt-5")
+        self.assertEqual(engine.facts()["energy"]["regime"], "api")
+        self.assertEqual(engine.history()[-1]["content"], "hello")
+        self.assertEqual(self.engine(choices).facts()["backend"], "ollama")
+        self.assertFalse(settings_path().exists())
+        engine.change("model", {"name": "ollama:small:1b"})
+        self.assertEqual(engine.facts()["energy"]["regime"], "local")
+        self.assertEqual(engine.facts()["backend"], "ollama")
+
+    def test_no_key_means_no_cloud_model(self) -> None:
+        with mock.patch.dict(MODELS, {"openai": ["gpt-5"]}):
+            names = [item["id"] for item in self.engine().options()["models"]]
+            self.assertIn("openai", self.engine().options()["no_key"])
+        self.assertNotIn("openai:gpt-5", names)
+
     def test_the_offer_names_what_is_there(self) -> None:
         offer = self.engine().options()
         self.assertEqual(

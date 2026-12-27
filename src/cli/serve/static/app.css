@@ -236,6 +236,7 @@ body.native { overscroll-behavior: none; cursor: default; }
 .menu-row[aria-checked="true"]::after { content: "✓"; position: absolute; right: 10px; top: 6px; color: var(--blue-text); }
 .menu-label { display: block; overflow-wrap: anywhere; }
 .menu-detail { display: block; overflow-wrap: anywhere; color: var(--muted); font-size: 12px; }
+.menu-note { margin: 6px 0 0; padding: 8px 8px 4px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
 #rules-bar { margin: 0 max(24px, calc((100% - var(--column)) / 2)) 4px; background: var(--raised); color: var(--soft); }
 .link-button.strong { color: var(--blue-text); }
 .rules { width: min(720px, calc(100vw - 48px)); max-height: calc(100vh - 48px); margin: auto; padding: 20px; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--raised); color: var(--text); }

@@ -8,7 +8,8 @@ const ACCESS = {
   "workspace-write": ["Project only", "Commands can write only inside the project."],
   "read-only": ["Read only", "Commands cannot write files."],
 };
-const BACKENDS = { ollama: "Ollama", lmstudio: "LM Studio" };
+const BACKENDS = { ollama: "Ollama", lmstudio: "LM Studio", openai: "OpenAI", anthropic: "Anthropic", google: "Google" };
+const LEVELS = { off: "Off", on: "On", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Maximum" };
 
 // A project names its own sandboxes, so a name can also be one that every object has.
 const known = (names, name) => (Object.hasOwn(names, name) ? names[name] : null);
@@ -24,7 +25,49 @@ export function modelRows(options) {
   return options.models.map((item) => ({
     value: item.id,
     label: item.name,
-    detail: several ? known(BACKENDS, item.backend) || item.backend : "",
+    detail: (several ? backendName(item.backend) : "") + (item.asks ? " · cloud, asks first" : ""),
+    current: item.current,
+  }));
+}
+
+// How to get the models of the providers that have no key yet.
+export function keyNote(options) {
+  const names = (options.no_key || []).map(backendName);
+  return names.length ? `For ${names.join(", ")} models, save a key with /key in sophon-cli chat, then start the app again.` : "";
+}
+
+export function backendName(backend) {
+  return known(BACKENDS, backend) || backend;
+}
+
+function tokenCount(tokens) {
+  return tokens % 1024 === 0 ? `${tokens / 1024}k` : tokens.toLocaleString("en");
+}
+
+export function contextLabel(context) {
+  return context.tokens ? `${tokenCount(context.tokens)} context` : "Default context";
+}
+
+export function reasoningLabel(reasoning) {
+  return reasoning.name ? `Thinking ${(known(LEVELS, reasoning.name) || reasoning.name).toLowerCase()}` : "Thinking";
+}
+
+export function contextRows(options) {
+  const last = options.context.length - 1;
+  return options.context.map((item, index) => ({
+    value: item.name,
+    label: item.tokens ? `${tokenCount(item.tokens)} tokens` : "Default",
+    detail: item.tokens ? (index === last ? "The most this model takes. Needs the most memory." : "") : "The model server decides.",
+    current: item.current,
+  }));
+}
+
+export function reasoningRows(options) {
+  const usual = known(LEVELS, options.default_reasoning);
+  return options.reasoning.map((item) => ({
+    value: item.name,
+    label: known(LEVELS, item.name) || "Default",
+    detail: item.name === "default" && usual ? `The model's own setting: ${usual.toLowerCase()}.` : "",
     current: item.current,
   }));
 }
@@ -43,7 +86,7 @@ export function accessRows(options) {
 }
 
 // Opens a menu above its button. choose(value) runs for a row that is not the current one.
-export function openMenu(button, title, rows, choose) {
+export function openMenu(button, title, rows, choose, note = "") {
   closeMenu();
   const menu = el("div", "menu");
   menu.id = "menu";
@@ -64,6 +107,7 @@ export function openMenu(button, title, rows, choose) {
     menu.appendChild(item);
   }
   if (rows.length === 0) menu.appendChild(el("p", "menu-detail", "No model is available. Start Ollama or LM Studio."));
+  if (note) menu.appendChild(el("p", "menu-note", note));
   menu.button = button;
   button.setAttribute("aria-expanded", "true");
   button.parentElement.appendChild(menu);
@@ -94,6 +138,29 @@ function onMenuKey(event, menu) {
   else return;
   event.preventDefault();
   event.stopPropagation(); // Esc closes the menu; it must not also stop the running turn
+}
+
+// Asks before a chat goes to a provider. agree() runs for a yes.
+export function askCloud(dialog, model, dailyUsd, agree) {
+  const button = (className, label, onClick) => {
+    const node = el("button", className, label);
+    node.type = "button";
+    node.addEventListener("click", () => {
+      dialog.close();
+      onClick();
+    });
+    return node;
+  };
+  const name = backendName(model.backend);
+  const cap = dailyUsd > 0 ? `Sophon stops at about $${dailyUsd.toFixed(2)} a day.` : "No daily limit is set.";
+  const actions = el("div", "actions");
+  actions.append(button("btn", "Stay local", () => {}), button("btn primary", `Use ${name}`, agree));
+  dialog.replaceChildren(
+    el("h2", "", `Send this chat to ${name}?`),
+    el("p", "why", `${model.name} does not run on this computer. This whole chat, and the files and command output it reads, go to ${name}, which charges your API key. ${cap} New chats stay local.`),
+    actions,
+  );
+  dialog.showModal();
 }
 
 // Shows what AGENTS.md says before the user decides. decide(true or false) runs for an answer.

@@ -191,7 +191,10 @@ def server_chat_complete(
     tools: list | None = None,
     tool_choice: str | dict | None = None,
     timeout_s: float | None = None,
+    context_tokens: int | None = None,
+    reasoning: str = "",
 ):
+    # context_tokens and reasoning are only ever what backend.model_tuning offered for the model.
     # timeout_s None keeps the backend's own resolution (env override, then its default).
     if backend_id == "ollama":
         from backend.ollama.backend import chat_complete_result
@@ -202,8 +205,11 @@ def server_chat_complete(
             max_new_tokens=max_new_tokens,
             tools=tools,
             timeout_s=timeout_s,
+            context_tokens=context_tokens,
+            reasoning=reasoning,
         )
     adapter = _load_server_adapter(backend_id)
+    chosen = {"reasoning": reasoning} if reasoning and backend_id == "openai" else {}
     return adapter.chat_complete(
         model,
         messages,
@@ -213,6 +219,7 @@ def server_chat_complete(
         tools=tools,
         tool_choice=tool_choice,
         timeout_s=timeout_s,
+        **chosen,
     )
 
 

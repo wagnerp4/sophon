@@ -232,6 +232,7 @@ def chat_completions(
     extra_headers: dict[str, str] | None = None,
     text_tool_calls: bool = False,
     chat_template_kwargs: dict[str, Any] | None = None,
+    reasoning_effort: str = "",
 ) -> ChatCompletionResult:
     url = f"{base_url.rstrip('/')}/chat/completions"
     token_field = max_token_field if max_token_field in ("max_tokens", "max_completion_tokens") else "max_tokens"
@@ -252,6 +253,8 @@ def chat_completions(
     if chat_template_kwargs:
         # Set only when a route asks for it (SOPHON_<ROUTE>_REASONING); otherwise the body is unchanged.
         body["chat_template_kwargs"] = chat_template_kwargs
+    if reasoning_effort:
+        body["reasoning_effort"] = reasoning_effort
     headers: dict[str, str] = {}
     if extra_headers:
         headers.update(extra_headers)

@@ -3,7 +3,7 @@
 
 import { ApiError, api, openEventStream, takeTokenFromLink } from "./api.js";
 import { renderChatList } from "./chats.js";
-import { accessLabel, accessRows, closeMenu, modelRows, openMenu, openRules, projectRows } from "./controls.js";
+import { accessLabel, accessRows, askCloud, closeMenu, contextLabel, contextRows, keyNote, modelRows, openMenu, openRules, projectRows, reasoningLabel, reasoningRows } from "./controls.js";
 import { renderDetails } from "./details.js";
 import { applyRecord, emptyView, pendingApprovals, persistAllowed } from "./model.js";
 import { el, renderTerminal, renderTranscript, showQuestion, tickTimers } from "./render.js";
@@ -87,6 +87,8 @@ function start() {
     button.addEventListener("click", () => sendText(button.dataset.prompt));
   }
   $("model-chip").addEventListener("click", () => chooseFrom("model-chip", "Model", modelRows, "model"));
+  $("reasoning-chip").addEventListener("click", () => chooseFrom("reasoning-chip", "Thinking", reasoningRows, "reasoning"));
+  $("context-chip").addEventListener("click", () => chooseFrom("context-chip", "Context size", contextRows, "context"));
   $("access-chip").addEventListener("click", () => chooseFrom("access-chip", "What commands may do", accessRows, "access"));
   $("rules-read").addEventListener("click", () => showRules());
   $("rules-show").addEventListener("click", () => showRules());
@@ -261,7 +263,11 @@ async function chooseFrom(chip, title, rows, kind) {
       notice("This project's settings fix the access level for this model.");
       return;
     }
-    openMenu($(chip), title, rows(options), (name) => changeSetting(id, kind, { name }));
+    openMenu($(chip), title, rows(options), (name) => {
+      const cloud = kind === "model" && options.models.find((item) => item.id === name && item.asks);
+      if (cloud) askCloud($("cloud"), cloud, Number(options.daily_usd) || 0, () => changeSetting(id, kind, { name, cloud: true }));
+      else changeSetting(id, kind, { name });
+    }, kind === "model" ? keyNote(options) : "");
   } catch (error) {
     report(error);
   }
@@ -326,7 +332,7 @@ function onKey(event) {
     }
     return;
   }
-  if ($("rules").open) return; // Esc closes the dialog; it must not also stop the turn
+  if ($("rules").open || $("cloud").open) return; // Esc closes the dialog; it must not also stop the turn
   const view = currentView();
   if (event.key === "Escape") {
     if (isRunning(view)) {
@@ -448,6 +454,10 @@ function renderSettings(facts) {
   $("branch").hidden = !facts.branch;
   $("branch").textContent = facts.branch || "";
   $("model-chip").textContent = facts.model || "No model";
+  $("reasoning-chip").hidden = !facts.reasoning?.offered;
+  if (facts.reasoning?.offered) $("reasoning-chip").textContent = reasoningLabel(facts.reasoning);
+  $("context-chip").hidden = !facts.context?.offered;
+  if (facts.context?.offered) $("context-chip").textContent = contextLabel(facts.context);
   const profile = facts.sandbox_profile;
   $("access-chip").textContent = accessLabel(profile);
   $("access-chip").title = `Commands run ${profile === "full" ? "without a sandbox" : "in a sandbox"}; network ${facts.network ? "on" : "off"}`;

@@ -1,7 +1,7 @@
 // Checks the workspace page's pure modules: the event reducer and the SSE frame parser.
 // Run by tests/test_serve_ui_js.py when node is installed. Exits non-zero on the first failure.
 import assert from "node:assert/strict";
-import { accessLabel, accessRows, modelRows, projectRows } from "../../src/cli/serve/static/js/controls.js";
+import { accessLabel, accessRows, contextLabel, contextRows, keyNote, modelRows, projectRows, reasoningLabel, reasoningRows } from "../../src/cli/serve/static/js/controls.js";
 import { RUN_END, applyRecord, emptyView, pendingApprovals, persistAllowed } from "../../src/cli/serve/static/js/model.js";
 import { parseBlocks, parseInline } from "../../src/cli/serve/static/js/markdown.js";
 import { commandText, otherHost, renderTerminal, renderTranscript, showHidden, visibleItems } from "../../src/cli/serve/static/js/render.js";
@@ -317,6 +317,15 @@ function run(records) {
   assert.deepEqual(modelRows({ models }).map((row) => [row.value, row.detail, row.current]), [["ollama:a", "Ollama", true], ["lmstudio:b", "LM Studio", false]]);
   assert.equal(modelRows({ models: models.slice(0, 1) })[0].detail, "");
   const profiles = [{ name: "read-only", mode: "read-only", network: false, current: false }, { name: "mine", mode: "workspace-write", network: true, current: true }];
+  assert.match(modelRows({ models: [{ ...models[0], backend: "openai", asks: true }] })[0].detail, /cloud, asks first/);
+  const context = [{ name: "default", tokens: null, current: true }, { name: "4096", tokens: 4096, current: false }, { name: "100000", tokens: 100000, current: false }];
+  assert.deepEqual(contextRows({ context }).map((row) => row.label), ["Default", "4k tokens", "100,000 tokens"]);
+  assert.equal(contextLabel({ tokens: 65536 }), "64k context");
+  const reasoning = [{ name: "default", current: false }, { name: "xhigh", current: true }];
+  assert.deepEqual(reasoningRows({ reasoning, default_reasoning: "high" }).map((row) => [row.label, row.detail]), [["Default", "The model's own setting: high."], ["Extra high", ""]]);
+  assert.equal(reasoningLabel({ name: "off" }), "Thinking off");
+  assert.match(keyNote({ no_key: ["openai", "google"] }), /^For OpenAI, Google models, save a key/);
+  assert.equal(keyNote({ no_key: [] }), "");
   assert.deepEqual(accessRows({ access: { profiles } }).map((row) => [row.value, row.label]), [["read-only", "Read only"], ["mine", "mine"]]);
   assert.match(accessRows({ access: { profiles } })[0].detail, /No network/);
   assert.equal(accessLabel("full"), "Full access");

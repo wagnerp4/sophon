@@ -17,7 +17,14 @@ from typing import Any
 
 from cli.approval_registry import ApprovalRegistry
 from cli.serve.bus import EventBus
-from cli.serve.controls import Choices, change, options, rules_state, start_with
+from cli.serve.controls import (
+    Choices,
+    change,
+    options,
+    rules_state,
+    start_with,
+    tuning_facts,
+)
 from cli.serve.sessions import EngineFactory
 
 NOTE_EVENT = "chat.note"
@@ -132,6 +139,7 @@ class ChatSessionEngine:
         self._state = state
         self._ran = False
         self._choices = choices or Choices()
+        self._abilities: dict[str, Any] = {}
 
     def begin_turn(self) -> None:
         self._state.turn_cancel.clear()  # type: ignore[attr-defined]
@@ -213,6 +221,7 @@ class ChatSessionEngine:
             "project_root": root,
             "branch": _git_branch(root),
             "rules": rules_state(state),
+            **tuning_facts(state, self._abilities),
         }
 
     def close(self) -> None:

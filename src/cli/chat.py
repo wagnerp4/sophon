@@ -67,6 +67,7 @@ from cli.chat_trace import (
     build_turn_trace,
     tool_api_label,
 )
+from backend.model_tuning import Tuning
 from backend.chat_resolve import (
     ChatBackendId,
     backend_help_tokens,
@@ -576,6 +577,7 @@ class _SessionState:
     subagent_service: object | None = None
     last_subagent_run: object | None = None
     energy: object | None = None
+    tuning: dict[str, Tuning] = field(default_factory=dict)  # context and thinking, by model id
     compact_auto: bool | None = None
     compact_billed: bool = False
     compact_failed: bool = False
@@ -669,7 +671,7 @@ _HELP_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     (
         "generation",
-        ("params", "temp", "top-p", "top-k", "max", "seed", "rep", "tool-rounds", "unlimited", "compact"),
+        ("context", "thinking", "params", "temp", "top-p", "top-k", "max", "seed", "rep", "tool-rounds", "unlimited", "compact"),
     ),
     (
         "tools",
@@ -1911,7 +1913,11 @@ def _cmd_energy(state: _SessionState, arg: str) -> bool:
 
 def _context_length_for(state: _SessionState) -> int:
     from backend.energy.regime import ensure_energy, is_api_backend
+    from backend.model_tuning import tuning_of
 
+    chosen = tuning_of(state).context_tokens
+    if chosen:
+        return chosen
     raw = getattr(state.stats, "max_position_embeddings", None)
     if isinstance(raw, int) and raw > 0:
         return raw
@@ -2088,6 +2094,20 @@ def _cmd_model(state: _SessionState, arg: str) -> bool:
     except ValueError as exc:
         _emit(str(exc))
     return False
+
+
+@_register("context", "Context size of this model: /context [32k | default].")
+def _cmd_context(state: _SessionState, arg: str) -> bool:
+    from cli.tuning_commands import handle_context
+
+    return handle_context(state, arg)
+
+
+@_register("thinking", "How hard this model thinks: /thinking [off | on | low | ... | default].")
+def _cmd_thinking(state: _SessionState, arg: str) -> bool:
+    from cli.tuning_commands import handle_thinking
+
+    return handle_thinking(state, arg)
 
 
 @_register(
@@ -5945,6 +5965,7 @@ def _run_generation(state: _SessionState) -> None:
             from backend.cancellable import cancel_scope
             from backend.chat_resolve import server_chat_complete
             from backend.live_text import live_text
+            from backend.model_tuning import tuning_of
 
             with model_span(
                 state,
@@ -5964,6 +5985,7 @@ def _run_generation(state: _SessionState) -> None:
                         temperature=state.params.temperature,
                         top_p=state.params.top_p,
                         tools=None,
+                        **tuning_of(state).request_args(),
                     )
                 call.record(completion)
             text = getattr(completion, "text", None)
