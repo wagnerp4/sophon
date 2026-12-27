@@ -31,7 +31,7 @@ cp .env.example .env      # set SOPHON_SHELL_TOOLS=1 in it, to browse the projec
 uv run sophon-cli app --project ~/path/to/your/project
 ```
 
-Then pick your model under the message box. `uv run sophon-cli app --install` adds a Sophon you can open with a double-click. `uv run sophon-cli serve` opens the same chat in your browser.
+Then pick your model under the message box. `uv run sophon-cli app --install` adds a Sophon you can open with a double-click. `uv run sophon-cli serve` opens the same chat in your browser, for the folder you start it in.
 
 The app is used on macOS. It is written for Windows and Linux too, but has not been tried on a Windows or Linux desktop yet: see [what was tested](docs/reference/app.md#what-was-tested). For other setups, read [install and deploy](docs/reference/install.md).
 
@@ -50,7 +50,7 @@ The app is used on macOS. It is written for Windows and Linux too, but has not b
 
 - **Local first.** Models run through Ollama, LM Studio, Hugging Face or MLX. Cloud models are used only if you set them up.
 - **Asks first.** When a step needs your OK, you see the whole command and its folder, then allow or deny it.
-- **Proposes edits.** The app cannot apply them yet: for now, that needs the terminal interface (`/assist accept`).
+- **Proposes edits.** The app cannot apply them yet. To have edits applied, work in the terminal interface for now and accept them there with `/assist accept`.
 - **Keeps your chats.** Close the app and carry on later, with several chats side by side.
 - **Switches quickly.** Change the model, the access level or the project from the window.
 - **Follows your rules.** It reads a project's `AGENTS.md` once you trust it.
