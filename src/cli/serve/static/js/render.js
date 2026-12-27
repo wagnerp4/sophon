@@ -11,7 +11,7 @@ const LONG_COMMAND_LINES = 12;
 const LONG_COMMAND_CHARS = 800;
 const GAP_TEXT = "Earlier parts of this chat are no longer in memory. What you see may be incomplete.";
 // Control, bidirectional, zero-width and unusual blank characters: they can make a command read as another one.
-const HIDDEN = /(?![ \t\n])[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Z}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0]|[\u{e0000}-\u{e0fff}]/gu;
+const HIDDEN = /(?![ \t\n])[\p{Cc}\p{Cf}\p{Cs}\p{Cn}\p{Co}\p{Z}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\u{16fe4}\u{1d159}]|[\u{e0000}-\u{e0fff}]/gu;
 
 // What a tool call reads like: [while it runs, once it ran, when it did not run].
 const VERBS = {

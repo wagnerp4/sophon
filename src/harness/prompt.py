@@ -4,7 +4,7 @@ import sys
 from typing import TYPE_CHECKING
 
 from harness.approval import DECISION_DENY, DECISION_ONCE, DECISION_PERSIST, PermissionRequest
-from cli.command_text import command_text
+from cli.command_text import command_text, rows_of
 from cli.key_prompt import redact_secrets
 
 if TYPE_CHECKING:
@@ -17,6 +17,20 @@ _CHOICES = {
 }
 
 
+_PROMPT_COLUMNS = 66  # what the Textual dialog shows in one row
+
+
+def _field(name: str, text: object) -> str:
+    """One field of the prompt, all of it. Later rows are indented and carry a mark when the row only
+    goes on, so nothing in the text can pass for a line of the prompt."""
+    text = command_text(redact_secrets(str(text or "-")))
+    rows = rows_of(f"{name}: {text}", _PROMPT_COLUMNS)
+    return "\n".join(
+        row if index == 0 else ("  > " if wrapped else "    ") + row
+        for index, (row, wrapped) in enumerate(rows)
+    )
+
+
 def format_permission_prompt(
     request: PermissionRequest,
     *,
@@ -25,14 +39,12 @@ def format_permission_prompt(
     deny: str = "3",
 ) -> str:
     persist_rules = ", ".join(request.persist_rules) if request.persist_rules else "nothing"
-    # Later lines of the command are indented, so none can pass for a line of this prompt.
-    detail = command_text(redact_secrets(request.summary or "-")).replace("\n", "\n    ")
     lines = [
-        f"Allow {request.tool}?",
-        f"cwd: {request.cwd or '-'}",
-        f"workspace: {request.workspace or '-'}",
-        f"detail: {detail}",
-        f"{persist} will add: {redact_secrets(persist_rules)}",
+        f"Allow {command_text(request.tool)}?",
+        _field("cwd", request.cwd),
+        _field("workspace", request.workspace),
+        _field("detail", request.summary),
+        _field(f"{persist} will add", persist_rules),
         f"{once} allow this time",
         f"{persist} add command to allow-list",
         f"{deny} decline",
@@ -41,9 +53,9 @@ def format_permission_prompt(
         "Left and right move. Enter confirms.",
     ]
     if request.reason:
-        lines.insert(1, f"reason: {request.reason}")
+        lines.insert(1, _field("reason", request.reason))
     if request.persist_note:
-        lines.insert(-1, f"note: {redact_secrets(request.persist_note)}")
+        lines.insert(-1, _field("note", request.persist_note))
     return "\n".join(lines)
 
 

@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import textwrap
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import TextIO
 
 from cli.command_text import rows_of
@@ -180,18 +180,23 @@ class InlineRenderer:
         *,
         level: str = LEVEL_NONE,
         unicode: bool = False,
-        width: int = _MAX_WIDTH,
+        width: int | Callable[[], int] = _MAX_WIDTH,
         live: bool = False,
     ) -> None:
         self.out = out
         self.level = level
         self.unicode = unicode
-        self.width = width
+        self._width = width
         self.live = live
         self._lock = threading.RLock()
         self._live_lines: list[Line] = []
         self._drawn_rows: list[str] = []
         self._paused = False
+
+    @property
+    def width(self) -> int:
+        """The columns to draw in, asked for at each use when the caller gave a function."""
+        return self._width() if callable(self._width) else self._width
 
     def write_lines(self, lines: Sequence[Line]) -> None:
         """Final lines: they stay in the scrollback. The live block is redrawn below them."""

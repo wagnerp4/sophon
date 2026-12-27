@@ -76,7 +76,7 @@ class InlineView:
         ask: Callable[[str], str] = input,
         clock: Callable[[], float] = time.time,
         branch_of: Callable[[str], str | None] = git_branch,
-        width: int = 80,
+        width: int | Callable[[], int] = 80,
         key_fd: int | None = None,
     ) -> None:
         self._out = out
@@ -303,9 +303,18 @@ def stdio_view(
         env=env if env is not None else os.environ,
         ansi=ansi,
         prompt_tty=prompt_tty,
+        width=lambda: _columns(stream),
         encoding=getattr(stream, "encoding", None),
         key_fd=_fileno(stdin) if prompt_tty else None,
     )
+
+
+def _columns(stream: object) -> int:
+    """The terminal's width now: it may have been resized. 80 when it has none."""
+    try:
+        return os.get_terminal_size(stream.fileno()).columns or 80  # type: ignore[attr-defined]
+    except (AttributeError, ValueError, OSError):
+        return 80
 
 
 def _fileno(stream: object) -> int | None:

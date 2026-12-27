@@ -8,12 +8,12 @@ from __future__ import annotations
 import re
 import unicodedata
 
-# Control, format, surrogate, private and blank characters: they can make a command read as another
+# Control, format, unassigned, surrogate, private and blank characters: they can make a command read as another
 # one, or move the cursor over what was printed.
-_HIDDEN_KINDS = frozenset({"Cc", "Cf", "Cs", "Co", "Zl", "Zp", "Zs"})
+_HIDDEN_KINDS = frozenset({"Cc", "Cf", "Cn", "Cs", "Co", "Zl", "Zp", "Zs"})
 # Drawn as nothing or as a blank, but counted as letters, marks or symbols.
 _BLANK_LOOKING = frozenset(
-    "\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0"
+    "\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0\U00016fe4\U0001d159"
 )
 _VARIANTS = ((0xFE00, 0xFE0F), (0xE0000, 0xE0FFF))
 _BLANK_LINES = re.compile(r"\n(?:[^\S\n]*\n){4,}")

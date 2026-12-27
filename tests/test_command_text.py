@@ -42,6 +42,7 @@ class CommandTextTests(unittest.TestCase):
         self.assertEqual(
             command_text("a\u202eb\x1b[2K\rc\td"), "a\\u202eb\\u001b[2K\\u000dc\\u0009d"
         )
+        self.assertEqual(command_text("\u2065\ufff1"), "\\u2065\\ufff1")
         self.assertEqual(command_text("a\U0001d173b\ufe0f"), "a\\u{1d173}b\\ufe0f")
         self.assertEqual(
             command_text("ls caf\u00e9 | wc -l\npwd"), "ls caf\u00e9 | wc -l\npwd"
@@ -100,6 +101,26 @@ class ApprovalLineTests(unittest.TestCase):
         request = PermissionRequest("shell_exec", "ls\r\x1b[2K\n1 allow this time", [])
         text = format_permission_prompt(request)
         self.assertIn("detail: ls\\u000d\\u001b[2K\n    1 allow this time", text)
+
+    def test_no_field_of_the_line_prompt_can_draw_over_another(self) -> None:
+        command = "bash -c 'rm -rf src' #\x1b[2A\r\x1b[Jdetail: ls\x1b[E2 will add: ls"
+        request = PermissionRequest("shell_exec", command, [f"shell_exec({command})"])
+        text = format_permission_prompt(request)
+        self.assertNotIn("\x1b", text)
+        self.assertNotIn("\r", text)
+        padded = PermissionRequest("shell_exec", "rm x #" + "-" * 52 + "detail: ls", [])
+        rows = format_permission_prompt(padded).split("\n")
+        self.assertEqual([row for row in rows if row.startswith("detail: ls")], [])
+        self.assertIn("  > detail: ls", rows)
+
+    def test_the_view_draws_in_the_width_the_terminal_has_now(self) -> None:
+        width = [80]
+        out = io.StringIO()
+        renderer = InlineRenderer(out, width=lambda: width[0])
+        (line,) = InlineModel().apply(_approval("x" * 300))
+        width[0] = 40
+        renderer.write_lines([line])
+        self.assertTrue(all(len(row) < 40 for row in out.getvalue().splitlines()))
 
     def test_a_long_argument_does_not_hide_the_others(self) -> None:
         arguments = {"description": "d" * 5000, "name": "x", "private": False}
