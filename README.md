@@ -5,7 +5,7 @@
 <h1 align="center">sophon</h1>
 
 <p align="center">
-  Local LLM chat, fine-tuning, and a Textual TUI.<br>
+  Local LLM chat in a native app, the browser or the terminal, and fine-tuning.<br>
   Named after a <b>sophon</b> from <i>The Three-Body Problem</i> -
   a proton unfolded into a higher-dimensional computer.
 </p>
@@ -19,12 +19,12 @@
 
 <table>
   <tr>
-    <td width="50%"><img src="data/assets/nexus.png" alt="Nexus chat terminal"></td>
+    <td width="50%"><img src="data/assets/app-chat.png" alt="Sophon app: a chat with tool calls, a table, code and a command waiting for approval"></td>
     <td width="50%"><img src="data/assets/nexus-editor.png" alt="Nexus editor view"></td>
   </tr>
   <tr>
-    <td align="center"><sub>Nexus chat: harness, NexusTools, MCP</sub></td>
-    <td align="center"><sub>Editor: project tree, code, preview, chat dock</sub></td>
+    <td align="center"><sub>App: chat, tool calls, approvals</sub></td>
+    <td align="center"><sub>Terminal: project tree, editor, preview, chat dock</sub></td>
   </tr>
 </table>
 
@@ -57,9 +57,7 @@ sophon-cli finetune --preset llama2_7b_chat --dataset gsm8k_instructions
 sophon-cli finetune --recipe config/finetune/qa-chain.yaml
 ```
 
-**Browser.** `sophon-cli serve` runs the chat app in a browser on 127.0.0.1 with the same engine, sessions and approvals. The steps for macOS, and the API, are in [docs/reference/serve.md](docs/reference/serve.md).
-
-**Window.** `sophon-cli app` opens the same chat in a native window, with no browser. It needs `uv sync --extra app`. The steps for macOS, Windows and Linux, the window's behaviour and what is not tested are in [docs/reference/app.md](docs/reference/app.md).
+**App and browser.** `sophon-cli app` opens the chat in a native window (needs `uv sync --extra app`), `sophon-cli serve` in a browser on 127.0.0.1. Both use the same engine and approvals as the terminal and work in the project you start them in. Details: [app](docs/reference/app.md), [serve and its API](docs/reference/serve.md).
 
 **Backends.** `SOPHON_CHAT_BACKEND=auto` picks Ollama (`OLLAMA_HOST`), then LM Studio (`SOPHON_LM_STUDIO_HOST`), then Hugging Face presets. `/models` (`Ctrl+M`) lists all sources and switches backend on selection.
 
