@@ -16,6 +16,7 @@ sophon-cli serve [--port N] [--no-open]         # the same chat in a browser on 
 sophon-cli chat [--windows] [--preset gemma4_12b_it] [--interface repl|toad|inline]
 sophon-cli chats list|rename|delete             # the saved chats of this project
 sophon-cli map [FOLDER] [--svg FILE]            # where the code is large, complex and busy, see code-map.md
+sophon-cli map [FOLDER] --folders               # which folders use which, and what goes against the others
 sophon-cli run                                  # one task without a person, see headless-run.md
 sophon-cli deploy-windows                       # WSL checkout -> Windows deploy tree + Terminal profile
 sophon-cli finetune --preset llama2_7b_chat --dataset gsm8k_instructions

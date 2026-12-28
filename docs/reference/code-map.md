@@ -4,6 +4,7 @@
 
 ```text
 sophon-cli map [FOLDER] [--since DATE] [--limit N] [--json] [--svg FILE]
+sophon-cli map [FOLDER] --folders [--change SOURCE] [--limit N] [--json]
 sophon-cli map FILE.py [--change SOURCE] [--limit N] [--json]
 ```
 
@@ -24,6 +25,17 @@ FOLDER must be in a git checkout. Without it, the current folder is used.
 - **Order.** The table sorts by commits times the square root of complexity.
 
 At most 20,000 files are read, for a minute at most, and the picture draws the 3,000 largest. Both say so when there is more.
+
+## Folders
+
+`sophon-cli map --folders` shows which folders use which. It lists what lies in one folder, the parts that are built on the others first, and then the uses that go against the way of most others. Those close a circle: none of the folders in it can be understood or changed alone. With `--change changes`, `branch` or `pr:12` it names the uses against the way that the change adds, anywhere in the project.
+
+- **Which folder.** The one you name. At the top of a checkout Sophon goes down as long as one folder holds 80% of the files, so it shows what lies in `src` and not `src` itself. Name a folder in it to see further down.
+- **A use** is a function, class or file that uses a function, class or constant of another file, as described [below](#what-a-change-can-break). It belongs to the folder where the two paths part: `src/cli/chat.py` using `src/backend/hf/load.py` is `cli -> backend` in `src`. Files that lie in the folder itself are one row, `(files here)`.
+- **Against the way.** Folders that use each other, directly or through others, are lined up so that few uses go backwards; those that do are listed, each with an example. Whether one is a mistake is for you to judge: a base class beside the folders that use it can be fine.
+- **New.** A use between two folders is new when no other use went that way before. When a change brings a circle, the uses that close it are named. Files that only move or get another name keep the circles they were in, unless they take one to another folder that was already there. When one file is split into several, its old circles can be named as new. When folders become one, uses that were there can close a circle; then the weakest is named.
+- **Left out:** tests, other languages, uses that are not sure, and imports of a name that the file does not use itself, so a circle of such imports is not seen. Files that cannot be parsed are named, because uses in them are missing. When the project is too large to be read in time, no use is called new, and Sophon says so.
+- `--json` prints everything: `units` with their `layer` from the top, `arrows` with `count`, `against`, `new` and up to five `places` (file, who, file it uses, what), and `new_against` for the whole project.
 
 ## Inside a file
 
