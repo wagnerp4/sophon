@@ -11,20 +11,26 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class UiScriptTests(unittest.TestCase):
-    def test_reducer_and_frame_parser(self) -> None:
+    def _run(self, name: str) -> None:
         node = shutil.which("node")
         if node is None:
             self.skipTest(
                 "node is not installed; the page's JavaScript checks did not run"
             )
         result = subprocess.run(
-            [node, str(ROOT / "tests" / "js" / "serve_ui_check.mjs")],
+            [node, str(ROOT / "tests" / "js" / name)],
             capture_output=True,
             text=True,
             timeout=60,
             check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+
+    def test_reducer_and_frame_parser(self) -> None:
+        self._run("serve_ui_check.mjs")
+
+    def test_a_menu_works_with_the_mouse(self) -> None:
+        self._run("serve_menu_check.mjs")
 
 
 if __name__ == "__main__":

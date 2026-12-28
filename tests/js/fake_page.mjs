@@ -22,6 +22,7 @@ export function fakePage() {
     get textContent() { return this.text + this.children.map((item) => item.textContent).join(""); },
     setAttribute(name, value) { this.attributes[name] = value; },
     addEventListener(type, run) { this[`on ${type}`] = run; },
+    removeEventListener(type, run) { if (this[`on ${type}`] === run) delete this[`on ${type}`]; },
     clientWidth: 0, clientHeight: 0,
   });
   globalThis.document = { createElement: node, getElementById: (id) => (page[id] ||= node()) };
