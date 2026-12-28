@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Collection, Iterable, Iterator
 
 from cli.change_impact import is_test
@@ -71,30 +71,34 @@ class News:
         if after is None or before is None or links is None:
             return
         self._origins = origins or {}
-        self._places: dict[Place, Way] = {}
-        sure_ways: dict[str, set[Pair]] = defaultdict(set)
+        # (user, who, what) -> the file that is used -> the arrow
+        self._places: dict[tuple[str, str, str], dict[str, Way]] = defaultdict(dict)
+        self._was: set[Way] = set()
         all_ways: dict[str, set[Pair]] = defaultdict(set)
         for place, sure, way in _uses(before):
-            if way is None:
+            # A guess at the object of a method says little; it must not hide what is new.
+            if way is None or not (sure or "." not in place[3]):
                 continue
-            self._places[place] = way
+            user, who, used, what = place
+            self._places[user, who, what][used] = way
             all_ways[way[0]].add(way[1])
             if sure:
-                sure_ways[way[0]].add(way[1])
-        self._was = {(folder, pair) for folder, pairs in sure_ways.items() for pair in pairs}  # fmt: skip
-        circular = _all_circular(sure_ways)
+                self._was.add(way)
         # What was not sure then can be sure now. That does not make it new.
-        loose = _all_circular(all_ways)
+        circular = _all_circular(all_ways)
         there, was_there = _parts(files), _parts(before.files)
         for folder, arrows in after.items():
             old: set[Pair] = set()  # in a circle already
             fresh: set[Pair] = set()
             for pair, places in arrows.items():
+                if links.late():
+                    return
                 way = (folder, pair)
                 came = {at for place in places for at in self._came_from(place)}
-                if way in circular or not loose.isdisjoint(came):
+                known = way in self._was
+                if not circular.isdisjoint({way} if known else came):
                     old.add(pair)
-                if way not in self._was and not any(
+                if not known and not any(
                     _is_renamed(at, way, there, was_there) for at in came
                 ):
                     fresh.add(pair)
@@ -106,11 +110,12 @@ class News:
     def _came_from(self, place: Place) -> Iterator[Way]:
         """The arrows that this use belonged to before the change."""
         user, who, used, what = place
+        origins = self._origins.get(used)
         for old_user in self._origins.get(user, (user,)):
-            for old_used in self._origins.get(used, (used,)):
-                way = self._places.get((old_user, who, old_used, what))
-                if way is not None:
-                    yield way
+            ways = self._places.get((old_user, who, what), {})
+            for old_used in (used,) if origins is None else ways.keys() & origins:
+                if old_used in ways:
+                    yield ways[old_used]
 
 
 def _parts(files: Iterable[str]) -> set[str]:
@@ -136,33 +141,49 @@ def _is_renamed(old: Way, new: Way, there: set[str], was_there: set[str]) -> boo
     return True
 
 
-def _closing(
-    arrows: Arrows, old: set[Pair], fresh: set[Pair], links: Links
-) -> set[Pair]:
-    """The arrows to name for the circles that are new. old: arrows that were in a circle before."""
+def _closing(arrows: Arrows, old: set[Pair], fresh: set[Pair], links: Links) -> set[Pair]:  # fmt: skip
+    """The arrows to name for the circles that are new. old: arrows whose code was in a circle
+    before. fresh: arrows that were not there; one can be both, when a file moves elsewhere."""
     count = _weights(arrows, fresh)
-    left = set(arrows)
-    named: set[Pair] = set()
-    first = True
-    while not links.late():
-        circles = _circles(left)
-        new = {pair for pair in _inside(circles, left) if pair not in old}
-        if not new:
+    circles = _circles(arrows)
+    back = {pair for circle in circles for pair in _backwards(circle, arrows, count)}
+    # The way of most uses decides, and what was there outweighs what is new.
+    named = (_inside(circles, arrows) & fresh & back) - old
+    left = set(arrows) - named
+
+    def rank(pair: Pair) -> tuple[bool, bool, bool, int, Pair]:
+        return pair not in fresh, pair in old, pair not in back, count[pair], pair
+
+    while new := _inside(_circles(left), left) - old:
+        if links.late():
             break
-        more: set[Pair] = set()
-        if (
-            first
-        ):  # the way of most uses decides, and what was there outweighs what is new
-            for circle in circles:
-                more |= new & set(fresh) & _backwards(circle, left, count)
-            first = False
-        # A new circle can also go the way of most uses, or be made of what was there.
-        more = more or {
-            min(new, key=lambda pair: (pair not in fresh, count[pair], pair))
-        }
-        named |= more
-        left -= more
+        # One circle that is left. It cannot be all old, so there is an arrow to name in it.
+        first = min(new, key=rank)
+        circle = [first, *_path(first[1], first[0], left)]
+        best = min(circle, key=rank)
+        named.add(best)
+        left.discard(best)
     return named
+
+
+def _path(start: str, end: str, arrows: Iterable[Pair]) -> list[Pair]:
+    """The arrows of a shortest way from one unit to another."""
+    uses: dict[str, list[str]] = defaultdict(list)
+    for user, used in sorted(arrows):
+        uses[user].append(used)
+    came = {start: start}
+    waiting = deque([start])
+    while waiting and end not in came:
+        name = waiting.popleft()
+        for used in uses.get(name, ()):
+            if used not in came:
+                came[used] = name
+                waiting.append(used)
+    found = []
+    while end != start:
+        found.append((came[end], end))
+        end = came[end]
+    return found
 
 
 def _weights(arrows: Arrows, fresh: Collection[Pair]) -> dict[Pair, int]:

@@ -21,6 +21,7 @@ from cli import code_folders, folder_links
 from cli.code_folders import HERE, Folders, as_data, as_lines, look_at_folders
 from cli.code_links import Links
 from cli.code_map import map_command
+from cli.code_scan import FileCode
 from cli.folder_links import _circles, _closing, _inside, _line_up, order
 from integrations.git_diff import Diff, DiffError, uncommitted
 
@@ -301,6 +302,84 @@ class MoveTest(Project):
                     self.git("reset", "-q", "--hard")
                     self.git("clean", "-qfd")
 
+    def test_a_file_can_take_its_circle_to_another_folder(self) -> None:
+        self.write("src/store/disk.py", "def save(value):\n    return value\n")
+        self.commit()
+        for moves, imports in (
+            ({"src/base/z.py": "src/store/z.py"}, {"base.z": "store.z"}),
+            ({"src/base/more.py": "src/store/more.py"}, {}),
+            ({"src/base": "src/core", "src/core/z.py": "src/store/z.py"}, {"base.z": "store.z", "base.": "core."}),
+        ):  # fmt: skip
+            for staged in (True, False):
+                with self.subTest(moves=moves, staged=staged):
+                    self.move(moves, imports)
+                    if not staged:
+                        self.git("reset", "-q")
+                    self.assertEqual(self.new(self.change()), [("src", "store", "app")])
+                    self.git("reset", "-q", "--hard")
+                    self.git("clean", "-qfd")
+
+    def test_a_file_that_gets_another_name_and_folder(self) -> None:
+        self.write("src/low/t.py", "from app.main import main\n\n\ndef t():\n    main()\n")  # fmt: skip
+        self.write("src/app/t.py", "from low.t import t\n\nt()\n")
+        self.commit()
+        self.move({"src/low/t.py": "src/deep/u.py"}, {"low.t": "deep.u"})
+        self.assertEqual(self.new(self.change()), [])
+        self.git("reset", "-q")
+        self.assertEqual(self.new(self.change()), [])
+
+    def test_a_script_that_only_git_can_follow(self) -> None:
+        self.write("src/low/t.py", "from app.main import main\n\nmain()\n")
+        self.write("src/low/v.py", "def v():\n    pass\n")
+        self.write("src/app/t.py", "from low.v import v\n\nv()\n")
+        self.commit()
+        self.move({"src/low/t.py": "src/deep/u.py", "src/low/v.py": "src/deep/v.py"}, {"low.v": "deep.v"})  # fmt: skip
+        self.assertEqual(self.new(self.change()), [])
+
+    def test_a_gone_file_of_the_same_name_hides_nothing(self) -> None:
+        self.write("src/low/run.py", "from app.main import main\n\n\ndef one():\n    pass\n\n\nmain()\n")  # fmt: skip
+        self.write("src/app/t.py", "from low.run import one\n\none()\n")
+        self.write("src/q/run.py", "def run():\n    pass\n")
+        self.commit()
+        self.git("rm", "-q", "src/low/run.py", "src/q/run.py")
+        self.write("src/x/q/run.py", "from app.main import main\n\n\ndef run():\n    pass\n\n\nmain()\n")  # fmt: skip
+        self.write("src/app/t.py", "from x.q.run import run\n\nrun()\n")
+        self.git("reset", "-q")
+        (named,) = self.new(self.change())
+        self.assertEqual(set(named[1:]), {"x", "app"})
+
+    def test_the_closest_of_many_files_is_the_origin(self) -> None:
+        code = FileCode()
+        before = {f"src/p{at}/run.py": code for at in range(30)}
+        after = {f"lib/{path}": code for path in before}
+        found = code_folders._origins(Diff([], False), before, after)
+        self.assertEqual(found, {f"lib/{path}": [path] for path in before})
+
+    def test_many_files_of_one_name(self) -> None:
+        for at in range(25):
+            self.write(f"src/p{at:02}/run.py", "from app.main import main\n\n\ndef run():\n    main()\n")  # fmt: skip
+        self.write("src/app/last.py", "from p24.run import run\n\nrun()\n")
+        self.commit()
+        self.move({"src": "lib/src"}, {})
+        self.git("reset", "-q")
+        self.assertEqual(self.new(self.change()), [])
+
+    def test_files_with_the_same_text_that_git_can_mix_up(self) -> None:
+        for name in ("a", "b"):
+            self.write(f"src/{name}/run.py", "from app.main import main\n\n\ndef run():\n    main()\n")  # fmt: skip
+        self.write("src/app/last.py", "from a.run import run\n\nrun()\n")
+        self.commit()
+        self.move({"src/a": "src/y", "src/b": "src/x"}, {"a.run": "y.run"})
+        self.assertEqual(self.new(self.change()), [])
+
+    def test_a_guess_does_not_hide_what_is_new(self) -> None:
+        self.write("src/app/kind.py", "class Kind:\n    def only_here(self):\n        pass\n")  # fmt: skip
+        self.write("src/low/f.py", "def f(it):\n    it.only_here()\n")
+        self.write("src/app/f.py", "from low.f import f\n\nf(1)\n")
+        self.commit()
+        self.write("src/low/f.py", "from app.kind import Kind\n\n\ndef f(it):\n    Kind.only_here(it)\n")  # fmt: skip
+        self.assertEqual(self.new(self.change()), [("src", "low", "app")])
+
     def test_a_script_that_defines_nothing_is_known_by_its_name(self) -> None:
         self.write("src/low/run.py", "from app.main import main\n\nmain()\n")
         self.write("src/low/v.py", "def v():\n    pass\n")
@@ -397,11 +476,14 @@ class OrderTest(unittest.TestCase):
             pairs = [(a, b) for a in names for b in names if a != b]
             before = {pair for pair in pairs if chance.random() < 0.12}
             after = {pair for pair in sorted(before) if chance.random() < 0.9} | {pair for pair in pairs if chance.random() < 0.08}  # fmt: skip
-            old = _inside(_circles(before), before) & after
+            circular = _inside(_circles(before), before) & after
+            # The code of some new arrows was in a circle elsewhere.
+            moved = {pair for pair in sorted(after - before) if chance.random() < 0.3}
+            old = circular | moved
             counts = self.arrows({pair: chance.randint(1, 9) for pair in sorted(after)})
             named = _closing(counts, old, after - before, links)
             new = _inside(_circles(after), after) - old
-            self.assertLessEqual(named, new)
+            self.assertLessEqual(named, (new | moved) - circular)
             self.assertEqual(bool(named), bool(new))
             self.assertLessEqual(_inside(_circles(after - named), after - named), old)
             if new & (

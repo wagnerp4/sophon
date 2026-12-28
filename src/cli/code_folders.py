@@ -173,15 +173,27 @@ def _origins(diff: Diff, before: dict[str, FileCode], after: dict[str, FileCode]
     for path, now in after.items():
         if path in before:
             continue
-        if path in named:
-            found[path] = [named[path]]
+        same = by_word.get(f"/{path.rpartition('/')[2]}", [])
+        close = [
+            _same_end(path, old) for old in same
+        ]  # how much of the two paths is the same
+        same = [
+            old for old, much in zip(same, close, strict=True) if much == max(close)
+        ]
+        if path in named:  # of files with the same text, git can pair the wrong ones
+            found[path] = list(dict.fromkeys([named[path], *same]))
             continue
         names = now.definitions
         shared = Counter(old for name in names for old in by_word.get(name, ())[:_MAX_ALIKE])  # fmt: skip
         alike = [old for old, count in shared.items() if 2 * count > max(len(names), len(before[old].definitions))]  # fmt: skip
-        same = by_word.get(f"/{path.rpartition('/')[2]}", ())[:_MAX_ALIKE]
         found[path] = list(dict.fromkeys([*same, *alike]))
     return found
+
+
+def _same_end(one: str, two: str) -> int:
+    """How many names at the end of two paths are the same."""
+    pairs = zip(reversed(one.split("/")), reversed(two.split("/")), strict=False)
+    return next((at for at, (a, b) in enumerate(pairs) if a != b), min(one.count("/"), two.count("/")) + 1)  # fmt: skip
 
 
 def _unit(folder: str, file: str) -> str | None:
