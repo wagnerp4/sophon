@@ -5569,6 +5569,16 @@ def _authorize_tool(state: _SessionState, name: str, args: dict, *, human: bool 
     return result.message or "error: permission denied"
 
 
+def _switched_off(state: _SessionState, name: str) -> str | None:
+    from cli.tool_switches import switched_off
+
+    off = switched_off(name, voice={"speak": _tts_tools_enabled(), "transcribe": _sst_tools_enabled()})
+    if off:
+        state.last_permission = "off"
+        mark_refused(state)
+    return off
+
+
 def _execute_one_tool(state: _SessionState, call) -> str:
     from cli.assist_tools import EDITOR_TOOL_NAMES, execute_editor_tool
     from integrations.arxiv import ARXIV_TOOL_NAMES, execute_arxiv_tool
@@ -5593,6 +5603,9 @@ def _execute_one_tool(state: _SessionState, call) -> str:
     args = getattr(call, "arguments", None)
     if not isinstance(args, dict):
         args = {}
+    human = bool(getattr(call, "human", False))
+    if not human and (off := _switched_off(state, str(name))):
+        return off
     if name == "shell_exec":
         from cli.key_prompt import contains_secret
 
@@ -5616,6 +5629,8 @@ def _execute_one_tool(state: _SessionState, call) -> str:
     denied = _authorize_tool(state, str(name), args, human=bool(getattr(call, "human", False)))
     if denied:
         return denied
+    if not human and (off := _switched_off(state, str(name))):
+        return off  # it was switched off while the question was open
     if name in SUBAGENT_TOOL_NAMES:
         preview = args.get("description") or args.get("prompt") or ""
         progress(name, preview)

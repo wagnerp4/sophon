@@ -46,6 +46,9 @@ def _row(name: str, origin: str = "builtin") -> ListedTool:
 
 class ChatWiringTests(unittest.TestCase):
     def setUp(self) -> None:
+        shell_on = mock.patch.dict(os.environ, {"SOPHON_SHELL_TOOLS": "1"})
+        shell_on.start()
+        self.addCleanup(shell_on.stop)
         self.state = chat._SessionState(processor=None, model=None, meta=None)
         self.state.project_root = str(Path(tempfile.mkdtemp()).resolve())
         policy = Policy(sandbox="offline", sandboxes={"offline": dict(OFFLINE_VM)})
@@ -137,6 +140,9 @@ class VmToolChatTests(unittest.TestCase):
     """The vm_* tools as the model calls them: chat's executor, the gate, the profile."""
 
     def setUp(self) -> None:
+        shell_on = mock.patch.dict(os.environ, {"SOPHON_SHELL_TOOLS": "1"})
+        shell_on.start()
+        self.addCleanup(shell_on.stop)
         self.state = chat._SessionState(processor=None, model=None, meta=None)
         self.state.project_root = str(Path(tempfile.mkdtemp()).resolve())
         desk = {**OFFLINE_VM, "tools": ["shell_*", "vm_*"], "vm": "desk"}

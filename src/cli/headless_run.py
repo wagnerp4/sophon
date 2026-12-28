@@ -26,6 +26,7 @@ from cli.completion_check import DEFAULT_MAX_CHECKS, completion_gate
 from cli.hook_wiring import apply_prompt_hook, attach_hooks
 from cli.host.event_log import redact_text
 from cli.request_budget import DEFAULT_BUDGET_MARGIN_S, DEFAULT_MIN_REQUEST_S
+from cli.tool_switches import turned_off
 from cli.turn_compact import TASK_CONTEXT_LENGTH, task_turn_budget
 from cli.turn_events import run_ended
 from eval.agent.metrics import (
@@ -208,6 +209,8 @@ def run_headless(
             allow=[*spec.allow, *([WRITE_FILE] if spec.write_tool else [])],
         ),
     )
+    if turned_off("SOPHON_SHELL_TOOLS"):
+        return _failed(spec, started, clock, "the shell is switched off (SOPHON_SHELL_TOOLS), and a run works through it")  # fmt: skip
     if harness.sandbox_profile is None:
         message = harness.resolve_sandbox().error or "sandbox unavailable"
         return _failed(spec, started, clock, message)

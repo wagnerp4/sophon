@@ -21,6 +21,9 @@ uv run sophon-cli run --model qwen2.5-coder-7b \
 
 ## Permissions
 
+A run works through the shell tools and does not need `SOPHON_SHELL_TOOLS=1`: starting it is the
+permission. With `SOPHON_SHELL_TOOLS=0` it ends at once with exit code 3.
+
 There is no one to answer a prompt, so every call that the harness would ask about is denied.
 The run takes its permissions only from the `--allow RULE` flags, and it does **not** read
 `.sophon/harness.yaml`, so a run never depends on a developer's local approvals.

@@ -286,6 +286,21 @@ class HeadlessRunTests(unittest.TestCase):
         self.assertEqual(report.model_calls, 2)
         self.assertTrue((self.workdir / "out.txt").is_file())
 
+    def test_a_shell_that_is_switched_off_is_an_error_before_any_model_call(self) -> None:
+        for value, status in (("0", "error"), ("off", "error"), ("", "completed"), ("1", "completed")):
+            backend = ScriptedBackend([_say("done")])
+            with (
+                self.subTest(value),
+                mock.patch.dict(os.environ, {"SOPHON_SHELL_TOOLS": value}),
+            ):
+                report = run_headless(
+                    self._spec(completion_checks=0), complete_turn=backend
+                )
+                self.assertEqual(report.status, status)
+                self.assertEqual(report.model_calls, int(status == "completed"))
+                if status == "error":
+                    self.assertIn("SOPHON_SHELL_TOOLS", report.error or "")
+
     def test_unknown_sandbox_profile_is_an_error_before_any_model_call(self) -> None:
         backend = ScriptedBackend([_say("never reached")])
         report = run_headless(
