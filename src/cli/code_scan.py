@@ -23,6 +23,7 @@ class FileCode:
     # Name -> the words of each base class, () for one that is not a plain name.
     classes: dict[str, set[tuple[str, ...]]] = field(default_factory=dict)
     fields: set[str] = field(default_factory=set)  # "Class.name" for its values
+    values: set[str] = field(default_factory=set)  # definitions that are only a value
     imports: dict[str, set[Import]] = field(default_factory=dict)
     # Imports inside a function or class count only there.
     inner: dict[str, dict[str, set[Import]]] = field(default_factory=dict)
@@ -60,6 +61,7 @@ def scan(text: str) -> FileCode | None:
         return None
     code = FileCode()
     parts = [part for node in statements(tree.body) for part in _define(code, node)]
+    code.values -= {part.who for part in parts if part.own_scope} | code.classes.keys()
     for part in parts:
         _import(code, part)
     for part in parts:
@@ -106,6 +108,7 @@ def _define(code: FileCode, node: ast.stmt) -> Iterator[_Part]:
         names = _targets(node)
         for name in names:
             code.definitions.setdefault(name, []).append(span_of(node))
+        code.values.update(names)
         yield _Part(names[0] if names else "", _heads(node))
 
 

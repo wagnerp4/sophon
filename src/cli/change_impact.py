@@ -49,6 +49,7 @@ class Code:
 
     def __init__(self) -> None:
         self._parsed: dict[str, tuple[int, FileCode | None]] = {}
+        self.unread: list[str] = []  # files of the last read() that cannot be parsed
 
     def read(self, top: Path, end: float, changed: Collection[str]) -> tuple[dict[str, FileCode], dict[str, str | None], bool]:  # fmt: skip
         """The code of each file, the text of the changed ones (None: too long), and if
@@ -71,8 +72,13 @@ class Code:
             if path in changed:
                 texts[path] = text if len(text) <= MAX_PARSED_CHARS else None
         self._parsed = parsed
+        self.unread = [path for path, (_, code) in parsed.items() if code is None]
         files = {path: code for path, (_, code) in parsed.items() if code is not None}
         return files, texts, cut or len(python) > _MAX_FILES
+
+    def unread_tests(self) -> list[str]:
+        """The tests that cannot be parsed. One of them could be what leads to a function."""
+        return [path for path in self.unread if is_test_file(path)]
 
 
 @dataclass
@@ -135,9 +141,11 @@ def impact(root: Path, diff: Diff, code: Code | None = None) -> Impact:
     """What the change touches in the project on disk, and what uses that. Raises DiffError."""
     end = time.monotonic() + _MAX_SECONDS
     changed = {name for file in diff.files for name in (file.path, file.old_path)}
-    files, texts, cut = (code or Code()).read(checkout_top(root), end, changed)
+    code = code or Code()
+    files, texts, cut = code.read(checkout_top(root), end, changed)
     found = Impact(cut=cut or diff.cut)
     changes = lay_over(diff, files, texts, found, end)
+    found.unplaced = [*dict.fromkeys([*found.unplaced, *code.unread_tests()])]
     modules = {path.removesuffix(".py") for path in files}
     modules |= {"/".join(path.split("/")[:at]) for path in files for at in range(1, path.count("/") + 1)}  # fmt: skip
     gone_from = [change.gone(modules) for change in changes]
@@ -180,7 +188,8 @@ def impact(root: Path, diff: Diff, code: Code | None = None) -> Impact:
     far = {path for path in far if not is_test(path)}
     found.far = sorted(far - set(uses) - changed)[:MAX_USING_FILES]
     found.cut = found.cut or links.cut or len(uses) > MAX_USING_FILES
-    if not found.cut:  # else a test could be in what is missing
+    # Else a test could be in what is missing.
+    if not found.cut and not any(map(is_test_file, found.unplaced)):
         found.untested = _untested(found, files, links)
     return found
 
@@ -235,6 +244,12 @@ def _is_python(file: FileDiff) -> bool:
 
 def is_test(path: str) -> bool:
     return bool(_TEST.search(path))
+
+
+def is_test_file(path: str) -> bool:
+    """If pytest collects it by its name. Broken files that tests only read are named otherwise."""
+    name = path.rpartition("/")[2]
+    return name.startswith("test_") or name.endswith("_test.py")
 
 
 def _lay_over(file: FileDiff, files: dict[str, FileCode], texts: dict[str, str | None], found: Impact) -> _Change | None:  # fmt: skip
