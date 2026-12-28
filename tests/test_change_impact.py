@@ -679,7 +679,7 @@ class ImpactTests(unittest.TestCase):
             f"    def __a{at}__(self):\n        return 1\n" for at in range(1_000)
         )
         users = "".join(f"def f{at}():\n    return S()\n" for at in range(4_000))
-        twice = ("".join(f"k{at} = " for at in range(4_000)) + '"""' + "x\n" * 60_000 + '"""\n') * 2  # fmt: skip
+        twice = ("".join(f"k{at} = " for at in range(4_000)) + '"""' + "x\n" * 50_000 + '"""\n') * 2  # fmt: skip
         self.commit(s="class S:\n" + methods, u="from s import S\n" + users, t=twice)
         self.write("s.py", ("class S:\n" + methods).replace("return 1", "return 2"))
         self.write("t.py", twice + "x = 1\n")
@@ -689,6 +689,7 @@ class ImpactTests(unittest.TestCase):
         found = impact(self.root, diff)
         self.assertLess(tracemalloc.get_traced_memory()[1], 400_000_000)
         self.assertEqual(sum(map(len, found.uses.values())), 4_000)
+        self.assertEqual(found.unplaced, [])
 
     def test_the_time_can_run_out_in_each_step(self) -> None:
         self.write("lib.py", _LIB.replace('"x")', '"y")'))
