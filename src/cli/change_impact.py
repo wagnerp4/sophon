@@ -13,7 +13,7 @@ import re
 import time
 from collections import defaultdict
 from collections.abc import Collection
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
 from typing import Any
@@ -137,13 +137,7 @@ def impact(root: Path, diff: Diff, code: Code | None = None) -> Impact:
     changed = {name for file in diff.files for name in (file.path, file.old_path)}
     files, texts, cut = (code or Code()).read(checkout_top(root), end, changed)
     found = Impact(cut=cut or diff.cut)
-    changes: list[_Change] = []
-    for file in diff.files:
-        if time.monotonic() > end:
-            found.cut = True
-            break
-        if (change := _lay_over(file, files, texts, found)) is not None:
-            changes.append(change)
+    changes = lay_over(diff, files, texts, found, end)
     modules = {path.removesuffix(".py") for path in files}
     modules |= {"/".join(path.split("/")[:at]) for path in files for at in range(1, path.count("/") + 1)}  # fmt: skip
     gone_from = [change.gone(modules) for change in changes]
@@ -174,7 +168,8 @@ def impact(root: Path, diff: Diff, code: Code | None = None) -> Impact:
                 near.add((path, who))
     for path in sorted(uses)[:MAX_USING_FILES]:
         found.uses[path] = sorted(
-            uses[path], key=lambda use: (not use[2], use[0], use[1])
+            uses[path],
+            key=lambda use: (not found.touched[use[1]], not use[2], use[0], use[1]),
         )
     far: set[str] = set()
     told = {}
@@ -190,18 +185,41 @@ def impact(root: Path, diff: Diff, code: Code | None = None) -> Impact:
     return found
 
 
+def lay_over(
+    diff: Diff,
+    files: dict[str, FileCode],
+    texts: dict[str, str | None],
+    found: Impact,
+    end: float,
+) -> list[_Change]:
+    """Puts files and texts into the state after the change. Found says what did not fit."""
+    changes: list[_Change] = []
+    # New files last: one can take the name of a file that moves.
+    for file in sorted(diff.files, key=lambda file: file.status == "added"):
+        if time.monotonic() > end:
+            found.cut = True
+            break
+        if (change := _lay_over(file, files, texts, found)) is not None:
+            changes.append(change)
+    return changes
+
+
 def _untested(found: Impact, files: dict[str, FileCode], links: Links) -> list[Symbol]:
-    tested = links.reached_from(
-        (path, who)
-        for path in files
-        if is_test(path)
-        for who in ("", *files[path].definitions)
-    )
+    tested = reached_by_tests(files, links)
     return [
         symbol
         for symbol, gone in found.touched.items()
         if not (gone or symbol in tested or is_test(symbol[0]))
     ]
+
+
+def reached_by_tests(files: dict[str, FileCode], links: Links) -> set[Symbol]:
+    return links.reached_from(
+        (path, who)
+        for path in files
+        if is_test(path)
+        for who in ("", *files[path].definitions)
+    )
 
 
 def python_part(diff: Diff) -> Diff:
@@ -223,29 +241,49 @@ def _lay_over(file: FileDiff, files: dict[str, FileCode], texts: dict[str, str |
     """Puts one file as it is after the change into files, and tells it from the one before."""
     if not _is_python(file):
         return None
-    old = file.old_path if file.status == "renamed" else file.path
-    here = file.path if file.path in texts else old
-    lines: list[str] | None = None
-    if here in texts:
-        if (text := texts[here]) is None:
-            found.unplaced.append(file.path)
-            return None
-        lines = [line.removesuffix("\r") for line in text.split("\n")]
-    before, after, fits = _both(file, lines)
-    if file.status == "added":
-        before, after, fits = [], after if lines is None else lines, True
-    elif file.status == "deleted":
-        after = []
+    old = _old_name(file)
+    if (sides := sides_of(file, texts)) is None:
+        found.unplaced.append(file.path)
+        return None
+    before, after, fits = sides
     was, now = scan("\n".join(before)), scan("\n".join(after))
     if not fits or was is None or now is None:
         found.unplaced.append(file.path)
-    if was is None or now is None or (lines is None and not fits):
+    if was is None or now is None or (not fits and not {file.path, old} & texts.keys()):
         return None
     files.pop(old, None)
     texts.pop(old, None)
     if file.status != "deleted":
         files[file.path], texts[file.path] = now, "\n".join(after)
     return _Change(old, file.path, was, now, _texts(was, before), _texts(now, after))
+
+
+def _old_name(file: FileDiff) -> str:
+    return file.old_path if file.status == "renamed" else file.path
+
+
+def sides_of(
+    file: FileDiff, texts: dict[str, str | None]
+) -> tuple[list[str], list[str], bool] | None:
+    """The lines of a file before and after the change, and if the change fits the file here.
+    None: the file is too long."""
+    old = _old_name(file)
+    here = file.path if file.path in texts else old
+    lines: list[str] | None = None
+    if here in texts:
+        if (text := texts[here]) is None:
+            return None
+        lines = lines_of(text)
+    before, after, fits = _both(file, lines)
+    if file.status == "added":
+        # The file here can be another one, which the change moves away.
+        shown = _both(file, None)[1]
+        return [], lines if lines and fits else shown, True
+    return before, [] if file.status == "deleted" else after, fits
+
+
+def lines_of(text: str) -> list[str]:
+    return [line.removesuffix("\r") for line in text.split("\n")]
 
 
 def _touched(
@@ -332,8 +370,9 @@ def _texts(code: FileCode, lines: list[str]) -> dict[str, tuple[str, ...]]:
 
 def _both(file: FileDiff, lines: list[str] | None) -> tuple[list[str], list[str], bool]:
     """The lines before and after the change, and if every part of it was found in the file."""
+    hunks = _without_mark(file.hunks)
     if lines is None:  # it is not here, so there is only what the change shows
-        whole = [line for hunk in file.hunks for line in hunk.lines]
+        whole = [line for hunk in hunks for line in hunk.lines]
         sides = [[line.text for line in whole if line.kind == kind] for kind in "-+"]
         # An empty file counts as not here. The change then shows all of the other side.
         all_shown = not all(sides) and len(whole) == len(sides[0] + sides[1])
@@ -341,7 +380,7 @@ def _both(file: FileDiff, lines: list[str] | None) -> tuple[list[str], list[str]
     spots: dict[str, list[int]] = defaultdict(list)
     for at, text in enumerate(lines):
         spots[text].append(at)
-    placed = [(_place(hunk, lines, spots), hunk) for hunk in file.hunks]
+    placed = [(_place(hunk, lines, spots), hunk) for hunk in hunks]
     fits = all(place is not None for place, _ in placed)
     before, after, done = [], [], 0
     for place, hunk in sorted(((place, hunk) for place, hunk in placed if place), key=lambda item: item[0]):  # fmt: skip
@@ -353,6 +392,16 @@ def _both(file: FileDiff, lines: list[str] | None) -> tuple[list[str], list[str]
         after += lines[done:at] + [line.text for line in hunk.lines if line.kind != "-"]
         done = at + count
     return before + lines[done:], after + lines[done:], fits
+
+
+def _without_mark(hunks: list[Hunk]) -> list[Hunk]:
+    """A file can start with a byte order mark. The text that is read from it has none."""
+    return [
+        replace(hunk, lines=[replace(line, text=line.text.removeprefix("\ufeff")) for line in hunk.lines])
+        if any(line.text.startswith("\ufeff") for line in hunk.lines[:2])
+        else hunk
+        for hunk in hunks
+    ]  # fmt: skip
 
 
 def _start(hunk: Hunk, own: str) -> int:

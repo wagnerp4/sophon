@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import re
 import time
 import unicodedata
@@ -145,11 +146,11 @@ def complexity(text: str, name: str) -> tuple[int, bool]:
     """1 + the decisions in the most complex function, and if that is an estimate."""
     tree = parse(text) if name.lower().endswith(".py") else None
     if tree is not None:
-        return _python_complexity(tree), False
+        return python_complexity(tree), False
     return _estimate(text), True
 
 
-def _python_complexity(tree: ast.Module) -> int:
+def python_complexity(tree: ast.AST) -> int:
     """A function inside another one counts for both."""
     most = 1
     # (node, decisions of each function around it); a list, because the nesting can be deep
@@ -240,7 +241,7 @@ def _bar(value: int, most: int) -> str:
 
 @click.command("map", context_settings={"help_option_names": ["-h", "--help"]})
 @click.argument(
-    "folder", type=click.Path(exists=True, file_okay=False, path_type=Path), default="."
+    "folder", type=click.Path(path_type=Path), default=".", metavar="[PATH]"
 )
 @click.option(
     "--since",
@@ -263,14 +264,38 @@ def _bar(value: int, most: int) -> str:
     type=click.Path(dir_okay=False, writable=True, path_type=Path),
     help="Draw the code as a city into this file.",
 )
+@click.option(
+    "--change",
+    help="With a file: mark what changed (changes, branch, or pr:NUMBER).",
+)
 def map_command(
-    folder: Path, since: str, limit: int, as_json: bool, svg: Path | None
+    folder: Path,
+    since: str,
+    limit: int,
+    as_json: bool,
+    svg: Path | None,
+    change: str | None,
 ) -> None:
-    """Show where the code in FOLDER is large, complex and changed often.
+    """Show where the code in a folder is large, complex and changed often.
+
+    For a Python file: its functions, and how many places in the project use each one.
 
     With --svg every file is a block: its ground is the lines, its height the commits, and its
     color the complexity.
     """
+    if not os.path.isdir(folder):  # unlike Path.is_dir it never raises
+        from cli.code_inside import show
+
+        if svg is not None:
+            raise click.ClickException("--svg draws a folder, not a file")
+        try:
+            return show(folder, change, limit, as_json)
+        except DiffError as exc:
+            raise click.ClickException(str(exc)) from exc
+        except (OSError, RuntimeError) as exc:  # a long name, no access, a link to itself
+            raise click.ClickException(f"cannot read this path: {getattr(exc, 'strerror', None) or exc}") from exc  # fmt: skip
+    if change is not None:
+        raise click.ClickException("--change needs a file")
     try:
         found = read_map(folder.resolve(), since)
     except DiffError as exc:

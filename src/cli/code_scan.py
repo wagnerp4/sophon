@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 MAX_PARSED_CHARS = 300_000  # Python needs minutes and gigabytes for some larger files
 _MAX_WORDS = 8  # of a.b.c...
-_FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 Span = tuple[int, int]  # the first and the last line
 Import = tuple[int, str, str]  # dots before the module, module, name in it or ""
 
@@ -59,7 +59,7 @@ def scan(text: str) -> FileCode | None:
     if tree is None:
         return None
     code = FileCode()
-    parts = [part for node in _statements(tree.body) for part in _define(code, node)]
+    parts = [part for node in statements(tree.body) for part in _define(code, node)]
     for part in parts:
         _import(code, part)
     for part in parts:
@@ -67,7 +67,7 @@ def scan(text: str) -> FileCode | None:
     return code
 
 
-def _statements(body: list[ast.stmt]) -> Iterator[ast.stmt]:
+def statements(body: list[ast.stmt]) -> Iterator[ast.stmt]:
     """The statements of a file or class, also those under an if, try or with."""
     waiting = list(reversed(body))
     while waiting:
@@ -85,19 +85,19 @@ def _statements(body: list[ast.stmt]) -> Iterator[ast.stmt]:
 
 
 def _define(code: FileCode, node: ast.stmt) -> Iterator[_Part]:
-    if isinstance(node, _FUNCTIONS):
-        code.definitions.setdefault(node.name, []).append(_span(node))
+    if isinstance(node, FUNCTIONS):
+        code.definitions.setdefault(node.name, []).append(span_of(node))
         yield _Part(node.name, [node], own_scope=True)
     elif isinstance(node, ast.ClassDef):
-        code.definitions.setdefault(node.name, []).append(_span(node))
+        code.definitions.setdefault(node.name, []).append(span_of(node))
         code.classes.setdefault(node.name, set()).update(map(_base, node.bases))
         if node.decorator_list:  # @dataclass and others can write it
             code.fields.add(f"{node.name}.__init__")
         yield _Part(node.name, [*node.bases, *node.keywords, *node.decorator_list])
-        for part in _statements(node.body):
-            if isinstance(part, _FUNCTIONS):
+        for part in statements(node.body):
+            if isinstance(part, FUNCTIONS):
                 name = f"{node.name}.{part.name}"
-                code.definitions.setdefault(name, []).append(_span(part))
+                code.definitions.setdefault(name, []).append(span_of(part))
                 yield _Part(name, [part], own_scope=True, owner=node.name)
             else:
                 code.fields.update(f"{node.name}.{name}" for name in _targets(part))
@@ -105,7 +105,7 @@ def _define(code: FileCode, node: ast.stmt) -> Iterator[_Part]:
     else:
         names = _targets(node)
         for name in names:
-            code.definitions.setdefault(name, []).append(_span(node))
+            code.definitions.setdefault(name, []).append(span_of(node))
         yield _Part(names[0] if names else "", _heads(node))
 
 
@@ -149,7 +149,7 @@ def _heads(node: ast.stmt) -> list[ast.AST]:
     return [node]
 
 
-def _span(node: ast.stmt) -> Span:
+def span_of(node: ast.stmt) -> Span:
     above = [at.lineno for at in getattr(node, "decorator_list", [])]
     return min([node.lineno, *above]), node.end_lineno or node.lineno
 
@@ -174,7 +174,7 @@ def _import(code: FileCode, part: _Part) -> None:
 
 def _use(code: FileCode, part: _Part) -> None:
     me = ""
-    if part.owner and isinstance(method := part.nodes[0], _FUNCTIONS):
+    if part.owner and isinstance(method := part.nodes[0], FUNCTIONS):
         first = [*method.args.posonlyargs, *method.args.args][:1]
         me = first[0].arg if first and first[0].arg in ("self", "cls") else ""
     # Each with the names that mean something else where it stands.
@@ -182,7 +182,7 @@ def _use(code: FileCode, part: _Part) -> None:
     waiting = [(node, frozenset()) for node in part.nodes]
     while waiting:
         node, local = waiting.pop()
-        if isinstance(node, (*_FUNCTIONS, ast.Lambda)):
+        if isinstance(node, (*FUNCTIONS, ast.Lambda)):
             inside = _inside(node, local)
             body = [node.body] if isinstance(node, ast.Lambda) else node.body
             waiting += [(child, inside) for child in body]
@@ -239,7 +239,7 @@ def _inside(function: ast.AST, local: frozenset[str]) -> frozenset[str]:
     waiting = list(body) if isinstance(body, list) else [body]
     while waiting:
         node = waiting.pop()
-        if isinstance(node, (*_FUNCTIONS, ast.ClassDef)):
+        if isinstance(node, (*FUNCTIONS, ast.ClassDef)):
             names.add(node.name)
             continue
         if isinstance(node, ast.Lambda):

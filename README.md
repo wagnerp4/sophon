@@ -67,6 +67,7 @@ Every block is a file. Its ground is the lines, its height how often it changed,
 ```bash
 uv run sophon-cli map ~/path/to/your/project                  # the files to look at first
 uv run sophon-cli map ~/path/to/your/project --svg city.svg   # this picture
+uv run sophon-cli map ~/path/to/your/project/src/app.py        # the functions of a file, and how often they are used
 ```
 
 In the app, the **Map** tab shows this city for your project. Turn it, zoom in, ask about a file, or light up what a pull request changes, see what uses the changed code, and click through to the diff.

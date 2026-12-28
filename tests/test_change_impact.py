@@ -25,7 +25,14 @@ from cli.change_impact import Code, as_data, as_lines, impact
 from cli.code_links import Links
 from cli.code_scan import scan
 from cli.serve.engine import ChatSessionEngine
-from integrations.git_diff import Diff, FileDiff, Hunk, Line, parse_diff
+from integrations.git_diff import (
+    Diff,
+    FileDiff,
+    Hunk,
+    Line,
+    parse_diff,
+    uncommitted,
+)
 
 _LIB = """import os
 
@@ -362,6 +369,33 @@ class ImpactTests(unittest.TestCase):
         self.assertEqual(
             self.uses(found), {"lib.py:Store.fetch_all uses Store.pick (gone)"}
         )
+
+    def test_a_new_file_takes_the_name_of_one_that_moves(self) -> None:
+        moved = _LIB.replace('"x")', '"y")')
+        user = (self.root / "use.py").read_text(encoding="utf-8").replace("from lib", "from core")  # fmt: skip
+        (self.root / "lib.py").unlink()
+        self.write("core.py", moved)
+        self.write("use.py", user)
+        self.git("add", "-A")
+        diff = self.git("diff", "HEAD", "--find-renames")
+        self.git("reset", "-q", "--hard")
+        new = [Line("+", "def fresh(): return 1", None, 1)]
+        files = [FileDiff("lib.py", "added", hunks=[Hunk("", new)])]
+        files += parse_diff(diff).files
+        found = as_data(impact(self.root, Diff(files, False)))
+        self.assertEqual(found["unplaced"], [])
+        self.assertIn("use.py:first uses load", self.uses(found))
+        self.assertIn("tests/test_lib.py:test_save uses save (gone)", self.uses(found))
+
+    def test_what_uses_removed_code_comes_first(self) -> None:
+        self.write("use.py", "from lib import load, save\n\ndef a():\n    load(1)\n\ndef z():\n    save(1)\n")  # fmt: skip
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "two")
+        self.write("lib.py", _LIB.replace("return text", "return [text]").replace("def save", "def store"))  # fmt: skip
+        calls = as_data(impact(self.root, uncommitted(self.root)))["uses"]
+        calls = next(use["calls"] for use in calls if use["path"] == "use.py")
+        self.assertEqual([(call[1], call[4]) for call in calls][-1], ("load", False))
+        self.assertEqual(calls[0][1:2] + calls[0][4:], ["save", True])
 
     def test_a_removed_constant_and_a_new_file(self) -> None:
         found = self.both_ways(("LIMIT = 3\n", ""))
