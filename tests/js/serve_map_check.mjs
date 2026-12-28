@@ -105,7 +105,7 @@ assert.equal(mapSummary([file("a", 1)], true), "1 file, 1 line. Not everything w
     children: [], hidden: false, disabled: false, style: {}, attributes: {}, text: "",
     append(...items) { this.children.push(...items); },
     appendChild(item) { this.children.push(item); return item; },
-    replaceChildren(...items) { this.children = items; },
+    replaceChildren(...items) { this.children = items; this.scrollTop = 0; },
     contains(item) { return Boolean(item) && this.children.some((row) => row === item || row.children.includes(item)); },
     focus() { document.activeElement = this; },
     get firstChild() { return this.children[0]; },
