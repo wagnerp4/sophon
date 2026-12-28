@@ -106,6 +106,8 @@ assert.equal(mapSummary([file("a", 1)], true), "1 file, 1 line. Not everything w
     append(...items) { this.children.push(...items); },
     appendChild(item) { this.children.push(item); return item; },
     replaceChildren(...items) { this.children = items; },
+    contains(item) { return Boolean(item) && this.children.some((row) => row === item || row.children.includes(item)); },
+    focus() { document.activeElement = this; },
     get firstChild() { return this.children[0]; },
     set textContent(value) { this.children = []; this.text = value; },
     get textContent() { return this.text + this.children.map((item) => item.textContent).join(""); },
@@ -215,7 +217,7 @@ async function changesInTheView({ page, node, canvas, answers, opened, reported,
   const plain = document.getElementById;
   document.getElementById = (id) => (id === "menu" ? page.menu || null : plain(id));
   const create = document.createElement;
-  document.createElement = () => Object.assign(create(), { focus() {}, querySelector: () => null, contains: () => false });
+  document.createElement = () => Object.assign(create(), { querySelector: () => null });
 
   const change = (path, added = 1) => ({ path, old_path: "", added, removed: 0, status: "changed", note: "", hunks: [] });
   // The low changed file stands behind a tower, in a folder of the checkout.
@@ -283,6 +285,69 @@ async function changesInTheView({ page, node, canvas, answers, opened, reported,
   map.show("/work/other");
   assert.equal(answers.length, before);
   assert.equal(page["map-files"].textContent, "Nothing changed here.");
+  // The list read again keeps the focus and its place.
+  map.give("/work/other", "changes", data);
+  page["map-files"].children[1].firstChild.focus();
+  page["map-files"].scrollTop = 30;
+  map.give("/work/other", "changes", { ...data });
+  assert.equal(document.activeElement, page["map-files"].children[1].firstChild);
+  assert.equal(page["map-files"].scrollTop, 30);
+  // A choice that is still being read is what Refresh and coming back to the tab ask for, and
+  // "No changes" takes it back.
+  menu(2);
+  map.show("/work/other");
+  assert.equal(answers.at(-1).path, "review?source=branch");
+  page["map-reload"]["on click"]();
+  assert.equal(answers.at(-1).path, "review?source=branch");
+  answers.at(-2).resolve({ ...found, folder: "src", files });
+  menu(0);
+  answers.at(-1).resolve(data);
+  await settle();
+  assert.equal(page["map-source"].textContent, "Show changes");
+  menu(2);
+  const late = answers.at(-1);
+  menu(0);
+  late.reject(new Error("late"));
+  await settle();
+  assert.deepEqual(reported, []);
+  menu(2);
+  map.show("/work/another"); // an answer about the other project comes too late
+  answers.at(-2).resolve(data);
+  answers.at(-1).resolve({ ...found, folder: "src", files });
+  await settle();
+  assert.equal(page["map-source"].textContent, "Show changes");
+  map.show("/work/other");
+  answers.at(-1).resolve({ ...found, folder: "src", files });
+  await settle();
+  // Local changes that were handed over are read again the next time.
+  before = answers.length;
+  map.give("/work/other", "changes", data);
+  map.show("/work/other");
+  map.show("/work/other");
+  assert.equal(answers.length, before + 1);
+  // The pull request menu does not open for someone who went on to something else.
+  for (const away of [() => { page["map-source"].offsetParent = null; }, () => { document.activeElement = { id: "message" }; }, () => {}]) {
+    page["map-source"].offsetParent = {};
+    menu(3);
+    document.activeElement = null;
+    away();
+    answers.at(-1).resolve({ pulls: [{ number: 7, title: "T", author: "a", base: "main", draft: false }] });
+    await settle();
+    assert.equal(Boolean(page.menu), away.toString() === "() => {}");
+  }
+  page.menu = undefined;
+  // The names stand on the largest changes, and a file that is not drawn is outside the city.
+  const many = Array.from({ length: MAX_BLOCKS + 1 }, (_, at) => [`f${at}.py`, at ? 9000 : 1, 1, 1, false]);
+  map.give("/work/other", "pr:8", { ...data, files: Array.from({ length: 9 }, (_, at) => change(`f${at}.py`, 10 + at)) });
+  page["map-reload"]["on click"]();
+  answers.at(-2).resolve({ ...found, folder: "", files: many });
+  await settle();
+  assert.match(page["map-sum"].textContent, /1 not in the city/);
+  assert.equal(page["map-files"].children[0].firstChild.className, "outside");
+  spots.clear();
+  canvas["on keydown"]({ key: "+", preventDefault() {} });
+  assert.ok(spots.has("f8.py") && !spots.has("f1.py"));
+
   // An error is told, and the colors come back. So they do for "No changes" and another project.
   page["map-reload"]["on click"]();
   answers.at(-2).resolve({ ...found, folder: "src", files });

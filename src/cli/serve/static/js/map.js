@@ -69,7 +69,9 @@ export function createMap({ get, ask, open, report }) {
   let folder = "";
   let cut = false;
   let source = ""; // whose changes light up, "" for none
+  let wanted = ""; // the source chosen last; its changes may still be on their way
   let changed = null; // what the engine said about them
+  let listed = null; // whose files the list shows
   let lit = new Map();
   let asking = 0; // which reading of the changes is the latest
   let given = false; // the Review view handed over what it shows
@@ -114,6 +116,7 @@ export function createMap({ get, ask, open, report }) {
 
   async function readChanges(next) {
     const turn = (asking += 1);
+    wanted = next;
     if (!next) return light("", null);
     $("map-source").textContent = "Reading the changes…";
     try {
@@ -127,7 +130,7 @@ export function createMap({ get, ask, open, report }) {
   }
 
   function light(next, data) {
-    [source, changed] = [next, data];
+    [source, wanted, changed] = [next, next, data];
     $("map-source").textContent = data ? showHidden(data.title) : "Show changes";
     $("map-by-color").hidden = Boolean(data);
     $("map-by-change").hidden = !data;
@@ -135,7 +138,7 @@ export function createMap({ get, ask, open, report }) {
   }
 
   function relight() {
-    lit = changed ? litBy(changed.files, files, folder) : new Map();
+    lit = changed ? litBy(changed.files, city ? city.blocks.map((block) => block.file) : [], folder) : new Map();
     $("map-sum").textContent = !files.length ? "" : changed ? changesSummary(changed, lit) : mapSummary(files, cut);
     list();
     pick(picked);
@@ -169,7 +172,17 @@ export function createMap({ get, ask, open, report }) {
       row.appendChild(open);
       return row;
     });
-    $("map-files").replaceChildren(...rows);
+    fillList(rows);
+  }
+
+  // The same list read again keeps its place and the focus.
+  function fillList(rows) {
+    const box = $("map-files");
+    const [top, title] = [listed === source ? box.scrollTop : 0, box.contains(document.activeElement) ? document.activeElement.title : null];
+    box.replaceChildren(...rows);
+    box.scrollTop = top;
+    listed = source;
+    if (title !== null) rows.find((row) => row.firstChild.title === title)?.firstChild.focus();
   }
 
   function listChanges() {
@@ -187,7 +200,7 @@ export function createMap({ get, ask, open, report }) {
       row.appendChild(show);
       return row;
     });
-    $("map-files").replaceChildren(...(rows.length ? rows : [el("li", "muted", "Nothing changed here.")]));
+    fillList(rows.length ? rows : [el("li", "muted", "Nothing changed here.")]);
   }
 
   function mark(file) {
@@ -379,15 +392,15 @@ export function createMap({ get, ask, open, report }) {
     start() {
       listen($("map-canvas"));
       $("map-source").addEventListener("click", () => {
-        const none = { value: "", label: "No changes", detail: "Color shows the complexity.", current: !source };
-        sourceMenu({ button: $("map-source"), title: "Which changes light up", current: source, first: [none], get, choose: readChanges, report });
+        const none = { value: "", label: "No changes", detail: "Color shows the complexity.", current: !wanted };
+        sourceMenu({ button: $("map-source"), title: "Which changes light up", current: wanted, first: [none], get, choose: readChanges, report });
       });
       $("map-above").addEventListener("click", () => change(look.pitch === ABOVE ? firstLook() : { ...firstLook(), yaw: 0, pitch: ABOVE }));
       $("map-in").addEventListener("click", () => change(zoomed(look, 1.4)));
       $("map-out").addEventListener("click", () => change(zoomed(look, 1 / 1.4)));
       $("map-reload").addEventListener("click", () => {
         load();
-        if (source) readChanges(source);
+        if (wanted) readChanges(wanted);
       });
       $("map-ask").addEventListener("click", () => {
         if (picked) ask(question(picked.path));
@@ -409,7 +422,7 @@ export function createMap({ get, ask, open, report }) {
     // Reads the code once for a project; Refresh reads it again. Local changes are read each time.
     show(root) {
       enter(root);
-      if (source && !given && !source.startsWith("pr:")) readChanges(source);
+      if (wanted && !given && !(wanted === source && source.startsWith("pr:"))) readChanges(wanted);
       given = false;
       if (!files) load();
       else draw();

@@ -2,6 +2,7 @@
 // column, and the button that asks the model to review it. Diffs can come from strangers, so all
 // of their text goes in as text, with hidden characters made visible.
 
+import { ApiError } from "./api.js";
 import { closeMenu, openMenu } from "./controls.js";
 import { el, showHidden } from "./render.js";
 
@@ -35,7 +36,9 @@ export function sourceMenu({ button, title, current, first = [], get, choose, re
     if (next !== PULLS) return choose(next);
     try {
       const { pulls } = await get(PULLS);
-      if (!pulls.length) return report(new Error("This repo has no open pull requests."));
+      if (!pulls.length) return report(new ApiError(200, "This repo has no open pull requests."));
+      // Whoever left the view, typed on or opened another menu meanwhile must not be interrupted.
+      if (button.offsetParent === null || document.activeElement?.id === "message" || document.getElementById("menu")) return;
       openMenu(button, "Open pull requests", pullRows(pulls, current), choose);
     } catch (error) {
       report(error);
@@ -228,7 +231,7 @@ export function createReview({ get, ask, onMap, report }) {
     // Takes changes that were read already, for the next time the view opens.
     give(root, next, found) {
       loading += 1; // an answer that is still on its way comes too late
-      [project, source, data, given] = [root || null, next, found, true];
+      [project, source, data, given] = [root || project, next, found, true];
       render("");
     },
     reveal(at) {
