@@ -12,6 +12,7 @@ import copy
 import re
 import time
 from collections import defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -49,8 +50,8 @@ class Code:
     def __init__(self) -> None:
         self._parsed: dict[str, tuple[int, FileCode | None]] = {}
 
-    def read(self, top: Path, end: float) -> tuple[dict[str, FileCode], dict[str, list[str]], bool]:  # fmt: skip
-        """The code and the lines of each file, and if there is more."""
+    def read(self, top: Path, end: float, changed: Collection[str]) -> tuple[dict[str, FileCode], dict[str, list[str]], bool]:  # fmt: skip
+        """The code of each file, the lines of the changed ones, and if there is more."""
         from cli.code_map import read_texts
 
         names, cut = git_names(
@@ -66,7 +67,8 @@ class Code:
             before = self._parsed.get(path)
             same = before is not None and before[0] == hash(text)
             parsed[path] = before if same else (hash(text), scan(text))
-            lines[path] = [line.removesuffix("\r") for line in text.split("\n")]
+            if path in changed:
+                lines[path] = [line.removesuffix("\r") for line in text.split("\n")]
         self._parsed = parsed
         files = {path: code for path, (_, code) in parsed.items() if code is not None}
         return files, lines, cut or len(python) > _MAX_FILES
@@ -131,7 +133,8 @@ class _Change:
 def impact(root: Path, diff: Diff, code: Code | None = None) -> Impact:
     """What the change touches in the project on disk, and what uses that. Raises DiffError."""
     end = time.monotonic() + _MAX_SECONDS
-    files, lines, cut = (code or Code()).read(checkout_top(root), end)
+    changed = {name for file in diff.files for name in (file.path, file.old_path)}
+    files, lines, cut = (code or Code()).read(checkout_top(root), end, changed)
     found = Impact(cut=cut or diff.cut)
     changes: list[_Change] = []
     for file in diff.files:
@@ -152,10 +155,10 @@ def impact(root: Path, diff: Diff, code: Code | None = None) -> Impact:
     written = {symbol for change in changes for symbol in change.written()}
     written |= found.touched.keys()
     near: set[Symbol] = set()
-    told: set[Symbol] = set()
+    told: dict[Symbol, int] = {}
     uses: dict[str, list[tuple[str, Symbol, bool]]] = defaultdict(list)
-    # What is removed first, because users of a class are given for one of its methods only.
-    for symbol, is_gone in sorted(found.touched.items(), key=lambda item: not item[1]):
+    # The most telling first, because users of a class are given for a few of its methods only.
+    for symbol, is_gone in sorted(found.touched.items(), key=lambda item: (not _makes_objects(item[0][1]), not item[1])):  # fmt: skip
         if links.late():
             break
         users = links.users_of(symbol, told)
@@ -172,9 +175,8 @@ def impact(root: Path, diff: Diff, code: Code | None = None) -> Impact:
         found.uses[path] = sorted(
             uses[path], key=lambda use: (not use[2], use[0], use[1])
         )
-    changed = {name for file in diff.files for name in (file.path, file.old_path)}
     far: set[str] = set()
-    told = set()
+    told = {}
     for symbol in near:
         if links.late():
             break
@@ -279,12 +281,17 @@ def _touched(
     return touched
 
 
+def _makes_objects(name: str) -> bool:
+    return name.endswith((".__init__", ".__new__"))
+
+
 def _still_there(change: _Change, name: str, links: Links) -> bool:
     """If a name can still be used, though the file does not define or import it any more."""
     owner, _, method = name.rpartition(".")
     if owner:
         return (
             name in change.after.fields
+            or (method in dir(object) and not _makes_objects(name))
             or f"{owner}.__getattr__" in change.after.definitions
             or links.may_inherit((change.new, owner), method)
         )

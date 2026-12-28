@@ -21,6 +21,7 @@ _MAX_MEANINGS = 5  # of one imported name
 _PLAIN = frozenset(
     {"object", "ABC", "Protocol", "Generic"}
 )  # bases without methods of use
+_MAX_SPECIAL = 5  # methods like __init__ of one class that list all its users
 _MAX_OWNERS = 20  # classes with a method of the same name
 # Methods that every string, list, file and so on has say nothing about whose they are.
 _COMMON = frozenset(
@@ -354,16 +355,16 @@ class Links:
         return found
 
     def users_of(
-        self, symbol: Symbol, told: set[Symbol] | None = None
+        self, symbol: Symbol, told: dict[Symbol, int] | None = None
     ) -> dict[Symbol, bool]:
         """Who uses it. Python calls methods like __init__ itself, for whoever uses the class.
-        told: the classes whose users were given for another method, so they are left out."""
+        told: for how many methods the users of a class were given already; a few are enough."""
         found = dict(self.users.get(symbol, {}))
         path, name = symbol
         owner = (path, name.split(".")[0])
-        if _is_called_by_python(name) and (told is None or owner not in told):
-            if told is not None:
-                told.add(owner)
+        told = {} if told is None else told
+        if _is_called_by_python(name) and told.get(owner, 0) < _MAX_SPECIAL:
+            told[owner] = told.get(owner, 0) + 1
             for user, sure in self.users.get(owner, {}).items():
                 if user != symbol:
                     found[user] = found.get(user, False) or sure

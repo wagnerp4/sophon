@@ -661,18 +661,36 @@ class ImpactTests(unittest.TestCase):
         diff.cut = False
         with unittest.mock.patch("cli.change_impact.MAX_USING_FILES", 0):
             self.assertTrue(impact(self.root, diff).cut)
-        files, lines, _ = Code().read(self.root, math.inf)
+        files, lines, _ = Code().read(self.root, math.inf, {"lib.py"})
         read = types.SimpleNamespace(read=lambda *_: (files, lines, False))
         for code in (None, read):  # the time is up while reading, or after it
             with unittest.mock.patch("cli.change_impact._MAX_SECONDS", -1):
                 found = impact(self.root, diff, code)  # type: ignore[arg-type]
             self.assertEqual((found.cut, found.untested, found.uses), (True, [], {}))
 
-    def test_a_removed_method_comes_before_a_changed_one(self) -> None:
+    def test_methods_that_python_calls_itself(self) -> None:
+        init, one = "    def __init__(self, a):\n        pass\n", "        return 1\n"
+        many = "".join(f"    def __m{at}__(self):\n{one}" for at in range(8))
+        text = "class S:\n" + many + init + "    def __repr__(self):\n" + one
+        self.commit(s=text, u="from s import S\n\n\ndef f():\n    S(1)\n")
+        wider = init.replace("a)", "a, b)")
+        found = self.whole({"s.py": "class S:\n" + wider + "    b = 1\n"})
+        used = self.uses(found)
+        self.assertIn("u.py:f uses S.__init__", used)
+        self.assertEqual(sum("gone" in use for use in used), 4)
+        for old, wanted in ((init, " (gone)"), ("    def __repr__(self):\n" + one, "")):  # fmt: skip
+            found = self.whole({"s.py": text.replace(old, "")})
+            name = old.split("def ")[1].split("(")[0]
+            self.assertEqual(self.uses(found), {f"u.py:f uses S.{name}{wanted}"})
+
+    def test_a_removed_and_a_changed_method(self) -> None:
         body = "class S:\n    def __init__(self):\n        self.a = 1\n\n"
         self.commit(s=body + "    def __call__(self):\n        return 1\n", u="from s import S\n\n\ndef f():\n    S()()\n")  # fmt: skip
         found = self.whole({"s.py": body.replace("1", "2")})
-        self.assertEqual(self.uses(found), {"u.py:f uses S.__call__ (gone)"})
+        self.assertEqual(
+            self.uses(found),
+            {"u.py:f uses S.__call__ (gone)", "u.py:f uses S.__init__"},
+        )
 
     def test_many_methods_and_users_do_not_multiply(self) -> None:
         methods = "".join(
@@ -688,13 +706,13 @@ class ImpactTests(unittest.TestCase):
         self.addCleanup(tracemalloc.stop)
         found = impact(self.root, diff)
         self.assertLess(tracemalloc.get_traced_memory()[1], 400_000_000)
-        self.assertEqual(sum(map(len, found.uses.values())), 4_000)
+        self.assertEqual(sum(map(len, found.uses.values())), 5 * 4_000)
         self.assertEqual(found.unplaced, [])
 
     def test_the_time_can_run_out_in_each_step(self) -> None:
         self.write("lib.py", _LIB.replace('"x")', '"y")'))
         diff = parse_diff(self.git("diff", "HEAD"))
-        files, lines, _ = Code().read(self.root, math.inf)
+        files, lines, _ = Code().read(self.root, math.inf, {"lib.py"})
         for early, late in ((0.0, 9.0), (9.0, 0.0)):  # when linking, when comparing
             code = types.SimpleNamespace(read=lambda *_: (dict(files), dict(lines), False))  # fmt: skip
             ticks = iter([0.0])
@@ -756,9 +774,10 @@ class ImpactTests(unittest.TestCase):
 
     def test_code_is_read_again_only_when_it_changed(self) -> None:
         code = Code()
-        first = code.read(self.root, math.inf)[0]
+        first = code.read(self.root, math.inf, ())[0]
         self.write("use.py", "x = 1\n")
-        again = code.read(self.root, math.inf)[0]
+        again, lines, _ = code.read(self.root, math.inf, {"use.py"})
+        self.assertEqual(list(lines), ["use.py"])
         self.assertIs(first["lib.py"], again["lib.py"])
         self.assertEqual(list(again["use.py"].definitions), ["x"])
 
