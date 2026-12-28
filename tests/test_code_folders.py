@@ -319,6 +319,26 @@ class MoveTest(Project):
                     self.git("reset", "-q", "--hard")
                     self.git("clean", "-qfd")
 
+    def test_a_file_takes_its_whole_circle_to_a_folder_that_stood_alone(self) -> None:
+        self.write("src/low/m.py", "from app.main import main\n\n\ndef m():\n    main()\n")  # fmt: skip
+        self.write("src/app/m.py", "from low.m import m\n\nm()\n")
+        self.write("src/far/x.py", "def x():\n    pass\n")
+        self.write("src/ring/x.py", "from ring2.y import y\n\n\ndef x():\n    y()\n")
+        self.write("src/ring2/y.py", "def y():\n    from ring.x import x\n    x()\n")
+        self.commit()
+        # Alone, in another circle, and new: a new folder only gets what was there.
+        for to, wanted in (("far", 1), ("ring", 1), ("fresh", 0)):
+            for staged in (True, False):
+                with self.subTest(to=to, staged=staged):
+                    self.move({"src/low/m.py": f"src/{to}/m.py"}, {"low.m": f"{to}.m"})
+                    if not staged:
+                        self.git("reset", "-q")
+                    new = self.new(self.change())
+                    self.assertEqual(len(new), wanted)
+                    self.assertTrue(all({to, "app"} == set(at[1:]) for at in new), new)
+                    self.git("reset", "-q", "--hard")
+                    self.git("clean", "-qfd")
+
     def test_a_file_that_gets_another_name_and_folder(self) -> None:
         self.write("src/low/t.py", "from app.main import main\n\n\ndef t():\n    main()\n")  # fmt: skip
         self.write("src/app/t.py", "from low.t import t\n\nt()\n")
@@ -492,6 +512,12 @@ class OrderTest(unittest.TestCase):
                 self.assertTrue(named & (after - before))
             made += bool(new)
         self.assertGreater(made, 300)
+
+    def test_the_new_arrow_is_named_also_when_its_code_was_in_a_circle(self) -> None:
+        links = unittest.mock.Mock(late=lambda: False)
+        moved = {("b", "a")}
+        arrows = self.arrows({("a", "b"): 1, ("b", "a"): 5})
+        self.assertEqual(_closing(arrows, moved, moved, links), moved)
 
     def test_few_uses_go_backwards(self) -> None:
         """Beside the best order of all, which a small project allows to try."""

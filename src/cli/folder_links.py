@@ -89,6 +89,8 @@ class News:
         there, was_there = _parts(files), _parts(before.files)
         for folder, arrows in after.items():
             old: set[Pair] = set()  # in a circle already
+            circles = _circles(all_ways.get(folder, ()))
+            circle = {name: at for at, names in enumerate(circles) for name in names}
             fresh: set[Pair] = set()
             for pair, places in arrows.items():
                 if links.late():
@@ -96,7 +98,12 @@ class News:
                 way = (folder, pair)
                 came = {at for place in places for at in self._came_from(place)}
                 known = way in self._was
-                if not circular.isdisjoint({way} if known else came):
+                # A file can take its circle along. For a folder that was there without it, or in
+                # another one, that is new; a folder that is new itself only got the code.
+                together = pair[0] in circle and circle[pair[0]] == circle.get(pair[1])
+                both = all(_path_of(folder, name) in was_there for name in pair)
+                past = {way} if known else came if together or not both else set()
+                if not circular.isdisjoint(past):
                     old.add(pair)
                 if not known and not any(
                     _is_renamed(at, way, there, was_there) for at in came
@@ -131,11 +138,15 @@ def _parts(files: Iterable[str]) -> set[str]:
     return found
 
 
+def _path_of(folder: str, unit: str) -> str:
+    """A unit as _parts() writes it."""
+    return f"{folder}/{unit}".lstrip("/") if unit else f"{folder}/"
+
+
 def _is_renamed(old: Way, new: Way, there: set[str], was_there: set[str]) -> bool:
     """If both ends of an arrow are what they were, or only got another name or place."""
     for name, now in zip(old[1], new[1], strict=True):
-        one = f"{old[0]}/{name}".lstrip("/") if name else f"{old[0]}/"
-        two = f"{new[0]}/{now}".lstrip("/") if now else f"{new[0]}/"
+        one, two = _path_of(old[0], name), _path_of(new[0], now)
         if one != two and (one in there or two in was_there):
             return False
     return True
