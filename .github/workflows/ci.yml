@@ -1,10 +1,12 @@
 name: ci
 
-# Light repo checks: what runs without the project's heavy dependencies (torch, textual,
-# huggingface_hub). The full suite stays a local G3 step: `uv run --extra tui --with pytest pytest -q`.
-# Tools are pinned, and UV_EXCLUDE_NEWER freezes everything else uv resolves (pytest's
-# dependencies, the setuptools that builds the wheel), so a new PyPI release cannot turn
-# every PR red. Bump them on purpose. The runner image and apt's bubblewrap still move.
+# The repo checks and the full test suite, on Linux. Python packages come in the versions of uv.lock,
+# except torch: its build for the processor, because the CUDA libraries are gigabytes that no test
+# uses. Tools are pinned, and UV_EXCLUDE_NEWER freezes what else uv resolves (pytest's
+# dependencies, the setuptools that builds the wheel), so a new PyPI release cannot turn every PR
+# red. Bump them on purpose. The runner image, apt's bubblewrap and the setuptools that builds the
+# one locked package without a wheel (proxy-tools) still move. Only the packages from the lock are
+# checked by hash.
 
 on:
   pull_request:
@@ -26,7 +28,7 @@ env:
 jobs:
   checks:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,7 +39,9 @@ jobs:
         with:
           version: "0.13.9"
           enable-cache: true
-          cache-dependency-glob: .github/workflows/ci.yml
+          cache-dependency-glob: |
+            .github/workflows/ci.yml
+            uv.lock
 
       - name: Sandbox tools
         run: |
@@ -60,19 +64,25 @@ jobs:
           xargs -0 -r uvx "$RUFF" check -- < "$RUNNER_TEMP/new"
           xargs -0 -r uvx "$RUFF" format --check -- < "$RUNNER_TEMP/new"
 
-      - name: Tests without heavy dependencies
-        # These modules need torch, textual, huggingface_hub, httpx, rich or click at import.
-        run: >-
-          uv run --no-project --python "$(cat .python-version)"
-          --with pytest==9.2.0 --with pyyaml==6.0.3 --with python-dotenv==1.2.4
-          pytest -q -rs tests
-          --ignore=tests/test_download_token_resume.py
-          --ignore=tests/test_huggingface_key.py
-          --ignore=tests/test_keybinds_policy.py
-          --ignore=tests/test_launch_dir.py
-          --ignore=tests/test_rules_session.py
-          --ignore=tests/test_sandbox_wiring.py
-          --ignore=tests/test_session_header.py
+      - name: Packages
+        run: |
+          uv venv --python "$(cat .python-version)"
+          uv pip install --no-deps -e .
+          uv export --frozen --quiet --extra tui --extra app --no-emit-project \
+            --no-emit-package torch --no-emit-package torchvision -o "$RUNNER_TEMP/locked"
+          # A lock entry is its first line and the hashes below it.
+          awk '/^[^ #]/ { skip = /^(cuda-|nvidia-cu|nvidia-nccl|nvidia-nvjitlink|nvidia-nvshmem|nvidia-nvtx|triton)/ } !skip' \
+            "$RUNNER_TEMP/locked" > "$RUNNER_TEMP/packages"
+          version() { awk -v name="$1" '$0 == "name = \"" name "\"" { getline; if (/\+/) { gsub(/version = |"|\+.*/, ""); print; exit } }' uv.lock; } # the one for Linux
+          export UV_NO_CONFIG=1 # or pyproject's override of transformers replaces the locked version
+          # The lock already fixes these versions; some are newer than the date above.
+          env -u UV_EXCLUDE_NEWER uv pip install --no-deps --require-hashes -r "$RUNNER_TEMP/packages"
+          env -u UV_EXCLUDE_NEWER uv pip install --no-deps --index-url https://download.pytorch.org/whl/cpu \
+            "torch==$(version torch)+cpu" "torchvision==$(version torchvision)+cpu"
+          uv pip install pytest==9.2.0 pytest-xdist==3.8.0
+
+      - name: Tests
+        run: .venv/bin/python -m pytest -q -rs -n auto --dist loadfile tests
 
       - name: Wheel builds
         run: uv build --wheel -o dist
