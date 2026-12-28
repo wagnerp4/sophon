@@ -229,7 +229,7 @@ def _execute_read(state: object, arguments: dict[str, Any]) -> str:
         if kind := document_kind(path):
             return truncate_text(read_document(path, kind, arguments.get("page")))
         if what := not_text(path):
-            return f"error: {path} is {what}, not text, so it cannot be read here"
+            return f"error: {path} is {what}, so it cannot be read as text"
         text = current_file_text(state, path)
     except (OSError, ValueError) as exc:
         return f"error: {exc}"

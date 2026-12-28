@@ -15,6 +15,8 @@ _OFFICE = {
     **dict.fromkeys((".pptx", ".pptm", ".ppsx", ".ppsm", ".potx", ".potm"), "PowerPoint"),
 }  # fmt: skip
 _ZIP, _LEGACY = b"PK\x03\x04", b"\xd0\xcf\x11\xe0"
+_UTF_16 = (b"\xff\xfe", b"\xfe\xff")
+_WORDS = (b"GIF8", b"ID3", b"fLaC", b"OggS")  # a text can start with these too
 _STARTS = (
     (b"\x89PNG", "an image"),
     (b"\xff\xd8\xff", "an image"),
@@ -59,8 +61,10 @@ def not_text(path: Path) -> str | None:
     """What the file is, when it is not text. None: it is, or it cannot be opened."""
     head = _head(path)
     for start, name in _STARTS:
-        if head.startswith(start):
+        if head.startswith(start) and (start not in _WORDS or b"\0" in head):
             return name
     if head[:4] == b"RIFF" and head[8:12] in (b"WEBP", b"WAVE"):
         return "an image" if head[8:12] == b"WEBP" else "an audio file"
+    if head.startswith(_UTF_16):
+        return "in UTF-16 and not in UTF-8"
     return "a binary file" if b"\0" in head else None

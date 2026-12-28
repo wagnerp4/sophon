@@ -38,8 +38,8 @@ SOPHON_SKILL_TOOLS=1
 
 It reads Word, Excel and PowerPoint files (`.docx`, `.xlsx`, `.pptx` and their macro and template forms) the same way, without any extra: in parts of about 11,000 characters, in a process of its own with the same limits. Macros are never run.
 
-- **Word:** paragraphs, headings, lists and tables, then footnotes and comments. Headers, footers and pictures are left out, and so is hidden text, which is said.
-- **Excel:** every sheet, hidden ones marked, each row with its number and ` | ` between the cells. Dates and times are written out, other number formats are not: 12.5% is `0.125`. A formula shows its last result. Charts and cell comments are left out.
+- **Word:** paragraphs, headings, lists and tables, then footnotes and comments. Headers, footers and pictures are left out, and so are deleted and moved-away text of tracked changes and hidden text; that text was hidden is said. A cell over several columns is followed by empty ones, so that each value stays in its column. A sign from a picture font shows as `�`.
+- **Excel:** every sheet, hidden ones marked, each row with its number and ` | ` between the cells. Dates and times are written out, other number formats are not: 12.5% is `0.125`. A formula shows its last result, or itself when no program has worked it out yet. Charts and cell comments are left out.
 - **PowerPoint:** the text and speaker notes of each slide, hidden ones marked. Pictures, charts and SmartArt are left out.
 
 The old formats (`.doc`, `.xls`, `.ppt`), files with a password and other binary files are refused with a reason instead of being shown as unreadable characters.

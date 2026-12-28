@@ -45,7 +45,11 @@ def office(parts: dict[str, str | bytes], packed: int = zipfile.ZIP_DEFLATED) ->
     return out.getvalue()
 
 
+STYLES = "<w:styles>" + "".join(f'<w:style w:styleId="{at}"><w:name w:val="{name}"/></w:style>' for at, name in (("Title", "Title"), ("Heading2", "heading 2"), ("berschrift1", "heading 1"), ("Titre3", "heading 3"), ("Bul", "List Bullet"), ("ListParagraph", "List Paragraph"))) + "</w:styles>"  # fmt: skip
+
+
 def word(body: str, **more: str) -> bytes:
+    more = {"styles": STYLES, **more}
     links = rels(**{name: (name, f"{name}.xml") for name in more})
     return office({"word/document.xml": f'<w:document xmlns:w="w"><w:body>{body}</w:body></w:document>', "word/_rels/document.xml.rels": links, **{f"word/{name}.xml": text for name, text in more.items()}})  # fmt: skip
 
@@ -106,13 +110,22 @@ class WordTests(_Folder):
     def test_paragraphs_headings_and_lists(self) -> None:
         said = self.lines(
             p("Report", '<w:pStyle w:val="Title"/>')
-            + p("Costs", '<w:pStyle w:val="Heading2"/><w:numPr/>')
+            + p(
+                "Costs",
+                '<w:pStyle w:val="Heading2"/><w:numPr><w:numId w:val="3"/></w:numPr>',
+            )
             + p("Kosten", '<w:pStyle w:val="berschrift1"/>')
-            + p("one", "<w:numPr/>")
+            + p("Trois", '<w:pStyle w:val="Titre3"/>')
+            + p("one", '<w:numPr><w:numId w:val="1"/></w:numPr>')
+            + p("two", '<w:pStyle w:val="Bul"/>')
+            + p(
+                "no",
+                '<w:pStyle w:val="ListParagraph"/><w:numPr><w:numId w:val="0"/></w:numPr>',
+            )
             + p("")
             + "<w:p><w:r><w:t>a</w:t><w:tab/><w:t>b</w:t><w:br/><w:t>c &amp; é</w:t></w:r></w:p>"
         )
-        self.assertEqual(said, ["a.docx (Word, text only)", "# Report", "## Costs", "# Kosten", "- one", "a\tb", "c & é"])  # fmt: skip
+        self.assertEqual(said, ["a.docx (Word, text only)", "# Report", "## Costs", "# Kosten", "### Trois", "- one", "- two", "no", "a\tb", "c & é"])  # fmt: skip
 
     def test_a_table_and_one_inside_it(self) -> None:
         def row(*cells: str) -> str:
@@ -121,6 +134,47 @@ class WordTests(_Folder):
         inner = f"<w:tbl>{row(p('x'), p('y'))}</w:tbl>"
         said = self.lines(f"<w:tbl>{row(p('a') + p('b'), p(''), p('c'))}{row(inner, p('d'), p('e'))}</w:tbl>{p('after')}")  # fmt: skip
         self.assertEqual(said[1:], ["a / b |  | c", "x | y | d | e", "after"])
+
+    def test_signs_that_are_tags(self) -> None:
+        said = self.lines('<w:p><w:r><w:t>2020</w:t><w:noBreakHyphen/><w:t>2024, </w:t><w:noBreakHyphen/><w:t>5</w:t><w:ptab/><w:sym w:font="Wingdings" w:char="F0E0"/><w:t>b</w:t></w:r></w:p>')  # fmt: skip
+        self.assertEqual(said[1:], ["2020-2024, -5\t\ufffdb"])
+
+    def test_tracked_changes_show_the_text_as_it_is_now(self) -> None:
+        run = "<w:r><w:t>{}</w:t></w:r>"
+        said = self.lines(
+            f"<w:p><w:moveFrom>{run.format('Clause')}</w:moveFrom></w:p><w:p><w:moveTo>{run.format('Clause')}</w:moveTo></w:p>"
+            + p("seen", run="<w:rPrChange><w:rPr><w:vanish/></w:rPr></w:rPrChange>")
+            + p("body", '<w:pPrChange><w:pPr><w:pStyle w:val="Title"/></w:pPr></w:pPrChange>')
+            + "<w:p><w:del><w:r><w:noBreakHyphen/></w:r></w:del></w:p>"
+        )  # fmt: skip
+        self.assertEqual(said[1:], ["Clause", "seen", "body"])
+
+    def test_cells_over_several_columns_keep_the_others_in_place(self) -> None:
+        def cell(text: str, wide: str = "") -> str:
+            return f"<w:tc><w:tcPr>{wide}</w:tcPr>{p(text)}</w:tc>"
+
+        def table(row: str) -> str:
+            return f"<w:tbl><w:tr>{row}</w:tr></w:tbl>"
+
+        two = '<w:gridSpan w:val="2"/>'
+        for row, wanted in (
+            (cell("Total", two) + cell("119"), "Total |  | 119"),
+            ('<w:trPr><w:gridBefore w:val="2"/></w:trPr>' + cell("119"), " |  | 119"),
+            (f"<w:tc><w:tcPr>{two}</w:tcPr>{table(cell('in', two) + cell('x'))}</w:tc>" + cell("y"), "in | | x |  | y"),
+        ):  # fmt: skip
+            self.assertEqual(self.lines(table(row))[1:], [wanted])
+
+    def test_a_text_box_leaves_the_paragraph_around_it_alone(self) -> None:
+        said = self.lines(f'<w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>He</w:t><w:txbxContent>{p("box")}</w:txbxContent><w:t>ad</w:t></w:r></w:p>')  # fmt: skip
+        self.assertEqual(said[1:], ["box", "# Head"])
+
+    def test_hidden_text_stays_hidden_after_a_line_break(self) -> None:
+        said = self.lines("<w:p><w:r><w:rPr><w:vanish/></w:rPr><w:t>one</w:t><w:br/><w:t>two</w:t></w:r></w:p>")  # fmt: skip
+        self.assertEqual(said[1:], ["(text that the file hides is left out)"])
+
+    def test_how_a_word_is_said_is_left_out(self) -> None:
+        said = self.lines("<w:p><w:r><w:ruby><w:rt><w:r><w:t>kana</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>KANJI</w:t></w:r></w:rubyBase></w:ruby></w:r></w:p>")  # fmt: skip
+        self.assertEqual(said[1:], ["KANJI"])
 
     def test_what_the_file_hides_or_deleted_or_says_twice(self) -> None:
         said = self.lines(
@@ -133,8 +187,8 @@ class WordTests(_Folder):
         self.assertEqual(said[1:], ["seen", "new", "box", "(text that the file hides is left out)"])  # fmt: skip
 
     def test_notes_and_comments_stand_at_the_end(self) -> None:
-        said = self.lines(p("text"), footnotes=f"<w:footnotes>{p('foot')}</w:footnotes>", comments=f"<w:comments>{p('why?')}</w:comments>")  # fmt: skip
-        self.assertEqual(said[1:], ["text", "--- footnotes ---", "foot", "--- comments ---", "why?"])  # fmt: skip
+        said = self.lines(p("text"), footnotes=f"<w:footnotes>{p('foot')}</w:footnotes>", endnotes=f"<w:endnotes>{p('end')}</w:endnotes>", comments=f"<w:comments>{p('why?')}</w:comments>")  # fmt: skip
+        self.assertEqual(said[1:], ["text", "--- footnotes ---", "foot", "--- endnotes ---", "end", "--- comments ---", "why?"])  # fmt: skip
 
     def test_a_long_file_is_read_in_parts_and_nothing_is_lost(self) -> None:
         words = [f"w{at}" for at in range(9000)]
@@ -174,6 +228,16 @@ class ExcelTests(_Folder):
             "--- sheet Empty ---", "(no cells with text; a chart has none)",
             "--- sheet Old (hidden) ---", "(no cells with text; a chart has none)",
         ])  # fmt: skip
+
+    def test_formulas_without_a_result(self) -> None:
+        said = self.lines({"S": '<row><c t="str"><f>IF(B1="","",B1)</f><v></v></c><c><f t="shared" si="0">B1</f></c><c><f t="shared" si="0"/></c></row>'})  # fmt: skip
+        self.assertEqual(
+            said[-1], "1 |  | =B1 | =(as in a cell before it, no result yet)"
+        )
+
+    def test_how_a_word_is_said_is_left_out(self) -> None:
+        said = self.lines({"S": '<row><c t="inlineStr"><is><t>KANJI</t><rPh sb="0"><t>kana</t></rPh></is></c><c><v>5</v></c></row>'})  # fmt: skip
+        self.assertEqual(said[-1], "1 | KANJI | 5")
 
     def test_dates_times_and_hours(self) -> None:
         styles = (
@@ -216,6 +280,10 @@ class PowerPointTests(_Folder):
 
 
 class RefusedTests(_Folder):
+    def test_the_font_for_signs_is_no_sign(self) -> None:
+        text = '<a:p><a:r><a:rPr><a:sym typeface="Wingdings"/></a:rPr><a:t>x</a:t></a:r></a:p>'
+        self.assertEqual(self.read("a.pptx", slides(text)).split("\n")[-1], "x")
+
     def test_what_cannot_be_read_says_why(self) -> None:
         good = word(p("x"))
         locked = bytearray(good)
@@ -245,6 +313,9 @@ class RefusedTests(_Folder):
         bomb = '<!DOCTYPE x [<!ENTITY a "aaaa">]><w:document xmlns:w="w"><w:body><w:p><w:r><w:t>&a;</w:t></w:r></w:p></w:body></w:document>'
         for text in (bomb, bomb.encode("utf-16")):
             self.assertIn("never writes", self.read("a.docx", office({"word/document.xml": text})))  # fmt: skip
+        links = rels(f=("footnotes", "f.xml")).replace("/>", ' TargetMode="External"/>')
+        outside = office({"word/document.xml": f"<document><body>{p('x')}</body></document>", "word/_rels/document.xml.rels": links, "word/f.xml": f"<footnotes>{p('no')}</footnotes>"})  # fmt: skip
+        self.assertNotIn("no", self.read("a.docx", outside).split("\n"))
         with (
             mock.patch.object(office_text, "MAX_UNPACKED", 1000),
             self.assertRaisesRegex(office_text.OfficeError, "unpacks to more"),
@@ -259,6 +330,25 @@ class RefusedTests(_Folder):
                 (word("<w:tr><w:tc>" * 20 + "</w:tc></w:tr>" * 20), "never writes"),
                 (word(p("x" * 51)), "never writes"),
                 (excel({"S": ""}, many), "too large"),
+                (
+                    word(f"<w:tr><w:tc>{p('x' * 40)}{p('x' * 40)}" + "</w:tc></w:tr>"),
+                    "never writes",
+                ),
+                (
+                    excel(
+                        {
+                            "S": f"<row><c><v>{'1' * 30}</v></c><c><v>{'1' * 30}</v></c></row>"
+                        }
+                    ),
+                    "a row",
+                ),
+                (
+                    excel(
+                        {"S": '<row><c t="s"><v>0</v></c><c t="s"><v>0</v></c></row>'},
+                        f"<si><t>{'x' * 30}</t></si>",
+                    ),
+                    "a row",
+                ),
             ):
                 self.assertIn(reason, str(office_text._child(data, 1, 900)["error"]))
             fine = word("".join(p("x" * 40) for _ in range(5)))
@@ -266,6 +356,17 @@ class RefusedTests(_Folder):
             for part in (1, 2):
                 text = str(office_text._child(fine, part, 100)["text"])
                 self.assertTrue(40 <= len(text) <= 100, text)
+        for name, most, data in (
+            ("_MAX_CELLS", 3, word("<w:tr>" + "<w:tc/>" * 4 + "</w:tr>")),
+            ("_MAX_LISTED", 9, excel({}, book="<sheet/>" * 10)),
+            ("_MAX_LISTED", 9, excel({"S": ""}, styles="<cellXfs>" + "<xf/>" * 10 + "</cellXfs>")),
+            ("_MAX_LISTED", 1, slides(a("x"), a("y"))),
+            ("_MAX_STRING_CHARS", 20, excel({"S": ""}, "<si><t>" + "x" * 21 + "</t></si>")),
+            ("_MAX_TAG", 200_000, word("<!--" + "x" * 300_000 + "-->" + p("x"))),
+        ):  # fmt: skip
+            self.assertIn("text", office_text._child(data, 1, 900), name)
+            with mock.patch.object(office_text, name, most):
+                self.assertIn("error", office_text._child(data, 1, 900), name)
         with mock.patch.object(office_text, "_MAX_COLUMNS", 3):
             found = office_text._child(excel({"S": "<row>" + "<c><v>1</v></c>" * 9 + "</row>"}), 1, 900)  # fmt: skip
             self.assertIn("1 | 1 | 1 | 1", str(found["text"]))
@@ -279,6 +380,10 @@ class RefusedTests(_Folder):
             excel({"S": rows}, "<si><t>a</t></si>", '<cellXfs><xf numFmtId="14"/></cellXfs>'),
             slides(a("one"), notes=a("n")),
         ]  # fmt: skip
+        odd = office_text._child(
+            excel({"S": "<row><c><v><c>1</c></v></c></row>"}), 1, 900
+        )
+        self.assertIn("text", odd)
         words = [b"<", b">", b"/", b"w:tc", b"</w:tr>", b"\0", b"-1", b"9" * 20, b"&#0;", b"r1", b""]  # fmt: skip
         answers = 0
         for _ in range(1500):
@@ -327,17 +432,31 @@ class KindTests(_Folder):
         for data, what in (
             (b"\x89PNG\r\n\x1a\n\0", "an image"),
             (b"RIFF\0\0\0\0WEBPVP8 ", "an image"),
-            (b"ID3\x04", "an audio file"),
+            (b"ID3\x04\0", "an audio file"),
+            (b"GIF89a\x01\0", "an image"),
+            (b"\xff\xd8\xff\xe0", "an image"),
+            (b"\x1f\x8b\x08", "a packed file"),
+            ("a,b".encode("utf-16"), "in UTF-16 and not in UTF-8"),
             (b"PK\x03\x04\0", "a ZIP archive"),
             (b"\x7fELF\0", "a binary file"),
         ):
             path = self.file("a.bin", data)
             self.assertEqual(not_text(path), what)
-            self.assertIn(f"is {what}, not text", self.read("a.bin", data))
+            self.assertIn(
+                f"is {what}, so it cannot be read as text", self.read("a.bin", data)
+            )
             said = execute_editor_tool(self.state, "editor_propose_edit", {"path": "a.bin", "content": "x"})  # fmt: skip
             self.assertIn("cannot be edited as text", said)
             self.assertEqual(path.read_bytes(), data)
-        for data in (b"", b"text", "Grüße".encode("latin-1"), "é".encode()):
+            self.assertIn("path only", build_message_with_attachments("x", [self.file("a.txt", data)]))  # fmt: skip
+        for data in (
+            b"",
+            b"text",
+            b"ID3,ID4",
+            b"GIF89a is a format",
+            "Grüße".encode("latin-1"),
+            "é".encode(),
+        ):
             self.assertIsNone(not_text(self.file("a.txt", data)))
         self.assertIsNone(not_text(self.root))
         self.assertIsNone(not_text(self.root / "missing"))

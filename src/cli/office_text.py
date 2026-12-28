@@ -24,11 +24,21 @@ MAX_UNPACKED = 200 * 1024 * 1024  # of all the parts that are read
 _MAX_DEPTH = 500
 _MAX_PARAGRAPH = 5_000_000
 _MAX_STRINGS = 3_000_000
+_MAX_STRING_CHARS = 50_000_000  # of all of them
 _MAX_COLUMNS = 16_384  # as many as Excel has
+_MAX_CELLS = 1_000  # of one row in Word or PowerPoint, which allow far fewer
+_MAX_SPAN = 100
+_MAX_LISTED = 100_000  # sheets, slides, styles or links
+_MAX_TAG = 32 * 1024 * 1024
 _CHUNK = 64 * 1024
 _MAX_GAP = 20  # empty cells in a row that are written as such
 _NUMBER_FORMATS_OF_DATES = {*range(14, 23), *range(27, 37), *range(45, 48), *range(50, 59)}  # fmt: skip
 _LEGACY = b"\xd0\xcf\x11\xe0"
+
+# Text for old programs that is there twice, what tracked changes took away, how a word is said.
+_LEFT_OUT = frozenset({"Fallback", "del", "moveFrom", "rt"})
+# Signs that Word writes as a tag. A "sym" is a picture from a font, with no letter of its own.
+_SIGNS = {"tab": "\t", "ptab": "\t", "br": "\n", "cr": "\n", "noBreakHyphen": "-", "sym": "\N{REPLACEMENT CHARACTER}"}  # fmt: skip
 
 _ODD = "the file holds something Office never writes"
 
@@ -103,11 +113,11 @@ class _Archive:
         parser = expat.ParserCreate()
         parser.buffer_text = True
         parser.StartDoctypeDeclHandler = _no_doctype
-        depth = 0
+        depth = quiet = 0
 
         def opened(tag: str, attrs: Attrs) -> None:
-            nonlocal depth
-            depth += 1
+            nonlocal depth, quiet
+            depth, quiet = depth + 1, 0
             if depth > _MAX_DEPTH:
                 raise OfficeError(_ODD)
             # Both names of an attribute, because two can differ in the namespace only.
@@ -115,17 +125,25 @@ class _Archive:
             start(_local(tag), {**named, **attrs})
 
         def closed(tag: str) -> None:
-            nonlocal depth
-            depth -= 1
+            nonlocal depth, quiet
+            depth, quiet = depth - 1, 0
             end(_local(tag))
 
+        def said(piece: str) -> None:
+            nonlocal quiet
+            quiet = 0
+            text(piece)
+
         parser.StartElementHandler, parser.EndElementHandler = opened, closed
-        parser.CharacterDataHandler = text
+        parser.CharacterDataHandler = said
         with self._zip.open(info) as part:
             while piece := part.read(_CHUNK):
                 self._left -= len(piece)
                 if self._left < 0:
                     raise OfficeError(f"the file unpacks to more than {MAX_UNPACKED // (1024 * 1024)} MB")  # fmt: skip
+                quiet += len(piece)  # since the last tag or text ended
+                if quiet > _MAX_TAG:
+                    raise OfficeError(_ODD)
                 parser.Parse(piece)
                 yield
         parser.Parse(b"", True)
@@ -146,6 +164,8 @@ class _Archive:
                 target = posixpath.normpath(posixpath.join("/", folder, attrs.get("Target", "")))  # fmt: skip
                 kind = attrs.get("Type", "").rpartition("/")[2]
                 found[attrs.get("Id", "")] = kind, target.lstrip("/")
+                if len(found) > _MAX_LISTED:
+                    raise OfficeError(_ODD)
 
         if self.has(rels):
             self.read(rels, start)
@@ -163,50 +183,55 @@ def _local(tag: str) -> str:
 class _Text:
     """Gathers paragraphs and tables, which Word and PowerPoint write alike."""
 
-    def __init__(self) -> None:
+    def __init__(self, styles: dict[str, str] | None = None) -> None:
         self.done: list[str] = []
         self.hidden = False  # if some text was left out because the file hides it
+        self._styles = styles or {}  # style -> what stands before its paragraphs
         self._line: list[str] = []
         self._prefix = ""
-        self._size = 0  # of the paragraph so far
+        # A text box stands in a paragraph and has paragraphs of its own.
+        self._around: list[tuple[list[str], str, list[str], bool, bool]] = []
+        self._size = 0  # of the open paragraphs
         self._cells: list[list[list[str]]] = []  # of each open row: cells of paragraphs
+        self._held = 0  # characters in those
+        self._spans: list[int] = []  # how many columns each open cell is wide
         self._in_text = 0
         self._skip = 0
         self._run: list[str] = []
+        self._in_run = False
         self._vanish = False
 
     def start(self, tag: str, attrs: Attrs) -> None:
-        if self._skip or tag == "Fallback" or (tag == "fld" and attrs.get("type") == "slidenum"):  # fmt: skip
-            self._skip += (
-                1  # the same again for old programs, or only the number of the slide
-            )
+        if self._skip or tag in _LEFT_OUT or tag.endswith("PrChange") or (tag == "fld" and attrs.get("type") == "slidenum"):  # fmt: skip
+            self._skip += 1
         elif tag == "t":
             self._in_text += 1
         elif tag == "r":
-            self._run, self._vanish = [], False
+            self._run, self._vanish, self._in_run = [], False, True
         elif tag == "vanish":
             self._vanish = attrs.get("val", "1") not in ("0", "false", "off")
-        elif tag == "tab":
-            self._run.append("\t")
-        elif tag in ("br", "cr"):
-            self._run.append("\n")
+        elif tag in _SIGNS and (
+            tag != "sym" or "char" in attrs
+        ):  # else it names a font
+            self._put(_SIGNS[tag])
         elif tag == "p":
-            self._end_paragraph()
+            self._around.append((self._line, self._prefix, self._run, self._in_run, self._vanish))  # fmt: skip
+            self._line, self._prefix, self._run = [], "", []
+            self._in_run = self._vanish = False
         elif tag == "pStyle":
-            # The German Word drops the first letter of its own name for it.
-            if match := re.fullmatch(
-                r"(?i)(?:heading|ü?berschrift) ?([1-6])", attrs.get("val", "")
-            ):
-                self._prefix = "#" * int(match[1]) + " "
-            elif attrs.get("val", "").lower() in ("title", "titel"):
-                self._prefix = "# "
-        elif tag == "numPr":
+            self._prefix = self._styles.get(attrs.get("val", ""), "")
+        elif tag == "numId" and attrs.get("val") != "0":  # 0 takes the number away
             self._prefix = self._prefix or "- "
         elif tag == "tr":
-            self._end_paragraph()
             self._cells.append([])
         elif tag == "tc" and self._cells:
-            self._cells[-1].append([])
+            self._cell()
+            self._spans.append(1)
+        elif tag == "gridSpan" and self._spans:
+            self._spans[-1] = min(_number(attrs.get("val"), 1), _MAX_SPAN)
+        elif tag == "gridBefore" and self._cells:
+            for _ in range(min(_number(attrs.get("val"), 0), _MAX_SPAN)):
+                self._cell()
 
     def end(self, tag: str) -> None:
         if self._skip:
@@ -215,25 +240,39 @@ class _Text:
             self._in_text -= 1
         elif tag in ("r", "fld"):
             self._end_run()
-        elif tag == "br":
+            self._in_run = False
+        elif tag == "br" and not self._in_run:
             self._end_run()  # PowerPoint has it beside the runs
-        elif tag in ("p", "txBody", "body") or tag == "tc":
+        elif tag == "p":
             self._end_paragraph()
+        elif tag == "tc" and self._spans:
+            for _ in range(self._spans.pop() - 1):
+                self._cell()
         elif tag == "tr" and self._cells:
             row = [" / ".join(cell) for cell in self._cells.pop()]
             if any(row):
                 self._add(" | ".join(row))
+            if not self._cells:
+                self._held = 0
 
     def text(self, text: str) -> None:
         if self._in_text and not self._skip:
-            self._run.append(text)
-            self._size += len(text)
-            if self._size > _MAX_PARAGRAPH:
-                raise OfficeError(_ODD)
+            self._put(text)
 
     def take(self) -> list[str]:
         done, self.done = self.done, []
         return done
+
+    def _put(self, text: str) -> None:
+        self._run.append(text)
+        self._size += len(text)
+        if self._size > _MAX_PARAGRAPH:
+            raise OfficeError(_ODD)
+
+    def _cell(self) -> None:
+        self._cells[-1].append([])
+        if len(self._cells[-1]) > _MAX_CELLS:
+            raise OfficeError(_ODD)
 
     def _end_run(self) -> None:
         if self._vanish and "".join(self._run).strip():
@@ -247,17 +286,46 @@ class _Text:
         text = "".join(self._line).strip()
         if text:
             self._add(self._prefix + text)
-        self._line, self._prefix, self._size = [], "", 0
+        self._line, self._prefix, self._run, self._in_run, self._vanish = self._around.pop()  # fmt: skip
+        if not self._around:
+            self._size = 0
 
     def _add(self, text: str) -> None:
         if self._cells and self._cells[-1]:
+            # Each table around it copies the text once more.
+            self._held += len(text)
+            if self._held > _MAX_PARAGRAPH:
+                raise OfficeError(_ODD)
             self._cells[-1][-1].append(" ".join(text.split()))
         else:
             self.done.append(text)
 
 
-def _paragraphs(archive: _Archive, name: str, heading: str) -> Iterator[Line]:
-    found = _Text()
+def _paragraph_styles(archive: _Archive, name: str) -> dict[str, str]:
+    """What stands before the paragraphs of a style. Each language has its own ids for the
+    headings, but Word always writes the English name beside them."""
+    found: dict[str, str] = {}
+    style = [""]
+
+    def start(tag: str, attrs: Attrs) -> None:
+        if tag == "style":
+            style[0] = attrs.get("styleId", "")
+        elif tag == "name" and style[0] and len(found) < _MAX_LISTED:
+            said = attrs.get("val", "").lower()
+            if match := re.fullmatch(r"heading ([1-9])", said):
+                found[style[0]] = "#" * min(int(match[1]), 6) + " "
+            elif said == "title":
+                found[style[0]] = "# "
+            elif re.fullmatch(r"list (bullet|number)( [2-5])?", said):
+                found[style[0]] = "- "
+
+    if archive.has(name):
+        archive.read(name, start)
+    return found
+
+
+def _paragraphs(archive: _Archive, name: str, heading: str, styles: dict[str, str] | None = None) -> Iterator[Line]:  # fmt: skip
+    found = _Text(styles)
     for _ in archive.walk(name, found.start, found.end, found.text):
         yield from ((heading, text) for text in found.take())
     if found.hidden:
@@ -266,11 +334,12 @@ def _paragraphs(archive: _Archive, name: str, heading: str) -> Iterator[Line]:
 
 def _word(archive: _Archive, main: str) -> tuple[str, Iterator[Line]]:
     def lines() -> Iterator[Line]:
-        yield from _paragraphs(archive, main, "")
         linked = dict(archive.links(main).values())
+        styles = _paragraph_styles(archive, linked.get("styles", ""))
+        yield from _paragraphs(archive, main, "", styles)
         for kind in ("footnotes", "endnotes", "comments"):
             if archive.has(linked.get(kind, "")):
-                yield from _paragraphs(archive, linked[kind], kind)
+                yield from _paragraphs(archive, linked[kind], kind, styles)
 
     return "", lines()
 
@@ -282,7 +351,9 @@ def _powerpoint(archive: _Archive, main: str) -> tuple[str, Iterator[Line]]:
     def start(tag: str, attrs: Attrs) -> None:
         # It has an id of its own and, in some namespace, the id of the link.
         if tag == "sldId":
-            slides.extend(links[value][1] for value in attrs.values() if value in links)
+            slides.extend({links[value][1]: None for value in attrs.values() if value in links})  # fmt: skip
+            if len(slides) > _MAX_LISTED:
+                raise OfficeError(_ODD)
 
     archive.read(main, start)
 
@@ -323,6 +394,8 @@ def _excel(archive: _Archive, main: str) -> tuple[str, Iterator[Line]]:
         elif tag == "sheet":
             name = attrs.get("name", "") + ("" if attrs.get("state", "visible") == "visible" else " (hidden)")  # fmt: skip
             sheets.append((f"sheet {name}", links.get(attrs.get("id", ""), ("", ""))[1]))  # fmt: skip
+            if len(sheets) > _MAX_LISTED:
+                raise OfficeError("the workbook is too large")
 
     archive.read(main, start)
     names = linked.get("sharedStrings", ""), linked.get("styles", "")
@@ -349,6 +422,7 @@ def _shared_strings(archive: _Archive, name: str) -> list[str]:
     found: list[str] = []
     state = {"text": False, "skip": False}
     parts: list[str] = []
+    size = [0]
 
     def start(tag: str, _attrs: Attrs) -> None:
         if tag == "si":
@@ -368,7 +442,14 @@ def _shared_strings(archive: _Archive, name: str) -> list[str]:
         elif tag == "t":
             state["text"] = False
 
-    archive.read(name, start, end, lambda text: parts.append(text) if state["text"] else None)  # fmt: skip
+    def text(piece: str) -> None:
+        if state["text"]:
+            parts.append(piece)
+            size[0] += len(piece)
+            if size[0] > _MAX_STRING_CHARS:
+                raise OfficeError("the workbook is too large")
+
+    archive.read(name, start, end, text)
     return found
 
 
@@ -387,6 +468,8 @@ def _date_styles(archive: _Archive, name: str) -> dict[int, str]:
             inside[0] = True
         elif tag == "xf" and inside[0]:
             styles.append(_number(attrs.get("numFmtId")))
+        if max(len(styles), len(own)) > _MAX_LISTED:
+            raise OfficeError("the workbook is too large")
 
     def end(tag: str) -> None:
         if tag == "cellXfs":
@@ -410,31 +493,45 @@ class _Rows:
         self._cell: Attrs = {}
         self._inside = ""
         self._found: dict[str, list[str]] = {}
+        self._said = False  # inside how a Japanese word is said, beside the word
+        self._size = 0  # of the row so far
 
     def start(self, tag: str, attrs: Attrs) -> None:
         if tag == "row":
             self._row = _number(attrs.get("r"), self._row + 1)
-            self._cells, self._column = [], 0
+            self._cells, self._column, self._size = [], 0, 0
         elif tag == "c":
             self._cell, self._found = attrs, {}
             letters = re.match(r"[A-Za-z]{1,3}", attrs.get("r", ""))
             self._column = _column(letters[0]) if letters else self._column + 1
-        elif tag in ("v", "t", "f"):
+        elif tag == "rPh":
+            self._said = True
+        elif tag in ("v", "t", "f") and not self._said:
             self._inside = tag
+            self._found.setdefault(tag, [])
 
     def end(self, tag: str) -> None:
         if tag == "row":
             self._end_row()
         elif tag == "c":
             text = " ".join(self._value().split())
+            self._grow(len(text))
             if text and len(self._cells) < _MAX_COLUMNS:
                 self._cells.append((self._column, text))
+        elif tag == "rPh":
+            self._said = False
         elif tag in ("v", "t", "f"):
             self._inside = ""
 
     def text(self, text: str) -> None:
         if self._inside:
+            self._grow(len(text))
             self._found.setdefault(self._inside, []).append(text)
+
+    def _grow(self, size: int) -> None:
+        self._size += size
+        if self._size > _MAX_PARAGRAPH:
+            raise OfficeError("a row of the workbook is too large")
 
     def take(self) -> list[str]:
         done, self._done = self._done, []
@@ -457,8 +554,11 @@ class _Rows:
         value, kind = "".join(self._found.get("v", [])), self._cell.get("t", "n")
         if kind == "inlineStr":
             return "".join(self._found.get("t", []))
-        if not value and "f" in self._found:
-            return "=" + "".join(self._found["f"])  # no program has worked it out yet
+        if (
+            not value and "f" in self._found and kind != "str"
+        ):  # "str": the result is no text
+            # No program has worked it out yet. One that is filled down stands in its first cell only.
+            return "=" + ("".join(self._found["f"]) or "(as in a cell before it, no result yet)")  # fmt: skip
         if kind == "s":
             at = _number(value, -1)
             return self._shared[at] if 0 <= at < len(self._shared) else ""
