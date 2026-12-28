@@ -13,7 +13,7 @@ import re
 import time
 from collections import defaultdict
 from collections.abc import Collection
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
 from typing import Any
@@ -370,16 +370,17 @@ def _texts(code: FileCode, lines: list[str]) -> dict[str, tuple[str, ...]]:
 
 def _both(file: FileDiff, lines: list[str] | None) -> tuple[list[str], list[str], bool]:
     """The lines before and after the change, and if every part of it was found in the file."""
+    hunks = _without_mark(file.hunks)
     if lines is None:  # it is not here, so there is only what the change shows
-        whole = [line for hunk in file.hunks for line in hunk.lines]
+        whole = [line for hunk in hunks for line in hunk.lines]
         sides = [[line.text for line in whole if line.kind == kind] for kind in "-+"]
         # An empty file counts as not here. The change then shows all of the other side.
-        all_shown = not all(sides) and len(whole) == len(sides[0] + sides[1])
+        all_shown = bool(whole) and not all(sides) and len(whole) == len(sides[0] + sides[1])
         return sides[0], sides[1], all_shown
     spots: dict[str, list[int]] = defaultdict(list)
     for at, text in enumerate(lines):
         spots[text].append(at)
-    placed = [(_place(hunk, lines, spots), hunk) for hunk in file.hunks]
+    placed = [(_place(hunk, lines, spots), hunk) for hunk in hunks]
     fits = all(place is not None for place, _ in placed)
     before, after, done = [], [], 0
     for place, hunk in sorted(((place, hunk) for place, hunk in placed if place), key=lambda item: item[0]):  # fmt: skip
@@ -391,6 +392,16 @@ def _both(file: FileDiff, lines: list[str] | None) -> tuple[list[str], list[str]
         after += lines[done:at] + [line.text for line in hunk.lines if line.kind != "-"]
         done = at + count
     return before + lines[done:], after + lines[done:], fits
+
+
+def _without_mark(hunks: list[Hunk]) -> list[Hunk]:
+    """A file can start with a byte order mark. The text that is read from it has none."""
+    return [
+        replace(hunk, lines=[replace(line, text=line.text.removeprefix("\ufeff")) for line in hunk.lines])
+        if any(line.text.startswith("\ufeff") for line in hunk.lines[:2])
+        else hunk
+        for hunk in hunks
+    ]  # fmt: skip
 
 
 def _start(hunk: Hunk, own: str) -> int:

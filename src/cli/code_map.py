@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import re
 import time
 import unicodedata
@@ -282,9 +283,7 @@ def map_command(
     With --svg every file is a block: its ground is the lines, its height the commits, and its
     color the complexity.
     """
-    if not folder.exists() and change is None:
-        raise click.BadParameter(f"{plain(str(folder))} does not exist.")
-    if not folder.is_dir():
+    if not os.path.isdir(folder):  # unlike Path.is_dir it never raises
         from cli.code_inside import show
 
         if svg is not None:
@@ -293,6 +292,8 @@ def map_command(
             return show(folder, change, limit, as_json)
         except DiffError as exc:
             raise click.ClickException(str(exc)) from exc
+        except (OSError, RuntimeError) as exc:  # a long name, no access, a link to itself
+            raise click.ClickException(f"cannot read this path: {getattr(exc, 'strerror', None) or exc}") from exc  # fmt: skip
     if change is not None:
         raise click.ClickException("--change needs a file")
     try:

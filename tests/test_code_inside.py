@@ -21,7 +21,15 @@ from cli import code_inside
 from cli.code_inside import Inside, Part, as_data, as_lines, look_inside
 from cli.code_map import map_command
 from cli.serve.engine import ChatSessionEngine
-from integrations.git_diff import Diff, DiffError, FileDiff, Hunk, Line, parse_diff
+from integrations.git_diff import (
+    Diff,
+    DiffError,
+    FileDiff,
+    Hunk,
+    Line,
+    parse_diff,
+    uncommitted,
+)
 
 _LIB = '''"""Reads things."""
 
@@ -191,9 +199,16 @@ class PartsTests(Project):
 
     def test_inner_functions_count_for_what_is_around_them(self) -> None:
         deep = "def deep(x):\n{0}    if x:\n{0}        if x: pass\n"
-        self.write("pkg/one.py", "class O:\n    class I:\n        " + deep.format("        ") + "for a in b:\n    " + deep.format("    ") + "if a:\n    def own(x): return 1 if x else 2 if x else 3 if x else 4 if x else 5\n")  # fmt: skip
+        self.write("pkg/one.py", "class O:\n    class I:\n        " + deep.format("        ") + "for a in b:\n    " + deep.format("    ") + "if a:\n    def own(x): return 1 if x else 2 if x else 3 if x else 4 if x else 5\n    class In:\n        def own(self, x): return 1 if x else 2 if x else 3 if x else 4 if x else 5\n")  # fmt: skip
         parts = by_name(self.look("pkg/one.py"))
-        self.assertEqual({name: part.complexity for name, part in parts.items()}, {"O": 3, "own": 5, "": 3})  # fmt: skip
+        self.assertEqual({name: part.complexity for name, part in parts.items()}, {"O": 3, "own": 5, "In": 1, "In.own": 5, "": 3})  # fmt: skip
+
+    def test_inner_functions_below_an_if(self) -> None:
+        loop = "if a:\n    for b in c:\n        def deep(x): return 1 if x else 2 if x else 3\n"  # fmt: skip
+        inside = "class A:\n    " + loop.replace("\n    ", "\n        ")
+        self.write("pkg/one.py", loop + inside)
+        parts = by_name(self.look("pkg/one.py"))
+        self.assertEqual({name: part.complexity for name, part in parts.items()}, {"": 3, "A": 3})  # fmt: skip
 
     def test_a_property_counts_with_its_setter(self) -> None:
         getter = "class A:\n    @property\n    def x(self):\n        return self.y if self.y else 1\n\n"  # fmt: skip
@@ -302,6 +317,39 @@ class ChangeTests(Project):
         self.assertEqual({part.tested for part in found.parts}, {None})
         self.assertIn("uses can be missing: pkg/app.py", "\n".join(as_lines(found, 5)))
         self.assertEqual(as_data(found)["unplaced"], ["pkg/app.py"])
+
+    def test_a_file_that_starts_with_a_byte_order_mark(self) -> None:
+        self.write("pkg/new.py", "\ufeffdef f(): return 1\n")
+        change = uncommitted(self.root)
+        self.assertEqual([part.change for part in look_inside(self.root, "pkg/new.py", change).parts], ["new"])  # fmt: skip
+        self.assertEqual(look_inside(self.root, "pkg/lib.py", change).unplaced, [])
+        self.commit()
+        diff = self.change(pkg__new="\ufeffdef f(): return 2\n")
+        found = self.look("pkg/new.py", diff)
+        self.assertEqual([part.change for part in found.parts], ["changed"])
+        self.assertTrue(found.fits)
+        marked = self.change(pkg__lib="\ufeff" + _LIB.replace("Reads", "Writes"))
+        self.write("pkg/lib.py", "\ufeff" + _LIB.replace("Reads", "Writes"))
+        self.assertTrue(self.look(change=marked).fits)
+        new = self.change(pkg__other="\ufeffdef f(): return 1\n")  # which is not here
+        found = self.look("pkg/other.py", new)
+        self.assertEqual([part.name for part in found.parts], ["f"])
+
+    def test_a_link_that_becomes_a_file(self) -> None:
+        link = self.root / "pkg/ln.py"
+        link.symlink_to("lib.py")
+        self.commit()
+        link.unlink()
+        self.write("pkg/ln.py", "def f(): return 1\n")
+        found = look_inside(self.root, "pkg/ln.py", uncommitted(self.root))
+        self.assertEqual([part.change for part in found.parts], ["new"])
+
+    def test_a_moved_file_that_is_not_here(self) -> None:
+        change = self.change(pkg__lib=None, pkg__new=_LIB)
+        self.assertNotIn("@@", change)
+        (self.root / "pkg/lib.py").unlink()
+        with self.assertRaisesRegex(DiffError, "not here"):
+            self.look("pkg/new.py", change)
 
     def test_a_file_that_is_not_here(self) -> None:
         change = self.change(pkg__lib=_LIB.replace("return 1", "return 2"))
@@ -416,11 +464,20 @@ class ShownTests(Project):
     def test_wrong_options(self) -> None:
         path = str(self.root / "pkg/lib.py")
         self.write("notes.md", "text")
+        (self.root / "loop").symlink_to("loop")
         for args, reason in (
             ((path, "--svg", str(self.root / "a.svg")), "draws a folder"),
             ((path, "--change", "nonsense"), "usage"),
             ((str(self.root), "--change", "changes"), "needs a file"),
             ((str(self.root / "notes.md"),), "only Python"),
+            ((str(self.root / "a.py"),), "does not exist"),
+            ((str(self.root / f"{'a' * 300}.py"),), "does not exist"),
+            (
+                (str(self.root / f"{'a' * 300}.py"), "--change", "changes"),
+                "not in this project",
+            ),
+            ((str(self.root / "loop/a.py"), "--change", "changes"), "cannot read"),
+            ((str(self.root / "loop"),), "only Python"),
         ):
             with self.subTest(reason):
                 out = self.run_map(*args)

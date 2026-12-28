@@ -84,7 +84,11 @@ def look_inside(root: Path, path: str, diff: Diff | None = None, code: Code | No
     end = time.monotonic() + _MAX_SECONDS
     diff = diff or Diff([], False)
     moved = [at for at in diff.files if at.status == "renamed" and at.old_path == path]
-    file = next((at for at in diff.files if at.path == path), *moved[:1] or [None])
+    file = next(
+        # A link that becomes a file counts as deleted and added.
+        iter(sorted((at for at in diff.files if at.path == path), key=lambda at: at.status == "deleted")),
+        *moved[:1] or [None],
+    )  # fmt: skip
     if file is not None:
         path = file.path
     if not path.lower().endswith(".py"):
@@ -175,9 +179,9 @@ def _parts(text: str) -> dict[str, tuple[Part, list[Span]]] | None:
         else:
             found[name] = Part(name, kind, spans[0][0], lines, complexity), spans
 
-    def inner(body: list[ast.stmt]) -> int:
+    def inner(nodes: Iterable[ast.stmt]) -> int:
         """The complexity of functions that have no part of their own, such as in an inner class."""
-        single = [at for at in statements(body) if not isinstance(at, (*FUNCTIONS, ast.If, ast.Try, ast.TryStar, ast.With))]  # fmt: skip
+        single = [at for at in nodes if not isinstance(at, (*FUNCTIONS, ast.If, ast.Try, ast.TryStar, ast.With))]  # fmt: skip
         return max([python_complexity(at) for at in single], default=1)
 
     for node in statements(tree.body):
@@ -188,11 +192,11 @@ def _parts(text: str) -> dict[str, tuple[Part, list[Span]]] | None:
             outer.append(span_of(node))
             methods = [at for at in statements(node.body) if isinstance(at, FUNCTIONS)]
             spans = _without(span_of(node), map(span_of, methods))
-            add(node.name, "class", spans, inner(node.body))
+            add(node.name, "class", spans, inner(statements(node.body)))
             for method in methods:
                 name = f"{node.name}.{method.name}"
                 add(name, "function", [span_of(method)], python_complexity(method))
-    rest = [at for at in tree.body if not isinstance(at, ast.ClassDef)]
+    rest = [at for at in statements(tree.body) if not isinstance(at, ast.ClassDef)]
     add(REST, "rest", _without((1, total), outer) if text else [], inner(rest))
     return found
 
@@ -330,13 +334,15 @@ def as_lines(found: Inside, limit: int) -> list[str]:
 
 
 def show(path: Path, change: str | None, limit: int, as_json: bool) -> None:
-    """`sophon-cli map FILE`. Raises DiffError."""
+    """`sophon-cli map FILE`. Raises DiffError, OSError and RuntimeError."""
+    if change is None and not os.path.lexists(path):
+        raise DiffError(f"{plain(str(path))} does not exist")
     path = path.parent.resolve() / path.name
-    folder = next(at for at in path.parents if at.is_dir())
+    folder = next(at for at in path.parents if os.path.isdir(at))
     checkout_top(folder)
     name = path.relative_to(folder).as_posix()
     # A path can be typed in another case than it has on disk. git knows the case of the folder.
-    if path.exists() and name not in (here := os.listdir(folder)):
+    if os.path.lexists(path) and name not in (here := os.listdir(folder)):
         name = next((at for at in here if at.casefold() == name.casefold()), name)
     name = git(folder, "rev-parse", "--show-prefix").rstrip("\n") + name
     diff = None if change is None else read(folder, parse_source(change)).diff
