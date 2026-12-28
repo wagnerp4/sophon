@@ -693,6 +693,19 @@ class ImpactTests(unittest.TestCase):
         found = as_data(impact(self.root, uncommitted(self.root)))
         self.assertEqual((found["unplaced"], found["untested"]), (["test_bad.py"], []))
 
+    def test_a_broken_test_that_only_the_change_has(self) -> None:
+        self.commit(test_old="def test_it(): pass\n")
+        for name in ("test_new.py", "test_old.py"):
+            with self.subTest(name):
+                self.write("lib.py", _LIB.replace('"x")', '"y")'))
+                self.write(name, "def test_it(:\n")
+                self.git("add", "-A")
+                diff = parse_diff(self.git("diff", "HEAD"))
+                self.git("reset", "-q", "--hard")
+                found = impact(self.root, diff)
+                self.assertEqual((found.unplaced, found.untested), ([name], []))
+                self.assertIn(("lib.py", "load"), found.touched)
+
     def test_nothing_is_called_untested_when_not_all_was_read(self) -> None:
         self.write("lib.py", _LIB.replace('"x")', '"y")'))
         diff = parse_diff(self.git("diff", "HEAD"))

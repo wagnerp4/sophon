@@ -145,8 +145,7 @@ def impact(root: Path, diff: Diff, code: Code | None = None) -> Impact:
     files, texts, cut = code.read(checkout_top(root), end, changed)
     found = Impact(cut=cut or diff.cut)
     changes = lay_over(diff, files, texts, found, end)
-    unread = code.unread_tests()
-    found.unplaced += [path for path in unread if path not in found.unplaced]
+    found.unplaced = [*dict.fromkeys([*found.unplaced, *code.unread_tests()])]
     modules = {path.removesuffix(".py") for path in files}
     modules |= {"/".join(path.split("/")[:at]) for path in files for at in range(1, path.count("/") + 1)}  # fmt: skip
     gone_from = [change.gone(modules) for change in changes]
@@ -189,7 +188,8 @@ def impact(root: Path, diff: Diff, code: Code | None = None) -> Impact:
     far = {path for path in far if not is_test(path)}
     found.far = sorted(far - set(uses) - changed)[:MAX_USING_FILES]
     found.cut = found.cut or links.cut or len(uses) > MAX_USING_FILES
-    if not found.cut and not unread:  # else a test could be in what is missing
+    # Else a test could be in what is missing.
+    if not found.cut and not any(map(is_test_file, found.unplaced)):
         found.untested = _untested(found, files, links)
     return found
 

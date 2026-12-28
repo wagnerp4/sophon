@@ -108,7 +108,7 @@ def look_inside(root: Path, path: str, diff: Diff | None = None, code: Code | No
         ):
             if file.hunks:
                 raise DiffError("this file is not here, so only a part of it is known")
-            raise DiffError("this file is empty or not here")
+            raise DiffError("this file is empty, too large, not text or not here")
         if file.status == "added" and not here and not file.hunks:
             raise DiffError("this file is empty, too large or not text")
     else:

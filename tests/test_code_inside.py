@@ -404,7 +404,7 @@ class ChangeTests(Project):
         self.commit()
         change = self.change(pkg__empty=None, pkg__other="")
         self.write("pkg/other.py", "")
-        with self.assertRaisesRegex(DiffError, "empty or not here"):
+        with self.assertRaisesRegex(DiffError, "empty, .* or not here"):
             self.look("pkg/other.py", change)
 
     def test_a_new_file_without_text_to_show(self) -> None:
