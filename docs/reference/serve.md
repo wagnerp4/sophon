@@ -47,7 +47,7 @@ These hold for every request and are tested in `tests/test_serve_*.py`.
 - **Static files.** Only the files named in `cli/serve/static.py` are served. Nothing is read from a path the request names. The page itself needs no token, because it holds no data; every session, event and setting is behind the token.
 - **Content policy.** Every reply sends `Content-Security-Policy: default-src 'self'; script-src 'self'; ...` with no inline script and nothing from another origin. Model and tool text is shown as text, never as HTML.
 - **The engine decides.** The client never sends rule text, the definition of a sandbox, or a permission mode. It can choose a model, its context size and thinking level, a sandbox and trust in `AGENTS.md`, by a name from the list that the engine offers; anything else is refused and changes nothing. Approvals are answered by id; an unknown, expired or already-answered id changes nothing and is refused. A `persist` answer is accepted only when the engine offers it for that request, and a request too long to show in full can only be denied.
-- **Timeouts.** An approval that nobody answers in time is denied. A stalled client cannot hold a connection past 30 seconds.
+- **Timeouts.** An approval that nobody answers in time is denied. The model is told that nobody answered, not that you refused, and nothing more is asked in that turn: whatever else needs your permission is not run. Your next message starts afresh. A stalled client cannot hold a connection past 30 seconds.
 
 ## The workspace page
 

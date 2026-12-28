@@ -18,6 +18,7 @@ from cli.code_assist import (
     ensure_assist,
 )
 from cli.host.event_log import redact_text
+from cli.session_io import active_approvals
 from harness.approval import DECISION_ONCE, RISK_HIGH, RISK_UNDOABLE, PermissionRequest
 
 # The name of the question, not of a tool: the tool is editor_propose_edit.
@@ -30,7 +31,7 @@ class EditRefused(Exception):
 
 def settle_edit(state: object, edit: FileEdit, root: Path | None) -> str:
     """Ask about the pending edit and write it or drop it. Returns what the model is told."""
-    from cli.approval_registry import summary_cut
+    from cli.approval_registry import NO_ANSWER, summary_cut
     from cli.chat import _ask_permission
 
     controller = ensure_assist(state)
@@ -52,6 +53,8 @@ def settle_edit(state: object, edit: FileEdit, root: Path | None) -> str:
         _check_shown_as_written(edit, request.summary)
         _line_ending(edit)
         if _ask_permission(request) != DECISION_ONCE:
+            if active_approvals().unanswered:
+                return f"{NO_ANSWER} {label} was not changed."
             return (
                 f"error: the user did not agree to this edit. {label} was not changed."
             )

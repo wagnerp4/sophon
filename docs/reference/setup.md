@@ -34,6 +34,8 @@ SOPHON_SKILL_TOOLS=1
 
 `editor_read` / `editor_propose_edit` / `editor_status` queue a combined changeset. In the editor, open the **Review** tab (View → Code Review) to see affected vs edited files, then **Accept all** / **Decline all**. **Undo batch** / **Redo batch** revert or re-apply the last accepted set. Slash commands: `/assist status|accept|decline|undo|redo`.
 
+`editor_read` also reads PDFs: name the file in the chat and the model gets its text, page by page, about 11,000 characters at a time. It needs the `tui` extra. Pictures and scanned pages have no text to read, a PDF with a password or over 64 MB is refused, and a PDF cannot be edited. The parser runs in a process of its own and is stopped after 20 seconds.
+
 On Windows, `shell_exec` uses PowerShell. TUI screens (**Dashboard** / **Editor** / **Chat** via `Ctrl+D` / `Ctrl+E` / `Ctrl+G`) are UI layouts. Editor uses the project tree for `.py` / `.md` / `.svg` / `.stl` / tables / `.ipynb` / `.pdf` / images (Python full-width with syntax highlighting when `textual[syntax]` is installed; Markdown, SVG, STL, CSV/TSV/JSONL/XLSX, notebooks, PDFs, and PNG/JPG/WebP use a preview pane). PDF preview defaults to page text. Raster is the current page only, via Sixel/Kitty when the host terminal supports it. The editor Terminal tab and chat shell tools share the same runner.
 
 Optional dashboard env (loaded from `.env` in the repo root via `load_sophon_dotenv`):

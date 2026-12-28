@@ -100,7 +100,7 @@ Two front ends in one process then no longer collide, because each turn reads it
 
 - `open(request)` returns a pending entry with an id and a `Future`.
 - `answer(id, decision)` resolves a pending entry. It returns `False` for an unknown, expired, or already-answered id, and the engine treats that as deny. A rejected answer changes nothing.
-- `wait(pending)` blocks for the decision. With a timeout set, it returns `deny` (decision `timeout`) when the time runs out, and the entry is closed so a late answer is refused.
+- `wait(pending)` blocks for the decision. With a timeout set, it returns `deny` (decision `timeout`) when the time runs out, and the entry is closed so a late answer is refused. `unanswered` is then set: until the next turn starts, `_ask_permission` denies without asking.
 
 Timeout: `SOPHON_APPROVAL_TIMEOUT_S` sets it, and a `ChatIo` can override it. Unset means no timeout, so the terminal and the Textual app behave as today. A client that is not a person at the terminal (the browser server in phase 3) must set a timeout; the server refuses to start without one.
 
