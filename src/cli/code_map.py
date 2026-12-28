@@ -68,6 +68,7 @@ class CodeMap:
     since: str
     files: list[FileFacts] = field(default_factory=list)
     cut: bool = False  # there is more than was read
+    folder: str = ""  # where the files' paths start, seen from the top of the checkout
 
 
 def read_map(folder: Path, since: str = _DEFAULT_SINCE) -> CodeMap:
@@ -94,7 +95,10 @@ def read_map(folder: Path, since: str = _DEFAULT_SINCE) -> CodeMap:
     ]
     name = f"{top.name}/{inner}" if inner else top.name
     found = CodeMap(
-        name, since, cut=more_files or more_commits or len(code) > MAX_FILES
+        name,
+        since,
+        cut=more_files or more_commits or len(code) > MAX_FILES,
+        folder=inner,
     )
     root = folder.resolve()
     inside: dict[Path, bool] = {}

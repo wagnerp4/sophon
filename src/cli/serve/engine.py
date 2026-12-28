@@ -174,7 +174,13 @@ class ChatSessionEngine:
             [file.path, file.lines, file.commits, file.complexity, file.estimated]
             for file in found.files
         ]
-        return {"name": found.name, "since": found.since, "cut": found.cut, "files": files}
+        return {
+            "name": found.name,
+            "folder": found.folder,
+            "since": found.since,
+            "cut": found.cut,
+            "files": files,
+        }
 
     def review_task(self, source: str, focus: str) -> tuple[str, str]:
         """The message that asks the model for a review, and what the chat shows for it."""

@@ -118,7 +118,21 @@ class MapViewTests(unittest.TestCase):
         self.assertEqual(
             (found["name"], found["cut"]), (self.root.resolve().name, False)
         )
+        self.assertEqual(found["folder"], "")
         json.dumps(found)
+
+    def test_a_change_is_found_when_the_project_is_a_folder_of_the_checkout(
+        self,
+    ) -> None:
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True, timeout=30)
+        inner = self.root / "pkg" / "deep"
+        inner.mkdir(parents=True)
+        (inner / "a.py").write_text("x = 1\n", encoding="utf-8")
+        engine = ChatSessionEngine(types.SimpleNamespace(project_root=str(inner)))
+        found = engine.code_map()
+        self.assertEqual((found["folder"], found["files"][0][0]), ("pkg/deep", "a.py"))
+        changed = [file["path"] for file in engine.review("changes")["files"]]
+        self.assertEqual(changed, ["pkg/deep/a.py"])
 
     def test_a_name_in_the_question_attaches_no_file(self) -> None:
         from cli.tui.paste_drop import _AT_TOKEN_RE

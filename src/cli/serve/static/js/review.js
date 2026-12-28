@@ -28,6 +28,21 @@ export function pullRows(pulls, current) {
   }));
 }
 
+// The menu of what can be shown. Pull requests are asked for only when they are chosen.
+export function sourceMenu({ button, title, current, first = [], get, choose, report }) {
+  if (closeMenu()) return;
+  openMenu(button, title, [...first, ...sourceRows(current)], async (next) => {
+    if (next !== PULLS) return choose(next);
+    try {
+      const { pulls } = await get(PULLS);
+      if (!pulls.length) return report(new Error("This repo has no open pull requests."));
+      openMenu(button, "Open pull requests", pullRows(pulls, current), choose);
+    } catch (error) {
+      report(error);
+    }
+  });
+}
+
 // Pairs the removed lines of a block with the added ones after them: [left, right], null for none.
 export function sideBySide(lines) {
   const rows = [];
@@ -93,7 +108,7 @@ function fileTable(file, split) {
   return table;
 }
 
-function counts(file) {
+export function counts(file) {
   return [el("span", "plus", `+${file.added}`), el("span", "minus", `−${file.removed}`)];
 }
 
@@ -124,8 +139,9 @@ export function summary(data) {
   return `${files}, +${sum("added")} −${sum("removed")}${data.cut ? ", not all shown" : ""}`;
 }
 
-// get(path) asks the engine about the open chat, ask(source) starts the review, report(error) shows it.
-export function createReview({ get, ask, report }) {
+// get(path) asks the engine about the open chat, ask(source) starts the review, onMap(source, data)
+// shows the changed files in the city, report(error) shows an error.
+export function createReview({ get, ask, onMap, report }) {
   const $ = (id) => document.getElementById(id);
   let source = "changes";
   let data = null;
@@ -133,6 +149,8 @@ export function createReview({ get, ask, report }) {
   let project = null;
   let loading = 0;
   let said = "";
+  let given = false; // the Map view handed over what it shows
+  let sections = [];
 
   async function load(next = source) {
     const turn = (loading += 1);
@@ -154,7 +172,7 @@ export function createReview({ get, ask, report }) {
     said = message;
     const name = data ? data.title : LOCAL.find((row) => row.value === source)?.label || source.replace("pr:", "#");
     $("review-source").textContent = showHidden(name);
-    $("review-ask").disabled = !data?.files.length;
+    $("review-ask").disabled = $("review-map").disabled = !data?.files.length;
     $("review-sum").textContent = data ? summary(data) : "";
     $("review-split").textContent = split ? "One column" : "Side by side";
     $("review-split").setAttribute("aria-pressed", String(split));
@@ -163,7 +181,7 @@ export function createReview({ get, ask, report }) {
       $("review-diff").replaceChildren(el("p", "muted", message || "Nothing changed here."));
       return;
     }
-    const sections = data.files.map((file) => fileSection(file, split));
+    sections = data.files.map((file) => fileSection(file, split));
     const rows = data.files.map((file, at) => {
       const row = document.createElement("li");
       const open = el("button");
@@ -178,16 +196,6 @@ export function createReview({ get, ask, report }) {
     $("review-files").replaceChildren(...rows);
     $("review-diff").replaceChildren(...(data.note ? [el("p", "review-note", showHidden(data.note))] : []), ...sections);
     $("review-diff").scrollTop = 0;
-  }
-
-  async function choosePull() {
-    try {
-      const { pulls } = await get(PULLS);
-      if (!pulls.length) return report(new Error("This repo has no open pull requests."));
-      openMenu($("review-source"), "Open pull requests", pullRows(pulls, source), load);
-    } catch (error) {
-      report(error);
-    }
   }
 
   async function askNow() {
@@ -205,8 +213,7 @@ export function createReview({ get, ask, report }) {
   return {
     start() {
       $("review-source").addEventListener("click", () => {
-        if (closeMenu()) return;
-        openMenu($("review-source"), "What to review", sourceRows(source), (next) => (next === PULLS ? choosePull() : load(next)));
+        sourceMenu({ button: $("review-source"), title: "What to review", current: source, get, choose: load, report });
       });
       $("review-split").addEventListener("click", () => {
         split = !split;
@@ -214,13 +221,26 @@ export function createReview({ get, ask, report }) {
       });
       $("review-reload").addEventListener("click", () => load());
       $("review-ask").addEventListener("click", askNow);
+      $("review-map").addEventListener("click", () => {
+        if (data?.files.length) onMap(source, data);
+      });
+    },
+    // Takes changes that were read already, for the next time the view opens.
+    give(root, next, found) {
+      loading += 1; // an answer that is still on its way comes too late
+      [project, source, data, given] = [root || null, next, found, true];
+      render("");
+    },
+    reveal(at) {
+      sections[at]?.scrollIntoView();
     },
     // Reads local changes anew each time the view opens; a pull request stays until Refresh.
     show(root) {
       // The facts of a chat can come later than the click, and then the project is not known yet.
       const moved = Boolean(root && project && root !== project);
       if (moved) source = "changes";
-      if (moved || !data || !source.startsWith("pr:")) load();
+      if (moved || !data || !(given || source.startsWith("pr:"))) load();
+      given = false;
       if (root) project = root;
     },
     ask: askNow,

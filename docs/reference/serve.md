@@ -159,9 +159,10 @@ The Map tab shows the project's code as a city that you can turn. Folders are di
 
 - **Look around.** Drag to turn, scroll to zoom, and drag with Shift to move. With the keyboard, the arrow keys turn and `+` and `-` zoom. From above shows the ground like a plan; choose it again to go back to the first view.
 - **Look at first** lists the 40 files that are complex and change often, in the order of `sophon-cli map`. Choose a file there or in the city to mark it and see its numbers. **Ask about this file** writes a question into the message box; nothing is sent until you send it. An `@` in the file's name attaches nothing.
-- The code is read when you open the tab for the first time, up to a minute for a very large project (longer when another chat reads one too), and again when you choose Refresh. The project must be in a git checkout. The 3,000 largest files are drawn. Nothing leaves the machine.
+- **Show changes** lights up the files of a change: what is not committed, this branch, or an open pull request, as in Review. The other files turn gray and see-through, so that no tower hides a change. Click a changed file, in the city or in the list, for its diff in Review. **Show on the map** in Review goes the other way. Files that the city does not show, such as documents and files that only the pull request has, stand in the list in gray. A renamed file lights up under the name it has here. Your local changes are read again each time you open the tab, a pull request when you choose Refresh.
+- The code is read when you open the tab for the first time, up to a minute for a very large project (longer when another chat reads one too), and again when you choose Refresh. The project must be in a git checkout. The 3,000 largest files are drawn. Nothing leaves the machine, except that a pull request is asked for at GitHub.
 
-In the terminal: `sophon-cli map` prints the same numbers.
+In the terminal: `sophon-cli map` prints the same numbers, and `sophon-cli review pr 12` lists the files that a change touches.
 
 ## Saved chats
 

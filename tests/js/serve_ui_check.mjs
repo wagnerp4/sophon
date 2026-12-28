@@ -487,7 +487,8 @@ function run(records) {
   };
   const asked = [];
   const answers = [];
-  const review = createReview({ get: (path) => { asked.push(path); return new Promise((resolve, reject) => answers.push({ resolve, reject })); }, ask: async () => {}, report: () => {} });
+  const mapped = [];
+  const review = createReview({ get: (path) => { asked.push(path); return new Promise((resolve, reject) => answers.push({ resolve, reject })); }, ask: async () => {}, onMap: (...given) => mapped.push(given), report: () => {} });
   review.start();
   review.show(undefined);
   assert.match(page["review-diff"].textContent, /Reading the changes/);
@@ -510,6 +511,27 @@ function run(records) {
   review.show("/work/demo");
   review.show("/work/other");
   assert.equal(asked.every((path) => path === "review?source=changes"), true);
+  // What the Map view hands over shows at once, is not read again, and no late answer replaces it.
+  const before = asked.length;
+  const touched = (path) => ({ path, old_path: "", status: "changed", note: "", added: 1, removed: 0, hunks: [] });
+  const given = { source: "pr:7", title: "#7 T", note: "", cut: false, files: [touched("one.py"), touched("two.py")] };
+  assert.equal(page["review-map"].disabled, true);
+  review.give("/work/third", "changes", given);
+  review.show("/work/third");
+  answers.at(-1).resolve({ ...given, title: "late" });
+  await new Promise((resolve) => setTimeout(resolve));
+  assert.equal(asked.length, before);
+  assert.equal(page["review-source"].textContent, "#7 T");
+  const seen = [];
+  page["review-diff"].children.forEach((section, at) => { section.scrollIntoView = () => seen.push(at); });
+  review.reveal(1);
+  review.reveal(9);
+  assert.deepEqual(seen, [1]);
+  assert.equal(page["review-map"].disabled, false);
+  clicks["review-map"]();
+  assert.deepEqual(mapped, [["changes", given]]);
+  review.show("/work/third"); // opened by its tab: local changes are read anew
+  assert.equal(asked.length, before + 1);
 }
 
 console.log("serve ui checks passed");

@@ -43,6 +43,10 @@ const review = createReview({
     if (id !== state.currentId) return;
     setMode("workspace");
   },
+  onMap: (source, data) => {
+    map.give(state.facts.get(state.currentId)?.project_root, source, data);
+    setMode("map");
+  },
   report: (error) => report(error),
 });
 
@@ -54,6 +58,12 @@ const map = createMap({
     setMode("workspace");
     fitMessage();
   },
+  open: (source, data, at) => {
+    review.give(state.facts.get(state.currentId)?.project_root, source, data);
+    setMode("review");
+    review.reveal(at);
+  },
+  report: (error) => report(error),
 });
 
 const handlers = {
