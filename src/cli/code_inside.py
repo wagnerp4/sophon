@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import time
 from collections import defaultdict
 from collections.abc import Iterable
@@ -36,6 +37,7 @@ from integrations.git_diff import Diff, DiffError, checkout_top, git
 MAX_PARTS = 1000
 _MAX_LINKS = 5000
 _MAX_USERS = 20  # listed for one part
+_MAX_SPECIAL = 200  # methods like __init__ that each list all users of their class
 _MAX_SECONDS = 50.0  # others wait for up to 60
 REST = ""  # the name of the part for what stands outside functions and classes
 
@@ -71,6 +73,9 @@ class Inside:
     )  # functions that the change removes
     cut: bool = False  # there is more than was read or is listed
     fits: bool = True  # False: the code here differs too much from the change
+    unplaced: list[str] = field(
+        default_factory=list
+    )  # other files for which that is so
 
 
 def look_inside(root: Path, path: str, diff: Diff | None = None, code: Code | None = None) -> Inside:  # fmt: skip
@@ -78,10 +83,8 @@ def look_inside(root: Path, path: str, diff: Diff | None = None, code: Code | No
     checkout, and can be the old name of a file that the change moves. Raises DiffError."""
     end = time.monotonic() + _MAX_SECONDS
     diff = diff or Diff([], False)
-    file = next(
-        (file for name in ("path", "old_path") for file in diff.files if getattr(file, name) == path),
-        None,
-    )  # fmt: skip
+    moved = [at for at in diff.files if at.status == "renamed" and at.old_path == path]
+    file = next((at for at in diff.files if at.path == path), *moved[:1] or [None])
     if file is not None:
         path = file.path
     if not path.lower().endswith(".py"):
@@ -92,11 +95,14 @@ def look_inside(root: Path, path: str, diff: Diff | None = None, code: Code | No
         if file.status == "deleted":
             raise DiffError("the change deletes this file")
         sides = sides_of(file, texts)
+        here = path in texts or (bool(moved) or file.status == "renamed") and file.old_path in texts  # fmt: skip
+        if sides is not None and not (here or sides[2]):
+            raise DiffError("this file is not here, so only a part of it is known")
     else:
         text = texts.get(path)
         sides = None if text is None else (lines_of(text), lines_of(text), True)
     if sides is None:
-        reason = "too long to look inside" if path in texts else "not in this project, or it cannot be read"  # fmt: skip
+        reason = "too long to look inside" if path in texts else "empty, not in this project, or it cannot be read"  # fmt: skip
         raise DiffError(f"this file is {reason}")
     before, after, fits = sides
     text = "\n".join(after)
@@ -109,23 +115,42 @@ def look_inside(root: Path, path: str, diff: Diff | None = None, code: Code | No
     found = Inside(path, len(after) - (after[-1:] == [""]), fits=fits)
     found.parts = [part for part, _ in after_parts.values()]
     if file is not None:
-        before_parts = _parts("\n".join(before)) or {}
+        before_parts = _parts("\n".join(before))
+        known = {line.rstrip() for line in before}
         for name, (part, spans) in after_parts.items():
-            if name not in before_parts:
+            if before_parts is None:
+                # It was not Python before, so its lines have to do.
+                part.change = "" if known.issuperset(_text(after, spans)) else "changed"
+            elif name not in before_parts:
                 part.change = "new"
             elif _text(after, spans) != _text(before, before_parts[name][1]):
                 part.change = "changed"
-        found.removed = [name for name in before_parts if name and name not in after_parts]  # fmt: skip
+        found.removed = [name for name in before_parts or () if name and name not in after_parts]  # fmt: skip
     links = Links(files, (), end)
     _connect(found, files, links)
-    found.cut = laid.cut or links.cut
-    if not found.cut:
-        tested = reached_by_tests(files, links)
-        names = _names_of(found, files)
-        for at, part in enumerate(found.parts):
-            part.tested = any((path, name) in tested for name in names[at])
+    found.cut |= laid.cut or links.cut
+    found.unplaced = [name for name in laid.unplaced if name != path]
+    if not found.cut and not found.unplaced:  # else a test could be in what is missing
+        _find_tested(found, files, links)
     _shorten(found)
     return found
+
+
+def _find_tested(found: Inside, files: dict[str, FileCode], links: Links) -> None:
+    reached = reached_by_tests(files, links)
+    names = _names_of(found, files)
+    tested = {
+        part.name
+        for at, part in enumerate(found.parts)
+        if any((found.path, name) in reached for name in names[at])
+    }
+    # Whoever uses a method runs what its class says too, and all of it needs the rest of the file.
+    # An import alone runs that as well, so for the rest only a yes is certain.
+    tested |= {name.split(".")[0] for name in tested}
+    for part in found.parts:
+        part.tested = part.name in tested
+        if part.kind == "rest":
+            part.tested = bool(tested) or None
 
 
 def _parts(text: str) -> dict[str, tuple[Part, list[Span]]] | None:
@@ -150,6 +175,11 @@ def _parts(text: str) -> dict[str, tuple[Part, list[Span]]] | None:
         else:
             found[name] = Part(name, kind, spans[0][0], lines, complexity), spans
 
+    def inner(body: list[ast.stmt]) -> int:
+        """The complexity of functions that have no part of their own, such as in an inner class."""
+        single = [at for at in statements(body) if not isinstance(at, (*FUNCTIONS, ast.If, ast.Try, ast.TryStar, ast.With))]  # fmt: skip
+        return max([python_complexity(at) for at in single], default=1)
+
     for node in statements(tree.body):
         if isinstance(node, FUNCTIONS):
             outer.append(span_of(node))
@@ -157,11 +187,13 @@ def _parts(text: str) -> dict[str, tuple[Part, list[Span]]] | None:
         elif isinstance(node, ast.ClassDef):
             outer.append(span_of(node))
             methods = [at for at in statements(node.body) if isinstance(at, FUNCTIONS)]
-            add(node.name, "class", _without(span_of(node), map(span_of, methods)))
+            spans = _without(span_of(node), map(span_of, methods))
+            add(node.name, "class", spans, inner(node.body))
             for method in methods:
                 name = f"{node.name}.{method.name}"
                 add(name, "function", [span_of(method)], python_complexity(method))
-    add(REST, "rest", _without((1, total), outer) if text else [])
+    rest = [at for at in tree.body if not isinstance(at, ast.ClassDef)]
+    add(REST, "rest", _without((1, total), outer) if text else [], inner(rest))
     return found
 
 
@@ -200,14 +232,19 @@ def _connect(found: Inside, files: dict[str, FileCode], links: Links) -> None:
     """Who uses each part, in this file and in others."""
     names = _names_of(found, files)
     part_of = {name: at for at, own in names.items() for name in own}
-    told: dict[Symbol, int] = {}
+    special = 0
     inner: dict[tuple[int, int], bool] = {}
     for at, part in enumerate(found.parts):
         users: dict[Symbol, bool] = {}
         for name in names[at]:
             if links.late():
                 return
-            for user, sure in links.users_of((found.path, name), told).items():
+            if "." in name and name.endswith("__"):
+                special += 1
+                if special > _MAX_SPECIAL:
+                    found.cut = True
+                    continue
+            for user, sure in links.users_of((found.path, name)).items():
                 users[user] = users.get(user, False) or sure
         for (path, who), sure in users.items():
             if path == found.path:
@@ -232,17 +269,18 @@ def _shorten(found: Inside) -> None:
     new = {at: place for place, at in enumerate(kept)}
     links = [(new[start], new[to], sure) for start, to, sure in found.links if start in new and to in new]  # fmt: skip
     found.cut |= len(kept) < len(found.parts) or len(links) > _MAX_LINKS
-    found.cut |= len(found.removed) > MAX_PARTS
+    found.cut |= max(len(found.removed), len(found.unplaced)) > MAX_PARTS
     found.parts = [found.parts[at] for at in kept]
     found.links = links[:_MAX_LINKS]
-    del found.removed[MAX_PARTS:]
+    del found.removed[MAX_PARTS:], found.unplaced[MAX_PARTS:]
 
 
 def as_data(found: Inside) -> dict[str, Any]:
     """The file as JSON, with secrets masked."""
     data = asdict(found)
     data["path"] = redact_text(found.path)
-    data["removed"] = [redact_text(name) for name in found.removed]
+    for key in ("removed", "unplaced"):
+        data[key] = [redact_text(name) for name in data[key]]
     for part in data["parts"]:
         part["name"] = redact_text(part["name"])
         part["used_by"] = [
@@ -283,6 +321,9 @@ def as_lines(found: Inside, limit: int) -> list[str]:
             "",
             "(the code here differs too much from the change to show all of it)",
         ]
+    if found.unplaced:
+        names = plain(redact_text(", ".join(found.unplaced[:5])))
+        out += ["", f"not followed fully, so uses can be missing: {names}"]
     if found.cut:
         out += ["", "(there is more than was read)"]
     return out
@@ -290,10 +331,14 @@ def as_lines(found: Inside, limit: int) -> list[str]:
 
 def show(path: Path, change: str | None, limit: int, as_json: bool) -> None:
     """`sophon-cli map FILE`. Raises DiffError."""
-    folder = path.parent.resolve()
+    path = path.parent.resolve() / path.name
+    folder = next(at for at in path.parents if at.is_dir())
     checkout_top(folder)
-    # Asked from git, because a path can be typed in another case than the folder has on disk.
-    name = git(folder, "rev-parse", "--show-prefix").rstrip("\n") + path.name
+    name = path.relative_to(folder).as_posix()
+    # A path can be typed in another case than it has on disk. git knows the case of the folder.
+    if path.exists() and name not in (here := os.listdir(folder)):
+        name = next((at for at in here if at.casefold() == name.casefold()), name)
+    name = git(folder, "rev-parse", "--show-prefix").rstrip("\n") + name
     diff = None if change is None else read(folder, parse_source(change)).diff
     found = look_inside(folder, name, diff)
     if as_json:

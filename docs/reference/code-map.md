@@ -27,11 +27,11 @@ At most 20,000 files are read, for a minute at most, and the picture draws the 3
 
 ## Inside a file
 
-`sophon-cli map src/app.py` lists the functions of a Python file: where each one starts, its lines, its complexity, and how many places in the project use it. What a class or the file holds outside its functions has a row of its own.
+`sophon-cli map src/app.py` lists the functions of a Python file: where each one starts, its lines, its complexity, and how many places in the project use it. What a class or the file holds outside its functions has a row of its own. Functions inside functions and classes inside classes count for what is around them.
 
-- **Users** are the functions and files that use it, in this file or another one; **tests** are those in test files. `none` means that no test leads to it, directly or through other functions, as far as the code shows. They are found as described [below](#what-a-change-can-break), with the same gaps.
+- **Users** are the functions and files that use it, in this file or another one; **tests** are those in test files. `none` means that no test leads to it, directly or through other functions, as far as the code shows; it is left out when not all code could be followed, and for code outside functions, which an import alone runs. They are found as described [below](#what-a-change-can-break), with the same gaps.
 - **Order.** The most used first, then the most complex.
-- `--change changes`, `branch` or `pr:12` shows the file as it is after that change, without a checkout. New and changed functions come first with a `*`, and removed ones are named at the end. A changed comment inside a function counts, empty lines do not.
+- `--change changes`, `branch` or `pr:12` shows the file as it is after that change, without a checkout. A file that only the change has can be named too. New and changed functions come first with a `*`, and removed ones are named at the end. A changed comment inside a function counts, empty lines do not.
 - `--json` prints everything, also who uses what inside the file.
 
 Other languages are not supported yet. After 50 seconds Sophon stops and says so.

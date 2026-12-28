@@ -240,7 +240,7 @@ def _bar(value: int, most: int) -> str:
 
 @click.command("map", context_settings={"help_option_names": ["-h", "--help"]})
 @click.argument(
-    "folder", type=click.Path(exists=True, path_type=Path), default=".", metavar="[PATH]"
+    "folder", type=click.Path(path_type=Path), default=".", metavar="[PATH]"
 )
 @click.option(
     "--since",
@@ -282,6 +282,8 @@ def map_command(
     With --svg every file is a block: its ground is the lines, its height the commits, and its
     color the complexity.
     """
+    if not folder.exists() and change is None:
+        raise click.BadParameter(f"{plain(str(folder))} does not exist.")
     if not folder.is_dir():
         from cli.code_inside import show
 

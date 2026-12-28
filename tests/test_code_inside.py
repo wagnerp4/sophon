@@ -168,6 +168,33 @@ class PartsTests(Project):
         self.assertTrue(found.cut)
         self.assertIn("more than was read", "\n".join(as_lines(found, 20)))
 
+    def test_code_outside_functions_runs_with_any_of_them(self) -> None:
+        parts = by_name(self.look())
+        self.assertIs(parts[""].tested, True)
+        self.write("pkg/one.py", "print(1)\n\n\nclass A:\n    x = 1\n\n    def go(self): pass\n\n\nclass B:\n    def no(self): pass\n")  # fmt: skip
+        self.assertEqual([part.tested for part in self.look("pkg/one.py").parts], [None, False, False, False, False])  # fmt: skip
+        self.write("tests/test_one.py", "def test_it(one):\n    one.go()\n")
+        parts = by_name(self.look("pkg/one.py"))
+        self.assertEqual({name: part.tested for name, part in parts.items()}, {"": True, "A": True, "A.go": True, "B": False, "B.no": False})  # fmt: skip
+
+    def test_each_special_method_has_the_users_of_its_class(self) -> None:
+        names = ["init", "enter", "exit", "len", "iter", "eq", "repr", "hash"]
+        self.write("pkg/one.py", "class C:\n" + "".join(f"    def __{name}__(self): pass\n" for name in names))  # fmt: skip
+        self.write("pkg/app.py", "from one import C\n\n\ndef main():\n    C()\n")
+        found = self.look("pkg/one.py")
+        self.assertEqual([part.users for part in found.parts], [1] * 9)
+        self.assertFalse(found.cut)
+        with unittest.mock.patch.object(code_inside, "_MAX_SPECIAL", 3):
+            found = self.look("pkg/one.py")
+        self.assertEqual([part.users for part in found.parts], [1] * 4 + [0] * 5)
+        self.assertTrue(found.cut)
+
+    def test_inner_functions_count_for_what_is_around_them(self) -> None:
+        deep = "def deep(x):\n{0}    if x:\n{0}        if x: pass\n"
+        self.write("pkg/one.py", "class O:\n    class I:\n        " + deep.format("        ") + "for a in b:\n    " + deep.format("    ") + "if a:\n    def own(x): return 1 if x else 2 if x else 3 if x else 4 if x else 5\n")  # fmt: skip
+        parts = by_name(self.look("pkg/one.py"))
+        self.assertEqual({name: part.complexity for name, part in parts.items()}, {"O": 3, "own": 5, "": 3})  # fmt: skip
+
     def test_a_property_counts_with_its_setter(self) -> None:
         getter = "class A:\n    @property\n    def x(self):\n        return self.y if self.y else 1\n\n"  # fmt: skip
         setter = "    @x.setter\n    def x(self, to):\n        self.y = to\n"
@@ -242,6 +269,12 @@ class ChangeTests(Project):
             self.assertEqual(found.path, "pkg/store.py")
             self.assertEqual([part.name for part in found.parts if part.change], ["lonely"])  # fmt: skip
 
+    def test_a_new_file_where_another_one_was(self) -> None:
+        change = self.change(pkg__lib=None, pkg__store=_LIB)
+        new = self.change(pkg__fresh="def a(): return 1\n")
+        found = self.look(change=change + new.replace("pkg/fresh.py", "pkg/lib.py"))
+        self.assertEqual((found.path, found.lines), ("pkg/lib.py", 1))
+
     def test_a_new_and_a_deleted_file(self) -> None:
         found = self.look("pkg/new.py", self.change(pkg__new="def a(): return 1\n"))
         self.assertEqual([part.change for part in found.parts], ["new"])
@@ -252,13 +285,38 @@ class ChangeTests(Project):
         self.write("pkg/lib.py", "def (:\n")
         self.commit()
         found = self.look(change=self.change(pkg__lib="def a(): return 1\n"))
-        self.assertEqual([part.change for part in found.parts], ["new"])
+        self.assertEqual([part.change for part in found.parts], ["changed"])
+
+    def test_a_repaired_file_marks_only_the_repair(self) -> None:
+        good = "def f(): return 1\n\ndef h(): return 2\n\n"
+        self.write("pkg/lib.py", good + "def x(:\n    pass\n")
+        self.commit()
+        found = self.look(change=self.change(pkg__lib=good + "def x():\n    pass\n"))
+        self.assertEqual({part.name: part.change for part in found.parts}, {"f": "", "h": "", "x": "changed", "": ""})  # fmt: skip
+
+    def test_another_file_that_does_not_fit_is_named(self) -> None:
+        change = self.change(pkg__app="from lib import lonely\nlonely()\n")
+        self.write("pkg/app.py", "def other():\n    return 5\n")
+        found = self.look(change=change)
+        self.assertEqual((found.unplaced, found.fits), (["pkg/app.py"], True))
+        self.assertEqual({part.tested for part in found.parts}, {None})
+        self.assertIn("uses can be missing: pkg/app.py", "\n".join(as_lines(found, 5)))
+        self.assertEqual(as_data(found)["unplaced"], ["pkg/app.py"])
+
+    def test_a_file_that_is_not_here(self) -> None:
+        change = self.change(pkg__lib=_LIB.replace("return 1", "return 2"))
+        (self.root / "pkg/lib.py").unlink()
+        with self.assertRaisesRegex(DiffError, "not here"):
+            self.look(change=change)
+        # The old name counts only for a file that moved.
+        with self.assertRaisesRegex(DiffError, "only Python"):
+            self.look("", change)
 
     def test_a_change_that_does_not_fit_says_so(self) -> None:
         change = self.change(pkg__lib=_LIB.replace("return 1", "return 2"))
         self.write("pkg/lib.py", "def all_new():\n    return 0\n")
         found = self.look(change=change)
-        self.assertFalse(found.fits)
+        self.assertEqual((found.fits, found.unplaced), (False, []))
         self.assertIn("differs too much", "\n".join(as_lines(found, 20)))
 
 
@@ -268,11 +326,13 @@ class RefusedTests(Project):
         self.write("pkg/long.py", "a = 1\n" * 60_000)
         self.write(".gitignore", "hidden.py\n")
         self.write("hidden.py", "a = 1\n")
+        self.write("pkg/empty.py", "")
         for path, reason in (
             ("pkg/broken.py", "parsed"),
             ("pkg/long.py", "too long"),
             ("notes.md", "only Python"),
             ("", "only Python"),
+            ("pkg/empty.py", "empty"),
             ("hidden.py", "not in this project"),
             ("../lib.py", "not in this project"),
             ("/etc/x.py", "not in this project"),
@@ -337,6 +397,22 @@ class ShownTests(Project):
         self.assertIn("none: no test leads to it", out)
         self.assertEqual({part["change"] for part in data["parts"]}, {""})
 
+    def test_a_file_that_only_the_change_has(self) -> None:
+        self.git("switch", "-q", "-c", "more")
+        self.write("new/deep.py", "def a(): return 1\n")
+        self.commit()
+        path = self.root / "new/deep.py"
+        path.unlink()
+        path.parent.rmdir()
+        self.assertIn("* a ", self.run_map(str(path), "--change", "branch"))
+        self.assertIn("does not exist", self.run_map(str(path)))
+
+    def test_a_name_typed_in_another_case(self) -> None:
+        path = self.root / "PKG/Lib.py"
+        if not path.exists():
+            self.skipTest("this file system tells upper from lower case")
+        self.assertIn("pkg/lib.py: 35 lines", self.run_map(str(path)))
+
     def test_wrong_options(self) -> None:
         path = str(self.root / "pkg/lib.py")
         self.write("notes.md", "text")
@@ -353,7 +429,7 @@ class ShownTests(Project):
 
     def test_secrets_and_control_characters_are_hidden(self) -> None:
         key = "ghp_" + "a1B2" * 10
-        found = Inside(f"{key}.py", 1, [Part(key, "function", 1, 1, used_by=[(f"{key}.py", key, True)])], removed=[key])  # fmt: skip
+        found = Inside(f"{key}.py", 1, unplaced=[f"{key}.py"], parts= [Part(key, "function", 1, 1, used_by=[(f"{key}.py", key, True)])], removed=[key])  # fmt: skip
         self.assertNotIn(key, json.dumps(as_data(found)))
         self.assertNotIn(key[:20], "\n".join(as_lines(found, 5)))
         found = Inside("a\x1b[31m.py", 1, [])
