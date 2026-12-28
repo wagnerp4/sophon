@@ -296,7 +296,7 @@ function answerApproval(requestId, decision) {
 // ---- Settings of the chat ----
 
 async function chooseFrom(chip, title, rows, kind) {
-  if (closeMenu()) return;
+  if (closeMenu(true)) return;
   const id = state.currentId;
   try {
     const options = await api("GET", `/api/sessions/${encodeURIComponent(id)}/options`);
@@ -316,7 +316,7 @@ async function chooseFrom(chip, title, rows, kind) {
 }
 
 async function chooseProject() {
-  if (closeMenu()) return;
+  if (closeMenu(true)) return;
   try {
     openMenu($("project-card"), "Open another project", projectRows(await api("GET", "/api/app/project")), openProject);
   } catch (error) {

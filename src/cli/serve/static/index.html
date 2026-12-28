@@ -78,6 +78,7 @@
       <div class="review-bar">
         <button type="button" class="btn" id="map-back" hidden>← City</button>
         <button type="button" class="btn" id="map-source" aria-haspopup="menu" aria-expanded="false">Show changes</button>
+        <button type="button" class="btn" id="map-folders">Folders</button>
         <span class="muted" id="map-sum"></span>
         <button type="button" class="link-button" id="map-above" aria-pressed="false">From above</button>
         <button type="button" class="link-button" id="map-in">Zoom in</button>
@@ -100,9 +101,10 @@
             <button type="button" class="btn" id="map-ask">Ask about this file</button>
           </div>
           <div class="map-legend muted">
-            <span>Ground: lines</span><span id="map-since"></span>
+            <span id="map-ground">Ground: lines</span><span id="map-since"></span>
             <span id="map-by-color">Color: simple <span class="map-ramp" id="map-ramp"></span> complex</span>
             <span id="map-by-change" hidden><span class="map-changed"></span> Changed; click it for the diff <span class="map-changed uses"></span> Uses what changed <span class="map-changed far"></span> Uses those</span>
+            <span id="map-by-folder" hidden>What the others stand on is in front <span class="map-changed uses"></span> Against the others <span class="map-changed new"></span> New <span class="map-changed"></span> Changed files</span>
             <span id="map-by-part" hidden><span class="map-changed"></span> New or changed <span class="map-changed uses"></span> Uses what changed</span>
           </div>
         </div>

@@ -175,6 +175,16 @@ class ChatSessionEngine:
         with self._parsed() as code:
             return as_data(look_inside(self._root(), path, change, code))
 
+    def folders(self, path: str, source: str) -> dict[str, Any]:
+        """Which folders use which, for the Map view. path: from the top of the checkout, "." for
+        the top itself, "" for where to start. source: as for inside(). Raises DiffError."""
+        from cli.code_folders import as_data, look_at_folders, path_of
+
+        change = self._diff(source) if source else None
+        at = path_of(self._root()) if not path else "" if path == "." else path
+        with self._parsed() as code:
+            return as_data(look_at_folders(self._root(), at, change, code))
+
     def _diff(self, source: str) -> Any:
         """The one that the page shows, without asking GitHub again, or another one."""
         from cli.review import parse_source, read

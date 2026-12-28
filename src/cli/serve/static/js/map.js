@@ -2,6 +2,7 @@
 // beside it. File names can come from strangers, so they go in as text, hidden characters visible.
 
 import { COLORS, MAX_BLOCKS, colorOf, firstLook, hottest, plan } from "./city.js";
+import { createFolders } from "./folders.js";
 import { caveats, changesSummary, drawArcs, litBy, plainPath, reasons, sorted, useQuestion, usesSummary } from "./impact.js";
 import { canOpen, createInside, listRow, section } from "./inside.js";
 import { el, showHidden } from "./render.js";
@@ -70,8 +71,9 @@ export function createMap({ get, ask, open, report }) {
     opens: (file) => lit.has(file),
     pick: (file) => (lit.has(file) ? open(source, changed, lit.get(file)) : pick(file)),
   };
-  const stage = createStage({ scene: () => inside.scene() || (town.city ? town : null) });
-  const inside = createInside({ stage: () => stage, get, ask, diffOf: diffFor, closed: atHome, report });
+  const stage = createStage({ scene: () => inside.scene() || folders.scene() || (town.city ? town : null) });
+  const inside = createInside({ stage: () => stage, get, ask, diffOf: diffFor, back: () => (folders.isOpen() ? "← Folders" : "← City"), closed: atHome, report });
+  const folders = createFolders({ stage: () => stage, get, ask, openFile: (path, name) => inside.open(path, source, name), closed: atHome, report });
   let since = "";
 
   async function load() {
@@ -125,6 +127,7 @@ export function createMap({ get, ask, open, report }) {
     $("map-source").textContent = data ? showHidden(data.title) : "Show changes";
     seekUses();
     if (files) relight();
+    folders.again(source);
     inside.again(source);
   }
 
@@ -155,9 +158,13 @@ export function createMap({ get, ask, open, report }) {
     if (!inside.isBusy()) atHome();
   }
 
-  // Shows the city, not the inside of a file.
+  // Shows the city, or the folders when they are open, not the inside of a file.
   function atHome() {
     if (!files) return;
+    if (folders.isOpen()) return folders.show();
+    $("map-folders").hidden = false;
+    $("map-ground").textContent = "Ground: lines";
+    $("map-inside").textContent = "Look inside";
     $("map-by-color").hidden = Boolean(changed);
     $("map-by-change").hidden = !changed;
     $("map-since").textContent = `Height: commits since ${showHidden(since)}`;
@@ -181,6 +188,7 @@ export function createMap({ get, ask, open, report }) {
 
   function forget() {
     files = town.city = picked = null;
+    folders.close();
     inside.close();
     $("map-sum").textContent = "";
     $("map-files").replaceChildren();
@@ -191,7 +199,7 @@ export function createMap({ get, ask, open, report }) {
     $("map-note").textContent = text;
     $("map-note").hidden = !text;
     $("map-body").hidden = Boolean(text);
-    $("map-above").disabled = $("map-in").disabled = $("map-out").disabled = $("map-source").disabled = Boolean(text);
+    $("map-above").disabled = $("map-in").disabled = $("map-out").disabled = $("map-source").disabled = $("map-folders").disabled = Boolean(text);
   }
 
   function list() {
@@ -320,7 +328,8 @@ export function createMap({ get, ask, open, report }) {
   function enter(root) {
     if (root && project && root !== project) {
       asking += 1;
-      inside.close(); // else the open file is asked of the other project
+      folders.close(); // else what is open is asked of the other project
+      inside.close();
       light("", null);
       forget();
       town.look = firstLook();
@@ -329,8 +338,10 @@ export function createMap({ get, ask, open, report }) {
     if (root) project = root;
   }
 
-  function leaveFile() {
-    inside.close();
+  // From a file to the folders or the city, from a folder to the one around it or the city.
+  function goBack() {
+    if (inside.isBusy()) inside.close();
+    else folders.back();
     $("map-canvas").focus();
   }
 
@@ -344,17 +355,25 @@ export function createMap({ get, ask, open, report }) {
       $("map-reload").addEventListener("click", () => {
         load();
         if (wanted) readChanges(wanted);
-        else inside.again(source);
+        else {
+          folders.again(source);
+          inside.again(source);
+        }
       });
-      $("map-back").addEventListener("click", leaveFile);
+      $("map-back").addEventListener("click", goBack);
+      $("map-folders").addEventListener("click", () => {
+        folders.open(source);
+        $("map-canvas").focus(); // this button hides
+      });
       $("map-inside").addEventListener("click", () => {
-        if (!picked) return;
-        inside.open(fullPath(picked), source);
+        if (folders.isOpen()) folders.enter();
+        else if (picked) inside.open(fullPath(picked), source);
         $("map-canvas").focus(); // this button hides
       });
       $("map-diff").addEventListener("click", () => inside.diff());
       $("map-ask").addEventListener("click", () => {
         if (inside.isOpen()) return inside.ask();
+        if (folders.isOpen()) return folders.ask();
         const use = useOf(picked);
         if (picked) ask(use ? useQuestion(use, source) : question(picked.path));
       });
@@ -364,16 +383,18 @@ export function createMap({ get, ask, open, report }) {
         return step;
       }));
     },
-    // Escape: goes back to the city. False when no file is open.
+    // Escape: goes back towards the city. False when that is what shows.
     leave() {
-      if (!inside.isBusy()) return false;
-      leaveFile();
+      if (!inside.isBusy() && !folders.isBusy()) return false;
+      goBack();
       return true;
     },
     // Lights up changes that were read already, for the next time the view opens.
     give(root, next, data) {
       enter(root);
-      if (inside.isBusy()) inside.close(); // the changed files are what was asked for
+      // The changed files are what was asked for.
+      if (folders.isBusy()) folders.close();
+      if (inside.isBusy()) inside.close();
       asking += 1;
       given = true;
       light(next, data);

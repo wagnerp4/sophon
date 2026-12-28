@@ -96,8 +96,8 @@ export function section(title, rows, total = rows.length) {
 }
 
 // stage() is the drawing, get and ask are the map's, diffOf(path) gives what opens the diff of a file
-// or null, closed() shows the city again, report(error) shows an error.
-export function createInside({ stage, get, ask, diffOf, closed, report }) {
+// or null, back() names where closing leads, closed() goes there, report(error) shows an error.
+export function createInside({ stage, get, ask, diffOf, back = () => "← City", closed, report }) {
   const $ = (id) => document.getElementById(id);
   let shown = null; // { data, source, parts, scene }
   let picked = null;
@@ -171,13 +171,17 @@ export function createInside({ stage, get, ask, diffOf, closed, report }) {
   // What the page shows differently while a file is open.
   function frame(open) {
     $("map-back").hidden = !open;
+    $("map-back").textContent = back();
     $("map-canvas").setAttribute("aria-label", `${open ? "A file as a city: every block is a function" : "The code as a city: every block is a file"}. Arrow keys turn it, plus and minus zoom${open ? ", Escape goes back" : ""}.`);
     if (!open) {
       $("map-by-part").hidden = $("map-diff").hidden = true;
       return;
     }
     const isLit = shown.scene.changed.size > 0;
+    $("map-ground").textContent = "Ground: lines";
     $("map-since").textContent = "Height: places that use it";
+    $("map-folders").hidden = true;
+    $("map-by-folder").hidden = true;
     $("map-by-color").hidden = isLit;
     $("map-by-part").hidden = !isLit;
     $("map-by-change").hidden = true;

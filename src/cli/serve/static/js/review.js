@@ -31,7 +31,7 @@ export function pullRows(pulls, current) {
 
 // The menu of what can be shown. Pull requests are asked for only when they are chosen.
 export function sourceMenu({ button, title, current, first = [], get, choose, report }) {
-  if (closeMenu()) return;
+  if (closeMenu(true)) return;
   openMenu(button, title, [...first, ...sourceRows(current)], async (next) => {
     if (next !== PULLS) return choose(next);
     try {
