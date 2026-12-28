@@ -370,6 +370,23 @@ class ImpactTests(unittest.TestCase):
             self.uses(found), {"lib.py:Store.fetch_all uses Store.pick (gone)"}
         )
 
+    def test_a_new_file_takes_the_name_of_one_that_moves(self) -> None:
+        moved = _LIB.replace('"x")', '"y")')
+        user = (self.root / "use.py").read_text(encoding="utf-8").replace("from lib", "from core")  # fmt: skip
+        (self.root / "lib.py").unlink()
+        self.write("core.py", moved)
+        self.write("use.py", user)
+        self.git("add", "-A")
+        diff = self.git("diff", "HEAD", "--find-renames")
+        self.git("reset", "-q", "--hard")
+        new = [Line("+", "def fresh(): return 1", None, 1)]
+        files = [FileDiff("lib.py", "added", hunks=[Hunk("", new)])]
+        files += parse_diff(diff).files
+        found = as_data(impact(self.root, Diff(files, False)))
+        self.assertEqual(found["unplaced"], [])
+        self.assertIn("use.py:first uses load", self.uses(found))
+        self.assertIn("tests/test_lib.py:test_save uses save (gone)", self.uses(found))
+
     def test_what_uses_removed_code_comes_first(self) -> None:
         self.write("use.py", "from lib import load, save\n\ndef a():\n    load(1)\n\ndef z():\n    save(1)\n")  # fmt: skip
         self.git("add", "-A")

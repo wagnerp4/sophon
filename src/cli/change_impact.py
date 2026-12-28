@@ -194,7 +194,8 @@ def lay_over(
 ) -> list[_Change]:
     """Puts files and texts into the state after the change. Found says what did not fit."""
     changes: list[_Change] = []
-    for file in diff.files:
+    # New files last: one can take the name of a file that moves.
+    for file in sorted(diff.files, key=lambda file: file.status == "added"):
         if time.monotonic() > end:
             found.cut = True
             break
@@ -275,7 +276,9 @@ def sides_of(
         lines = lines_of(text)
     before, after, fits = _both(file, lines)
     if file.status == "added":
-        return [], after if lines is None else lines, True
+        # The file here can be another one, which the change moves away.
+        shown = _both(file, None)[1]
+        return [], lines if lines and fits else shown, True
     return before, [] if file.status == "deleted" else after, fits
 
 
