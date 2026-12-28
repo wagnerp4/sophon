@@ -16,7 +16,7 @@ from typing import Any
 
 import click
 
-from cli.change_impact import Code, is_test
+from cli.change_impact import Code, is_test, lines_of
 from cli.code_folders import Arrow, arrow_of, masked
 from cli.code_inside import parts_of
 from cli.code_links import Links
@@ -86,10 +86,12 @@ def _look_at_files(found: Advice, folder: Path, read: CodeMap, end: float) -> No
     # A function is never more complicated than what the map says about its file.
     python = [path for path, file in own.items() if path.lower().endswith(".py") and file.complexity >= COMPLEX]  # fmt: skip
     for path, text in read_texts(folder, python, end):
-        parts = None if text is None else parts_of(text)
         if text is None:
             found.cut = True
             break
+        parts = parts_of(
+            "\n".join(lines_of(text))
+        )  # the lines as look_inside() counts them
         if parts is None:
             found.unplaced.append(start + path)
             continue

@@ -21,6 +21,7 @@ if str(_SRC) not in sys.path:
 
 from cli import code_advice
 from cli.code_advice import COMPLEX, LARGE, Advice, advise, as_data, as_lines
+from cli.code_inside import look_inside
 from cli.code_map import map_command, read_map
 from cli.serve.engine import ChatSessionEngine
 
@@ -77,6 +78,16 @@ class AdviceTest(unittest.TestCase):
         text = "\n".join(as_lines(found, 5))
         self.assertIn("  One (class): complexity", text)
         self.assertIn("  (outside functions): complexity", text)
+
+    def test_the_numbers_are_those_of_the_inside_of_the_file(self) -> None:
+        for name, end in (("a.py", "\r\r\n"), ("b.py", "\r\n"), ("c.py", "\n")):
+            text = "x = 1\n" + hard("one", COMPLEX)
+            (self.root / name).write_bytes(text.replace("\n", end).encode())
+        found = advise(self.root)
+        self.assertEqual([(at.path, at.line, at.lines) for at in found.functions], [(name, 2, 2 * COMPLEX) for name in ("a.py", "b.py", "c.py")])  # fmt: skip
+        for at in found.functions:
+            part = next(part for part in look_inside(self.root, at.path).parts if part.name == at.name)  # fmt: skip
+            self.assertEqual((part.line, part.lines, part.complexity), (at.line, at.lines, at.complexity))  # fmt: skip
 
     def test_one_file_does_not_fill_the_list(self) -> None:
         self.write("a.py", "".join(hard(f"f{at}", COMPLEX + at) for at in range(5)))
