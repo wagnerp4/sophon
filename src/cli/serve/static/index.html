@@ -65,6 +65,7 @@
         <button type="button" class="btn" id="review-source" aria-haspopup="menu" aria-expanded="false">Uncommitted changes</button>
         <span class="muted" id="review-sum"></span>
         <button type="button" class="link-button" id="review-split" aria-pressed="false">Side by side</button>
+        <button type="button" class="link-button" id="review-map" disabled>Show on the map</button>
         <button type="button" class="link-button" id="review-reload">Refresh</button>
         <button type="button" class="btn primary" id="review-ask" disabled>Review with Sophon</button>
       </div>
@@ -75,6 +76,7 @@
     </section>
     <section class="map" id="map" aria-label="Code map" hidden>
       <div class="review-bar">
+        <button type="button" class="btn" id="map-source" aria-haspopup="menu" aria-expanded="false">Show changes</button>
         <span class="muted" id="map-sum"></span>
         <button type="button" class="link-button" id="map-above" aria-pressed="false">From above</button>
         <button type="button" class="link-button" id="map-in">Zoom in</button>
@@ -84,8 +86,8 @@
       <p class="map-note muted" id="map-note" role="status"></p>
       <div class="review-body" id="map-body" hidden>
         <div class="map-side">
-          <h2>Look at first</h2>
-          <ul class="review-files" id="map-files" aria-label="Files that are complex and change often"></ul>
+          <h2 id="map-list-name">Look at first</h2>
+          <ul class="review-files" id="map-files" aria-labelledby="map-list-name"></ul>
         </div>
         <div class="map-view">
           <canvas id="map-canvas" tabindex="0" role="application" aria-label="The code as a city: every block is a file. Arrow keys turn it, plus and minus zoom."></canvas>
@@ -96,7 +98,8 @@
           </div>
           <div class="map-legend muted">
             <span>Ground: lines</span><span id="map-since"></span>
-            <span class="map-colors">Color: simple <span class="map-ramp" id="map-ramp"></span> complex</span>
+            <span id="map-by-color">Color: simple <span class="map-ramp" id="map-ramp"></span> complex</span>
+            <span id="map-by-change" hidden><span class="map-changed"></span> Changed; click it for the diff</span>
           </div>
         </div>
       </div>
