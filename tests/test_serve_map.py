@@ -23,6 +23,7 @@ from cli.serve.engine import ChatSessionEngine
 from integrations.git_diff import DiffError
 
 _CHECK = Path(__file__).resolve().parent / "js" / "serve_map_check.mjs"
+_IMPACT_CHECK = _CHECK.with_name("serve_impact_check.mjs")
 
 
 class MapViewTests(unittest.TestCase):
@@ -31,14 +32,14 @@ class MapViewTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
 
-    def _node(self, *args: str) -> str:
+    def _node(self, *args: str, check: Path = _CHECK) -> str:
         node = shutil.which("node")
         if node is None:
             self.skipTest(
                 "node is not installed; the map's JavaScript checks did not run"
             )
         done = subprocess.run(
-            [node, str(_CHECK), *args],
+            [node, str(check), *args],
             capture_output=True,
             text=True,
             timeout=60,
@@ -49,6 +50,9 @@ class MapViewTests(unittest.TestCase):
 
     def test_the_script(self) -> None:
         self.assertIn("map checks passed", self._node())
+
+    def test_the_script_for_what_a_change_can_break(self) -> None:
+        self.assertIn("impact checks passed", self._node(check=_IMPACT_CHECK))
 
     def test_the_app_and_the_picture_show_the_same_city(self) -> None:
         pick = random.Random(7)

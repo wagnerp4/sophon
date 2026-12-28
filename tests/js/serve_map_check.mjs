@@ -3,7 +3,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { ABOVE, COLORS, MAX_BLOCKS, colorOf, covers, faces, farthestFirst, firstLook, hottest, lens, plan, turned, zoomed } from "../../src/cli/serve/static/js/city.js";
-import { changesSummary, createMap, facts, fileFrom, litBy, mapSummary, question } from "../../src/cli/serve/static/js/map.js";
+import { changesSummary, litBy } from "../../src/cli/serve/static/js/impact.js";
+import { createMap, facts, fileFrom, mapSummary, question } from "../../src/cli/serve/static/js/map.js";
+import { fakePage, settle } from "./fake_page.mjs";
 
 if (process.argv[2] === "question") {
   console.log(JSON.stringify(question(process.argv[3])));
@@ -99,30 +101,12 @@ assert.equal(mapSummary([file("a", 1)], true), "1 file, 1 line. Not everything w
 
 // The view: one reading at a time, errors in words, hidden characters shown, one reading per project.
 {
-  const page = {};
+  const { page, node } = fakePage();
   const heard = {};
-  const node = () => ({
-    children: [], hidden: false, disabled: false, style: {}, attributes: {}, text: "",
-    append(...items) { this.children.push(...items); },
-    appendChild(item) { this.children.push(item); return item; },
-    replaceChildren(...items) { this.children = items; this.scrollTop = 0; },
-    contains(item) { return Boolean(item) && this.children.some((row) => row === item || row.children.includes(item)); },
-    focus() { document.activeElement = this; },
-    get firstChild() { return this.children[0]; },
-    set textContent(value) { this.children = []; this.text = value; },
-    get textContent() { return this.text + this.children.map((item) => item.textContent).join(""); },
-    setAttribute(name, value) { this.attributes[name] = value; },
-    addEventListener(type, run) { this[`on ${type}`] = run; },
-    clientWidth: 0, clientHeight: 0,
-  });
-  globalThis.document = { createElement: node, getElementById: (id) => (page[id] ||= node()) };
-  globalThis.requestAnimationFrame = (run) => run();
-  globalThis.ResizeObserver = class { observe() {} };
   const answers = [];
   const opened = [];
   const reported = [];
-  const map = createMap({ open: (...given) => opened.push(given), report: (error) => reported.push(error.message), get: (path) => new Promise((resolve, reject) => answers.push({ path, resolve, reject })), ask: (text) => { heard.ask = text; } });
-  const settle = () => new Promise((resolve) => setTimeout(resolve));
+  const map = createMap({ open: (...given) => opened.push(given), report: (error) => reported.push(error.message), get: (path) => new Promise((resolve, reject) => (path.startsWith("impact") ? [] : answers).push({ path, resolve, reject })), ask: (text) => { heard.ask = text; } });
   const found = { name: "demo", since: "12 months ago", cut: false, files: [["a\u202eb.py", 10, 2, 3, false]] };
   map.start();
   map.show("/work/demo");
@@ -192,11 +176,11 @@ assert.equal(mapSummary([file("a", 1)], true), "1 file, 1 line. Not everything w
   answers[5].resolve({ ...found, files: [["other.py", 1, 1, 1, false]] });
   await settle();
   assert.match(page["map-files"].textContent, /other\.py/);
-  await changesInTheView({ page, node, canvas, answers, opened, reported, map, settle, mouse, found });
+  await changesInTheView({ page, canvas, answers, opened, reported, map, mouse, found });
 }
 
 // Changed files light up, shine through what is in front of them, and open their diff.
-async function changesInTheView({ page, node, canvas, answers, opened, reported, map, settle, mouse, found }) {
+async function changesInTheView({ page, canvas, answers, opened, reported, map, mouse, found }) {
   const color = { fills: [], alpha: 1, fill: "", lines: [] };
   const spots = new Map();
   const pen = new Proxy({}, {
@@ -206,12 +190,10 @@ async function changesInTheView({ page, node, canvas, answers, opened, reported,
   Object.assign(canvas, { clientWidth: 900, getContext: () => pen });
   const paint = (act) => { color.fills.length = color.lines.length = 0; spots.clear(); act(); return new Set(color.fills.map(([fill, alpha]) => `${fill} ${alpha}`)); };
   const menu = (row) => {
-    page["map-source"].parentElement = { appendChild: (made) => { page.menu = made; } };
+    page["map-source"].parentElement = { appendChild: (made) => { page.menu = Object.assign(made, { remove: () => { page.menu = undefined; } }); } };
     page["map-source"].focus = () => {};
     page["map-source"]["on click"]();
     const rows = page.menu.children.filter((item) => item["on click"]);
-    page.menu.button = page["map-source"];
-    page.menu.remove = () => { page.menu = undefined; };
     rows[row]["on click"]();
   };
   const plain = document.getElementById;
@@ -234,7 +216,7 @@ async function changesInTheView({ page, node, canvas, answers, opened, reported,
   assert.ok(drawn.includes("#eb6834 1") && drawn.includes("#4a505c 0.35"), "the change is solid and the rest is seen through");
   assert.equal(page["map-source"].textContent, "a\\u202eb");
   assert.equal(page["map-list-name"].textContent, "Changed files");
-  assert.equal(page["map-sum"].textContent, "2 files, +10 −0. 1 not in the city.");
+  assert.equal(page["map-sum"].textContent, "2 files, +10 −0. 1 not in the city. Looking for what uses it…");
   assert.deepEqual([page["map-by-color"].hidden, page["map-by-change"].hidden], [true, false]);
   const [outside, inside] = page["map-files"].children.map((row) => row.firstChild);
   assert.match(outside.title, /not in the city/);
@@ -292,11 +274,18 @@ async function changesInTheView({ page, node, canvas, answers, opened, reported,
   map.give("/work/other", "changes", { ...data });
   assert.equal(document.activeElement, page["map-files"].children[1].firstChild);
   assert.equal(page["map-files"].scrollTop, 30);
+  // Other changes start at the top of the list.
+  map.give("/work/other", "pr:9", data);
+  assert.equal(page["map-files"].scrollTop, 0);
+  map.give("/work/other", "changes", data);
   // A choice that is still being read is what Refresh and coming back to the tab ask for, and
   // "No changes" takes it back.
   menu(2);
   map.show("/work/other");
   assert.equal(answers.at(-1).path, "review?source=branch");
+  page["map-source"]["on click"]();
+  assert.deepEqual(page.menu.children.filter((row) => row.attributes["aria-checked"] === "true").map((row) => row.textContent.startsWith("This branch")), [true], "the menu marks the choice");
+  page.menu = undefined;
   page["map-reload"]["on click"]();
   assert.equal(answers.at(-1).path, "review?source=branch");
   answers.at(-2).resolve({ ...found, folder: "src", files });
@@ -325,17 +314,38 @@ async function changesInTheView({ page, node, canvas, answers, opened, reported,
   map.show("/work/other");
   map.show("/work/other");
   assert.equal(answers.length, before + 1);
+  // A pull request that is still being read is asked for again when the tab opens, also before the
+  // project is known; one that was read is not.
+  map.give("/work/other", "pr:6", data);
+  map.show("/work/other");
+  menu(3);
+  answers.at(-1).resolve({ pulls: [{ number: 5, title: "T", author: "a", base: "main", draft: false }] });
+  await settle();
+  page.menu.children.find((row) => row["on click"])["on click"]();
+  before = answers.length;
+  map.show("");
+  assert.deepEqual(answers.slice(before).map((a) => a.path), ["review?source=pr:5".replace(":", "%3A")]);
+  answers.at(-1).resolve(data);
+  await settle();
+  map.show("/work/other");
+  assert.equal(answers.length, before + 1);
   // The pull request menu does not open for someone who went on to something else.
-  for (const away of [() => { page["map-source"].offsetParent = null; }, () => { document.activeElement = { id: "message" }; }, () => {}]) {
+  for (const away of [() => { page["map-source"].offsetParent = null; }, () => { document.activeElement = { id: "message" }; }, () => { page.menu = "other"; }, () => {}]) {
     page["map-source"].offsetParent = {};
     menu(3);
     document.activeElement = null;
     away();
     answers.at(-1).resolve({ pulls: [{ number: 7, title: "T", author: "a", base: "main", draft: false }] });
     await settle();
-    assert.equal(Boolean(page.menu), away.toString() === "() => {}");
+    assert.equal(Boolean(page.menu?.children), away.toString() === "() => {}");
+    if (page.menu === "other") page.menu = undefined;
   }
   page.menu = undefined;
+  page["map-source"].offsetParent = {};
+  menu(3);
+  answers.at(-1).resolve({ pulls: [] });
+  await settle();
+  assert.deepEqual(reported.splice(0), ["This repo has no open pull requests."]);
   // The names stand on the largest changes, and a file that is not drawn is outside the city.
   const many = Array.from({ length: MAX_BLOCKS + 1 }, (_, at) => [`f${at}.py`, at ? 9000 : 1, 1, 1, false]);
   map.give("/work/other", "pr:8", { ...data, files: Array.from({ length: 9 }, (_, at) => change(`f${at}.py`, 10 + at)) });

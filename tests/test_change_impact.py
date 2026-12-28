@@ -760,6 +760,14 @@ class ImpactTests(unittest.TestCase):
         self.assertNotIn("a1B2a1B2a1B2a1B2 uses", "\n".join(as_lines(found)))
         self.assertNotIn(f'"{key}"', json.dumps(as_data(found)))
 
+    def test_many_uses_in_one_file_are_counted_but_not_all_sent(self) -> None:
+        callers = "".join(f"def f{at}():\n    load(1)\n\n\n" for at in range(25))
+        self.write("many.py", "from lib import load\n\n\n" + callers)
+        self.write("lib.py", _LIB.replace('"x")', '"y")'))
+        found = as_data(impact(self.root, parse_diff(self.git("diff", "HEAD"))))
+        many = next(file for file in found["uses"] if file["path"] == "many.py")
+        self.assertEqual((many["total"], len(many["calls"])), (25, 20))
+
     def test_code_that_moved_is_found_and_other_code_is_named(self) -> None:
         self.write("lib.py", _LIB.replace('"x")', '"y")'))
         diff = parse_diff(self.git("diff", "HEAD"))

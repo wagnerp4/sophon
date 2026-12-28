@@ -333,6 +333,12 @@ body.mac .details { padding-top: 38px; }
 .map-side .outside .name { color: var(--muted); }
 .map-side li.muted { padding: 4px 8px; font-size: 12px; }
 .map-changed { display: inline-block; width: 10px; height: 10px; background: #eb6834; }
+.map-changed.uses, .map-changed.far { margin-left: 10px; background: #f3c969; }
+.map-changed.far { background: #8a7440; }
+.map-side li.heading { padding: 14px 8px 4px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.map-side button { flex-wrap: wrap; }
+.map-side button .name { flex: 1 1 60%; }
+.map-side button .why { flex: 1 0 100%; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 .map-ramp span { display: inline-block; width: 14px; height: 10px; }
 
-@media (max-width: 800px) { .map .review-body { grid-template-rows: 130px minmax(0, 1fr); } .map-side { border-right: 0; border-bottom: 1px solid var(--line); } .map-side .review-files { display: block; } .review-body { grid-template-columns: minmax(0, 1fr); } .review-files { display: none; } }
+@media (max-width: 800px) { #map-sum:not(:empty) { flex-basis: 100%; order: 1; } .map .review-body { grid-template-rows: 130px minmax(0, 1fr); } .map-side { border-right: 0; border-bottom: 1px solid var(--line); } .map-side .review-files { display: block; } .review-body { grid-template-columns: minmax(0, 1fr); } .review-files { display: none; } }
