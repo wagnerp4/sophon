@@ -85,12 +85,17 @@ def parse_source(text: str) -> str:
 
 
 def load(root: Path, source: str) -> Review:
-    """Read a source. Only pr:NUMBER uses the network. Raises DiffError."""
+    """Read a source, with secrets masked. Only pr:NUMBER uses the network. Raises DiffError."""
+    return masked(read(root, source))
+
+
+def read(root: Path, source: str) -> Review:
+    """Read a source as it is. Do not show it: it can hold secrets."""
     if source == "changes":
-        return _masked(Review(source, "Uncommitted changes", "", uncommitted(root)))
+        return Review(source, "Uncommitted changes", "", uncommitted(root))
     if source == "branch":
         base, diff = branch(root)
-        return _masked(Review(source, f"This branch against {base}", "", diff))
+        return Review(source, f"This branch against {base}", "", diff)
     from integrations.github.pulls import pull
 
     found, diff = pull(root, int(source.removeprefix("pr:")))
@@ -98,10 +103,10 @@ def load(root: Path, source: str) -> Review:
     note = (
         f"by {found.author}, {found.branch} into {found.base}\n\n{found.body}".strip()
     )
-    return _masked(Review(source, title, note, diff))
+    return Review(source, title, note, diff)
 
 
-def _masked(review: Review) -> Review:
+def masked(review: Review) -> Review:
     """Nobody needs a key to review a change, and the model may run elsewhere."""
     for file in review.diff.files:
         file.path, file.old_path = redact_text(file.path), redact_text(file.old_path)
@@ -330,14 +335,18 @@ def handle_review(state: Any, arg: str) -> bool:
 @click.command("review", context_settings={"help_option_names": ["-h", "--help"]})
 @click.argument("source", nargs=-1)
 @click.option("--patch", is_flag=True, help="Show the changed lines too.")
-def review_command(source: tuple[str, ...], patch: bool) -> None:
+@click.option("--uses", is_flag=True, help="Show what uses the changed Python functions.")
+def review_command(source: tuple[str, ...], patch: bool, uses: bool) -> None:
     """Show what changed: changes (default), branch, or pr NUMBER. Ask the model with /review."""
     from cli.host.open_project import project_root_for
 
     try:
-        review = load(project_root_for(Path.cwd()), parse_source(" ".join(source)))
+        root = project_root_for(Path.cwd())
+        review = read(root, parse_source(" ".join(source)))
+        using = _using(root, review.diff) if uses else []
     except DiffError as exc:
         raise click.ClickException(str(exc)) from exc
+    review = masked(review)
     lines = [review.title]
     for file in review.diff.files:
         note = f"  ({file.note})" if file.note else ""
@@ -348,6 +357,7 @@ def review_command(source: tuple[str, ...], patch: bool) -> None:
         lines.append("no changes")
     if review.diff.cut:
         lines.append("(there is more than this)")
+    lines += using
     if patch:
         lines += [
             line
@@ -356,3 +366,9 @@ def review_command(source: tuple[str, ...], patch: bool) -> None:
         ]
     for line in lines:
         click.echo(plain(line))
+
+
+def _using(root: Path, diff: Diff) -> list[str]:
+    from cli.change_impact import as_lines, impact
+
+    return ["", *as_lines(impact(root, diff))]

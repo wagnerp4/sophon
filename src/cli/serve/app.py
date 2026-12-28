@@ -270,7 +270,12 @@ class ServeApp:
         if action == ["map"]:
             if method != "GET":
                 raise RequestRefused(405, "method not allowed")
-            return self._map(session)
+            return self._map(session.engine.code_map)
+        if action == ["impact"]:
+            if method != "GET":
+                raise RequestRefused(405, "method not allowed")
+            source = query.get("source", [""])[0]
+            return self._map(lambda: session.engine.impact(source))
         if action == ["options"]:
             if method != "GET":
                 raise RequestRefused(405, "method not allowed")
@@ -328,11 +333,11 @@ class ServeApp:
         except SessionBusy as exc:
             raise RequestRefused(409, "wait for the reply, or stop it first") from exc
 
-    def _map(self, session: Session) -> Reply:
+    def _map(self, read: Callable[[], dict[str, Any]]) -> Reply:
         from integrations.git_diff import DiffError
 
         try:
-            return json_reply(200, session.engine.code_map())
+            return json_reply(200, read())
         except DiffError as exc:
             raise RequestRefused(400, str(exc)) from exc
 

@@ -516,7 +516,7 @@ class MaskTests(unittest.TestCase):
             old_path=KEY,
             hunks=[Hunk(f"K = '{KEY}'", [Line("+", long, None, 1)])],
         )
-        found = review._masked(review.Review("pr:1", KEY, f"see\n{KEY}", Diff([file])))
+        found = review.masked(review.Review("pr:1", KEY, f"see\n{KEY}", Diff([file])))
         text = (
             json.dumps(review.as_data(found))
             + review.model_task(found, window=30_000)[0]
