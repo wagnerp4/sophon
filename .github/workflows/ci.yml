@@ -2,9 +2,11 @@ name: ci
 
 # The repo checks and the full test suite, on Linux. Python packages come in the versions of uv.lock,
 # except torch: its build for the processor, because the CUDA libraries are gigabytes that no test
-# uses. Tools are pinned, and UV_EXCLUDE_NEWER freezes what else uv resolves (the setuptools that
-# builds the wheel), so a new PyPI release cannot turn every PR red. Bump them on purpose. The
-# runner image and apt's bubblewrap still move.
+# uses. Tools are pinned, and UV_EXCLUDE_NEWER freezes what else uv resolves (pytest's
+# dependencies, the setuptools that builds the wheel), so a new PyPI release cannot turn every PR
+# red. Bump them on purpose. The runner image, apt's bubblewrap and the setuptools that builds the
+# one locked package without a wheel (proxy-tools) still move. Only the packages from the lock are
+# checked by hash.
 
 on:
   pull_request:
@@ -71,12 +73,11 @@ jobs:
           # A lock entry is its first line and the hashes below it.
           awk '/^[^ #]/ { skip = /^(cuda-|nvidia-cu|nvidia-nccl|nvidia-nvjitlink|nvidia-nvshmem|nvidia-nvtx|triton)/ } !skip' \
             "$RUNNER_TEMP/locked" > "$RUNNER_TEMP/packages"
-          version() { awk -v name="$1" '$0 == "name = \"" name "\"" { getline; gsub(/version = |"|\+.*/, ""); print; exit }' uv.lock; }
-          # The lock already fixes these versions; some can be newer than the date above.
-          unset UV_EXCLUDE_NEWER
+          version() { awk -v name="$1" '$0 == "name = \"" name "\"" { getline; if (/\+/) { gsub(/version = |"|\+.*/, ""); print; exit } }' uv.lock; } # the one for Linux
           export UV_NO_CONFIG=1 # or pyproject's override of transformers replaces the locked version
-          uv pip install --no-deps --require-hashes -r "$RUNNER_TEMP/packages"
-          uv pip install --no-deps --index-url https://download.pytorch.org/whl/cpu \
+          # The lock already fixes these versions; some are newer than the date above.
+          env -u UV_EXCLUDE_NEWER uv pip install --no-deps --require-hashes -r "$RUNNER_TEMP/packages"
+          env -u UV_EXCLUDE_NEWER uv pip install --no-deps --index-url https://download.pytorch.org/whl/cpu \
             "torch==$(version torch)+cpu" "torchvision==$(version torchvision)+cpu"
           uv pip install pytest==9.2.0 pytest-xdist==3.8.0
 
