@@ -69,7 +69,7 @@ uv run sophon-cli map ~/path/to/your/project                  # the files to loo
 uv run sophon-cli map ~/path/to/your/project --svg city.svg   # this picture
 ```
 
-In the app, the **Map** tab shows this city for your project. Turn it, zoom in, ask about a file, or light up what a pull request changes and click through to the diff.
+In the app, the **Map** tab shows this city for your project. Turn it, zoom in, ask about a file, or light up what a pull request changes, see what uses the changed code, and click through to the diff.
 
 [More about the map](docs/reference/code-map.md)
 
