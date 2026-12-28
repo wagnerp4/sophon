@@ -330,6 +330,9 @@ body.mac .details { padding-top: 38px; }
 .map-card { top: 14px; right: 14px; display: grid; gap: 10px; max-width: min(300px, 80%); padding: 12px; }
 .map-card span { display: block; }
 .map-legend { flex: none; display: flex; flex-wrap: wrap; gap: 2px 18px; padding: 8px 16px; font-size: 12px; }
+.map-side li:has(> .inside) { display: flex; }
+.map-side li:has(> .inside) button:first-child { flex: 1; flex-wrap: nowrap; min-width: 0; }
+.map-side button.inside { flex: none; width: auto; padding-inline: 6px; color: var(--muted); font-size: 11px; }
 .map-side .outside .name { color: var(--muted); }
 .map-side li.muted { padding: 4px 8px; font-size: 12px; }
 .map-changed { display: inline-block; width: 10px; height: 10px; background: #eb6834; }

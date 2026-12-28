@@ -3,16 +3,13 @@
 
 import { COLORS, MAX_BLOCKS, colorOf, firstLook, hottest, plan } from "./city.js";
 import { caveats, changesSummary, drawArcs, litBy, plainPath, reasons, sorted, useQuestion, usesSummary } from "./impact.js";
+import { canOpen, createInside, listRow, section } from "./inside.js";
 import { el, showHidden } from "./render.js";
 import { counts, sourceMenu } from "./review.js";
-import { REST, createStage } from "./stage.js";
+import { CHANGED, CHOSEN, PICKED, REST, USES, createStage } from "./stage.js";
 
 const LISTED = 40;
-const PICKED = "#f3c969";
-const CHANGED = "#eb6834";
-const USES = "#f3c969"; // uses what changed
 const FAR = "#8a7440"; // uses those
-const CHOSEN = "#e8ebf1"; // the picked file while changes are lit, when the other colors are taken
 const MAX_ARCS = 120;
 const NAMED = 6; // changed files with a name in the city
 
@@ -74,7 +71,9 @@ export function createMap({ get, ask, open, report }) {
     pick: (file) => (lit.has(file) ? open(source, changed, lit.get(file)) : pick(file)),
     back: () => false,
   };
-  const stage = createStage({ scene: () => (town.city ? town : null) });
+  const stage = createStage({ scene: () => inside.scene() || (town.city ? town : null) });
+  const inside = createInside({ stage: () => stage, get, ask, diffOf: diffFor, closed: atHome, report });
+  let since = "";
 
   async function load() {
     if (loading) return;
@@ -91,7 +90,7 @@ export function createMap({ get, ask, open, report }) {
       if (!picked?.outside) picked = files.find((file) => file.path === picked?.path) || null;
       stage.fresh();
       say(files.length ? "" : "There are no code files here.");
-      $("map-since").textContent = `Height: commits since ${showHidden(found.since)}`;
+      since = found.since;
       relight();
     } catch (error) {
       if (turn !== reading) return;
@@ -125,10 +124,9 @@ export function createMap({ get, ask, open, report }) {
     if (next !== source || JSON.stringify(data) !== JSON.stringify(changed)) impact = null;
     [source, wanted, changed] = [next, next, data];
     $("map-source").textContent = data ? showHidden(data.title) : "Show changes";
-    $("map-by-color").hidden = Boolean(data);
-    $("map-by-change").hidden = !data;
     seekUses();
     if (files) relight();
+    inside.again(source);
   }
 
   async function seekUses() {
@@ -154,11 +152,28 @@ export function createMap({ get, ask, open, report }) {
     const uses = impact && !impact.error ? impact : { uses: [], far: [] };
     used = new Map(uses.uses.map((use) => [place.get(use.path), use]).filter(([file]) => file && !lit.has(file)));
     far = new Set(uses.far.map((path) => place.get(path)).filter(Boolean));
+    if (picked?.outside) picked = place.get(picked.path) || (useOf(picked) ? picked : null);
+    if (!inside.isOpen()) atHome();
+  }
+
+  // Shows the city, not the inside of a file.
+  function atHome() {
+    if (!files) return;
+    $("map-by-color").hidden = Boolean(changed);
+    $("map-by-change").hidden = !changed;
+    $("map-since").textContent = `Height: commits since ${showHidden(since)}`;
     $("map-sum").textContent = !files.length ? "" : changed ? `${changesSummary(changed, lit)}${changed.files.length ? ` ${usesSummary(impact, changedPaths())}` : ""}` : mapSummary(files, cut);
     list();
-    if (picked?.outside) picked = place.get(picked.path) || (useOf(picked) ? picked : null);
     pick(picked);
   }
+
+  // What opens the diff of a file, by its path from the top of the checkout. null: it did not change.
+  function diffFor(path) {
+    const at = changed ? changed.files.findIndex((file) => file.path === path || file.old_path === path) : -1;
+    return at < 0 ? null : () => open(source, changed, at);
+  }
+
+  const fullPath = (file) => (file.outside || !folder ? file.path : `${folder}/${file.path}`);
 
   // How a file uses changed code. One outside the city is known by its path in the checkout only.
   function useOf(file) {
@@ -167,7 +182,7 @@ export function createMap({ get, ask, open, report }) {
 
   function forget() {
     files = town.city = picked = null;
-    stage.fresh();
+    inside.close();
     $("map-sum").textContent = "";
     $("map-files").replaceChildren();
     $("map-card").hidden = true;
@@ -209,42 +224,45 @@ export function createMap({ get, ask, open, report }) {
 
   function listChanges() {
     const place = new Map([...lit].map(([file, at]) => [at, file]));
-    const rows = changed.files.map((change, at) => fileRow(change.path, place.get(at), counts(change), "", () => open(source, changed, at)));
+    const rows = changed.files.map((change, at) => {
+      const row = fileRow(change.path, place.get(at), counts(change), "", () => open(source, changed, at));
+      if (canOpen(change.path) && change.status !== "deleted") row.appendChild(insideButton(change.path));
+      return row;
+    });
     fillList(rows.length ? [...rows, ...listUses()] : [el("li", "muted", "Nothing changed here.")]);
   }
 
   function fileRow(path, file, more, why, go) {
-    const row = document.createElement("li");
-    const show = el("button", file ? "" : "outside");
-    show.type = "button";
-    show.title = `${showHidden(path)}${file ? "" : " (not in the city)"}${why ? `: ${why}` : ""}`;
-    show.append(el("span", "name", `\u200e${showHidden(path)}\u200e`), ...more);
-    if (why) show.append(el("span", "why", why));
-    show.addEventListener("click", go);
-    for (const type of ["pointerenter", "focus"]) show.addEventListener(type, () => stage.mark(file || null));
-    for (const type of ["pointerleave", "blur"]) show.addEventListener(type, () => stage.mark(null));
-    row.appendChild(show);
-    return row;
+    const title = `${showHidden(path)}${file ? "" : " (not in the city)"}${why ? `: ${why}` : ""}`;
+    return listRow({ name: showHidden(path), title, more, why, muted: !file, go, mark: (on) => stage.mark((on && file) || null) });
+  }
+
+  // Choosing a changed file opens its diff, so its inside has a button of its own.
+  function insideButton(path) {
+    const button = el("button", "inside", "Inside");
+    button.type = "button";
+    button.title = `Look inside ${showHidden(path)}`;
+    button.addEventListener("click", () => inside.open(path, source));
+    return button;
   }
 
   function listUses() {
     if (!impact) return [el("li", "muted", "Looking for what uses it…")];
     const notes = caveats(impact).map((text) => el("li", "muted", text));
     if (impact.error) return notes;
-    const { code, tests, inside } = sorted(impact, changedPaths());
+    const { code, tests, inside: own } = sorted(impact, changedPaths());
     const block = new Map([...used].map(([file, use]) => [use, file]));
     const diffOf = (path) => changed.files.findIndex((file) => file.path === path || file.old_path === path);
-    const part = (title, rows) => (rows.length ? [el("li", "heading", `${title} (${rows.length.toLocaleString("en")})`), ...rows] : []);
     const using = (use) => fileRow(use.path, block.get(use), [], reasons(use).join("; "), () => pick(block.get(use) || { path: use.path, outside: true }));
     const toDiff = (path, why) => {
       const at = diffOf(path);
       return fileRow(path, [...lit].find(([, place]) => place === at)?.[0], [], why, () => open(source, changed, at));
     };
     return [
-      ...part("Uses what changed", code.map(using)),
-      ...part("Tests that use it", tests.map(using)),
-      ...part("Unchanged code in changed files", inside.map((use) => toDiff(use.path, reasons(use).join("; ")))),
-      ...part("Changed, and no test found", impact.untested.filter(([path]) => diffOf(path) >= 0).map(([path, name]) => toDiff(path, showHidden(name)))),
+      ...section("Uses what changed", code.map(using)),
+      ...section("Tests that use it", tests.map(using)),
+      ...section("Unchanged code in changed files", own.map((use) => toDiff(use.path, reasons(use).join("; ")))),
+      ...section("Changed, and no test found", impact.untested.filter(([path]) => diffOf(path) >= 0).map(([path, name]) => toDiff(path, showHidden(name)))),
       ...notes,
     ];
   }
@@ -257,6 +275,7 @@ export function createMap({ get, ask, open, report }) {
       $("map-card-name").textContent = showHidden(file.path);
       const use = useOf(file);
       $("map-card-facts").replaceChildren(...[file.outside ? "Not in the city" : facts(file), ...(use ? reasons(use) : [])].map((text) => el("span", "", text)));
+      $("map-inside").hidden = !canOpen(file.path);
       $("map-ask").textContent = use ? "Ask if the change breaks it" : "Ask about this file";
     }
     stage.draw();
@@ -320,8 +339,16 @@ export function createMap({ get, ask, open, report }) {
       $("map-reload").addEventListener("click", () => {
         load();
         if (wanted) readChanges(wanted);
+        else inside.again(source);
       });
+      $("map-back").addEventListener("click", () => {
+        inside.close();
+        $("map-canvas").focus();
+      });
+      $("map-inside").addEventListener("click", () => picked && inside.open(fullPath(picked), source));
+      $("map-diff").addEventListener("click", () => inside.diff());
       $("map-ask").addEventListener("click", () => {
+        if (inside.isOpen()) return inside.ask();
         const use = useOf(picked);
         if (picked) ask(use ? useQuestion(use, source) : question(picked.path));
       });

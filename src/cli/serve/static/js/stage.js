@@ -4,11 +4,15 @@
 import { ABOVE, covers, faces, farthestFirst, firstLook, lens, shade, turned, zoomed } from "./city.js";
 import { el, showHidden } from "./render.js";
 
+export const PICKED = "#f3c969";
+export const CHANGED = "#eb6834";
+export const USES = "#f3c969"; // uses what changed
+export const CHOSEN = "#e8ebf1"; // the picked block while changes are lit, when the other colors are taken
 export const REST = "#4a505c"; // what is not lit; seen through, so that no tower hides a change
 const GROUND = ["#141922", "#1b212c", "#222a37"];
 const CLICK_PIXELS = 5; // a hand moves a little during a click
 
-// scene() gives what shows now, or null: { city, look, color(file), outlined(file), lit(file),
+// scene() gives what shows now, or null: { city, look, district (stands after a district's name), color(file), outlined(file), lit(file),
 // lit, anyLit(), lines(pen, over, pointed), names(pointed), about(file), opens(file), pick(file), back() }. over(file) is the place
 // above a block. lit blocks are found through those that stand in front. The stage keeps `look` up to
 // date, so each scene has its own.
