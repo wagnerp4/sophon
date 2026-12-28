@@ -67,7 +67,7 @@ The run takes its permissions only from the `--allow RULE` flags, and it does **
 | `0` | `completed`: the model stopped calling tools. |
 | `1` | Stopped short: a budget (`max-rounds` or `timeout`), `truncated`: the last reply was still cut off by the token limit after its continuations, `unverified`: the model declared done without evidence after the completion checks, `overflow`: the turn did not fit the context window after trimming, or `malformed-call`: the last reply held a tool call that did not parse, and the retries ran out. The result still holds whatever the model produced. |
 | `2` | Usage error: bad flags, empty prompt, missing `--workdir`. Nothing ran. |
-| `3` | `error`: the backend failed, or the sandbox profile did not resolve. See `error` in the result. |
+| `3` | `error`: the backend failed, the sandbox profile did not resolve, or the shell is switched off. See `error` in the result. |
 
 A denied call does not change the exit code.
 

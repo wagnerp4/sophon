@@ -134,10 +134,17 @@ export function openMenu(button, title, rows, choose, note = "") {
   button.parentElement.appendChild(menu);
   menu.style.left = `${button.offsetLeft}px`;
   menu.addEventListener("keydown", (event) => onMenuKey(event, menu));
+  for (const part of [menu, button]) part.addEventListener("mousedown", keepFocus);
   menu.addEventListener("focusout", (event) => {
     if (!menu.contains(event.relatedTarget) && event.relatedTarget !== button) closeMenu();
   });
   (menu.querySelector('[aria-checked="true"]') || menu.querySelector("button"))?.focus();
+}
+
+// Safari's engine, which draws the Mac app's window, gives a pressed button no focus. The menu would
+// lose it and close before the click.
+function keepFocus(event) {
+  event.preventDefault();
 }
 
 export function closeMenu(focusButton = false) {
@@ -146,6 +153,7 @@ export function closeMenu(focusButton = false) {
   const { button } = menu;
   menu.id = ""; // removing it takes the focus out of it, which asks to close it once more
   menu.remove();
+  button.removeEventListener("mousedown", keepFocus);
   button.setAttribute("aria-expanded", "false");
   if (focusButton) button.focus();
   return true;

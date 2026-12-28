@@ -93,7 +93,7 @@ def switched_off(name: str, *, voice: dict[str, bool]) -> str | None:
 
 def _refusal(name: str, needs: str) -> str:
     return (
-        f"error: {name} is switched off, so it did not run and nobody was asked. "
+        f"error: {name} is switched off, so it did not run. "
         f"No approval can change that, only the user's settings ({needs}). "
         "Do not call it again. Use a tool you have, or say what you cannot do without it."
     )
