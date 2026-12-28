@@ -122,10 +122,11 @@ class WordTests(_Folder):
                 "no",
                 '<w:pStyle w:val="ListParagraph"/><w:numPr><w:numId w:val="0"/></w:numPr>',
             )
+            + p("off", '<w:pStyle w:val="Bul"/><w:numPr><w:numId w:val="0"/></w:numPr>')
             + p("")
             + "<w:p><w:r><w:t>a</w:t><w:tab/><w:t>b</w:t><w:br/><w:t>c &amp; é</w:t></w:r></w:p>"
         )
-        self.assertEqual(said, ["a.docx (Word, text only)", "# Report", "## Costs", "# Kosten", "### Trois", "- one", "- two", "no", "a\tb", "c & é"])  # fmt: skip
+        self.assertEqual(said, ["a.docx (Word, text only)", "# Report", "## Costs", "# Kosten", "### Trois", "- one", "- two", "no", "off", "a\tb", "c & é"])  # fmt: skip
 
     def test_a_table_and_one_inside_it(self) -> None:
         def row(*cells: str) -> str:
@@ -175,6 +176,11 @@ class WordTests(_Folder):
     def test_how_a_word_is_said_is_left_out(self) -> None:
         said = self.lines("<w:p><w:r><w:ruby><w:rt><w:r><w:t>kana</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>KANJI</w:t></w:r></w:rubyBase></w:ruby></w:r></w:p>")  # fmt: skip
         self.assertEqual(said[1:], ["KANJI"])
+
+    def test_a_run_inside_a_run(self) -> None:
+        inner = "<w:r><w:t>K</w:t></w:r>"
+        said = self.lines(f"<w:p><w:r><w:t>before </w:t>{inner}<w:t> after</w:t></w:r></w:p><w:p><w:r><w:rPr><w:vanish/></w:rPr><w:t>no</w:t>{inner}<w:t>no</w:t></w:r></w:p>")  # fmt: skip
+        self.assertEqual(said[1:3], ["before K after", "K"])
 
     def test_what_the_file_hides_or_deleted_or_says_twice(self) -> None:
         said = self.lines(
@@ -234,6 +240,10 @@ class ExcelTests(_Folder):
         self.assertEqual(
             said[-1], "1 |  | =B1 | =(as in a cell before it, no result yet)"
         )
+
+    def test_a_formula_without_any_result(self) -> None:
+        said = self.lines({"S": '<row><c t="str"><f>A1</f></c></row>'})
+        self.assertEqual(said[-1], "1 | =A1")
 
     def test_how_a_word_is_said_is_left_out(self) -> None:
         said = self.lines({"S": '<row><c t="inlineStr"><is><t>KANJI</t><rPh sb="0"><t>kana</t></rPh></is></c><c><v>5</v></c></row>'})  # fmt: skip
@@ -362,11 +372,20 @@ class RefusedTests(_Folder):
             ("_MAX_LISTED", 9, excel({"S": ""}, styles="<cellXfs>" + "<xf/>" * 10 + "</cellXfs>")),
             ("_MAX_LISTED", 1, slides(a("x"), a("y"))),
             ("_MAX_STRING_CHARS", 20, excel({"S": ""}, "<si><t>" + "x" * 21 + "</t></si>")),
+            ("_MAX_WAITING", 90, excel({"S": '<row><c t="s"><v>0</v></c></row>' * 4}, f"<si><t>{'x' * 30}</t></si>")),
+            ("_MAX_NAMES", 90, word("".join(f"<w:a{at}/>" for at in range(99)))),
             ("_MAX_TAG", 200_000, word("<!--" + "x" * 300_000 + "-->" + p("x"))),
         ):  # fmt: skip
             self.assertIn("text", office_text._child(data, 1, 900), name)
             with mock.patch.object(office_text, name, most):
                 self.assertIn("error", office_text._child(data, 1, 900), name)
+        # Only what waits counts, so a long workbook is read to its end.
+        rows = "<row><c><v>12345678</v></c></row>" * 200
+        with mock.patch.multiple(office_text, _MAX_WAITING=500, _CHUNK=200):
+            self.assertIn("200 | 1", str(office_text._child(excel({"S": rows}), 1, 9000)["text"]))  # fmt: skip
+        with mock.patch.object(office_text, "_MAX_CELL", 5):
+            found = office_text._child(excel({"S": '<row><c t="s"><v>0</v></c></row>'}, "<si><t>1234567</t></si>"), 1, 900)  # fmt: skip
+            self.assertIn("12345 (the rest", str(found["text"]))
         with mock.patch.object(office_text, "_MAX_COLUMNS", 3):
             found = office_text._child(excel({"S": "<row>" + "<c><v>1</v></c>" * 9 + "</row>"}), 1, 900)  # fmt: skip
             self.assertIn("1 | 1 | 1 | 1", str(found["text"]))
