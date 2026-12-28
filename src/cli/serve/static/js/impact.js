@@ -41,8 +41,8 @@ export function reason([who, what, , sure, removed]) {
 }
 
 export function reasons(use) {
-  const more = use.calls.length - REASONS;
-  return [...use.calls.slice(0, REASONS).map(reason), ...(more > 0 ? [`and ${more} more`] : [])];
+  const more = use.total - REASONS;
+  return [...use.calls.slice(0, REASONS).map(reason), ...(more > 0 ? [`and ${more.toLocaleString("en")} more`] : [])];
 }
 
 // Sorts what the engine found by what it means for a reader. changed: the paths in the change.
@@ -58,10 +58,12 @@ export function sorted(found, changed) {
 export function usesSummary(found, changed) {
   if (!found) return "Looking for what uses it…";
   if (found.error) return "What uses it could not be read.";
-  const { code, tests } = sorted(found, changed);
+  const { code, tests, inside } = sorted(found, changed);
+  const partly = found.cut || found.unplaced.length ? " Not everything was followed." : "";
   const parts = [code.length ? count(code.length, "file") : "", tests.length ? count(tests.length, "test file") : ""].filter(Boolean);
-  if (!parts.length) return "Nothing found that uses it.";
-  return `${parts.join(" and ")} ${code.length + tests.length === 1 ? "uses" : "use"} it.`;
+  if (!parts.length && inside.length) return `Found uses only in the changed files.${partly}`;
+  if (!parts.length) return `${found.touched ? "Nothing found that uses it." : "No Python code changed that others could use."}${partly}`;
+  return `${parts.join(" and ")} ${code.length + tests.length === 1 ? "uses" : "use"} it.${partly}`;
 }
 
 // What the list says at its end, so that a short list is not taken for a promise.
@@ -76,9 +78,9 @@ export function caveats(found) {
 
 export function useQuestion(use, source) {
   const change = source.startsWith("pr:") ? `Pull request #${source.slice(3)}` : source === "branch" ? "This branch" : "My uncommitted change";
-  const [who, what, path, sure] = use.calls[0];
+  const [who, what, path, sure, removed] = use.calls[0];
   const user = who ? `${showHidden(who)} in ${plainPath(use.path)}` : plainPath(use.path);
-  return `${change} touches ${showHidden(what)} in ${plainPath(path)}, and ${user} ${sure ? "uses" : "may use"} it. Look at the change and at both places, and say whether it can break there.`;
+  return `${change} ${removed ? "removes" : "touches"} ${showHidden(what)} in ${plainPath(path)}, and ${user} ${sure ? "uses" : "may use"} it. Look at the change and at both places, and say whether it can break there.`;
 }
 
 // Lines from who uses something to what it uses; the dot is at that end.

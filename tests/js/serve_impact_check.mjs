@@ -5,7 +5,7 @@ import { caveats, plainPath, reasons, sorted, useQuestion, usesSummary } from ".
 import { createMap } from "../../src/cli/serve/static/js/map.js";
 import { fakePage, settle } from "./fake_page.mjs";
 
-const use = (path, calls, test = false) => ({ path, test, calls });
+const use = (path, calls, test = false) => ({ path, test, calls, total: calls.length });
 const call = (who, what, path, sure = true, removed = false) => [who, what, path, sure, removed];
 const none = { touched: 1, uses: [], far: [], untested: [], unplaced: [], cut: false };
 
@@ -23,6 +23,12 @@ assert.deepEqual([paths(parts.code), paths(parts.tests), paths(parts.inside)], [
 assert.equal(usesSummary(null, touched), "Looking for what uses it…");
 assert.equal(usesSummary({ error: "x" }, touched), "What uses it could not be read.");
 assert.equal(usesSummary(none, touched), "Nothing found that uses it.");
+assert.equal(usesSummary({ ...none, touched: 0 }, touched), "No Python code changed that others could use.");
+assert.equal(usesSummary({ ...none, uses: mixed.uses.slice(2) }, touched), "Found uses only in the changed files.");
+assert.equal(usesSummary({ ...none, cut: true }, touched), "Nothing found that uses it. Not everything was followed.");
+assert.equal(usesSummary({ ...mixed, unplaced: ["x"] }, touched), "1 file and 1 test file use it. Not everything was followed.");
+assert.equal(reasons({ ...mixed.uses[0], total: 1203 }).at(-1), "and 1,200 more");
+assert.match(useQuestion(use("b.py", [call("f", "g", "a.py", true, true)]), "pr:7"), /^Pull request #7 removes g in a\.py/);
 assert.equal(usesSummary(mixed, touched), "1 file and 1 test file use it.");
 assert.equal(usesSummary({ ...none, uses: mixed.uses.slice(0, 1) }, touched), "1 file uses it.");
 assert.equal(usesSummary({ ...none, uses: mixed.uses.slice(1, 2) }, touched), "1 test file uses it.");
@@ -48,9 +54,10 @@ const map = createMap({ get: (path) => new Promise((resolve, reject) => asked.pu
 const fills = new Set();
 const lines = [];
 const names = [];
+const spots = new Map();
 const at = {};
 const pen = new Proxy({}, {
-  get: (_t, name) => ({ measureText: () => ({ width: 1 }), fillText: (text) => names.push(text), fill: () => fills.add(at.fillStyle), moveTo: (...spot) => { at.start = spot; }, quadraticCurveTo: (_x, _y, ...end) => lines.push([at.start, end, at.lineWidth]) })[name] || (() => {}),
+  get: (_t, name) => ({ measureText: () => ({ width: 1 }), fillText: (text, x, y) => { names.push(text); spots.set(text, [x, y]); }, fill: () => fills.add(at.fillStyle), moveTo: (...spot) => { at.start = spot; }, quadraticCurveTo: (_x, _y, ...end) => lines.push([at.start, end, at.lineWidth]) })[name] || (() => {}),
   set: (_t, name, value) => { at[name] = value; return true; },
 });
 map.start();
@@ -123,22 +130,50 @@ for (let x = 0; x < 900; x += 10) {
 }
 assert.deepEqual([...tips].sort(), ["a.py|+1 −1. Click for the diff.", "b.py|run uses load|run uses gone, which is removed|go uses save", "c.py|+1 −1. Click for the diff.", "far.py|Uses a file that uses what changed.", "rest.py", "t.py|test_load may use load"]);
 
-// The same change read again keeps what is shown until the new answer; other changes do not.
+// A chosen file outside the city stays itself when the city is read again, also next to a file of
+// the same name, and goes when nothing says any more that it uses the change.
+const city = (names) => ({ name: "demo", folder: "src", since: "x", cut: false, files: names.map((path) => [path, 500, 5, 1, false]) });
+page["map-reload"]["on click"]();
+asked.at(-2).resolve(city(["a.py", "b.py", "c.py", "lib/away.py"]));
+asked.at(-1).resolve({ ...data });
+await settle();
+assert.equal(page["map-card-facts"].children[0].textContent, "Not in the city");
+// The very same changes keep what is shown until the new answer; others do not.
+const shows = () => page["map-files"].children.some((item) => item.textContent.startsWith("Uses what changed"));
+assert.deepEqual([shows(), page["map-card"].hidden], [true, false]);
 map.give("/work/demo", "pr:7", { ...data, files: [change("src/a.py")] });
-assert.equal(page["map-files"].children.some((item) => item.textContent.startsWith("Uses what changed")), true);
+assert.deepEqual([shows(), page["map-card"].hidden], [false, true]);
 map.give("/work/demo", "pr:8", data);
+const last = asked.length - 1;
 assert.match(page["map-sum"].textContent, /Looking for what uses it…$/);
-asked[2].resolve(found); // about #7, too late
+asked[last - 1].resolve(found); // about #7, too late
 await settle();
 assert.match(page["map-sum"].textContent, /Looking for what uses it…$/);
-asked[3].reject(new Error("The code could not be read."));
+asked[last].reject(new Error("The code could not be read."));
 await settle();
 assert.equal(page["map-files"].children.at(-1).textContent, "The code could not be read.");
 // Nothing changed: nothing to ask. No changes: the plain city again.
 map.give("/work/demo", "branch", { ...data, files: [] });
-assert.equal(asked.length, 4);
+assert.equal(asked.length, last + 1);
 assert.equal(page["map-files"].textContent, "Nothing changed here.");
 map.give("/work/demo", "", null);
 assert.equal(drawn(() => page["map-canvas"]["on keydown"]({ key: "+", preventDefault() {} })).lines, 0);
+
+// A user behind a tower is found by the pointer, also when no changed file is in the city.
+map.give("/work/demo", "pr:9", { ...data, files: [change("gone.py")] });
+page["map-reload"]["on click"]();
+asked.at(-2).resolve({ ...city([]), files: [["tower.py", 500, 90, 1, false], ["low.py", 500, 0, 1, false]] });
+asked.at(-1).resolve({ ...data, files: [change("gone.py")] });
+await settle();
+asked.at(-1).resolve({ ...none, uses: [use("src/low.py", [call("f", "g", "gone.py", true, true)])] });
+await settle();
+for (let turn = 0; turn < 12; turn += 1) {
+  for (let step = 0; step < 4; step += 1) page["map-canvas"]["on keydown"]({ key: "ArrowLeft", preventDefault() {} });
+  spots.clear();
+  page["map-canvas"]["on keydown"]({ key: "ArrowLeft", preventDefault() {} });
+  const [x, y] = spots.get("low.py");
+  page["map-canvas"]["on pointermove"]({ offsetX: x, offsetY: y + 20 });
+  assert.match(page["map-tip"].textContent, /^low\.py/);
+}
 
 console.log("impact checks passed");

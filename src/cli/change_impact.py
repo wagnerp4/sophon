@@ -434,6 +434,7 @@ def as_data(found: Impact) -> dict[str, Any]:
             {
                 "path": redact_text(path),
                 "test": is_test(path),
+                "total": len(calls),
                 "calls": [
                     [
                         redact_text(who),
