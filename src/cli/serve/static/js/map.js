@@ -73,7 +73,7 @@ export function createMap({ get, ask, open, report }) {
   };
   const stage = createStage({ scene: () => inside.scene() || folders.scene() || (town.city ? town : null) });
   const inside = createInside({ stage: () => stage, get, ask, diffOf: diffFor, back: () => (folders.isOpen() ? "← Folders" : "← City"), closed: atHome, report });
-  const folders = createFolders({ stage: () => stage, get, ask, openFile: (path, name) => inside.open(path, source, name), closed: atHome, report });
+  const folders = createFolders({ stage: () => stage, get, ask, openFile: (path, name) => inside.open(path, source, name), covered: () => inside.isOpen(), stopFile: () => inside.stop(), refresh: () => (inside.isOpen() ? inside.rename() : atHome()), report });
   let since = "";
 
   async function load() {
@@ -155,7 +155,8 @@ export function createMap({ get, ask, open, report }) {
     used = new Map(uses.uses.map((use) => [place.get(use.path), use]).filter(([file]) => file && !lit.has(file)));
     far = new Set(uses.far.map((path) => place.get(path)).filter(Boolean));
     if (picked?.outside) picked = place.get(picked.path) || (useOf(picked) ? picked : null);
-    if (!inside.isBusy()) atHome();
+    if (inside.isBusy() || folders.isOpen()) stage.draw(); // those read their own part again
+    else atHome();
   }
 
   // Shows the city, or the folders when they are open, not the inside of a file.
@@ -163,6 +164,7 @@ export function createMap({ get, ask, open, report }) {
     if (!files) return;
     if (folders.isOpen()) return folders.show();
     $("map-folders").hidden = false;
+    $("map-canvas").setAttribute("aria-label", "The code as a city: every block is a file. Arrow keys turn it, plus and minus zoom.");
     $("map-ground").textContent = "Ground: lines";
     $("map-inside").textContent = "Look inside";
     $("map-by-color").hidden = Boolean(changed);

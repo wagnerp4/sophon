@@ -43,7 +43,7 @@ for (const units of [many, [unit("one", 0)], data().units]) {
     assert.ok(a.x >= -50 && a.y >= -50 && a.x + a.w <= 50 && a.y + a.h <= 50 && a.w > 0);
     for (const b of city.blocks) {
       if (a.file.layer < b.file.layer) assert.ok(a.y + a.h < b.y);
-      else if (a !== b && a.file.layer === b.file.layer) assert.ok(a.x + a.w < b.x || b.x + b.w < a.x);
+      else if (a !== b && a.file.layer === b.file.layer) assert.ok(a.x + a.w < b.x || b.x + b.w < a.x || a.y + a.h < b.y || b.y + b.h < a.y);
     }
   }
   const drawn = [];
@@ -51,6 +51,8 @@ for (const units of [many, [unit("one", 0)], data().units]) {
   assert.deepEqual(new Set(drawn), new Set(units));
   assert.equal(drawn[0].layer, 0, "the top one is the farthest");
 }
+// Many in one layer stay large enough to click: about 7 pixels are 1 of the ground in a small window.
+for (const [amount, least] of [[20, 8], [50, 6], [200, 4]]) assert.ok(layout(Array.from({ length: amount }, (_, at) => unit(`u${at}`, 0)), []).blocks[0].w > least, `${amount}`);
 assert.ok(layout(data().units, data().arrows).blocks[2].tall > layout(data().units, data().arrows).blocks[1].tall);
 
 // The view.
@@ -199,5 +201,162 @@ map.show("/work/other");
 assert.deepEqual([asked.length, last()], [before + 1, "map"], "the other project is not asked for this folder");
 await answer(city);
 assert.deepEqual([page["map-back"].hidden, page["map-folders"].hidden, page["map-card"].hidden], [true, false, true]);
+
+// Answers that come in another order than they were asked for. What shows belongs together: the
+// drawing, the list, the card, the way back.
+const fileData = { path: "src/base/a.py", lines: 3, parts: [{ name: "run", kind: "function", line: 1, lines: 2, complexity: 1, users: 0, tests: 0, tested: true, change: "", used_by: [] }], links: [], removed: [], cut: false, fits: true, unplaced: [] };
+const label = () => page["map-canvas"].attributes["aria-label"];
+const shows = () => (/block is a function/.test(label()) ? "file" : /block is a folder/.test(label()) ? "folders" : "city");
+const isWhole = (what, back) => {
+  const isFile = what === "file";
+  assert.equal(shows(), what);
+  assert.equal(page["map-back"].hidden, what === "city");
+  if (back) assert.equal(text("map-back"), back);
+  assert.equal(page["map-by-folder"].hidden, what !== "folders");
+  assert.equal(page["map-folders"].hidden, what !== "city");
+  assert.equal(text("map-ground"), what === "folders" ? "Ground: files" : "Ground: lines");
+  assert.match(text("map-sum"), isFile ? /function/ : what === "folders" ? /between them/ : /files?[,.]/);
+  if (isFile) assert.ok(["run", "Functions"].includes(text("map-list-name")));
+};
+const waiting = (start) => asked.findLast((item) => item.path.startsWith(start));
+const settleWith = async (start, value) => { waiting(start).resolve(value); await settle(); };
+const both = [arrow("app", "base"), arrow("base", "app", { against: true })];
+const openFile = async () => {
+  click("map-folders");
+  await answer(data({ arrows: both }));
+  press("base → app");
+  press("run uses");
+  await answer(fileData);
+  isWhole("file", "← Folders");
+};
+await openFile();
+for (const fails of [false, true]) {
+  click("map-reload"); // the folders answer last
+  await settleWith("map", city);
+  await settleWith("inside", fileData);
+  if (fails) waiting("folders").reject(new Error("busy"));
+  else waiting("folders").resolve(data({ arrows: both }));
+  await settle();
+  isWhole("file", "← Folders");
+}
+assert.equal(errors.pop(), "busy");
+map.leave();
+isWhole("folders", "← City");
+assert.equal(text("map-card-name"), "base → app");
+map.leave();
+isWhole("city");
+
+// With other changes the folders cannot be read: they close under the file, which then leads to the city.
+await openFile();
+const holder = { appendChild: (made) => { page.menu = Object.assign(made, { remove: () => { page.menu = undefined; } }); } };
+const byId = document.getElementById;
+document.getElementById = (id) => (id === "menu" ? page.menu || null : byId(id));
+page["map-source"].parentElement = holder;
+click("map-source");
+const branch = page.menu.children.find((item) => /branch/i.test(item.textContent));
+assert.ok(branch);
+branch["on click"]();
+await settle();
+await settleWith("review", { title: "My branch", cut: false, files: [] });
+await settleWith("inside", fileData);
+waiting("folders").reject(new Error("busy"));
+await settle();
+assert.equal(errors.pop(), "busy");
+isWhole("file", "← City");
+map.leave();
+isWhole("city");
+map.give("/work/other", "", null);
+
+// The folders, then a file before they answer: both arrive, the file on top. The other way round the
+// file is dropped, because the last click counts.
+press("src/a.py");
+click("map-folders");
+click("map-inside");
+await settleWith("folders", data());
+await settleWith("inside", fileData);
+isWhole("file", "← Folders");
+map.leave();
+map.leave();
+press("src/a.py");
+click("map-folders");
+click("map-inside");
+await settleWith("inside", fileData);
+isWhole("file", "← City");
+await settleWith("folders", data());
+isWhole("file", "← Folders");
+map.leave();
+map.leave();
+click("map-inside");
+click("map-folders");
+await settleWith("folders", data());
+await settleWith("inside", fileData);
+isWhole("folders", "← City");
+
+// A choice made while the folders are read again stays, and so do the place in the list and the focus.
+click("map-reload");
+press("base");
+page["map-files"].scrollTop = 40;
+row("← All folders").firstChild.focus();
+const focused = document.activeElement;
+await settleWith("map", city);
+assert.equal(page["map-files"].scrollTop, 40, "the city read again leaves the list of the folders");
+await settleWith("folders", data());
+assert.deepEqual([text("map-card-name"), page["map-files"].scrollTop], ["base", 40]);
+assert.notEqual(document.activeElement, focused, "the list is a new one");
+assert.equal(document.activeElement, row("← All folders").firstChild);
+press("← All folders");
+row("base").firstChild.focus();
+click("map-reload");
+await settleWith("map", city);
+await settleWith("folders", data());
+assert.equal(document.activeElement, row("base").firstChild);
+
+// Another folder asked for after a file: the file is dropped.
+press("app");
+press("app → base");
+press("run uses");
+press("← All folders");
+press("app");
+click("map-inside");
+await settleWith("folders", data({ path: "src/app" }));
+await settleWith("inside", fileData);
+isWhole("folders", "← src");
+map.leave();
+await settleWith("folders", data());
+map.leave();
+isWhole("city");
+
+// Any order of clicks and answers ends in one whole view.
+let seed = 7;
+const random = (most) => { seed = (seed * 48271) % 2147483647; return seed % most; };
+const open = [];
+const push = asked.push.bind(asked);
+asked.push = (item) => { open.push(item); return push(item); };
+const value = (path) => (path === "map" ? city : path.startsWith("inside") ? fileData : data({ arrows: both, path: path.includes("app") ? "src/app" : "src" }));
+const reply = () => {
+  const [item] = open.splice(random(open.length), 1);
+  if (random(6)) item.resolve(value(item.path));
+  else if (item.path !== "map") item.reject(new Error("busy"));
+  else item.resolve(city);
+};
+const actions = [
+  () => page["map-folders"].hidden || click("map-folders"),
+  () => page["map-card"].hidden || page["map-inside"].hidden || click("map-inside"),
+  () => click("map-reload"),
+  () => map.leave(),
+  () => { const buttons = items().map((item) => item.firstChild).filter((node) => node?.["on click"]); if (buttons.length) buttons[random(buttons.length)]["on click"](); },
+];
+const seen = new Set();
+for (let round = 0; round < 400; round += 1) {
+  for (let step = 0; step < 12; step += 1) {
+    if (open.length && random(2)) reply();
+    else actions[random(actions.length)]();
+    await settle();
+  }
+  while (open.length) { reply(); await settle(); }
+  isWhole(shows());
+  seen.add(shows());
+}
+assert.equal(seen.size, 3);
 
 console.log("folders checks passed");

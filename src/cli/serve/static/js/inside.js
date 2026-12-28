@@ -172,11 +172,11 @@ export function createInside({ stage, get, ask, diffOf, back = () => "← City",
   function frame(open) {
     $("map-back").hidden = !open;
     $("map-back").textContent = back();
-    $("map-canvas").setAttribute("aria-label", `${open ? "A file as a city: every block is a function" : "The code as a city: every block is a file"}. Arrow keys turn it, plus and minus zoom${open ? ", Escape goes back" : ""}.`);
     if (!open) {
       $("map-by-part").hidden = $("map-diff").hidden = true;
       return;
     }
+    $("map-canvas").setAttribute("aria-label", "A file as a city: every block is a function. Arrow keys turn it, plus and minus zoom, Escape goes back.");
     const isLit = shown.scene.changed.size > 0;
     $("map-ground").textContent = "Ground: lines";
     $("map-since").textContent = "Height: places that use it";
@@ -262,6 +262,14 @@ export function createInside({ stage, get, ask, diffOf, back = () => "← City",
     pick,
     isOpen: () => Boolean(shown),
     isBusy: () => Boolean(shown || opening), // also while the first file is read
+    // Drops a file that is on its way while none shows yet.
+    stop() {
+      if (shown || !opening) return;
+      asking += 1;
+      opening = null;
+    },
+    // What lies under the file changed, and so where closing it leads.
+    rename: () => shown && ($("map-back").textContent = back()),
     scene: () => shown?.scene || null,
     // Reads the open file again, or the one that is being opened, with other changes.
     again(source) {

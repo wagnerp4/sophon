@@ -73,10 +73,19 @@ export function unitQuestion(unit, folder) {
   return `Look at ${what} and explain what it is for, what it should not depend on, and whether it does.`;
 }
 
-// The city of the folders: a row for each layer, the top one at the back. Rows and what stands in
+// A layer with many folders takes several rows, so that the blocks are as large as they can be.
+function wrapped(layers) {
+  const linesFor = (most) => layers.reduce((sum, layer) => sum + Math.ceil(layer.length / most), 0);
+  const roomFor = (most) => Math.min(1 / linesFor(most), 0.8 / most);
+  let best = 1;
+  for (let most = 2; most <= Math.max(...layers.map((layer) => layer.length)); most += 1) if (roomFor(most) >= roomFor(best)) best = most;
+  return layers.flatMap((layer) => Array.from({ length: Math.ceil(layer.length / best) }, (_, at) => layer.slice(at * best, (at + 1) * best)));
+}
+
+// The city of the folders: the top layer at the back, the lowest in front. Rows and what stands in
 // them are nested as in city.js, so that the farthest can be drawn first from any side.
 export function rows(units, arrows) {
-  const layers = [...new Set(units.map((unit) => unit.layer))].sort((a, b) => a - b).map((layer) => units.filter((unit) => unit.layer === layer));
+  const layers = wrapped([...new Set(units.map((unit) => unit.layer))].sort((a, b) => a - b).map((layer) => units.filter((unit) => unit.layer === layer)));
   const used = new Map(units.map((unit) => [unit, arrows.reduce((sum, at) => sum + (at.used === unit.name ? at.count : 0), 0)]));
   const [most, largest] = [Math.max(1, ...used.values()), Math.max(1, ...units.map((unit) => unit.files))];
   const deep = (2 * HALF) / Math.max(1, layers.length);
@@ -97,8 +106,9 @@ export function rows(units, arrows) {
 }
 
 // stage() is the drawing, get and ask are the map's, openFile(path, name) shows a file from the inside,
-// closed() shows the city again, report(error) shows an error.
-export function createFolders({ stage, get, ask, openFile, closed, report }) {
+// covered() says if a file lies over the folders: then nothing here touches the page. refresh() shows
+// what is on top now, report(error) shows an error, and stopFile() drops a file still on its way.
+export function createFolders({ stage, get, ask, openFile, covered, stopFile, refresh, report }) {
   const $ = (id) => document.getElementById(id);
   let shown = null; // { data, source, scene }
   let picked = null; // a unit or an arrow
@@ -117,7 +127,7 @@ export function createFolders({ stage, get, ask, openFile, closed, report }) {
     } catch (error) {
       if (turn !== asking) return;
       opening = null;
-      if (shown && shown.source === source) show();
+      if (shown && shown.source === source) refresh();
       else close();
       report(error);
       return;
@@ -128,9 +138,19 @@ export function createFolders({ stage, get, ask, openFile, closed, report }) {
     if (path === null) first = data.path;
     shown = { data, source, scene: sceneOf(data) };
     if (before) shown.scene.look = before.scene.look;
+    const last = picked;
     picked = choose(data) || null;
-    show();
+    if (covered()) refresh();
+    else show(Boolean(before) && isSame(last, picked));
   }
+
+  // Opens a folder that was asked for. The last click counts, not a file that is still being read.
+  function visit(path, choose) {
+    stopFile();
+    return open(path, shown?.source ?? "", choose);
+  }
+
+  const isSame = (one, two) => one === two || Boolean(one && two && one.name === two.name && one.user === two.user && one.used === two.used);
 
   function sceneOf(data) {
     const units = new Map(data.units.map((unit) => [unit.name, unit]));
@@ -162,7 +182,8 @@ export function createFolders({ stage, get, ask, openFile, closed, report }) {
     };
   }
 
-  function show() {
+  // keep: the list is the one that showed before, read again.
+  function show(keep = false) {
     const { data, source } = shown;
     stage().fresh();
     $("map-back").hidden = false;
@@ -174,16 +195,17 @@ export function createFolders({ stage, get, ask, openFile, closed, report }) {
     $("map-by-color").hidden = $("map-by-change").hidden = $("map-by-part").hidden = true;
     $("map-by-folder").hidden = false;
     $("map-sum").textContent = foldersSummary(data);
-    fill(data, source);
+    fill(data, source, keep);
   }
 
-  function fill(data, source) {
+  function fill(data, source, keep = false) {
     $("map-list-name").textContent = !picked ? "Folders" : picked.used === undefined ? unitLabel(picked.name, data.path) : arrowLabel(picked);
     const box = $("map-files");
-    const focused = box.contains(document.activeElement);
+    const [top, focused] = [keep ? box.scrollTop : 0, box.contains(document.activeElement) ? document.activeElement : null];
     box.replaceChildren(...(!picked ? overview(data, source) : [all(), ...(picked.used === undefined ? around(picked, data) : places(picked))]));
-    box.scrollTop = 0;
-    if (focused) (box.querySelector("button") || $("map-canvas")).focus({ preventScroll: true });
+    box.scrollTop = top;
+    const again = keep && focused && [...box.children].map((row) => row.firstChild).find((button) => button?.title && button.title === focused.title);
+    if (focused) (again || box.querySelector("button") || $("map-canvas")).focus({ preventScroll: true });
     $("map-card").hidden = !picked;
     if (picked) {
       const isUnit = picked.used === undefined;
@@ -203,7 +225,7 @@ export function createFolders({ stage, get, ask, openFile, closed, report }) {
     const here = arrow.folder === shown.data.path;
     const why = [count(arrow.count, "use"), ...(here ? [] : [`in ${showHidden(arrow.folder) || "the project"}`])].join(", ");
     const same = (at) => at.user === arrow.user && at.used === arrow.used;
-    const go = () => (here ? pick(shown.data.arrows.find(same) || null) : open(arrow.folder, shown.source, (data) => data.arrows.find(same)));
+    const go = () => (here ? pick(shown.data.arrows.find(same) || null) : visit(arrow.folder, (data) => data.arrows.find(same)));
     return listRow({ name: arrowLabel(arrow), title: [arrowLabel(arrow), ...arrowFacts(arrow)].join(". "), why, go });
   }
 
@@ -249,19 +271,24 @@ export function createFolders({ stage, get, ask, openFile, closed, report }) {
   function back() {
     if (!shown || isTop()) return close();
     const { path } = shown.data;
-    open(above(path), shown.source, (data) => data.units.find((unit) => unit.name === path.split("/").pop()));
+    visit(above(path), (data) => data.units.find((unit) => unit.name === path.split("/").pop()));
   }
 
   function close() {
     asking += 1;
     shown = picked = opening = null;
-    stage().fresh();
-    $("map-by-folder").hidden = $("map-back").hidden = true;
-    closed();
+    if (!covered()) {
+      stage().fresh();
+      $("map-by-folder").hidden = $("map-back").hidden = true;
+    }
+    refresh();
   }
 
   return {
-    open: (source) => open(null, source),
+    open(source) {
+      stopFile();
+      open(null, source);
+    },
     show,
     back,
     close,
@@ -269,12 +296,13 @@ export function createFolders({ stage, get, ask, openFile, closed, report }) {
     isBusy: () => Boolean(shown || opening),
     scene: () => shown?.scene || null,
     // Goes into the chosen folder.
-    enter: () => picked?.inner && open(join(shown.data.path, picked.name), shown.source),
+    enter: () => picked?.inner && visit(join(shown.data.path, picked.name)),
     // Reads the open folder again, with other changes.
     again(source) {
-      const same = (old) => (data) => old && (old.used === undefined ? data.units : data.arrows).find((at) => at.name === old.name && at.user === old.user && at.used === old.used);
+      // What is chosen when the answer comes, not now.
+      const same = (data) => picked && (picked.used === undefined ? data.units : data.arrows).find((at) => isSame(at, picked));
       if (opening) open(opening.path, source, opening.choose);
-      else if (shown) open(shown.data.path, source, same(picked));
+      else if (shown) open(shown.data.path, source, same);
     },
     ask: () => picked && ask(picked.used === undefined ? unitQuestion(picked, shown.data.path) : arrowQuestion(picked, shown.source)),
   };
