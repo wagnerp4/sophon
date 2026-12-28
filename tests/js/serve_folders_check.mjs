@@ -56,6 +56,9 @@ const linesOf = (units) => [...new Set(layout(units, []).blocks.map((block) => M
 assert.equal(linesOf([1, 4, 1].flatMap((amount, layer) => Array.from({ length: amount }, (_, at) => unit(`u${layer}${at}`, layer)))).length, 3);
 const [one, two, three] = linesOf([...Array.from({ length: 18 }, (_, at) => unit(`u${at}`, 0)), unit("low", 1)]).slice(-3);
 assert.ok(three - two > 1.5 * (two - one));
+// Several rows for a layer never make the blocks smaller than one would.
+const uneven = [11, 2, 3, 5, 3, 1, 6, 4, 1, 4, 2, 4].flatMap((amount, layer) => Array.from({ length: amount }, (_, at) => unit(`u${layer}.${at}`, layer)));
+assert.ok(layout(uneven, []).blocks[0].w > 5.4);
 // Many in one layer stay large enough to click: about 7 pixels are 1 of the ground in a small window.
 for (const [amount, least] of [[20, 8], [50, 6], [200, 4]]) assert.ok(layout(Array.from({ length: amount }, (_, at) => unit(`u${at}`, 0)), []).blocks[0].w > least, `${amount}`);
 assert.ok(layout(data().units, data().arrows).blocks[2].tall > layout(data().units, data().arrows).blocks[1].tall);

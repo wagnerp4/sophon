@@ -5,6 +5,7 @@
 ```text
 sophon-cli map [FOLDER] [--since DATE] [--limit N] [--json] [--svg FILE]
 sophon-cli map [FOLDER] --folders [--change SOURCE] [--limit N] [--json]
+sophon-cli map [FOLDER] --improve [--since DATE] [--limit N] [--json]
 sophon-cli map FILE.py [--change SOURCE] [--limit N] [--json]
 ```
 
@@ -36,6 +37,16 @@ At most 20,000 files are read, for a minute at most, and the picture draws the 3
 - **New.** A use between two folders is new when no other use went that way before. When a change brings a circle, the uses that close it are named. Files that only move or get another name keep the circles they were in, unless they take one to another folder that was already there. When one file is split into several, its old circles can be named as new. When folders become one, uses that were there can close a circle; then the weakest is named.
 - **Left out:** tests, other languages, uses that are not sure, and imports of a name that the file does not use itself, so a circle of such imports is not seen. Files that cannot be parsed are named, because uses in them are missing. When the project is too large to be read in time, no use is called new, and Sophon says so.
 - `--json` prints everything: `units` with their `layer` from the top, `arrows` with `count`, `against`, `new` and up to five `places` (file, who, file it uses, what), and `new_against` for the whole project.
+
+## What to improve
+
+`sophon-cli map --improve` names what is hard to change, in the folder you name and those inside it. All of it is counted from the code and the git history. These are places to look at, not mistakes: a long list of simple cases can be fine as it is.
+
+- **Complicated functions** have a complexity of 16 or more, counted as in [Inside a file](#inside-a-file). A class or the code outside functions is named when a function deeper in it is that complicated. Those whose file changes often come first: they are sorted by the commits of the file times the square root of the complexity. At most three of one file are named, with how many more there are in it.
+- **Large files** have 1,000 lines or more, in any language that the map reads. Those that change often come first here too.
+- **Uses against the way of the others** are those that `--folders` lists, from all folders at once. Those with few places come first, because they are the easiest to turn around. Uses between a folder and the files right beside it are left out: a package often keeps its shared types and what puts its parts together there.
+- Tests are left out. Functions and uses are Python only, and files that cannot be parsed are named. At most 200 of each kind are kept; Sophon says when there is more or when the time was over.
+- `--json` prints `functions`, `files` and `uses`, with all numbers and up to five places for each use.
 
 ## Inside a file
 

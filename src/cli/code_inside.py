@@ -119,7 +119,7 @@ def look_inside(root: Path, path: str, diff: Diff | None = None, code: Code | No
         raise DiffError(f"this file is {reason}")
     before, after, fits = sides
     text = "\n".join(after)
-    after_parts, own = _parts(text), scan(text)
+    after_parts, own = parts_of(text), scan(text)
     if after_parts is None or own is None:
         raise DiffError("this file cannot be parsed as Python")
     laid = Impact(cut=cut or diff.cut)
@@ -128,7 +128,7 @@ def look_inside(root: Path, path: str, diff: Diff | None = None, code: Code | No
     found = Inside(path, len(after) - (after[-1:] == [""]), fits=fits)
     found.parts = [part for part, _ in after_parts.values()]
     if file is not None:
-        before_parts = _parts("\n".join(before))
+        before_parts = parts_of("\n".join(before))
         known = {line.rstrip() for line in before}
         for name, (part, spans) in after_parts.items():
             if before_parts is None:
@@ -167,7 +167,7 @@ def _find_tested(found: Inside, files: dict[str, FileCode], links: Links) -> Non
             part.tested = bool(tested) or None
 
 
-def _parts(text: str) -> dict[str, tuple[Part, list[Span]]] | None:
+def parts_of(text: str) -> dict[str, tuple[Part, list[Span]]] | None:
     """The parts by name, each with its lines. None: the text cannot be parsed."""
     if (tree := parse(text)) is None:
         return None

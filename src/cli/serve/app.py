@@ -271,6 +271,10 @@ class ServeApp:
             if method != "GET":
                 raise RequestRefused(405, "method not allowed")
             return self._map(session.engine.code_map)
+        if action == ["improve"]:
+            if method != "GET":
+                raise RequestRefused(405, "method not allowed")
+            return self._map(session.engine.improve)
         if action == ["impact"]:
             if method != "GET":
                 raise RequestRefused(405, "method not allowed")

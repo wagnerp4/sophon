@@ -6,7 +6,7 @@ import { COLORS, firstLook } from "./city.js";
 import { drawArcs, plainPath } from "./impact.js";
 import { listRow, section } from "./inside.js";
 import { el, showHidden } from "./render.js";
-import { CHANGED, PICKED } from "./stage.js";
+import { CHANGED, PICKED, legend } from "./stage.js";
 
 export const AGAINST = "#f3c969"; // a use against the way of the others
 export const NEW = "#ff5d5d"; // one that the change brings
@@ -15,6 +15,7 @@ const LISTED = 40;
 const HALF = 50; // the ground reaches from -50 to 50, like that of the city
 const TALLEST = 22;
 const MAX_ARCS = 200;
+const GAP = 0.8; // between layers, in rows, when a layer takes several of those
 const ROOMY = 0.08; // of the ground, for a block and what is around it
 
 const count = (value, word) => `${value.toLocaleString("en")} ${word}${value === 1 ? "" : "s"}`;
@@ -59,14 +60,17 @@ export function foldersNotes(data, source) {
   return out;
 }
 
+export function arrowPlace(arrow) {
+  const [user, who, used, what] = arrow.places[0];
+  return `for example ${who ? `${showHidden(who)} in ` : ""}${plainPath(user)} uses ${showHidden(what)} of ${plainPath(used)}`;
+}
+
 export function arrowQuestion(arrow, source) {
   const name = (unit) => (unit ? plainPath(join(arrow.folder, unit)) : `the files directly in ${plainPath(arrow.folder) || "the project folder"}`);
-  const [user, who, used, what] = arrow.places[0];
-  const example = `for example ${who ? `${showHidden(who)} in ` : ""}${plainPath(user)} uses ${showHidden(what)} of ${plainPath(used)}`;
   const change = source.startsWith("pr:") ? `Pull request #${source.slice(3)} makes` : source === "branch" ? "This branch makes" : "My uncommitted change makes";
   const start = arrow.new ? `${change} ${name(arrow.user)} use ${name(arrow.used)}` : `${name(arrow.user)} uses ${name(arrow.used)}`;
   const ask = arrow.against ? "This closes a circle between folders. Say whether that is a problem here and what the smallest fix would be." : "Say what this use is for and whether it belongs there.";
-  return `${start}, ${example}. ${ask}`;
+  return `${start}, ${arrowPlace(arrow)}. ${ask}`;
 }
 
 export function unitQuestion(unit, folder) {
@@ -76,8 +80,9 @@ export function unitQuestion(unit, folder) {
 
 // A layer takes several rows only when its blocks would be too small to click otherwise.
 function wrapped(layers) {
-  const roomFor = (most) => Math.min(1 / layers.reduce((sum, layer) => sum + Math.ceil(layer.length / most), 0), 0.8 / most);
   const longest = Math.max(1, ...layers.map((layer) => layer.length));
+  const deep = (most) => layers.reduce((sum, layer) => sum + Math.ceil(layer.length / most), most < longest ? GAP * (layers.length - 1) : 0);
+  const roomFor = (most) => Math.min(1 / deep(most), 0.8 / most);
   let best = longest;
   if (roomFor(longest) < ROOMY) for (let most = longest - 1; most > 0; most -= 1) if (roomFor(most) > roomFor(best)) best = most;
   return layers.map((layer) => Array.from({ length: Math.ceil(layer.length / best) }, (_, at) => layer.slice(at * best, (at + 1) * best)));
@@ -88,7 +93,7 @@ function wrapped(layers) {
 export function rows(units, arrows) {
   const layers = wrapped([...new Set(units.map((unit) => unit.layer))].sort((a, b) => a - b).map((layer) => units.filter((unit) => unit.layer === layer)));
   const lines = layers.flat();
-  const gap = lines.length > layers.length ? 0.8 : 0; // else the rows of one layer would look like layers
+  const gap = lines.length > layers.length ? GAP : 0; // else the rows of one layer would look like layers
   const places = layers.flatMap((layer, at) => layer.map(() => at * gap)).map((above, line) => above + line + 0.5);
   const used = new Map(units.map((unit) => [unit, arrows.reduce((sum, at) => sum + (at.used === unit.name ? at.count : 0), 0)]));
   const [most, largest] = [Math.max(1, ...used.values()), Math.max(1, ...units.map((unit) => unit.files))];
@@ -111,12 +116,13 @@ export function rows(units, arrows) {
 
 // stage() is the drawing, get and ask are the map's, openFile(path, name) shows a file from the inside,
 // covered() says if a file lies over the folders: then nothing here touches the page. refresh() shows
-// what is on top now, report(error) shows an error, stopFile() drops a file still on its way, and current() is whose changes are chosen now.
-export function createFolders({ stage, get, ask, openFile, covered, stopFile, refresh, report, current }) {
+// what is on top now, report(error) shows an error, stopFile() drops a file still on its way,
+// current() is whose changes are chosen now, and home() names where closing leads.
+export function createFolders({ stage, get, ask, openFile, covered, stopFile, refresh, report, current, home }) {
   const $ = (id) => document.getElementById(id);
   let shown = null; // { data, source, scene }
   let picked = null; // a unit or an arrow
-  let first = ""; // the folder that opened first: from there, back leads to the city
+  let first = ""; // the folder that opened first: from there, back leads out of the folders
   let asking = 0; // which reading is the latest
   let opening = null; // what is being read
 
@@ -139,7 +145,7 @@ export function createFolders({ stage, get, ask, openFile, covered, stopFile, re
     if (turn !== asking) return;
     opening = null;
     const before = shown?.data.path === data.path ? shown : null;
-    if (path === null) first = data.path;
+    if (path === null || !shown) first = data.path;
     shown = { data, source, scene: sceneOf(data) };
     if (before) shown.scene.look = before.scene.look;
     const last = picked;
@@ -192,12 +198,11 @@ export function createFolders({ stage, get, ask, openFile, covered, stopFile, re
     stage().fresh();
     $("map-back").hidden = false;
     $("map-back").textContent = backText();
-    $("map-folders").hidden = true;
+    $("map-folders").hidden = $("map-improve").hidden = true;
     $("map-canvas").setAttribute("aria-label", "The folders: every block is a folder, and lines run to what it uses. Arrow keys turn it, plus and minus zoom, Escape goes back.");
     $("map-ground").textContent = "Ground: files";
     $("map-since").textContent = "Height: how often others use it";
-    $("map-by-color").hidden = $("map-by-change").hidden = $("map-by-part").hidden = true;
-    $("map-by-folder").hidden = false;
+    legend("map-by-folder");
     $("map-sum").textContent = foldersSummary(data);
     fill(data, source, keep);
   }
@@ -270,7 +275,7 @@ export function createFolders({ stage, get, ask, openFile, covered, stopFile, re
 
   const above = (path) => path.split("/").slice(0, -1).join("/");
   const isTop = () => !shown || shown.data.path === first || !`${shown.data.path}/`.startsWith(first ? `${first}/` : "");
-  const backText = () => (isTop() ? "← City" : `← ${nameOf(above(shown.data.path))}`);
+  const backText = () => (isTop() ? home() : `← ${nameOf(above(shown.data.path))}`);
 
   function back() {
     if (!shown || isTop()) return close();
@@ -292,6 +297,14 @@ export function createFolders({ stage, get, ask, openFile, covered, stopFile, re
     open(source) {
       stopFile();
       open(null, source);
+    },
+    // Opens the folder of a use and chooses that.
+    openUse: (use) => visit(use.folder, (data) => data.arrows.find((at) => isSame(at, use))),
+    // Drops the folders that are on their way while none show yet.
+    stop() {
+      if (shown || !opening) return;
+      asking += 1;
+      opening = null;
     },
     show,
     back,

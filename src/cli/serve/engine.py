@@ -185,6 +185,13 @@ class ChatSessionEngine:
         with self._parsed() as code:
             return as_data(look_at_folders(self._root(), at, change, code))
 
+    def improve(self) -> dict[str, Any]:
+        """What is hard to change in the project, for the Map view. Raises DiffError."""
+        from cli.code_advice import advise, as_data
+
+        with self._parsed() as code:
+            return as_data(advise(self._root(), code=code))
+
     def _diff(self, source: str) -> Any:
         """The one that the page shows, without asking GitHub again, or another one."""
         from cli.review import parse_source, read

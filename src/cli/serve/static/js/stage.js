@@ -12,6 +12,13 @@ export const REST = "#4a505c"; // what is not lit; seen through, so that no towe
 const GROUND = ["#141922", "#1b212c", "#222a37"];
 const CLICK_PIXELS = 5; // a hand moves a little during a click
 
+const LEGENDS = ["map-by-color", "map-by-change", "map-by-part", "map-by-folder", "map-by-work"];
+
+// Shows what the colors mean, for one of the views.
+export function legend(id) {
+  for (const other of LEGENDS) document.getElementById(other).hidden = other !== id;
+}
+
 // scene() gives what shows now, or null: { city, look, district (stands after a district's name), color(file), outlined(file), lit(file),
 // anyLit(), lines(pen, over, pointed), names(pointed), about(file), opens(file), pick(file) }. over(file) is the place
 // above a block. lit blocks are found through those that stand in front. The stage keeps `look` up to

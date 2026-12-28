@@ -273,6 +273,11 @@ def _bar(value: int, most: int) -> str:
     is_flag=True,
     help="Show which folders use which, and what goes against the others.",
 )
+@click.option(
+    "--improve",
+    is_flag=True,
+    help="Show what is hard to change: functions, files, and uses between folders.",
+)
 def map_command(
     folder: Path,
     since: str,
@@ -281,18 +286,24 @@ def map_command(
     svg: Path | None,
     change: str | None,
     folders: bool,
+    improve: bool,
 ) -> None:
     """Show where the code in a folder is large, complex and changed often.
 
     For a Python file: its functions, and how many places in the project use each one.
     With --folders: which folders use which. With --change too: which of those uses are new.
+    With --improve: complicated functions, large files, and uses that go against the others.
 
     With --svg every file is a block: its ground is the lines, its height the commits, and its
     color the complexity.
     """
+    if improve and (folders or svg is not None or change is not None):
+        raise click.ClickException("--improve goes with --since, --limit and --json only")
     if not os.path.isdir(folder):  # unlike Path.is_dir it never raises
         from cli.code_inside import show
 
+        if improve:
+            raise click.ClickException("--improve needs a folder")
         if folders:
             raise click.ClickException("--folders needs a folder")
         if svg is not None:
@@ -303,6 +314,13 @@ def map_command(
             raise click.ClickException(str(exc)) from exc
         except (OSError, RuntimeError) as exc:  # a long name, no access, a link to itself
             raise click.ClickException(f"cannot read this path: {getattr(exc, 'strerror', None) or exc}") from exc  # fmt: skip
+    if improve:
+        from cli.code_advice import show as show_advice
+
+        try:
+            return show_advice(folder, since, limit, as_json)
+        except DiffError as exc:
+            raise click.ClickException(str(exc)) from exc
     if folders:
         from cli.code_folders import show as show_folders
 
