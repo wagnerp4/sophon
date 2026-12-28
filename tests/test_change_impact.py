@@ -1,0 +1,396 @@
+"""What a change can break: who uses the functions that it touches."""
+
+from __future__ import annotations
+
+import random
+import subprocess
+import sys
+import tempfile
+import time
+import types
+import unittest
+import unittest.mock
+from pathlib import Path
+
+from click.testing import CliRunner
+
+_SRC = Path(__file__).resolve().parents[1] / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+from cli.change_impact import Code, as_data, as_lines, impact
+from cli.code_links import Links, scan
+from cli.serve.engine import ChatSessionEngine
+from integrations.git_diff import Diff, FileDiff, Hunk, Line, parse_diff
+
+_LIB = """import os
+
+LIMIT = 3
+
+
+def load(path):
+    text = os.path.join(path, "x")
+    return text
+
+
+def save(path):
+    return helper(path)
+
+
+def helper(path):
+    return path
+
+
+class Store:
+    size = 1
+
+    def __init__(self, path):
+        self.path = path
+
+    def fetch_all(self):
+        return self.pick()
+
+    def pick(self):
+        return LIMIT
+"""
+
+
+def links(**files: str) -> dict[str, set[str]]:
+    """Who uses what, as "file:name" -> {"file:name"}; a ? marks what is not sure."""
+    code = {name.replace("INIT", "_").replace("__", "/").replace("/_", "/__init__") + ".py": scan(text) for name, text in files.items()}  # fmt: skip
+    found = Links(code)  # type: ignore[arg-type]
+    return {
+        f"{path[:-3]}:{name}": {
+            f"{at[:-3]}:{who}{'' if sure else '?'}"
+            for (at, who), sure in found.users_of((path, name)).items()
+        }
+        for path, name in list(found.users)
+    }
+
+
+class LinkTests(unittest.TestCase):
+    def test_the_ways_to_name_a_function(self) -> None:
+        found = links(
+            src__lib="def load(): pass\n",
+            src__a="from lib import load as read\ndef one(): return read()\n",
+            src__b="import lib\ndef two(): return lib.load()\n",
+            src__c="import lib as l\nclass C:\n    x = l.load()\n",
+            src__d="from .lib import load\nwith open(load()): pass\n",
+            src__e="from lib import *\nVALUE = load\n",
+            src__f="from a import read\ndef six():\n    def inner(): read()\n",
+            src__g="def seven(load): return load()\n",
+            src__h="from other import load\nload()\n",
+        )
+        users = {
+            "src/a:one",
+            "src/b:two",
+            "src/c:C",
+            "src/d:",
+            "src/e:VALUE",
+            "src/f:six",
+        }
+        self.assertEqual(found["src/lib:load"], users)
+
+    def test_packages_and_folders(self) -> None:
+        found = links(
+            pkg__INIT="from .deep.core import run_it\n",
+            pkg__deep__INIT="",
+            pkg__deep__core="def run_it(): pass\ndef other(): pass\n",
+            pkg__deep__side="from ..deep import core\nfrom . import core as c\n"
+            "def up(): core.run_it(); c.other()\n",
+            app="import pkg.deep.core\nimport pkg\n"
+            "def main(): pkg.deep.core.other()\ndef again(): pkg.run_it()\n",
+        )
+        self.assertEqual(
+            found["pkg/deep/core:run_it"], {"pkg/deep/side:up", "app:again"}
+        )
+        self.assertEqual(found["pkg/deep/core:other"], {"pkg/deep/side:up", "app:main"})
+
+    def test_methods(self) -> None:
+        found = links(
+            lib=_LIB,
+            use="from lib import Store\ndef build(): return Store('x').fetch_all()\n",
+            far="def later(store): store.fetch_all(); store.append(1); store.size\n",
+        )
+        self.assertEqual(found["lib:Store.fetch_all"], {"use:build?", "far:later?"})
+        self.assertEqual(found["lib:Store.pick"], {"lib:Store.fetch_all"})
+        self.assertEqual(found["lib:LIMIT"], {"lib:Store.pick"})
+        code = {
+            "lib.py": scan(_LIB),
+            "use.py": scan("from lib import Store\nx = Store(1)\n"),
+        }
+        users = Links(code).users_of(("lib.py", "Store.__init__"))  # type: ignore[arg-type]
+        self.assertEqual(users, {("use.py", "x"): True})
+
+    def test_a_name_that_lists_and_files_have_is_not_guessed(self) -> None:
+        own = "class Log:\n    def append(self): pass\n    def append_all(self): pass\n"
+        found = links(own=own, far="def f(x): x.append(1); x.append_all()\n")
+        self.assertNotIn("own:Log.append", found)
+        self.assertEqual(found["own:Log.append_all"], {"far:f?"})
+
+    def test_a_sure_use_stays_sure(self) -> None:
+        found = Links({})
+        for order in ((True, False), (False, True)):
+            for sure in order:
+                found._add(("a.py", str(order)), ("b.py", "f"), sure)
+        self.assertEqual(set(found.users_of(("b.py", "f")).values()), {True})
+
+    def test_a_method_that_many_classes_have_is_not_guessed(self) -> None:
+        two = (
+            "class A:\n    def go_on(self): pass\nclass B:\n    def go_on(self): pass\n"
+        )
+        self.assertNotIn("two:A.go_on", links(two=two, far="def f(x): x.go_on()\n"))
+        near = links(two=two, near="from two import A\ndef f(x): x.go_on()\n")
+        self.assertEqual(near["two:A.go_on"], {"near:f?"})
+        self.assertNotIn("two:B.go_on", near)
+
+
+class ImpactTests(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        self.git("init", "-q", "-b", "main")
+        self.write("lib.py", _LIB)
+        self.write("use.py", "from lib import Store, load, save\n\n\ndef first(p):\n    return load(p)\n\n\ndef second(p):\n    return save(p), Store(p)\n")  # fmt: skip
+        self.write("top.py", "import use\n\n\ndef main():\n    use.first(1)\n")
+        self.write("tests/test_lib.py", "from lib import save\n\n\ndef test_save():\n    save(1)\n")  # fmt: skip
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "one")
+
+    def git(self, *args: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(self.root), *args],
+            check=True, capture_output=True, text=True, timeout=30,
+        ).stdout  # fmt: skip
+
+    def write(self, name: str, text: str) -> None:
+        path = self.root / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def both_ways(self, *swaps: tuple[str, str], name: str = "lib.py") -> dict:
+        """The impact of an edit, laid over the code after it and before it: the same."""
+        text = (self.root / name).read_text(encoding="utf-8")
+        new = text
+        for old, other in swaps:
+            self.assertIn(old, new)
+            new = new.replace(old, other, 1)
+        self.write(name, new)
+        diff = parse_diff(self.git("diff", "HEAD"))
+        after = as_data(impact(self.root, diff))
+        self.write(name, text)
+        before = as_data(impact(self.root, diff))
+        self.assertEqual(before, after)
+        self.assertEqual(after["unplaced"], [])
+        return after
+
+    @staticmethod
+    def uses(found: dict) -> set[str]:
+        return {
+            f"{file['path']}:{who} {'uses' if sure else 'may use'} {name}{' (gone)' * gone}"
+            for file in found["uses"]
+            for who, name, _, sure, gone in file["calls"]
+        }
+
+    def test_a_changed_line_leads_to_the_users_of_its_function(self) -> None:
+        found = self.both_ways(('"x")', '"y")'))
+        self.assertEqual(self.uses(found), {"use.py:first uses load"})
+        self.assertEqual(found["far"], ["top.py"])
+        self.assertEqual(found["untested"], [["lib.py", "load"]])
+
+    def test_a_test_reaches_what_it_uses_through_others(self) -> None:
+        found = self.both_ways(
+            ("def helper(path):\n    return path", "def helper(path):\n    return 1")
+        )
+        self.assertEqual(self.uses(found), {"lib.py:save uses helper"})
+        self.assertEqual(found["untested"], [])
+
+    def test_lines_at_the_edges_of_a_function(self) -> None:
+        for name, swap in {
+            "at its end": ("    return text\n", "    return text\n    print(1)\n"),
+            "at its start": ("def load(path):\n", "def load(path):\n    print(1)\n"),
+            "its first line": ("def load(path):", "def load(path, more=1):"),
+            "a decorator": ("def load(path):", "@cached\ndef load(path):"),
+            "a line less": ('    text = os.path.join(path, "x")\n', ""),
+            "an inner function": (
+                "    return text\n",
+                "    def deep():\n        pass\n    return text\n",
+            ),
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(
+                    self.uses(self.both_ways(swap)), {"use.py:first uses load"}
+                )
+
+    def test_what_is_new_has_no_users(self) -> None:
+        for name, swap in {
+            "a function": ("def save(", "def extra():\n    return 1\n\n\ndef save("),
+            "a method": (
+                "    def pick(",
+                "    @property\n    def extra(self):\n        return 1\n\n    def pick(",
+            ),
+            "the last method": (
+                "        return LIMIT\n",
+                "        return LIMIT\n\n    def extra(self):\n        return 1\n",
+            ),
+            "an empty line": ("    return text\n", "\n    return text\n"),
+            "a constant": ("LIMIT = 3\n", "LIMIT = 3\nMORE: dict = {\n    1: 2,\n}\n"),
+            "an import": ("import os\n", "import os\nimport re\n"),
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(self.uses(self.both_ways(swap)), set())
+
+    def test_classes_and_constants(self) -> None:
+        self.assertEqual(
+            self.uses(self.both_ways(("size = 1", "size = 2"))),
+            {"use.py:second uses Store"},
+        )
+        self.assertEqual(
+            self.uses(self.both_ways(("self.path = path", "self.path = 1"))),
+            {"use.py:second uses Store.__init__"},
+        )
+        self.assertEqual(
+            self.uses(self.both_ways(("LIMIT = 3", "LIMIT = 4"))),
+            {"lib.py:Store.pick uses LIMIT"},
+        )
+
+    def test_whoever_uses_what_is_removed_is_named(self) -> None:
+        found = self.both_ways(('def load(path):\n    text = os.path.join(path, "x")\n    return text\n\n\n', ""))  # fmt: skip
+        self.assertEqual(self.uses(found), {"use.py:first uses load (gone)"})
+        found = self.both_ways(("def load(", "def read_in("))
+        self.assertEqual(self.uses(found), {"use.py:first uses load (gone)"})
+        found = self.both_ways(("    def pick(self):\n        return LIMIT\n", ""))
+        self.assertEqual(
+            self.uses(found), {"lib.py:Store.fetch_all uses Store.pick (gone)"}
+        )
+
+    def test_a_removed_constant_and_a_new_file(self) -> None:
+        found = self.both_ways(("LIMIT = 3\n", ""))
+        self.assertEqual(self.uses(found), {"lib.py:Store.pick uses LIMIT (gone)"})
+        self.assertEqual(found["untested"], [])
+        self.write("new.py", "from lib import load\nA = 1\ndef b(): return A\n")
+        self.git("add", "new.py")
+        self.assertEqual(
+            as_data(impact(self.root, parse_diff(self.git("diff", "HEAD"))))["touched"],
+            0,
+        )
+
+    def test_a_function_that_moved_but_is_still_passed_on_is_not_gone(self) -> None:
+        text = _LIB.replace('def load(path):\n    text = os.path.join(path, "x")\n    return text\n\n\n', "")  # fmt: skip
+        self.write("lib.py", text.replace("import os\n", "from other import load\n"))
+        self.write("other.py", "def load(path):\n    return path\n")
+        found = as_data(impact(self.root, parse_diff(self.git("diff", "HEAD"))))
+        self.assertEqual([use for use in self.uses(found) if "gone" in use], [])
+
+    def test_a_file_that_is_deleted_or_renamed(self) -> None:
+        everything = {"use.py:first uses load (gone)", "use.py:second uses Store (gone)", "use.py:second uses save (gone)", "tests/test_lib.py:test_save uses save (gone)"}  # fmt: skip
+        for command in (["rm", "-q", "lib.py"], ["mv", "lib.py", "moved.py"]):
+            with self.subTest(command[0]):
+                self.git(*command)
+                diff = parse_diff(self.git("diff", "HEAD", "--find-renames"))
+                after = self.uses(as_data(impact(self.root, diff)))
+                self.git("reset", "-q", "--hard")
+                before = self.uses(as_data(impact(self.root, diff)))
+                self.assertLessEqual(everything, after)
+                self.assertLessEqual(everything, before)
+
+    def test_code_that_moved_is_found_and_other_code_is_named(self) -> None:
+        self.write("lib.py", _LIB.replace('"x")', '"y")'))
+        diff = parse_diff(self.git("diff", "HEAD"))
+        self.write("lib.py", "# more\n" * 9 + _LIB)
+        found = as_data(impact(self.root, diff))
+        self.assertEqual(self.uses(found), {"use.py:first uses load"})
+        self.write("lib.py", "def load(p):\n    return 2\n")
+        found = as_data(impact(self.root, diff))
+        self.assertEqual((self.uses(found), found["unplaced"]), (set(), ["lib.py"]))
+        self.write("lib.py", "def load(p:\n")
+        self.assertEqual(as_data(impact(self.root, diff))["unplaced"], ["lib.py"])
+
+    def test_the_nearest_of_equal_places_is_taken(self) -> None:
+        body = "def f{}():\n    a = 1\n    b = 2\n    c = 3\n    d = 4\n    e = 5\n\n\n"
+        text = "".join(body.format(at) for at in range(9))
+        self.write("same.py", text)
+        lines = [Line(" ", "    a = 1", 36, 36), Line(" ", "    b = 2", 37, 37), Line("-", "    c = 3", 38, None), Line("+", "    c = 0", None, 38), Line(" ", "    d = 4", 39, 39)]  # fmt: skip
+        found = impact(self.root, Diff([FileDiff("same.py", hunks=[Hunk("", lines)])]))
+        self.assertEqual(list(found.touched), [("same.py", "f4")])
+
+    def test_what_tests_use_leads_no_further(self) -> None:
+        self.write(
+            "tests/test_more.py", "from tests.test_lib import test_save\ntest_save()\n"
+        )
+        self.write("tests/helper.py", "x = 1\n")
+        self.write("plain.py", "from tests.test_lib import test_save\ntest_save()\n")
+        found = self.both_ways(("def save(path):\n", "def save(path):\n    print(1)\n"))
+        self.assertEqual(found["far"], [])
+
+    def test_code_is_read_again_only_when_it_changed(self) -> None:
+        code = Code()
+        first = code.read(self.root)[0]
+        self.write("use.py", "x = 1\n")
+        again = code.read(self.root)[0]
+        self.assertIs(first["lib.py"], again["lib.py"])
+        self.assertEqual(list(again["use.py"].definitions), ["x"])
+
+    def test_the_engine_and_the_command(self) -> None:
+        engine = ChatSessionEngine(types.SimpleNamespace(project_root=str(self.root)))
+        self.write("lib.py", _LIB.replace('"x")', '"y")  # ghp_' + "a1B2" * 9))
+        self.assertNotIn("a1B2a1B2", str(engine.review("changes")))
+        self.assertEqual(
+            self.uses(engine.impact("changes")), {"use.py:first uses load"}
+        )
+        engine.review("branch")
+        self.assertEqual(
+            self.uses(engine.impact("changes")), {"use.py:first uses load"}
+        )
+        from cli.review import review_command
+
+        with unittest.mock.patch(
+            "cli.host.open_project.project_root_for", return_value=self.root
+        ):
+            said = CliRunner().invoke(review_command, ["changes", "--uses"])
+            plain = CliRunner().invoke(review_command, ["changes"])
+        self.assertEqual((said.exit_code, plain.exit_code), (0, 0), said.output)
+        self.assertIn("use.py: first uses load\n", said.output)
+        self.assertIn("some calls through objects are missed", said.output)
+        self.assertNotIn("uses", plain.output)
+
+    def test_random_code_and_changes_never_raise(self) -> None:
+        pick = random.Random(3)
+        words = ["def f(a):", "class C:", "    def m(self):", "        return self.m()", "import os", "from . import x", "from .... import y as z", "from lib import *", "import lib.a.b", "    pass", "x = f(1).m.n", "@d", "", "\t", "if 1:", "try:", "except E:", "    x: int = 3", "a, *b = c", "global q", "lambda: f", "'''", "\\", "é = 1", "\x00", "with a as f:", "match x:", "    case C(): m"]  # fmt: skip
+        files = ["lib.py", "use.py", "é.py", "../x.py", "", "a/b.py", "/dev/null"]
+        for _ in range(150):
+            text = "\n".join(pick.choices(words, k=pick.randrange(12)))
+            self.write("lib.py", text)
+            made = []
+            for _ in range(pick.randrange(4)):
+                lines = [Line(pick.choice(" +-"), pick.choice(words), pick.choice([None, 0, 1, 5, 10**9]), pick.choice([None, 0, 2, 3, 10**9])) for _ in range(pick.randrange(8))]  # fmt: skip
+                made.append(FileDiff(pick.choice(files), pick.choice(["changed", "added", "deleted", "renamed", "?"]), pick.choice(files), "", [Hunk("", lines[:3]), Hunk("", lines[3:])]))  # fmt: skip
+            found = impact(self.root, Diff(made))
+            as_data(found), as_lines(found)
+
+    def test_code_made_to_take_long_does_not(self) -> None:
+        many = 7_500
+        for name, text in {
+            "one method in many classes": "".join(f"class A{at}:\n def go_on(s): s.go_on()\n" for at in range(many)),
+            "many meanings": "".join(f"from m{at} import f as x\n" for at in range(many)) + "x.y\n" * many,
+            "long chains": "a" + ".b" * 90 + "\n" + ("a" + ".b" * 900 + "\n") * 100,
+            "one function": "def f():\n" + "    f()\n" * (many * 2),
+        }.items():  # fmt: skip
+            with self.subTest(name):
+                self.write("lib.py", text)
+                lines = [Line("-", "    f()", at, None) for at in range(1, 10_000)]
+                hunks = [
+                    Hunk("", [Line(" ", "    f()", at, at)] * 4)
+                    for at in range(1, 2_000)
+                ]
+                start = time.monotonic()
+                impact(
+                    self.root,
+                    Diff([FileDiff("lib.py", hunks=[Hunk("", lines), *hunks])]),
+                )
+                self.assertLess(time.monotonic() - start, 15)
+
+
+if __name__ == "__main__":
+    unittest.main()

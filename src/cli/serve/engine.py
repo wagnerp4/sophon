@@ -142,15 +142,38 @@ class ChatSessionEngine:
         self._ran = False
         self._choices = choices or Choices()
         self._abilities: dict[str, Any] = {}
+        self._change: tuple[str, Any] = ("", None)  # the source shown last, and its diff
+        self._code: Any = None  # what was parsed of the project
 
     def begin_turn(self) -> None:
         self._state.turn_cancel.clear()  # type: ignore[attr-defined]
 
     def review(self, source: str) -> dict[str, Any]:
         """What changed, for the Review view. Raises DiffError."""
-        from cli.review import as_data, load, parse_source
+        from cli.change_impact import python_part
+        from cli.review import as_data, masked, parse_source, read
 
-        return as_data(load(self._root(), parse_source(source)))
+        found = read(self._root(), parse_source(source))
+        self._change = (found.source, python_part(found.diff))
+        return as_data(masked(found))
+
+    def impact(self, source: str) -> dict[str, Any]:
+        """What uses the functions that a change touches, for the Map view. Raises DiffError."""
+        from cli.change_impact import Code, as_data, impact
+        from cli.review import parse_source, read
+        from integrations.git_diff import DiffError
+
+        source = parse_source(source)
+        shown, change = self._change
+        if shown != source:  # else the one that the page shows, without asking GitHub again
+            change = read(self._root(), source).diff
+        if not _ONE_MAP.acquire(timeout=60):
+            raise DiffError("other code is still being read; try again in a moment")
+        try:
+            self._code = self._code or Code()
+            return as_data(impact(self._root(), change, self._code))
+        finally:
+            _ONE_MAP.release()
 
     def pulls(self) -> list[dict[str, Any]]:
         """The open pull requests of the project on GitHub. Raises DiffError."""

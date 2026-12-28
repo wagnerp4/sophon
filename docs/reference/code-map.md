@@ -24,6 +24,16 @@ FOLDER must be in a git checkout. Without it, the current folder is used.
 
 At most 20,000 files are read, for a minute at most, and the picture draws the 3,000 largest. Both say so when there is more.
 
+## What a change can break
+
+`sophon-cli review [changes | branch | pr 12] --uses` lists what uses the Python functions, classes and constants that a change touches, so that you know where to look beyond the diff.
+
+- **How.** Sophon parses the project's Python files, without running them, and follows names across files. The change is laid over the files on disk, which may be from before or after it, so a pull request needs no checkout. Files where neither side fits are named.
+- **uses / may use.** `may use` marks a method called on an object whose class the text does not show. It is counted when only one class of the project has a method of that name, or when the file imports the class.
+- **Removed or renamed** functions and files are named with whoever still uses them.
+- **No test leads to it** means that no test uses the changed code, directly or through other functions, as far as the code shows.
+- **Not seen:** other languages, names put together at run time, and many calls through objects. An empty list does not mean that nothing breaks.
+
 The picture in the [README](../../README.md) comes from this command, run in the Sophon folder:
 
 ```bash

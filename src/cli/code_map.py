@@ -11,13 +11,14 @@ import json
 import re
 import time
 import unicodedata
-import warnings
 from collections import Counter
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import click
 
+from cli.code_links import parse
 from cli.review import CODE_SUFFIXES, plain
 from integrations.git_diff import (
     DiffError,
@@ -30,7 +31,6 @@ from integrations.git_diff import (
 
 MAX_FILES = 20_000
 _MAX_FILE_BYTES = 2_000_000
-_MAX_PARSED_CHARS = 300_000  # Python needs minutes and gigabytes for some larger files
 _MAX_SECONDS = 60.0
 _DEFAULT_SINCE = "12 months ago"
 _BRANCHES = (
@@ -100,13 +100,28 @@ def read_map(folder: Path, since: str = _DEFAULT_SINCE) -> CodeMap:
         cut=more_files or more_commits or len(code) > MAX_FILES,
         folder=inner,
     )
-    root = folder.resolve()
-    inside: dict[Path, bool] = {}
     end = time.monotonic() + _MAX_SECONDS
-    for path in code[:MAX_FILES]:
-        if time.monotonic() > end:
+    for path, text in read_texts(folder, code[:MAX_FILES], end):
+        if text is None:
             found.cut = True
             break
+        value, estimated = complexity(text, path)
+        lines = text.count("\n") + (not text.endswith("\n"))
+        found.files.append(FileFacts(path, lines, commits[path], value, estimated))
+    return found
+
+
+def read_texts(
+    folder: Path, paths: list[str], end: float
+) -> Iterator[tuple[str, str | None]]:
+    """The text files among the paths that lie in the folder. A last one without a text says that
+    the time was over before all were read."""
+    root = folder.resolve()
+    inside: dict[Path, bool] = {}
+    for path in paths:
+        if time.monotonic() > end:
+            yield path, None
+            return
         try:
             parent = (root / path).parent
             if parent not in inside:
@@ -123,25 +138,14 @@ def read_map(folder: Path, since: str = _DEFAULT_SINCE) -> CodeMap:
             continue  # deleted but not committed yet, a link, or not readable
         if not data or b"\0" in data or len(data) > _MAX_FILE_BYTES:
             continue
-        text = data.decode("utf-8", "replace").removeprefix("\ufeff")
-        value, estimated = complexity(text, path)
-        lines = text.count("\n") + (not text.endswith("\n"))
-        found.files.append(FileFacts(path, lines, commits[path], value, estimated))
-    return found
+        yield path, data.decode("utf-8", "replace").removeprefix("\ufeff")
 
 
 def complexity(text: str, name: str) -> tuple[int, bool]:
     """1 + the decisions in the most complex function, and if that is an estimate."""
-    if name.lower().endswith(".py") and len(text) <= _MAX_PARSED_CHARS:
-        try:
-            with warnings.catch_warnings():
-                warnings.simplefilter(
-                    "ignore"
-                )  # about the code that is read, not about Sophon
-                tree = ast.parse(text)
-            return _python_complexity(tree), False
-        except (SyntaxError, ValueError, RecursionError, MemoryError):
-            pass  # another Python version, or broken: count words instead
+    tree = parse(text) if name.lower().endswith(".py") else None
+    if tree is not None:
+        return _python_complexity(tree), False
     return _estimate(text), True
 
 

@@ -20,7 +20,7 @@ if str(_SRC) not in sys.path:
 
 from click.testing import CliRunner
 
-from cli import code_city, code_map
+from cli import code_city, code_links, code_map
 from cli.code_map import CodeMap, FileFacts, complexity
 from integrations.git_diff import DiffError
 
@@ -204,7 +204,7 @@ class MapTests(unittest.TestCase):
         )  # a byte order mark
         with mock.patch.object(code_map, "_MAX_FILE_BYTES", 100):
             self.assertEqual(list(self.facts()), ["a.py"])
-        with mock.patch.object(code_map, "_MAX_PARSED_CHARS", 100):
+        with mock.patch.object(code_links, "MAX_PARSED_CHARS", 100):
             self.assertEqual(
                 [f.estimated for f in code_map.read_map(self.root).files], [False, True]
             )
