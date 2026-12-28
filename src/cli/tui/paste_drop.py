@@ -5,6 +5,8 @@ import re
 import shlex
 from pathlib import Path
 
+from cli.file_kinds import document_kind, not_text
+
 _TEXT_SUFFIXES = {
     ".c",
     ".cc",
@@ -195,6 +197,12 @@ def build_message_with_attachments(
             continue
         if not path.is_file():
             sections.append(f"\n--- path: {path} (missing) ---")
+            continue
+        if kind := document_kind(path):
+            sections.append(f"\n--- file: {path} ({kind}, path only; editor_read reads its text) ---")
+            continue
+        if what := not_text(path):
+            sections.append(f"\n--- file: {path} ({what}, path only) ---")
             continue
         if not _looks_like_text(path):
             sections.append(f"\n--- file: {path} (binary/unsupported, path only) ---")

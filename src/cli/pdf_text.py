@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +28,7 @@ _ENV_NAMES = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR", "LD_LIBRARY_PATH")
 
 
 class PdfError(ValueError):
-    """The PDF cannot be read. The text says why."""
+    """The document cannot be read. The text says why."""
 
 
 def is_pdf(path: Path) -> bool:
@@ -84,13 +85,15 @@ def _page_mark(number: int) -> str:
 
 
 def _extract(data: bytes, first: int) -> dict[str, Any]:
-    argv = [
-        sys.executable,
-        "-I",
-        str(Path(__file__).resolve()),
-        str(first),
-        str(MAX_CHARS),
-    ]
+    return run_parser(Path(__file__), data, first, "PDF", _is_answer)
+
+
+def run_parser(
+    script: Path, data: bytes, page: int, what: str, is_answer: Callable[[object], bool]
+) -> dict[str, Any]:
+    """What the script prints for a file, when run in a process of its own that gets the file on
+    stdin, the page and how much text fits. what: the word for the file. Raises PdfError."""
+    argv = [sys.executable, "-I", str(script.resolve()), str(page), str(MAX_CHARS)]
     try:
         done = subprocess.run(
             argv,
@@ -104,16 +107,16 @@ def _extract(data: bytes, first: int) -> dict[str, Any]:
         )
     except subprocess.TimeoutExpired as exc:
         raise PdfError(
-            f"reading the PDF took longer than {TIMEOUT_S:g} seconds"
+            f"reading the {what} took longer than {TIMEOUT_S:g} seconds"
         ) from exc
     try:
         found = json.loads(done.stdout)
     except (ValueError, RecursionError) as exc:
-        raise PdfError("the PDF is damaged and could not be read") from exc
+        raise PdfError(f"the {what} is damaged and could not be read") from exc
     if isinstance(found, dict) and isinstance(found.get("error"), str):
         raise PdfError(found["error"])
-    if not _is_answer(found):  # a parser that was taken over could print anything
-        raise PdfError("the PDF is damaged and could not be read")
+    if not is_answer(found):  # a parser that was taken over could print anything
+        raise PdfError(f"the {what} is damaged and could not be read")
     return found
 
 
