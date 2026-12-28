@@ -69,7 +69,6 @@ export function createMap({ get, ask, open, report }) {
     about,
     opens: (file) => lit.has(file),
     pick: (file) => (lit.has(file) ? open(source, changed, lit.get(file)) : pick(file)),
-    back: () => false,
   };
   const stage = createStage({ scene: () => inside.scene() || (town.city ? town : null) });
   const inside = createInside({ stage: () => stage, get, ask, diffOf: diffFor, closed: atHome, report });
@@ -153,7 +152,7 @@ export function createMap({ get, ask, open, report }) {
     used = new Map(uses.uses.map((use) => [place.get(use.path), use]).filter(([file]) => file && !lit.has(file)));
     far = new Set(uses.far.map((path) => place.get(path)).filter(Boolean));
     if (picked?.outside) picked = place.get(picked.path) || (useOf(picked) ? picked : null);
-    if (!inside.isOpen()) atHome();
+    if (!inside.isBusy()) atHome();
   }
 
   // Shows the city, not the inside of a file.
@@ -321,6 +320,7 @@ export function createMap({ get, ask, open, report }) {
   function enter(root) {
     if (root && project && root !== project) {
       asking += 1;
+      inside.close(); // else the open file is asked of the other project
       light("", null);
       forget();
       town.look = firstLook();
@@ -329,9 +329,20 @@ export function createMap({ get, ask, open, report }) {
     if (root) project = root;
   }
 
+  function leaveFile() {
+    inside.close();
+    $("map-canvas").focus();
+  }
+
   return {
     start() {
       stage.start();
+      $("map").addEventListener("keydown", (event) => {
+        if (event.key !== "Escape" || !inside.isBusy()) return;
+        leaveFile();
+        event.preventDefault();
+        event.stopPropagation(); // it must not also stop the running turn
+      });
       $("map-source").addEventListener("click", () => {
         const none = { value: "", label: "No changes", detail: "Color shows the complexity.", current: !wanted };
         sourceMenu({ button: $("map-source"), title: "Which changes light up", current: wanted, first: [none], get, choose: readChanges, report });
@@ -341,11 +352,12 @@ export function createMap({ get, ask, open, report }) {
         if (wanted) readChanges(wanted);
         else inside.again(source);
       });
-      $("map-back").addEventListener("click", () => {
-        inside.close();
-        $("map-canvas").focus();
+      $("map-back").addEventListener("click", leaveFile);
+      $("map-inside").addEventListener("click", () => {
+        if (!picked) return;
+        inside.open(fullPath(picked), source);
+        $("map-canvas").focus(); // this button hides
       });
-      $("map-inside").addEventListener("click", () => picked && inside.open(fullPath(picked), source));
       $("map-diff").addEventListener("click", () => inside.diff());
       $("map-ask").addEventListener("click", () => {
         if (inside.isOpen()) return inside.ask();
@@ -361,6 +373,7 @@ export function createMap({ get, ask, open, report }) {
     // Lights up changes that were read already, for the next time the view opens.
     give(root, next, data) {
       enter(root);
+      if (inside.isBusy()) inside.close(); // the changed files are what was asked for
       asking += 1;
       given = true;
       light(next, data);

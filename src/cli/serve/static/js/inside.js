@@ -165,10 +165,6 @@ export function createInside({ stage, get, ask, diffOf, closed, report }) {
       about: (part) => [label(part), ...partFacts(part)],
       opens: () => true,
       pick,
-      back() {
-        close();
-        return true;
-      },
     };
   }
 
@@ -196,7 +192,7 @@ export function createInside({ stage, get, ask, diffOf, closed, report }) {
     const focused = box.contains(document.activeElement);
     box.replaceChildren(...rows);
     box.scrollTop = 0;
-    if (focused) rows.find((row) => row.firstChild)?.firstChild.focus({ preventScroll: true });
+    if (focused) (box.querySelector("button") || $("map-canvas")).focus({ preventScroll: true });
     $("map-card").hidden = !picked;
     if (picked) {
       $("map-card-name").textContent = label(picked);
@@ -261,6 +257,7 @@ export function createInside({ stage, get, ask, diffOf, closed, report }) {
     close,
     pick,
     isOpen: () => Boolean(shown),
+    isBusy: () => Boolean(shown || opening), // also while the first file is read
     scene: () => shown?.scene || null,
     // Reads the open file again, or the one that is being opened, with other changes.
     again(source) {

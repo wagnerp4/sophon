@@ -131,8 +131,10 @@ assert.equal(text("map-card-name"), "load");
 assert.deepEqual([page["map-inside"].hidden, page["map-diff"].hidden, page["map-ask"].textContent], [true, true, "Ask about this code"]);
 click("map-ask");
 assert.match(question, /^Read load in src\/a\.py/);
+document.activeElement = row("← All").firstChild;
 row("← All").firstChild["on click"]();
 assert.deepEqual([page["map-card"].hidden, headings().length], [true, 2]);
+assert.equal(document.activeElement, row("lonely").firstChild, "past the heading, which takes no focus");
 
 // Read again, the file keeps its look and what is chosen.
 row("lonely").firstChild["on click"]();
@@ -151,14 +153,19 @@ assert.equal(asked.at(-1).path, "inside?path=src%2Fb.py&source=");
 await answer(file([part("run"), part("")], { path: "src/b.py" }));
 assert.equal(text("map-card-name"), "run");
 // Escape goes back to the city as it was.
-let stopped = false;
-page["map-canvas"]["on keydown"]({ key: "Escape", preventDefault() { stopped = true; } });
+const escape = () => {
+  const did = [];
+  page.map["on keydown"]({ key: "Escape", preventDefault: () => did.push("prevented"), stopPropagation: () => did.push("stopped") });
+  return did.join(" ");
+};
+let stopped = escape();
+assert.equal(stopped, "prevented stopped", "it must not also stop the running turn");
+assert.equal(document.activeElement, page["map-canvas"]);
+stopped = true;
 assert.deepEqual([stopped, page["map-back"].hidden, text("map-list-name"), text("map-card-name")], [true, true, "Look at first", "a.py"]);
 assert.match(text("map-since"), /commits since x/);
 assert.match(page["map-canvas"].attributes["aria-label"], /every block is a file/);
-stopped = false;
-page["map-canvas"]["on keydown"]({ key: "Escape", preventDefault() { stopped = true; } });
-assert.equal(stopped, false, "Escape in the city is not the map's");
+assert.equal(escape(), "", "Escape in the city is not the map's");
 
 // An error leaves the city, and says what went wrong.
 click("map-inside");
@@ -166,21 +173,34 @@ asked.at(-1).reject(new Error("too long"));
 await settle();
 assert.deepEqual([errors.pop(), page["map-back"].hidden], ["too long", true]);
 assert.equal(text("map-sum"), "3 files, 1,500 lines.");
-// Going back before the answer: it is too late.
-click("map-inside");
-click("map-back");
-await answer(file(parts));
-assert.equal(page["map-back"].hidden, true);
+// Going back before the answer: it is too late. The button hides, so the focus goes to the city.
+for (const back of [() => click("map-back"), escape]) {
+  document.activeElement = null;
+  click("map-inside");
+  assert.equal(document.activeElement, page["map-canvas"]);
+  back();
+  assert.equal(text("map-sum"), "3 files, 1,500 lines.");
+  await answer(file(parts));
+  assert.equal(page["map-back"].hidden, true);
+}
 
 // With changes lit: what changed, what uses it, and what is gone. The diff is one click away.
 const change = (path, status = "changed") => ({ path, old_path: "", added: 1, removed: 1, status, note: "", hunks: [] });
 const data = { title: "#7", cut: false, files: [change("src/a.py"), change("src/gone.py", "deleted"), change("src/c.js")] };
 click("map-inside");
 map.give("/work/demo", "pr:7", data);
-assert.deepEqual(asked.slice(-2).map((item) => item.path), ["impact?source=pr%3A7", "inside?path=src%2Fa.py&source=pr%3A7"], "a file that is still opening takes the new changes");
-asked.at(-3).resolve(file(parts));
+assert.equal(asked.at(-1).path, "impact?source=pr%3A7");
+asked.at(-2).resolve(file(parts));
 await settle();
-assert.equal(page["map-back"].hidden, true, "the answer without the changes is too late");
+assert.equal(page["map-back"].hidden, true, "changes from the Review view show in the city");
+rows()[0].children[1]["on click"]();
+asked.at(-2).resolve({ touched: 0, uses: [], far: [], untested: [], unplaced: [], cut: false });
+await settle();
+assert.match(text("map-sum"), /^Looking inside/, "an answer about the city leaves the note");
+click("map-reload");
+asked.at(-1).resolve({ ...data });
+await settle();
+assert.deepEqual(asked.slice(-2).map((item) => item.path), ["impact?source=pr%3A7", "inside?path=src%2Fa.py&source=pr%3A7"], "a file that is still opening takes the new changes");
 const lit = parts.map((item) => (item.name === "load" ? { ...item, change: "changed" } : item));
 fills.clear();
 lines.length = 0;
@@ -250,8 +270,6 @@ await more([part("load", { used_by: [["src/b.py", "LIMIT", true]], users: 1 })])
 assert.equal(page["map-above"].attributes["aria-pressed"], "true");
 row("load").firstChild["on click"]();
 row("LIMIT").firstChild["on click"]();
-map.give("/work/demo", "branch", data);
-assert.equal(asked.at(-1).path, "inside?path=src%2Fb.py&source=branch");
 await answer(file([part("run", { change: "new" }), part("")], { path: "src/b.py" }));
 assert.equal(text("map-card-name"), "Outside functions");
 assert.equal(page["map-above"].attributes["aria-pressed"], "false", "another file starts from the front");
@@ -276,7 +294,9 @@ assert.deepEqual([page["map-diff"].hidden, page["map-tip"].hidden], [true, true]
 rows()[0].children[1]["on click"]();
 await answer(file(lit, { links }));
 assert.equal(page["map-back"].hidden, false);
+const before_other = asked.length;
 map.show("/work/other");
 assert.equal(page["map-back"].hidden, true);
+assert.deepEqual(asked.slice(before_other).map((item) => item.path), ["map"], "the other project is not asked for this file");
 assert.equal(errors.length, 0);
 console.log("inside checks passed");

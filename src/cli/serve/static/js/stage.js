@@ -13,7 +13,7 @@ const GROUND = ["#141922", "#1b212c", "#222a37"];
 const CLICK_PIXELS = 5; // a hand moves a little during a click
 
 // scene() gives what shows now, or null: { city, look, district (stands after a district's name), color(file), outlined(file), lit(file),
-// lit, anyLit(), lines(pen, over, pointed), names(pointed), about(file), opens(file), pick(file), back() }. over(file) is the place
+// lit, anyLit(), lines(pen, over, pointed), names(pointed), about(file), opens(file), pick(file) }. over(file) is the place
 // above a block. lit blocks are found through those that stand in front. The stage keeps `look` up to
 // date, so each scene has its own.
 export function createStage({ scene }) {
@@ -146,7 +146,7 @@ export function createStage({ scene }) {
     if (step) change((look) => turned(look, ...step));
     else if (event.key === "+" || event.key === "=") change((look) => zoomed(look, 1.25));
     else if (event.key === "-") change((look) => zoomed(look, 0.8));
-    else if (event.key !== "Escape" || !scene()?.back()) return;
+    else return;
     event.preventDefault();
   }
 
