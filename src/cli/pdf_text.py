@@ -21,6 +21,7 @@ TIMEOUT_S = 20.0
 MAX_CHARS = 11_000
 _MARK = b"%PDF-"
 _HEAD_BYTES = 1024
+_NO_TEXT = "(no text on this page; it may be a scan)"
 # What a Python process needs to start. Not the rest: the environment holds the user's keys.
 _ENV_NAMES = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR", "LD_LIBRARY_PATH")
 
@@ -67,18 +68,19 @@ def read_pdf(path: Path, first: int = 1) -> str:
         raise PdfError(f"the PDF is larger than {MAX_BYTES // (1024 * 1024)} MB")
     found = _extract(data, first)
     count = found["pages"]
-    lines = [f"{path} (PDF, {count} page{'' if count == 1 else 's'}, text only)"]
+    lines = [f"{path.name} (PDF, {count} page{'' if count == 1 else 's'}, text only)"]
     for number, text in enumerate(found["text"], start=first):
-        lines += [
-            f"--- page {number} ---",
-            text or "(no text on this page; it may be a scan)",
-        ]
+        lines += [_page_mark(number), text]
     if found["cut"]:
         lines.append(f"(page {first} is longer than this; the rest of it is left out)")
     after = first + len(found["text"])
     if after <= count:
         lines.append(f"(more pages follow: call editor_read again with page={after})")
     return "\n".join(lines)
+
+
+def _page_mark(number: int) -> str:
+    return f"--- page {number} ---"
 
 
 def _extract(data: bytes, first: int) -> dict[str, Any]:
@@ -106,11 +108,27 @@ def _extract(data: bytes, first: int) -> dict[str, Any]:
         ) from exc
     try:
         found = json.loads(done.stdout)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise PdfError("the PDF is damaged and could not be read") from exc
-    if "error" in found:
+    if isinstance(found, dict) and isinstance(found.get("error"), str):
         raise PdfError(found["error"])
+    if not _is_answer(found):  # a parser that was taken over could print anything
+        raise PdfError("the PDF is damaged and could not be read")
     return found
+
+
+def _is_answer(found: object) -> bool:
+    """Whether this is what _pages returns for a PDF that could be read."""
+    if not isinstance(found, dict):
+        return False
+    texts = found.get("text")
+    return (
+        type(found.get("pages")) is int
+        and type(found.get("cut")) is bool
+        and isinstance(texts, list)
+        and bool(texts)
+        and all(isinstance(text, str) for text in texts)
+    )
 
 
 def _pages(data: bytes, first: int, limit: int) -> dict[str, Any]:
@@ -132,15 +150,14 @@ def _pages(data: bytes, first: int, limit: int) -> dict[str, Any]:
     texts: list[str] = []
     room = limit
     for index in range(first - 1, count):
-        text = _tidy(doc[index].get_text("text", sort=True))
-        if texts and len(text) > room:
+        text = _tidy(doc[index].get_text("text", sort=True)) or _NO_TEXT
+        size = len(text) + len(_page_mark(index + 1)) + 2  # 2: the ends of the lines
+        if texts and size > room:
             break
         texts.append(text[:room])
         if len(text) > room:
             return {"pages": count, "text": texts, "cut": True}
-        room -= len(text) + 50  # 50: the lines that read_pdf puts around a page
-        if room <= 0:
-            break
+        room -= size
     return {"pages": count, "text": texts, "cut": False}
 
 

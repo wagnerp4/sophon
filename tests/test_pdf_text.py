@@ -99,7 +99,24 @@ class WithoutTheLibraryTests(_Folder):
         stalled = subprocess.TimeoutExpired("python", 20)
         with mock.patch.object(pdf_text.subprocess, "run", side_effect=stalled):
             self.assertIn("longer than 20 seconds", self.read(path="a.pdf"))
-        for printed in (b"", b"{", b"\xff"):
+        for printed in (
+            *(
+                b"",
+                b"{",
+                b"\xff",
+                b"5",
+                b"[]",
+                b"null",
+                b"{}",
+                b'"error"',
+                b"[" * 100_000,
+            ),
+            *(b'{"pages": 1, "text": 5, "cut": false}', b'{"error": 5}'),
+            *(b'{"pages": "1", "text": ["x"], "cut": false}',),
+            *(b'{"pages": 1, "text": [], "cut": false}',),
+            *(b'{"pages": 1, "text": [5], "cut": false}',),
+            *(b'{"pages": 1, "text": ["x"]}',),
+        ):
             done = SimpleNamespace(stdout=printed, returncode=-11)
             with mock.patch.object(pdf_text.subprocess, "run", return_value=done):
                 self.assertIn("damaged", self.read(path="a.pdf"))
@@ -163,6 +180,17 @@ class ReadingTests(_Folder):
         self.assertGreater(calls, 1)
         for text in words:
             self.assertEqual([w for w in text.split() if w not in seen.split()], [])
+
+    def test_many_pages_without_text_still_name_the_next_one(self) -> None:
+        self.pdf("scan.pdf", *[""] * 600)
+        page, seen = 1, 0
+        while page:
+            said = self.read(path="scan.pdf", page=page)
+            self.assertLessEqual(len(said), 12_000)
+            seen += said.count("--- page ")
+            after = said.rpartition("editor_read again with page=")
+            page = int(after[2].rstrip(")")) if after[1] else 0
+        self.assertEqual(seen, 600)
 
     def test_a_page_that_is_too_long_says_so(self) -> None:
         self.pdf("a.pdf", "hello world", "next")
