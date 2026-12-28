@@ -56,8 +56,14 @@ class Links:
     ) -> None:
         self.cut = False
         self._end = end
+        self.gone = {
+            (path, name)
+            for path, name in gone
+            # A file of the package has the name too.
+            if not (path.endswith("__init__.py") and files.keys() & set(_module_files(path.removesuffix("__init__.py") + name)))
+        }  # fmt: skip
         self._gone: dict[str, set[str]] = defaultdict(set)
-        for path, name in gone:
+        for path, name in self.gone:
             self._gone[path].add(name)
         self.files = {**{path: FileCode() for path in self._gone}, **files}
         self.users: dict[Symbol, dict[Symbol, bool]] = defaultdict(dict)
@@ -74,15 +80,17 @@ class Links:
                     self._methods[name.split(".")[1]].append((path, name))
         self._modules: dict[tuple[str, int, str], str | None] = {}
         self._origins: dict[Symbol, list[Symbol]] = {}
+        self._stars: dict[str, list[str]] = {}
         self._meant: dict[tuple[str, str, str], tuple[list[tuple[str, str]], bool]] = {}
         for path, code in files.items():
             known = self._classes_in_reach(path)
             for who, words in code.uses:
-                if self._late():
+                if self.late():
                     return
                 self._link((path, who), words, known)
 
-    def _late(self) -> bool:
+    def late(self) -> bool:
+        """If the time is up. What is asked for after that is not complete."""
         self.cut = self.cut or time.monotonic() > self._end
         return self.cut
 
@@ -143,7 +151,7 @@ class Links:
         for names in (code.imports, *code.inner.values()):
             for targets in names.values():
                 for target in targets:
-                    if self._late():
+                    if self.late():
                         return found
                     found.update(self._imported(path, target))
         return found
@@ -176,6 +184,8 @@ class Links:
         # (what, over how many files, came through import *)
         waiting = [(symbol, 0, False)]
         while waiting and len(seen) < _MAX_VISITS and len(found) < _MAX_MEANINGS:
+            if self.late():
+                break
             at, hops, by_star = waiting.pop()
             if at in seen or (by_star and found):
                 continue
@@ -197,12 +207,18 @@ class Links:
             if named and not by_star:
                 last = named[0]
             if not self.has(at):
-                for dots, module in reversed(code.stars):
-                    place = self._module(path, dots, module)
-                    if place is not None and (file := self._file(place)):
-                        waiting.append(((file, name), hops + 1, True))
+                stars = reversed(self._star_files(path))
+                waiting += [((file, name), hops + 1, True) for file in stars]
             waiting += [(target, hops + 1, by_star) for target in reversed(named)]
         return found or was[:1] or [last]
+
+    def _star_files(self, path: str) -> list[str]:
+        """The files of the project whose names import * brings here."""
+        if path not in self._stars:
+            places = [self._module(path, *star) for star in self.files[path].stars]
+            files = [self._file(place) for place in places if place is not None]
+            self._stars[path] = list(dict.fromkeys(filter(None, files)))[:_MAX_VISITS]
+        return self._stars[path]
 
     def _link(self, user: Symbol, words: tuple[str, ...], known: set[Symbol]) -> None:
         path, first, rest = user[0], words[0], words[1:]
@@ -287,7 +303,7 @@ class Links:
             for who, names in (("", code.imports), *code.inner.items()):
                 for targets in names.values():
                     for target in targets if symbols else ():
-                        if self._late():
+                        if self.late():
                             return found
                         for symbol in self._imported(path, target):
                             if symbol in symbols:

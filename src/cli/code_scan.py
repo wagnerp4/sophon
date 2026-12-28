@@ -23,6 +23,7 @@ class FileCode:
     classes: dict[str, bool] = field(
         default_factory=dict
     )  # name -> has it base classes
+    fields: set[str] = field(default_factory=set)  # "Class.name" for its values
     imports: dict[str, set[Import]] = field(default_factory=dict)
     # Imports inside a function or class count only there.
     inner: dict[str, dict[str, set[Import]]] = field(default_factory=dict)
@@ -98,6 +99,7 @@ def _define(code: FileCode, node: ast.stmt) -> Iterator[_Part]:
                 code.definitions.setdefault(name, []).append(_span(part))
                 yield _Part(name, [part], own_scope=True, owner=node.name)
             else:
+                code.fields.update(f"{node.name}.{name}" for name in _targets(part))
                 yield _Part(node.name, _heads(part), own_scope=True)
     else:
         names = _targets(node)
@@ -108,11 +110,11 @@ def _define(code: FileCode, node: ast.stmt) -> Iterator[_Part]:
 
 def _targets(node: ast.stmt) -> list[str]:
     """The names that a statement gives a value, also those in a, b = 1, 2."""
-    waiting = (
-        list(reversed(node.targets))
-        if isinstance(node, ast.Assign)
-        else [getattr(node, "target", None)]
-    )
+    waiting: list[ast.expr | None] = [getattr(node, "target", None)]
+    if isinstance(node, ast.Assign):
+        waiting = list(reversed(node.targets))
+    elif isinstance(node, ast.With):
+        waiting = [item.optional_vars for item in reversed(node.items)]
     names: dict[str, None] = {}
     while waiting:
         target = waiting.pop()
@@ -176,6 +178,7 @@ def _use(code: FileCode, part: _Part) -> None:
             waiting += [(child, local) for child in _around(node)]
             continue
         words: list[str] = []
+        is_set = isinstance(getattr(node, "ctx", None), ast.Store)
         while isinstance(node, ast.Attribute):
             words.append(node.attr)
             node = node.value
@@ -191,6 +194,8 @@ def _use(code: FileCode, part: _Part) -> None:
         words = words[: -_MAX_WORDS - 1 : -1]
         if me and words[0] == me and len(words) > 1:
             words[0] = part.owner
+            if is_set:
+                code.fields.add(".".join(words))
         elif words[0] in local:
             words[0] = ""
         if len(words) > 1 or words[0]:

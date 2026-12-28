@@ -447,6 +447,80 @@ class ImpactTests(unittest.TestCase):
                     self.uses(self.whole({"lib.py": text})),
                 )
 
+    def commit(self, **files: str) -> None:
+        for name, text in files.items():
+            self.write(name.replace("__", "/") + ".py", text)
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "more")
+
+    def test_a_file_that_a_package_no_longer_imports_is_not_gone(self) -> None:
+        self.commit(
+            pkg__core="def load():\n    return 1\n",
+            tests__test_core="from pkg import core\nimport pkg.core\n\n\ndef test_load():\n    core.load()\n    pkg.core.load()\n",
+        )  # fmt: skip
+        start, core = "pkg/__init__.py", "def load():\n    return 2\n"
+        for text in ("from . import core\n", "core = 1\n"):
+            with self.subTest(text):
+                self.write(start, text)
+                self.commit()
+                found = self.whole({start: ""})
+                self.assertEqual((found["touched"], self.uses(found)), (0, set()))
+                found = self.whole({start: "", "pkg/core.py": core})
+                self.assertEqual(self.uses(found), {"tests/test_core.py:test_load uses load"})  # fmt: skip
+                self.assertEqual(found["untested"], [])
+
+    def test_what_can_still_be_used_is_not_called_gone(self) -> None:
+        size = "    @property\n    def size(self):\n        return 1\n"
+        head = "class S:\n    def __init__(self):\n        self.a = 1\n\n"
+        self.commit(
+            s=head + size,
+            m="LIMIT = 1\nfrom six.moves import range\nx = range(3)\n",
+            u="from s import S\nfrom m import LIMIT\n\n\ndef g(s: S):\n    return s.size, LIMIT\n",
+        )  # fmt: skip
+        for name, text in (
+            ("s.py", head.replace("self.a = 1", "self.size = 1")),
+            ("s.py", head + "    size: int = 1\n"),
+            ("s.py", head + "    def __getattr__(self, name):\n        return 1\n"),
+        ):
+            with self.subTest(text):
+                found = self.whole({name: text})
+                self.assertIn("u.py:g may use S.size", self.uses(found))
+                self.assertNotIn("gone", str(self.uses(found)))
+        for text in (
+            "with open('x') as LIMIT:\n    pass\nx = range(3)\n",
+            "def __getattr__(name):\n    return 1\n\n\nx = range(3)\n",
+        ):
+            with self.subTest(text):
+                used = {use for use in self.uses(self.whole({"m.py": text})) if "gone" in use}  # fmt: skip
+                self.assertEqual(used, set())
+        found = self.whole({"s.py": head.replace("self.a", "self.size.a")})
+        self.assertLessEqual({"s.py:S.__init__ uses S.size (gone)", "u.py:g may use S.size (gone)"}, self.uses(found))  # fmt: skip
+
+    def test_a_class_that_moved_with_a_changed_method(self) -> None:
+        a = _LIB.index("class Store")
+        core = "LIMIT = 3\n\n\n" + _LIB[a:].replace("self.pick()", "self.pick() + 1")
+        found = self.whole({"lib.py": _LIB[:a] + "from core import Store\n", "core.py": core})  # fmt: skip
+        self.assertEqual((found["touched"], self.uses(found)), (1, set()))
+        self.assertEqual(found["untested"], [["core.py", "Store.fetch_all"]])
+
+    def test_a_file_that_only_moved_touches_nothing(self) -> None:
+        found = self.whole({"lib.py": None, "lib/__init__.py": _LIB})
+        self.assertEqual(found["touched"], 0)
+
+    def test_the_time_limit_holds_for_what_is_removed(self) -> None:
+        stars = "".join(f"from m{at} import *\n" for at in range(12_000))
+        names = ", ".join(f"n{at}" for at in range(8_000))
+        self.write("m1.py", "from lib import *\n")
+        for limit, cut in ((50, False), (-1, True)):
+            start = time.monotonic()
+            self.write("lib.py", stars)
+            hunk = Hunk("", [Line("-", f"{names} = q", 12_001, None), Line(" ", "", 12_002, 12_001)])  # fmt: skip
+            hunk.lines[:0] = [Line(" ", f"from m{at} import *", at + 1, at + 1) for at in range(11_990, 12_000)]  # fmt: skip
+            with unittest.mock.patch("cli.change_impact._MAX_SECONDS", limit):
+                found = impact(self.root, Diff([FileDiff("lib.py", hunks=[hunk])]))
+            self.assertEqual((found.cut, len(found.touched)), (cut, 0 if cut else 8_000))  # fmt: skip
+            self.assertLess(time.monotonic() - start, 15)
+
     def test_definitions_that_come_in_two_or_together(self) -> None:
         text = (
             "import sys\n\nA, (B, *C) = 1, (2, 3)\n\nif sys.platform == 'win32':\n"
@@ -499,6 +573,23 @@ class ImpactTests(unittest.TestCase):
             with unittest.mock.patch("cli.change_impact._MAX_SECONDS", -1):
                 found = impact(self.root, diff, code)  # type: ignore[arg-type]
             self.assertEqual((found.cut, found.untested, found.uses), (True, [], {}))
+
+    def test_the_time_can_run_out_in_each_step(self) -> None:
+        self.write("lib.py", _LIB.replace('"x")', '"y")'))
+        diff = parse_diff(self.git("diff", "HEAD"))
+        files, lines, _ = Code().read(self.root, math.inf)
+        for early, late in ((0.0, 9.0), (9.0, 0.0)):  # when linking, when comparing
+            code = types.SimpleNamespace(read=lambda *_: (dict(files), dict(lines), False))  # fmt: skip
+            ticks = iter([0.0])
+            clock = types.SimpleNamespace(monotonic=lambda: next(ticks, early))  # noqa: B023
+            other = types.SimpleNamespace(monotonic=lambda: late)  # noqa: B023
+            with (
+                unittest.mock.patch("cli.change_impact.time", clock),
+                unittest.mock.patch("cli.code_links.time", other),
+                unittest.mock.patch("cli.change_impact._MAX_SECONDS", 5.0),
+            ):
+                found = impact(self.root, diff, code)  # type: ignore[arg-type]
+            self.assertEqual((found.cut, found.uses), (True, {}))
 
     def test_a_deleted_file_whose_lines_are_not_shown(self) -> None:
         found = impact(self.root, Diff([FileDiff("lib.py", "deleted")]))

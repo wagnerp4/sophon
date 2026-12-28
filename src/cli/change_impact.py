@@ -7,6 +7,7 @@ looked up in the code after the change. Only Python is followed. Finding nothing
 
 from __future__ import annotations
 
+import builtins
 import copy
 import re
 import time
@@ -102,14 +103,16 @@ def impact(root: Path, diff: Diff, code: Code | None = None) -> Impact:
     end = time.monotonic() + _MAX_SECONDS
     files, lines, cut = (code or Code()).read(checkout_top(root), end)
     found = Impact(cut=cut or diff.cut)
-    changes = [
-        change
-        for file in diff.files
-        if (change := _lay_over(file, files, lines, found)) is not None
-    ]
+    changes: list[_Change] = []
+    for file in diff.files:
+        if time.monotonic() > end:
+            found.cut = True
+            break
+        if (change := _lay_over(file, files, lines, found)) is not None:
+            changes.append(change)
     gone = {symbol for change in changes for symbol in change.gone()}
     links = Links(files, gone, end)
-    importers = links.importers_of(gone)
+    importers = links.importers_of(links.gone)
     found.touched = _touched(changes, links, {*links.users, *importers})
     # What the change itself writes is in the diff already, unless it uses what is gone.
     new_files = {file.path for file in diff.files if file.status == "added"}
@@ -213,22 +216,35 @@ def _touched(
         for name, text in change.was.items():
             if now.get((change.new, name), text) != text:
                 touched[change.new, name] = False
-        for symbol in sorted(change.gone()):
-            name = symbol[1]
-            if "." in name:  # a class can still have it from another one
-                touched[symbol] = not change.after.classes.get(name.split(".")[0])
-            elif name in change.was or symbol in used:
-                touched[symbol] = True
+        for symbol in sorted(change.gone() & links.gone):
+            if (symbol[1] in change.was and change.old == change.new) or symbol in used:
+                touched[symbol] = not _still_there(change, symbol[1])  # fmt: skip
         for name in change.was.keys() - change.after.definitions.keys():
             # It moved, and is passed on under the old name.
             if change.old == change.new and name in change.after.imports:
                 touched[change.new, name] = False  # users can end here: another package
-            for symbol in links.origins((change.old, name)) if "." not in name else ():
-                if links.has(symbol) and now.get(symbol, change.was[name]) != change.was[name]:  # fmt: skip
+            if links.late():
+                return touched
+            top, dot, method = name.partition(".")
+            for path, new in links.origins((change.old, top)):
+                symbol = (path, new + dot + method)
+                if symbol == (change.old, name) or not links.has(symbol):
+                    continue
+                if now.get(symbol, change.was[name]) != change.was[name]:
                     touched[symbol] = False
-                if links.has(symbol):
-                    touched.pop((change.old, name), None)
+                touched.pop((change.old, name), None)
     return touched
+
+
+def _still_there(change: _Change, name: str) -> bool:
+    """If a name can still be used, though the file does not define or import it any more."""
+    owner, dot, _ = name.rpartition(".")
+    return (
+        name in change.after.fields
+        or f"{owner}{dot}__getattr__" in change.after.definitions
+        or bool(change.after.classes.get(owner))  # from the class it is based on
+        or hasattr(builtins, name)
+    )
 
 
 def _texts(code: FileCode, lines: list[str]) -> dict[str, str]:
