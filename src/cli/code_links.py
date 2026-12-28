@@ -353,12 +353,18 @@ class Links:
                                 found[symbol][path, who] = True
         return found
 
-    def users_of(self, symbol: Symbol) -> dict[Symbol, bool]:
-        """Who uses it. Python calls methods like __init__ itself, for whoever uses the class."""
+    def users_of(
+        self, symbol: Symbol, told: set[Symbol] | None = None
+    ) -> dict[Symbol, bool]:
+        """Who uses it. Python calls methods like __init__ itself, for whoever uses the class.
+        told: the classes whose users were given for another method, so they are left out."""
         found = dict(self.users.get(symbol, {}))
         path, name = symbol
-        if _is_called_by_python(name):
-            for user, sure in self.users.get((path, name.split(".")[0]), {}).items():
+        owner = (path, name.split(".")[0])
+        if _is_called_by_python(name) and (told is None or owner not in told):
+            if told is not None:
+                told.add(owner)
+            for user, sure in self.users.get(owner, {}).items():
                 if user != symbol:
                     found[user] = found.get(user, False) or sure
         return found

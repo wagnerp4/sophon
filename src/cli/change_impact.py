@@ -80,8 +80,8 @@ class _Change:
     new: str
     before: FileCode
     after: FileCode
-    was: dict[str, str]
-    now: dict[str, str]
+    was: dict[str, tuple[str, ...]]
+    now: dict[str, tuple[str, ...]]
 
     def gone(self, modules: set[str]) -> set[Symbol]:
         """The names that others could use or import, and that are no longer there. modules: the
@@ -117,7 +117,11 @@ class _Change:
     @cached_property
     def quoted(self) -> frozenset[str]:
         """The words in quotes, when the file itself says what a missing name stands for."""
-        texts = set(self.now.values()) if "__getattr__" in self.now else ()
+        texts = (
+            {text for texts in self.now.values() for text in texts}
+            if "__getattr__" in self.now
+            else ()
+        )
         return frozenset(word for text in texts for word in _QUOTED.findall(text))
 
     def written(self) -> set[Symbol]:
@@ -148,9 +152,13 @@ def impact(root: Path, diff: Diff, code: Code | None = None) -> Impact:
     written = {symbol for change in changes for symbol in change.written()}
     written |= found.touched.keys()
     near: set[Symbol] = set()
+    told: set[Symbol] = set()
     uses: dict[str, list[tuple[str, Symbol, bool]]] = defaultdict(list)
-    for symbol, is_gone in found.touched.items():
-        users = links.users_of(symbol)
+    # What is removed first, because users of a class are given for one of its methods only.
+    for symbol, is_gone in sorted(found.touched.items(), key=lambda item: not item[1]):
+        if links.late():
+            break
+        users = links.users_of(symbol, told)
         using = {path for path, _ in users}
         more = importers.get(symbol, {}).items() if is_gone else ()
         users.update({user: sure for user, sure in more if user[0] not in using})
@@ -165,12 +173,13 @@ def impact(root: Path, diff: Diff, code: Code | None = None) -> Impact:
             uses[path], key=lambda use: (not use[2], use[0], use[1])
         )
     changed = {name for file in diff.files for name in (file.path, file.old_path)}
-    far = {
-        path
-        for symbol in near
-        for path, _ in links.users_of(symbol)
-        if not is_test(path)
-    }
+    far: set[str] = set()
+    told = set()
+    for symbol in near:
+        if links.late():
+            break
+        far.update(path for path, _ in links.users_of(symbol, told))
+    far = {path for path in far if not is_test(path)}
     found.far = sorted(far - set(uses) - changed)[:MAX_USING_FILES]
     found.cut = found.cut or links.cut or len(uses) > MAX_USING_FILES
     if not found.cut:  # else a test could be in what is missing
@@ -284,7 +293,7 @@ def _still_there(change: _Change, name: str, links: Links) -> bool:
     return name in change.quoted
 
 
-def _texts(code: FileCode, lines: list[str]) -> dict[str, str]:
+def _texts(code: FileCode, lines: list[str]) -> dict[str, tuple[str, ...]]:
     """The text of each definition without empty lines. A class is without its methods."""
     in_method = bytearray(len(lines) + 2)
     for name, spans in code.definitions.items():
@@ -302,7 +311,7 @@ def _texts(code: FileCode, lines: list[str]) -> dict[str, str]:
         return known[span, is_class]
 
     return {
-        name: "\n".join(text(span, name in code.classes) for span in spans)
+        name: tuple(text(span, name in code.classes) for span in spans)
         for name, spans in code.definitions.items()
     }
 

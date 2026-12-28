@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tracemalloc
 import types
 import unittest
 import unittest.mock
@@ -666,6 +667,28 @@ class ImpactTests(unittest.TestCase):
             with unittest.mock.patch("cli.change_impact._MAX_SECONDS", -1):
                 found = impact(self.root, diff, code)  # type: ignore[arg-type]
             self.assertEqual((found.cut, found.untested, found.uses), (True, [], {}))
+
+    def test_a_removed_method_comes_before_a_changed_one(self) -> None:
+        body = "class S:\n    def __init__(self):\n        self.a = 1\n\n"
+        self.commit(s=body + "    def __call__(self):\n        return 1\n", u="from s import S\n\n\ndef f():\n    S()()\n")  # fmt: skip
+        found = self.whole({"s.py": body.replace("1", "2")})
+        self.assertEqual(self.uses(found), {"u.py:f uses S.__call__ (gone)"})
+
+    def test_many_methods_and_users_do_not_multiply(self) -> None:
+        methods = "".join(
+            f"    def __a{at}__(self):\n        return 1\n" for at in range(1_000)
+        )
+        users = "".join(f"def f{at}():\n    return S()\n" for at in range(4_000))
+        twice = ("".join(f"k{at} = " for at in range(4_000)) + '"""' + "x\n" * 60_000 + '"""\n') * 2  # fmt: skip
+        self.commit(s="class S:\n" + methods, u="from s import S\n" + users, t=twice)
+        self.write("s.py", ("class S:\n" + methods).replace("return 1", "return 2"))
+        self.write("t.py", twice + "x = 1\n")
+        diff = parse_diff(self.git("diff", "HEAD"))
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        found = impact(self.root, diff)
+        self.assertLess(tracemalloc.get_traced_memory()[1], 400_000_000)
+        self.assertEqual(sum(map(len, found.uses.values())), 4_000)
 
     def test_the_time_can_run_out_in_each_step(self) -> None:
         self.write("lib.py", _LIB.replace('"x")', '"y")'))
