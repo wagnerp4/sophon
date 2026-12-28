@@ -151,6 +151,12 @@ class ServeAppTests(unittest.TestCase):
         with self.assertRaises(RequestRefused) as caught:
             self.call("POST", folders, body={})
         self.assertEqual(caught.exception.status, 405)
+        self.engines[0].improve = lambda: {"functions": []}
+        improve = path.replace("/map", "/improve")
+        self.assertEqual(json.loads(self.call("GET", improve).body), {"functions": []})
+        with self.assertRaises(RequestRefused) as caught:
+            self.call("POST", improve, body={})
+        self.assertEqual(caught.exception.status, 405)
         self.engines[0].code_map = mock.Mock(side_effect=DiffError("no git here"))
         for method, status in (("GET", 400), ("POST", 405)):
             with self.subTest(method), self.assertRaises(RequestRefused) as caught:

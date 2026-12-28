@@ -4,10 +4,11 @@
 import { COLORS, MAX_BLOCKS, colorOf, firstLook, hottest, plan } from "./city.js";
 import { createFolders } from "./folders.js";
 import { caveats, changesSummary, drawArcs, litBy, plainPath, reasons, sorted, useQuestion, usesSummary } from "./impact.js";
+import { createImprove } from "./improve.js";
 import { canOpen, createInside, listRow, section } from "./inside.js";
 import { el, showHidden } from "./render.js";
 import { counts, sourceMenu } from "./review.js";
-import { CHANGED, CHOSEN, PICKED, REST, USES, createStage } from "./stage.js";
+import { CHANGED, CHOSEN, PICKED, REST, USES, createStage, legend } from "./stage.js";
 
 const LISTED = 40;
 const FAR = "#8a7440"; // uses those
@@ -71,10 +72,14 @@ export function createMap({ get, ask, open, report }) {
     opens: (file) => lit.has(file),
     pick: (file) => (lit.has(file) ? open(source, changed, lit.get(file)) : pick(file)),
   };
-  const stage = createStage({ scene: () => inside.scene() || folders.scene() || (town.city ? town : null) });
-  const inside = createInside({ stage: () => stage, get, ask, diffOf: diffFor, back: () => (folders.isOpen() ? "← Folders" : "← City"), current: () => source, closed: atHome, report });
-  const folders = createFolders({ stage: () => stage, get, ask, openFile: (path, name) => inside.open(path, source, name), covered: () => inside.isOpen(), stopFile: () => inside.stop(), refresh: () => (inside.isOpen() ? inside.rename() : atHome()), report, current: () => source });
+  const home = () => (improve.isOpen() ? "← Improve" : "← City"); // what lies under the folders and files
+  const isCovered = () => inside.isOpen() || folders.isOpen();
+  const stage = createStage({ scene: () => inside.scene() || folders.scene() || improve.scene() || (town.city ? town : null) });
+  const inside = createInside({ stage: () => stage, get, ask, diffOf: diffFor, back: () => (folders.isOpen() ? "← Folders" : home()), current: () => source, closed: atHome, report });
+  const folders = createFolders({ stage: () => stage, get, ask, openFile: (path, name) => inside.open(path, source, name), covered: () => inside.isOpen(), stopFile: () => inside.stop(), refresh: () => (inside.isOpen() ? inside.rename() : atHome()), report, current: () => source, home });
+  const improve = createImprove({ stage: () => stage, get, ask, town, blockOf: (path) => place.get(path), openFile: (path, name) => inside.open(path, source, name), openFolders: (use) => folders.openUse(use, source), covered: isCovered, refresh: () => (isCovered() ? inside.rename() : atHome()), report });
   let since = "";
+  let place = new Map(); // path from the top of the checkout -> file in the city
 
   async function load() {
     if (loading) return;
@@ -150,7 +155,7 @@ export function createMap({ get, ask, open, report }) {
   function relight() {
     const drawn = town.city ? town.city.blocks.map((block) => block.file) : [];
     lit = changed ? litBy(changed.files, drawn, folder) : new Map();
-    const place = new Map(drawn.map((file) => [(folder ? `${folder}/` : "") + file.path, file]));
+    place = new Map(drawn.map((file) => [(folder ? `${folder}/` : "") + file.path, file]));
     const uses = impact && !impact.error ? impact : { uses: [], far: [] };
     used = new Map(uses.uses.map((use) => [place.get(use.path), use]).filter(([file]) => file && !lit.has(file)));
     far = new Set(uses.far.map((path) => place.get(path)).filter(Boolean));
@@ -159,16 +164,16 @@ export function createMap({ get, ask, open, report }) {
     else atHome();
   }
 
-  // Shows the city, or the folders when they are open, not the inside of a file.
+  // Shows the city, or the folders or what to improve when they are open, not the inside of a file.
   function atHome() {
     if (!files) return;
     if (folders.isOpen()) return folders.show();
-    $("map-folders").hidden = false;
+    if (improve.isOpen()) return improve.show();
+    $("map-folders").hidden = $("map-improve").hidden = false;
     $("map-canvas").setAttribute("aria-label", "The code as a city: every block is a file. Arrow keys turn it, plus and minus zoom.");
     $("map-ground").textContent = "Ground: lines";
     $("map-inside").textContent = "Look inside";
-    $("map-by-color").hidden = Boolean(changed);
-    $("map-by-change").hidden = !changed;
+    legend(changed ? "map-by-change" : "map-by-color");
     $("map-since").textContent = `Height: commits since ${showHidden(since)}`;
     $("map-sum").textContent = !files.length ? "" : changed ? `${changesSummary(changed, lit)}${changed.files.length ? ` ${usesSummary(impact, changedPaths())}` : ""}` : mapSummary(files, cut);
     list();
@@ -190,6 +195,8 @@ export function createMap({ get, ask, open, report }) {
 
   function forget() {
     files = town.city = picked = null;
+    place = new Map();
+    improve.close();
     folders.close();
     inside.close();
     $("map-sum").textContent = "";
@@ -201,7 +208,7 @@ export function createMap({ get, ask, open, report }) {
     $("map-note").textContent = text;
     $("map-note").hidden = !text;
     $("map-body").hidden = Boolean(text);
-    $("map-above").disabled = $("map-in").disabled = $("map-out").disabled = $("map-source").disabled = $("map-folders").disabled = Boolean(text);
+    $("map-above").disabled = $("map-in").disabled = $("map-out").disabled = $("map-source").disabled = $("map-folders").disabled = $("map-improve").disabled = Boolean(text);
   }
 
   function list() {
@@ -340,10 +347,11 @@ export function createMap({ get, ask, open, report }) {
     if (root) project = root;
   }
 
-  // From a file to the folders or the city, from a folder to the one around it or the city.
+  // From what shows to what lies under it.
   function goBack() {
     if (inside.isBusy()) inside.close();
-    else folders.back();
+    else if (folders.isBusy()) folders.back();
+    else improve.close();
     $("map-canvas").focus();
   }
 
@@ -356,6 +364,7 @@ export function createMap({ get, ask, open, report }) {
       });
       $("map-reload").addEventListener("click", () => {
         load();
+        improve.again();
         if (wanted) readChanges(wanted);
         else {
           folders.again(source);
@@ -363,12 +372,20 @@ export function createMap({ get, ask, open, report }) {
         }
       });
       $("map-back").addEventListener("click", goBack);
+      $("map-improve").addEventListener("click", () => {
+        inside.stop(); // the last click counts
+        folders.stop();
+        improve.open();
+        $("map-canvas").focus(); // this button hides
+      });
       $("map-folders").addEventListener("click", () => {
+        improve.stop();
         folders.open(source);
         $("map-canvas").focus(); // this button hides
       });
       $("map-inside").addEventListener("click", () => {
         if (folders.isOpen()) folders.enter();
+        else if (improve.isOpen()) improve.enter();
         else if (picked) inside.open(fullPath(picked), source);
         $("map-canvas").focus(); // this button hides
       });
@@ -376,6 +393,7 @@ export function createMap({ get, ask, open, report }) {
       $("map-ask").addEventListener("click", () => {
         if (inside.isOpen()) return inside.ask();
         if (folders.isOpen()) return folders.ask();
+        if (improve.isOpen()) return improve.ask();
         const use = useOf(picked);
         if (picked) ask(use ? useQuestion(use, source) : question(picked.path));
       });
@@ -387,7 +405,7 @@ export function createMap({ get, ask, open, report }) {
     },
     // Escape: goes back towards the city. False when that is what shows.
     leave() {
-      if (!inside.isBusy() && !folders.isBusy()) return false;
+      if (!inside.isBusy() && !folders.isBusy() && !improve.isBusy()) return false;
       goBack();
       return true;
     },
@@ -395,6 +413,7 @@ export function createMap({ get, ask, open, report }) {
     give(root, next, data) {
       enter(root);
       // The changed files are what was asked for.
+      improve.close();
       if (folders.isBusy()) folders.close();
       if (inside.isBusy()) inside.close();
       asking += 1;

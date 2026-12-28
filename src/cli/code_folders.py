@@ -122,12 +122,12 @@ def look_at_folders(root: Path, path: str | None, diff: Diff | None = None, code
     ]
     found.units.sort(key=lambda unit: (unit.layer, -unit.files, unit.name))
     found.arrows = [
-        _arrow(path, pair, at, pair in against or pair in closes, pair in closes or pair in fresh - against)
+        arrow_of(path, pair, at, pair in against or pair in closes, pair in closes or pair in fresh - against)
         for pair, at in arrows.items()
     ]  # fmt: skip
     found.arrows.sort(key=lambda at: (not (at.new and at.against), not at.against, -at.count, at.user, at.used))  # fmt: skip
     found.new_against = [
-        _arrow(folder, pair, after[folder][pair], True, True)
+        arrow_of(folder, pair, after[folder][pair], True, True)
         for folder, pair in sorted(news.closing)[:_MAX_NEW]
     ]
     found.cut = laid.cut or links.cut or shortened or len(news.closing) > _MAX_NEW
@@ -230,24 +230,23 @@ def _first(files: Collection[str]) -> str:
     return path
 
 
-def _arrow(folder: str, pair: Pair, places: list[Place], against: bool, new: bool) -> Arrow:  # fmt: skip
+def arrow_of(folder: str, pair: Pair, places: list[Place], against: bool, new: bool) -> Arrow:  # fmt: skip
     return Arrow(*pair, len(places), against, new, sorted(places)[:_MAX_PLACES], folder)
+
+
+def masked(value: Any) -> Any:
+    """The same data with secrets masked."""
+    if isinstance(value, str):
+        return redact_text(value)
+    if isinstance(value, dict):
+        return {key: masked(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [masked(item) for item in value]
+    return value
 
 
 def as_data(found: Folders) -> dict[str, Any]:
     """The folder as JSON, with secrets masked."""
-
-    def masked(value: Any) -> Any:
-        if isinstance(value, str):
-            return redact_text(value)
-        if isinstance(value, dict):
-            return {key: masked(item) for key, item in value.items()}
-        return (
-            [masked(item) for item in value]
-            if isinstance(value, (list, tuple))
-            else value
-        )
-
     return masked(asdict(found))
 
 
