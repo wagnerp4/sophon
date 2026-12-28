@@ -299,6 +299,7 @@ class Links:
                     base[1] not in code.classes
                     or own in code.definitions
                     or own in code.fields
+                    or f"{base[1]}.__getattr__" in code.definitions
                     or self.may_inherit(base, name, hops + 1)
                 ):
                     return True
@@ -313,6 +314,8 @@ class Links:
             if self._had(method):
                 self._add(user, method, sure)
                 rest = rest[1:]
+            elif method[1] in self.files[method[0]].fields:
+                rest = rest[1:]  # its own value, and no method of another class
             self._guess(user, rest, known)
 
     def _guess(self, user: Symbol, names: tuple[str, ...], known: set[Symbol]) -> None:

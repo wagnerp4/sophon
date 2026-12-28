@@ -13,6 +13,7 @@ import re
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,7 @@ _MAX_CALLS = 20  # for one file
 _MAX_SPOTS = 200  # where a part of the change could belong
 _MAX_FILES = 20_000
 _MAX_SECONDS = 50.0  # others wait for up to 60
+_QUOTED = re.compile(r"""(?<=['"])\w+(?=['"])""")
 _TEST = re.compile(r"(^|[/_.-])(tests?|specs?)([/_.-]|$)", re.IGNORECASE)
 
 
@@ -81,8 +83,9 @@ class _Change:
     was: dict[str, str]
     now: dict[str, str]
 
-    def gone(self, files: dict[str, FileCode]) -> set[Symbol]:
-        """The names that others could use or import, and that are no longer there."""
+    def gone(self, modules: set[str]) -> set[Symbol]:
+        """The names that others could use or import, and that are no longer there. modules: the
+        files and folders of the project, without the ending."""
         before = {*self.before.definitions, *self.before.imports}
         if self.old == self.new:
             before -= {*self.after.definitions, *self.after.imports}
@@ -92,28 +95,30 @@ class _Change:
             for name in before
             if "." not in name
             or (self.old == self.new and name.split(".")[0] in self.after.definitions)
-            if name in self.before.definitions or not self._is_own_file(name, files)
+            if name in self.before.definitions or not self._is_own_file(name, modules)
         }
 
-    def _is_own_file(self, name: str, files: dict[str, FileCode]) -> bool:
+    def _is_own_file(self, name: str, modules: set[str]) -> bool:
         """If a package only imported a file of its own, which others can still import from it."""
         folder, _, start = self.old.rpartition("/")
-        package = folder.replace("/", ".")
-        return (
-            start == "__init__.py"
-            and all(
-                inner == name
-                and (
-                    (dots, module) == (1, "")
-                    or (not dots and f".{package}".endswith(f".{module}"))
-                )
-                for dots, module, inner in self.before.imports[name]
-            )
-            and any(
-                path == f"{folder}/{name}.py" or path.startswith(f"{folder}/{name}/")
-                for path in files
-            )
-        )
+        words = folder.split("/") if folder else []
+        if start != "__init__.py" or "/".join([*words, name]) not in modules:
+            return False
+        for dots, module, inner in self.before.imports[name]:
+            inside = module.split(".") if module else []
+            if dots:
+                same = [*words[: len(words) - dots + 1], *inside] == words
+            else:
+                same = bool(inside) and words[-len(inside) :] == inside
+            if inner != name or not same:
+                return False
+        return True
+
+    @cached_property
+    def quoted(self) -> frozenset[str]:
+        """The words in quotes, when the file itself says what a missing name stands for."""
+        texts = set(self.now.values()) if "__getattr__" in self.now else ()
+        return frozenset(word for text in texts for word in _QUOTED.findall(text))
 
     def written(self) -> set[Symbol]:
         return {(self.new, name) for name in self.after.definitions.keys() - self.before.definitions.keys()}  # fmt: skip
@@ -131,7 +136,9 @@ def impact(root: Path, diff: Diff, code: Code | None = None) -> Impact:
             break
         if (change := _lay_over(file, files, lines, found)) is not None:
             changes.append(change)
-    gone_from = [change.gone(files) for change in changes]
+    modules = {path.removesuffix(".py") for path in files}
+    modules |= {"/".join(path.split("/")[:at]) for path in files for at in range(1, path.count("/") + 1)}  # fmt: skip
+    gone_from = [change.gone(modules) for change in changes]
     gone = set().union(*gone_from)
     links = Links(files, gone, end)
     importers = links.importers_of(gone)
@@ -242,6 +249,8 @@ def _touched(
             if now.get((change.new, name), text) != text:
                 touched[change.new, name] = False
         for symbol in sorted(gone):
+            if links.late():
+                return touched
             if (symbol[1] in change.was and change.old == change.new) or symbol in used:
                 touched[symbol] = not _still_there(change, symbol[1], links)
         for name in change.was.keys() - change.after.definitions.keys():
@@ -272,8 +281,7 @@ def _still_there(change: _Change, name: str, links: Links) -> bool:
         )
     if name not in change.was and hasattr(builtins, name):
         return True
-    named = re.compile(rf"""(['"]){re.escape(name)}\1""")
-    return "__getattr__" in change.now and any(map(named.search, change.now.values()))
+    return name in change.quoted
 
 
 def _texts(code: FileCode, lines: list[str]) -> dict[str, str]:

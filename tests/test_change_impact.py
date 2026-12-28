@@ -475,7 +475,7 @@ class ImpactTests(unittest.TestCase):
         self.write(start, "from . import folder\n")
         self.commit()
         self.assertEqual(self.uses(self.whole({start: ""})), set())
-        for text in ("from . import core\n", "from pkg import core\n"):
+        for text in ("from . import core\n", "from pkg import core\n", "from ..pkg import core\n"):  # fmt: skip
             with self.subTest(text):
                 self.write(start, text)
                 self.commit()
@@ -484,6 +484,13 @@ class ImpactTests(unittest.TestCase):
                 found = self.whole({start: "", "pkg/core.py": core})
                 self.assertEqual(self.uses(found), {"tests/test_core.py:test_load uses load"})  # fmt: skip
                 self.assertEqual(found["untested"], [])
+
+    def test_a_file_that_goes_with_its_import(self) -> None:
+        self.commit(pkg__core="x = 1\n", u="from pkg import core\n")  # fmt: skip
+        self.write("pkg/__init__.py", "from . import core\n")
+        self.commit()
+        found = self.whole({"pkg/__init__.py": "", "pkg/core.py": None})
+        self.assertEqual(self.uses(found), {"u.py: uses core (gone)"})
 
     def test_a_function_with_the_name_of_its_file(self) -> None:
         load, start = "def load():\n    return 1\n", "pkg/__init__.py"
@@ -509,6 +516,10 @@ class ImpactTests(unittest.TestCase):
             ("import abc\nclass S(abc.ABC):\n", set()),
             ("from base import Base\nclass S(Base[int]):\n", {"held", "kept"}),
             ("import base\nclass M(base.Base): pass\nclass S(M):\n", {"held", "kept"}),
+            (
+                "class M:\n    def __getattr__(self, name): pass\nclass S(M):\n",
+                {"size", "held", "kept"},
+            ),
             ("from elsewhere import B\nclass S(B):\n", {"size", "held", "kept"}),
             ("class S(make()):\n", {"size", "held", "kept"}),
         ):
@@ -522,6 +533,8 @@ class ImpactTests(unittest.TestCase):
     def test_a_removed_function_with_a_name_that_python_has(self) -> None:
         self.commit(m="def open():\n    return 1\n", u="from m import open\n")
         self.assertEqual(self.uses(self.whole({"m.py": ""})), {"u.py: uses open (gone)"})  # fmt: skip
+        listed = "__all__ = ['open']\n"
+        self.assertEqual(self.uses(self.whole({"m.py": listed})), {"u.py: uses open (gone)"})  # fmt: skip
         lazy = "def __getattr__(name):\n    return 1\n"
         self.assertEqual(self.uses(self.whole({"m.py": lazy})), {"u.py: uses open (gone)"})  # fmt: skip
 
@@ -562,6 +575,30 @@ class ImpactTests(unittest.TestCase):
     def test_a_file_that_only_moved_touches_nothing(self) -> None:
         found = self.whole({"lib.py": None, "lib/__init__.py": _LIB})
         self.assertEqual(found["touched"], 0)
+
+    def test_a_value_of_an_object_is_no_method_of_another_class(self) -> None:
+        self.commit(
+            s="class S:\n    def _origin(self):\n        return 1\n",
+            t="class T:\n    def __init__(self):\n        self._origin = 1\n\n    def go(self):\n        return self._origin\n",
+        )  # fmt: skip
+        self.assertEqual(self.uses(self.whole({"s.py": "class S:\n    pass\n"})), set())
+
+    def test_many_removed_names_do_not_take_long(self) -> None:
+        many = "".join(f"n{at} = " for at in range(2_000)) + '"""' + "x 'y' " * 40_000 + '"""\n'  # fmt: skip
+        lazy = "def __getattr__(name):\n    return name\n\n\n" + many
+        self.commit(lazy=lazy + "".join(f"m{at} = " for at in range(2_000)) + "1\n")
+        names = "".join(f"from . import f{at}\n" for at in range(6_000))
+        self.write("pkg/__init__.py", names)
+        for at in range(1_000):
+            (self.root / f"pkg/f{at}.py").write_text("x = 1\n", encoding="utf-8")
+        self.commit()
+        self.write("lazy.py", lazy)
+        self.write("pkg/__init__.py", "")
+        diff = parse_diff(self.git("diff", "HEAD"))
+        start = time.monotonic()
+        found = impact(self.root, diff)
+        self.assertLess(time.monotonic() - start, 15)
+        self.assertEqual(sum(found.touched.values()), 2_000)
 
     def test_the_time_limit_holds_for_what_is_removed(self) -> None:
         stars = "".join(f"from m{at} import *\n" for at in range(12_000))
