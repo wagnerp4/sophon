@@ -148,7 +148,8 @@ export function createMap({ get, ask, open, report }) {
     far = new Set(uses.far.map((path) => place.get(path)).filter(Boolean));
     $("map-sum").textContent = !files.length ? "" : changed ? `${changesSummary(changed, lit)}${changed.files.length ? ` ${usesSummary(impact, changedPaths())}` : ""}` : mapSummary(files, cut);
     list();
-    pick(picked?.outside && !useOf(picked) ? null : picked);
+    if (picked?.outside) picked = place.get(picked.path) || (useOf(picked) ? picked : null);
+    pick(picked);
   }
 
   // How a file uses changed code. One outside the city is known by its path in the checkout only.

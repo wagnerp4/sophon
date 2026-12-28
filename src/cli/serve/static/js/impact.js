@@ -62,6 +62,7 @@ export function usesSummary(found, changed) {
   const partly = found.cut || found.unplaced.length ? " Not everything was followed." : "";
   const parts = [code.length ? count(code.length, "file") : "", tests.length ? count(tests.length, "test file") : ""].filter(Boolean);
   if (!parts.length && inside.length) return `Found uses only in the changed files.${partly}`;
+  if (!parts.length && !found.touched && partly) return "The changed code could not be followed here.";
   if (!parts.length) return `${found.touched ? "Nothing found that uses it." : "No Python code changed that others could use."}${partly}`;
   return `${parts.join(" and ")} ${code.length + tests.length === 1 ? "uses" : "use"} it.${partly}`;
 }

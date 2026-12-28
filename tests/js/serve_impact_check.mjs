@@ -25,6 +25,7 @@ assert.equal(usesSummary({ error: "x" }, touched), "What uses it could not be re
 assert.equal(usesSummary(none, touched), "Nothing found that uses it.");
 assert.equal(usesSummary({ ...none, touched: 0 }, touched), "No Python code changed that others could use.");
 assert.equal(usesSummary({ ...none, uses: mixed.uses.slice(2) }, touched), "Found uses only in the changed files.");
+assert.equal(usesSummary({ ...none, touched: 0, unplaced: ["a.py"] }, touched), "The changed code could not be followed here.");
 assert.equal(usesSummary({ ...none, cut: true }, touched), "Nothing found that uses it. Not everything was followed.");
 assert.equal(usesSummary({ ...mixed, unplaced: ["x"] }, touched), "1 file and 1 test file use it. Not everything was followed.");
 assert.equal(reasons({ ...mixed.uses[0], total: 1203 }).at(-1), "and 1,200 more");
@@ -138,6 +139,19 @@ asked.at(-2).resolve(city(["a.py", "b.py", "c.py", "lib/away.py"]));
 asked.at(-1).resolve({ ...data });
 await settle();
 assert.equal(page["map-card-facts"].children[0].textContent, "Not in the city");
+// Once the city has it, it is a file like the others.
+page["map-reload"]["on click"]();
+asked.at(-2).resolve({ ...city(["src/a.py", "src/b.py", "src/c.py", "lib/away.py"]), folder: "" });
+asked.at(-1).resolve({ ...data });
+await settle();
+assert.deepEqual([...page["map-card-facts"].children].map((item) => item.textContent), ["500 lines, 5 commits, complexity 1", "x uses load"]);
+page["map-reload"]["on click"]();
+asked.at(-2).resolve(city(["a.py", "b.py", "c.py"]));
+asked.at(-1).resolve({ ...data });
+await settle();
+asked.at(-1).resolve(found);
+await settle();
+page["map-files"].children.find((item) => item.textContent.includes("lib/away.py")).firstChild["on click"]();
 // The very same changes keep what is shown until the new answer; others do not.
 const shows = () => page["map-files"].children.some((item) => item.textContent.startsWith("Uses what changed"));
 assert.deepEqual([shows(), page["map-card"].hidden], [true, false]);
