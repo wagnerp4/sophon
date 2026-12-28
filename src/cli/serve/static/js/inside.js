@@ -96,8 +96,9 @@ export function section(title, rows, total = rows.length) {
 }
 
 // stage() is the drawing, get and ask are the map's, diffOf(path) gives what opens the diff of a file
-// or null, closed() shows the city again, report(error) shows an error.
-export function createInside({ stage, get, ask, diffOf, closed, report }) {
+// or null, back() names where closing leads, closed() goes there, report(error) shows an error,
+// current() is whose changes are chosen now.
+export function createInside({ stage, get, ask, diffOf, back = () => "← City", current, closed, report }) {
   const $ = (id) => document.getElementById(id);
   let shown = null; // { data, source, parts, scene }
   let picked = null;
@@ -171,13 +172,17 @@ export function createInside({ stage, get, ask, diffOf, closed, report }) {
   // What the page shows differently while a file is open.
   function frame(open) {
     $("map-back").hidden = !open;
-    $("map-canvas").setAttribute("aria-label", `${open ? "A file as a city: every block is a function" : "The code as a city: every block is a file"}. Arrow keys turn it, plus and minus zoom${open ? ", Escape goes back" : ""}.`);
+    $("map-back").textContent = back();
     if (!open) {
       $("map-by-part").hidden = $("map-diff").hidden = true;
       return;
     }
+    $("map-canvas").setAttribute("aria-label", "A file as a city: every block is a function. Arrow keys turn it, plus and minus zoom, Escape goes back.");
     const isLit = shown.scene.changed.size > 0;
+    $("map-ground").textContent = "Ground: lines";
     $("map-since").textContent = "Height: places that use it";
+    $("map-folders").hidden = true;
+    $("map-by-folder").hidden = true;
     $("map-by-color").hidden = isLit;
     $("map-by-part").hidden = !isLit;
     $("map-by-change").hidden = true;
@@ -226,13 +231,13 @@ export function createInside({ stage, get, ask, diffOf, closed, report }) {
 
   // Who uses a part, also from other files, and what it uses in this one.
   function around(part, links) {
-    const { data, parts, source } = shown;
+    const { data, parts } = shown;
     const users = part.used_by.map(([path, who, sure]) => {
       const here = path === data.path && parts.find((other) => other.name === who);
       const why = sure ? "" : "may use it";
       if (here) return rowOf(here, why);
       const name = showHidden(who) || "The file";
-      return listRow({ name, title: `${name} in ${showHidden(path)}`, why: `${showHidden(path)}${why ? `, ${why}` : ""}`, go: () => open(path, source, who) });
+      return listRow({ name, title: `${name} in ${showHidden(path)}`, why: `${showHidden(path)}${why ? `, ${why}` : ""}`, go: () => open(path, current(), who) });
     });
     const uses = links.filter(([from]) => from === part).map(([, to]) => rowOf(to));
     const all = listRow({ name: "← All functions", title: "All functions", go: () => pick(null) });
@@ -258,6 +263,14 @@ export function createInside({ stage, get, ask, diffOf, closed, report }) {
     pick,
     isOpen: () => Boolean(shown),
     isBusy: () => Boolean(shown || opening), // also while the first file is read
+    // Drops a file that is on its way while none shows yet.
+    stop() {
+      if (shown || !opening) return;
+      asking += 1;
+      opening = null;
+    },
+    // What lies under the file changed, and so where closing it leads.
+    rename: () => shown && ($("map-back").textContent = back()),
     scene: () => shown?.scene || null,
     // Reads the open file again, or the one that is being opened, with other changes.
     again(source) {

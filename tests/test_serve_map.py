@@ -25,6 +25,7 @@ from integrations.git_diff import DiffError
 _CHECK = Path(__file__).resolve().parent / "js" / "serve_map_check.mjs"
 _IMPACT_CHECK = _CHECK.with_name("serve_impact_check.mjs")
 _INSIDE_CHECK = _CHECK.with_name("serve_inside_check.mjs")
+_FOLDERS_CHECK = _CHECK.with_name("serve_folders_check.mjs")
 
 
 class MapViewTests(unittest.TestCase):
@@ -54,6 +55,9 @@ class MapViewTests(unittest.TestCase):
 
     def test_the_script_for_what_a_change_can_break(self) -> None:
         self.assertIn("impact checks passed", self._node(check=_IMPACT_CHECK))
+
+    def test_the_script_for_the_folders(self) -> None:
+        self.assertIn("folders checks passed", self._node(check=_FOLDERS_CHECK))
 
     def test_the_script_for_the_inside_of_a_file(self) -> None:
         self.assertIn("inside checks passed", self._node(check=_INSIDE_CHECK))

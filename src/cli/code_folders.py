@@ -42,6 +42,7 @@ class Unit:
     files: int
     changed: int = 0  # files that the change touches
     layer: int = 0  # 0: on top. What it uses is further down.
+    inner: bool = False  # there are folders in it
 
 
 @dataclass
@@ -112,9 +113,11 @@ def look_at_folders(root: Path, path: str | None, diff: Diff | None = None, code
     fresh = {pair for pair in arrows if (path, pair) in news.fresh}
     against, layers = order(units, arrows, fresh)
     closes = {pair for folder, pair in news.closing if folder == path}
+    start = f"{path}/" if path else ""
+    deep = {name[len(start) :].split("/")[0] for name in own if name.startswith(start) and name.count("/", len(start)) > 1}  # fmt: skip
     touched = _units((change.new for change in changes if change.new in own), path)
     found.units = [
-        Unit(name, count, touched.get(name, 0), layers[name])
+        Unit(name, count, touched.get(name, 0), layers[name], name in deep)
         for name, count in units.items()
     ]
     found.units.sort(key=lambda unit: (unit.layer, -unit.files, unit.name))
@@ -319,13 +322,17 @@ def as_lines(found: Folders, limit: int, has_change: bool = False) -> list[str]:
     return out
 
 
+def path_of(folder: Path) -> str | None:
+    """A folder as look_at_folders() takes it. None for the top of the checkout."""
+    return git(folder, "rev-parse", "--show-prefix").strip("\n").rstrip("/") or None
+
+
 def show(folder: Path, change: str | None, limit: int, as_json: bool) -> None:
     """`sophon-cli map FOLDER --folders`. Raises DiffError."""
     folder = folder.resolve()
     top = checkout_top(folder)
-    path = git(folder, "rev-parse", "--show-prefix").strip("\n").rstrip("/")
     diff = None if change is None else read(folder, parse_source(change)).diff
-    found = look_at_folders(top, path or None, diff)
+    found = look_at_folders(top, path_of(folder), diff)
     if as_json:
         click.echo(json.dumps(as_data(found)))
         return

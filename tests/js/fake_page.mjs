@@ -31,4 +31,4 @@ export function fakePage() {
   return { page, node };
 }
 
-export const settle = () => new Promise((resolve) => setTimeout(resolve));
+export const settle = () => new Promise((resolve) => setImmediate(resolve));

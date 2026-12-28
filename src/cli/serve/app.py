@@ -281,6 +281,11 @@ class ServeApp:
                 raise RequestRefused(405, "method not allowed")
             path, source = (query.get(name, [""])[0] for name in ("path", "source"))
             return self._map(lambda: session.engine.inside(path, source))
+        if action == ["folders"]:
+            if method != "GET":
+                raise RequestRefused(405, "method not allowed")
+            path, source = (query.get(name, [""])[0] for name in ("path", "source"))
+            return self._map(lambda: session.engine.folders(path, source))
         if action == ["options"]:
             if method != "GET":
                 raise RequestRefused(405, "method not allowed")

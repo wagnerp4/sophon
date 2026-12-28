@@ -23,6 +23,7 @@ from cli.code_links import Links
 from cli.code_map import map_command
 from cli.code_scan import FileCode
 from cli.folder_links import _circles, _closing, _inside, _line_up, order
+from cli.serve.engine import ChatSessionEngine
 from integrations.git_diff import Diff, DiffError, uncommitted
 
 
@@ -545,6 +546,26 @@ class OrderTest(unittest.TestCase):
             self.assertEqual(layers.keys(), set(names))
             for user, used in counts:
                 self.assertNotEqual((user, used) in against, layers[user] < layers[used])  # fmt: skip
+
+
+class EngineTest(Project):
+    def test_the_app_starts_where_the_project_is(self) -> None:
+        self.write("src/app/deep/in/x.py", "from app.main import main\n\nmain()\n")
+        engine = object.__new__(ChatSessionEngine)
+        engine._change, engine._code = ("", None), None
+        for root, path, wanted in (
+            (self.root, "", "src"),
+            (self.root, ".", ""),
+            (self.root, "src/app", "src/app"),
+            (self.root / "src/app", "", "src/app"),
+        ):
+            engine._root = lambda root=root: root  # type: ignore[method-assign]
+            found = engine.folders(path, "changes")
+            self.assertEqual((found["path"], found["compared"]), (wanted, True))
+        inner = {at["name"]: at["inner"] for at in engine.folders("src", "")["units"]}
+        self.assertEqual(inner, {"app": True, "store": False, "base": False})
+        with self.assertRaises(DiffError):
+            engine.folders("nowhere", "")
 
 
 class OutputTest(Project):

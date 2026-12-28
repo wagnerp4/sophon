@@ -338,6 +338,8 @@ body.mac .details { padding-top: 38px; }
 .map-changed { display: inline-block; width: 10px; height: 10px; background: #eb6834; }
 .map-changed.uses, .map-changed.far { margin-left: 10px; background: #f3c969; }
 .map-changed.far { background: #8a7440; }
+.map-changed.new { margin-left: 10px; background: #ff5d5d; }
+#map-by-folder .map-changed:last-of-type { margin-left: 10px; }
 .map-side li.heading { padding: 14px 8px 4px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .map-side button { flex-wrap: wrap; }
 .map-side button .name { flex: 1 1 60%; }
