@@ -69,6 +69,15 @@ class AdviceTest(unittest.TestCase):
         ])  # fmt: skip
         self.assertEqual((found.files, found.uses, found.unplaced, found.cut), ([], [], [], False))  # fmt: skip
 
+    def test_code_that_has_no_row_of_its_own_counts_for_what_is_around_it(self) -> None:
+        inner = "        " + hard("deep", COMPLEX).strip().replace("\n", "\n        ")
+        self.write("A.PY", f"class One:\n    class Two:\n{inner}\n\n\nfor at in 1, 2:\n{inner}\n")  # fmt: skip
+        found = advise(self.root)
+        self.assertEqual([(at.name, at.kind) for at in found.functions], [("One", "class"), ("", "rest")])  # fmt: skip
+        text = "\n".join(as_lines(found, 5))
+        self.assertIn("  One (class): complexity", text)
+        self.assertIn("  (outside functions): complexity", text)
+
     def test_one_file_does_not_fill_the_list(self) -> None:
         self.write("a.py", "".join(hard(f"f{at}", COMPLEX + at) for at in range(5)))
         found = advise(self.root)
@@ -123,6 +132,9 @@ class AdviceTest(unittest.TestCase):
         self.assertEqual((found.unplaced, found.functions), (["broken.py"], []))
         self.assertIn("not parsed, so something can be missing: broken.py", "\n".join(as_lines(found, 5)))  # fmt: skip
 
+        names = as_lines(Advice(unplaced=[f"{at}.py" for at in range(7)]), 5)
+        self.assertTrue(any(line.endswith("4.py and 2 more") for line in names))
+
     def test_it_says_when_there_is_more(self) -> None:
         self.write("a.py", hard("one", COMPLEX) + hard("two", COMPLEX))
         with unittest.mock.patch.object(code_advice, "_MOST", 1):
@@ -143,6 +155,9 @@ class AdviceTest(unittest.TestCase):
         for name, change in {
             "read_map": lambda *args: replace(read_map(*args), cut=True),
             "read_texts": lambda *_args: iter([("a.py", None)]),
+            "Code": lambda: SimpleNamespace(
+                read=lambda *_args: ({}, {}, True), unread=[]
+            ),
             "Links": lambda *_args: SimpleNamespace(users={}, cut=True),
         }.items():
             with (
@@ -159,6 +174,12 @@ class AdviceTest(unittest.TestCase):
         self.assertEqual(json.loads(self.cli("--improve", "--json")[1]), as_data(advise(self.root)))  # fmt: skip
         self.git("commit", "-q", "--amend", "--no-edit", date="2020-01-01T00:00:00Z")
         self.assertIn("0 commits", self.cli("--improve")[1])
+        self.assertIn(
+            "(no commits to these files since then)", self.cli("--improve")[1]
+        )
+        self.assertNotIn(
+            "(no commits", self.cli("--improve", "--since", "2019-01-01")[1]
+        )
         self.assertIn("1 commit ", self.cli("--improve", "--since", "2019-01-01")[1])
         for more in (["--folders"], ["--change", "changes"], ["--svg", "x.svg"]):
             code, text = self.cli("--improve", *more)

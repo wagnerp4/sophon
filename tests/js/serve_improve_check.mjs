@@ -4,13 +4,16 @@ import { findingFacts, findingLabel, improveNotes, improveSummary, improveTask }
 import { createMap } from "../../src/cli/serve/static/js/map.js";
 import { fakePage, settle } from "./fake_page.mjs";
 
-const hard = { path: "src/app/a.py", name: "run", line: 1200, lines: 1348, complexity: 104, commits: 28, more: 2 };
-const large = { path: "src/app/a.py", name: "", line: 1, lines: 6559, complexity: 64, commits: 1, more: 0 };
+const hard = { path: "src/app/a.py", name: "run", kind: "function", line: 1200, lines: 1348, complexity: 104, commits: 28, more: 2 };
+const large = { path: "src/app/a.py", name: "", kind: "file", line: 1, lines: 6559, complexity: 64, commits: 1, more: 0 };
 const use = { user: "base", used: "app", count: 2, against: true, new: false, folder: "src", places: [["src/base/b.py", "save", "src/app/a.py", "run"], ["src/base/b.py", "", "src/app/a.py", "run"]] };
 const data = (more = {}) => ({ functions: [hard], files: [large, { ...large, path: "web/x.js" }], uses: [use], unplaced: [], cut: false, ...more });
 
 // Words.
 assert.deepEqual([hard, large, use, { ...hard, name: "a\u202e" }].map(findingLabel), ["run", "src/app/a.py", "base → app", "a\\u202e"]);
+const rest = { ...hard, name: "", kind: "rest" };
+assert.equal(findingLabel(rest), "Outside functions");
+assert.match(improveTask(rest), /^The code outside functions in src\/app\/a\.py \(line/);
 assert.deepEqual(findingFacts(hard), ["Complexity 104, 1,348 lines", "Its file changed in 28 commits", "2 more like it in this file"]);
 assert.deepEqual(findingFacts(large), ["6,559 lines", "Changed in 1 commit"]);
 assert.match(findingFacts(use).join(), /^2 uses,Against the way/);
@@ -109,6 +112,7 @@ assert.equal(text("map-card-name"), "run");
 press("web/x.js");
 assert.equal(page["map-inside"].hidden, true);
 press("base → app");
+page["map-files"].scrollTop = 70;
 assert.equal(text("map-inside"), "Show the folders");
 click("map-ask");
 assert.equal(question, improveTask(use));
@@ -117,6 +121,7 @@ assert.equal(asked.at(-1).path, "folders?source=&path=src");
 await answer("folders", folders);
 isWhole("folders", "← Improve");
 assert.equal(text("map-card-name"), "base → app");
+page["map-files"].scrollTop = 0;
 press("save uses run");
 await answer("inside", file);
 isWhole("file", "← Folders");
@@ -124,7 +129,7 @@ click("map-back");
 isWhole("folders", "← Improve");
 click("map-back");
 isWhole("improve", "← City");
-assert.equal(text("map-card-name"), "base → app");
+assert.deepEqual([text("map-card-name"), page["map-files"].scrollTop], ["base → app", 70]);
 
 // Refresh reads it again and keeps the choice made meanwhile, the place in the list and the focus.
 click("map-reload");
@@ -164,6 +169,21 @@ assert.ok(!fills.has("#eb6834"), "what is gone no longer lights up");
 assert.equal(map.leave(), true);
 isWhole("city");
 assert.equal(map.leave(), false);
+
+// Each list starts at its top, and a use asked for after a file wins over it.
+click("map-improve");
+await answer("improve", data({ functions: [rest, hard] }));
+press("Outside functions");
+click("map-inside");
+press("base → app");
+click("map-inside");
+await answer("folders", folders);
+await answer("inside", file);
+isWhole("folders", "← Improve");
+map.leave();
+page["map-files"].scrollTop = 90;
+map.leave();
+assert.equal(page["map-files"].scrollTop, 0);
 
 // An error, going back before the answer, and nothing found.
 click("map-improve");

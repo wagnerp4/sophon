@@ -42,7 +42,7 @@ At most 20,000 files are read, for a minute at most, and the picture draws the 3
 
 `sophon-cli map --improve` names what is hard to change, in the folder you name and those inside it. All of it is counted from the code and the git history. These are places to look at, not mistakes: a long list of simple cases can be fine as it is.
 
-- **Complicated functions** have a complexity of 16 or more, counted as in [Inside a file](#inside-a-file). Those whose file changes often come first: they are sorted by the commits of the file times the square root of the complexity. At most three of one file are named, with how many more there are in it.
+- **Complicated functions** have a complexity of 16 or more, counted as in [Inside a file](#inside-a-file). A class or the code outside functions is named when a function deeper in it is that complicated. Those whose file changes often come first: they are sorted by the commits of the file times the square root of the complexity. At most three of one file are named, with how many more there are in it.
 - **Large files** have 1,000 lines or more, in any language that the map reads. Those that change often come first here too.
 - **Uses against the way of the others** are those that `--folders` lists, from all folders at once. Those with few places come first, because they are the easiest to turn around. Uses between a folder and the files right beside it are left out: a package often keeps its shared types and what puts its parts together there.
 - Tests are left out. Functions and uses are Python only, and files that cannot be parsed are named. At most 200 of each kind are kept; Sophon says when there is more or when the time was over.

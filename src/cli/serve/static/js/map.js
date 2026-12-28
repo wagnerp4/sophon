@@ -77,7 +77,7 @@ export function createMap({ get, ask, open, report }) {
   const stage = createStage({ scene: () => inside.scene() || folders.scene() || improve.scene() || (town.city ? town : null) });
   const inside = createInside({ stage: () => stage, get, ask, diffOf: diffFor, back: () => (folders.isOpen() ? "← Folders" : home()), current: () => source, closed: atHome, report });
   const folders = createFolders({ stage: () => stage, get, ask, openFile: (path, name) => inside.open(path, source, name), covered: () => inside.isOpen(), stopFile: () => inside.stop(), refresh: () => (inside.isOpen() ? inside.rename() : atHome()), report, current: () => source, home });
-  const improve = createImprove({ stage: () => stage, get, ask, town, blockOf: (path) => place.get(path), openFile: (path, name) => inside.open(path, source, name), openFolders: (use) => folders.openUse(use, source), covered: isCovered, refresh: () => (isCovered() ? inside.rename() : atHome()), report });
+  const improve = createImprove({ stage: () => stage, get, ask, town, blockOf: (path) => place.get(path), openFile: (path, name) => inside.open(path, source, name), openFolders: (use) => folders.openUse(use), refresh: () => (isCovered() ? inside.rename() : atHome()), report });
   let since = "";
   let place = new Map(); // path from the top of the checkout -> file in the city
 
@@ -231,7 +231,8 @@ export function createMap({ get, ask, open, report }) {
   // The same list read again keeps its place and the focus.
   function fillList(rows) {
     const box = $("map-files");
-    const [top, title] = [listed === source ? box.scrollTop : 0, box.contains(document.activeElement) ? document.activeElement.title : null];
+    const [top, title] = [listed === source && box.children[0]?.isCity ? box.scrollTop : 0, box.contains(document.activeElement) ? document.activeElement.title : null];
+    if (rows[0]) rows[0].isCity = true; // else the list of another view was there
     box.replaceChildren(...rows);
     box.scrollTop = top;
     listed = source;

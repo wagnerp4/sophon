@@ -13,13 +13,14 @@ const NAMED = 6; // files with a name in the city
 
 const count = (value, word) => `${value.toLocaleString("en")} ${word}${value === 1 ? "" : "s"}`;
 const isUse = (found) => found.places !== undefined;
+const isFile = (found) => found.kind === "file";
 const filesOf = (found) => (isUse(found) ? [...new Set(found.places.map((place) => place[0]))] : [found.path]);
 
-export const findingLabel = (found) => (isUse(found) ? arrowLabel(found) : showHidden(found.name || found.path));
+export const findingLabel = (found) => (isUse(found) ? arrowLabel(found) : isFile(found) ? showHidden(found.path) : showHidden(found.name) || "Outside functions");
 
 export function findingFacts(found) {
   if (isUse(found)) return [count(found.count, "use"), "Against the way of the other uses: it closes a circle"];
-  if (!found.name) return [count(found.lines, "line"), `Changed in ${count(found.commits, "commit")}`];
+  if (isFile(found)) return [count(found.lines, "line"), `Changed in ${count(found.commits, "commit")}`];
   return [
     `Complexity ${found.complexity.toLocaleString("en")}, ${count(found.lines, "line")}`,
     `Its file changed in ${count(found.commits, "commit")}`,
@@ -48,18 +49,19 @@ export function improveTask(found) {
     return `${user} uses ${used}, against the way of the other uses, in ${count(found.count, "place")}, ${arrowPlace(found)}. This closes a circle between the folders. Find all of these uses, say whether that is a problem here, and propose the smallest change that ends it, such as moving the shared code to where both can use it. ${steps}`;
   }
   const often = `changed in ${count(found.commits, "commit")} lately`;
-  if (!found.name) return `${plainPath(found.path)} has ${count(found.lines, "line")} and ${often}. Read how it is built, say which parts belong together, and propose which one to move into a file of its own first, and what would have to change for that. ${steps}`;
-  return `${showHidden(found.name)} in ${plainPath(found.path)} (line ${found.line}) has a complexity of ${found.complexity.toLocaleString("en")} in ${count(found.lines, "line")}, and its file ${often}. Say which tests cover it and what they miss, then propose how to split it in small steps that keep what it does. ${steps}`;
+  if (isFile(found)) return `${plainPath(found.path)} has ${count(found.lines, "line")} and ${often}. Read how it is built, say which parts belong together, and propose which one to move into a file of its own first, and what would have to change for that. ${steps}`;
+  return `${found.kind === "rest" ? "The code outside functions" : showHidden(found.name)} in ${plainPath(found.path)} (line ${found.line}) has a complexity of ${found.complexity.toLocaleString("en")} in ${count(found.lines, "line")}, and its file ${often}. Say which tests cover it and what they miss, then propose how to split it in small steps that keep what it does. ${steps}`;
 }
 
 // town is the scene of the city, blockOf(path) the file in it or undefined. openFile(path, name) and
-// openFolders(use) go to where a finding is. covered(), refresh() and report() are as for the folders.
-export function createImprove({ stage, get, ask, town, blockOf, openFile, openFolders, covered, refresh, report }) {
+// openFolders(use) go to where a finding is. refresh() and report() are as for the folders.
+export function createImprove({ stage, get, ask, town, blockOf, openFile, openFolders, refresh, report }) {
   const $ = (id) => document.getElementById(id);
   let data = null;
   let picked = null;
   let asking = 0; // which reading is the latest
   let isOpening = false;
+  let place = 0; // how far down the list was when something else opened from it
   let marked = new Map(); // file in the city -> what was found in it
 
   async function open() {
@@ -106,7 +108,7 @@ export function createImprove({ stage, get, ask, town, blockOf, openFile, openFo
     },
     about(file) {
       const here = marked.get(file) || [];
-      return [showHidden(file.path), ...here.slice(0, 4).map((found) => (isUse(found) || found.name ? `${findingLabel(found)}: ${findingFacts(found)[0]}` : findingFacts(found)[0])), ...(here.length > 4 ? [`and ${here.length - 4} more`] : [])];
+      return [showHidden(file.path), ...here.slice(0, 4).map((found) => (isUse(found) || !isFile(found) ? `${findingLabel(found)}: ${findingFacts(found)[0]}` : findingFacts(found)[0])), ...(here.length > 4 ? [`and ${here.length - 4} more`] : [])];
     },
     opens: (file) => marked.has(file),
     pick: (file) => pick(marked.get(file)?.[0] || null),
@@ -126,7 +128,7 @@ export function createImprove({ stage, get, ask, town, blockOf, openFile, openFo
     $("map-sum").textContent = improveSummary(data);
     $("map-list-name").textContent = "What to improve";
     const box = $("map-files");
-    const [top, title] = [box.children[0]?.isFinding ? box.scrollTop : 0, box.contains(document.activeElement) ? document.activeElement.title : null];
+    const [top, title] = [box.children[0]?.isFinding ? box.scrollTop : place, box.contains(document.activeElement) ? document.activeElement.title : null];
     const rows = list();
     rows[0].isFinding = true; // the list that is there next time is this one
     box.replaceChildren(...rows);
@@ -138,7 +140,7 @@ export function createImprove({ stage, get, ask, town, blockOf, openFile, openFo
   function list() {
     const row = (found) => {
       const [name, facts] = [findingLabel(found), findingFacts(found)];
-      const why = [...facts.slice(0, 2), ...(found.name ? [showHidden(found.path)] : [])];
+      const why = [...facts.slice(0, 2), ...(isFile(found) ? [] : [showHidden(found.path)])];
       const made = listRow({ name, title: [name, ...facts, ...(found.path ? [showHidden(found.path)] : [])].join(". "), why: (isUse(found) ? [facts[0], showHidden(found.folder)].filter(Boolean) : why).join(". "), go: () => pick(found), mark: (on) => stage().mark((on && [...blocks([found])][0]) || null) });
       made.found = found;
       return made;
@@ -154,11 +156,10 @@ export function createImprove({ stage, get, ask, town, blockOf, openFile, openFo
     $("map-card").hidden = !found;
     if (found) {
       $("map-card-name").textContent = findingLabel(found);
-      const where = isUse(found) ? [] : [found.name ? `${showHidden(found.path)}, line ${found.line.toLocaleString("en")}` : null].filter(Boolean);
+      const where = isUse(found) ? [] : isFile(found) ? [] : [`${showHidden(found.path)}, line ${found.line.toLocaleString("en")}`];
       $("map-card-facts").replaceChildren(...[...where, ...findingFacts(found)].map((text) => el("span", "", text)));
       $("map-inside").textContent = isUse(found) ? "Show the folders" : "Look inside";
       $("map-inside").hidden = !isUse(found) && !canOpen(found.path);
-      $("map-diff").hidden = true;
       $("map-ask").textContent = "Hand to Sophon";
     }
     stage().draw();
@@ -182,11 +183,17 @@ export function createImprove({ stage, get, ask, town, blockOf, openFile, openFo
       if (!data && !isOpening) return;
       stop();
       data = picked = null;
-      if (!covered()) $("map-back").hidden = $("map-by-work").hidden = true;
+      place = 0;
+      $("map-back").hidden = $("map-by-work").hidden = true;
       refresh();
     },
     // Goes to the code of the chosen finding.
-    enter: () => picked && (isUse(picked) ? openFolders(picked) : openFile(picked.path, picked.name || null)),
+    enter() {
+      if (!picked) return;
+      place = $("map-files").scrollTop;
+      if (isUse(picked)) openFolders(picked);
+      else openFile(picked.path, isFile(picked) ? null : picked.name);
+    },
     ask: () => picked && ask(improveTask(picked)),
   };
 }

@@ -299,7 +299,7 @@ export function createFolders({ stage, get, ask, openFile, covered, stopFile, re
       open(null, source);
     },
     // Opens the folder of a use and chooses that.
-    openUse: (use, source) => open(use.folder, source, (data) => data.arrows.find((at) => isSame(at, use))),
+    openUse: (use) => visit(use.folder, (data) => data.arrows.find((at) => isSame(at, use))),
     // Drops the folders that are on their way while none show yet.
     stop() {
       if (shown || !opening) return;

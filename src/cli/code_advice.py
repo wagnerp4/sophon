@@ -35,10 +35,11 @@ _MAX_SECONDS = 50.0  # others wait for up to 60
 
 @dataclass(frozen=True)
 class Hard:
-    """A function with many decisions, or a large file (then without a name)."""
+    """Code with many decisions, or a large file."""
 
     path: str  # from the top of the checkout
-    name: str
+    name: str  # "" for a file and for what it holds outside functions
+    kind: str  # "function", "class" or "rest" as in cli.code_inside, or "file"
     line: int
     lines: int
     complexity: int
@@ -75,7 +76,9 @@ def _look_at_files(found: Advice, folder: Path, read: CodeMap, end: float) -> No
     start = f"{read.folder}/" if read.folder else ""
     own = {file.path: file for file in read.files if not is_test(start + file.path)}
     found.files = [
-        Hard(start + file.path, "", 1, file.lines, file.complexity, file.commits)
+        Hard(
+            start + file.path, "", "file", 1, file.lines, file.complexity, file.commits
+        )
         for file in own.values()
         if file.lines >= LARGE
     ]
@@ -90,11 +93,11 @@ def _look_at_files(found: Advice, folder: Path, read: CodeMap, end: float) -> No
         if parts is None:
             found.unplaced.append(start + path)
             continue
-        hard = [part for part, _ in parts.values() if part.kind == "function" and part.complexity >= COMPLEX]  # fmt: skip
+        hard = [part for part, _ in parts.values() if part.complexity >= COMPLEX]  # fmt: skip
         hard.sort(key=lambda part: (-part.complexity, part.line))
         more = max(0, len(hard) - _PER_FILE)
         found.functions += [
-            Hard(start + path, part.name, part.line, part.lines, part.complexity, own[path].commits, more)
+            Hard(start + path, part.name, part.kind, part.line, part.lines, part.complexity, own[path].commits, more)
             for part in hard[:_PER_FILE]
         ]  # fmt: skip
     found.functions.sort(key=lambda at: (-at.commits * at.complexity**0.5, -at.complexity, at.path, at.line))  # fmt: skip
@@ -154,7 +157,7 @@ def as_lines(found: Advice, limit: int) -> list[str]:
     last = {at.path: at for at in found.functions}
     section("COMPLICATED FUNCTIONS, in files that change often first:", [
         [
-            f"  {shown(at.name)}: complexity {at.complexity}, {_count(at.lines, 'line')}, {_count(at.commits, 'commit')} to its file",
+            f"  {shown(at.name) or '(outside functions)'}{' (class)' if at.kind == 'class' else ''}: complexity {at.complexity}, {_count(at.lines, 'line')}, {_count(at.commits, 'commit')} to its file",
             f"    {shown(at.path)}:{at.line}"
             + (f", and {hidden[at.path]} more like it in this file" if hidden[at.path] and last[at.path] is at else ""),
         ]
@@ -166,8 +169,16 @@ def as_lines(found: Advice, limit: int) -> list[str]:
     section("USES AGAINST THE WAY OF THE OTHERS, those with few places first:", [_use(at, shown) for at in found.uses])  # fmt: skip
     if not out:
         out.append("nothing stands out here")
+    hard = [*found.functions, *found.files]
+    if hard and not any(at.commits for at in hard):
+        out += [
+            "",
+            "(no commits to these files since then)",
+        ]  # also what a mistyped date looks like
     if found.unplaced:
-        names = ", ".join(map(shown, found.unplaced[:5]))
+        names = ", ".join(map(shown, found.unplaced[:5])) + (
+            f" and {len(found.unplaced) - 5} more" if len(found.unplaced) > 5 else ""
+        )
         out += ["", f"not parsed, so something can be missing: {names}"]
     out += ["", "These are counts, not mistakes. Tests are left out; functions and uses are Python only."]  # fmt: skip
     if found.cut:
