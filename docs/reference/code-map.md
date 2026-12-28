@@ -29,7 +29,7 @@ At most 20,000 files are read, for a minute at most, and the picture draws the 3
 
 `sophon-cli map src/app.py` lists the functions of a Python file: where each one starts, its lines, its complexity, and how many places in the project use it. What a class or the file holds outside its functions has a row of its own. Functions inside functions and classes inside classes count for what is around them.
 
-- **Users** are the functions and files that use it, in this file or another one; **tests** are those in test files. `none` means that no test leads to it, directly or through other functions, as far as the code shows; it is left out when not all code could be followed, and for code outside functions, which an import alone runs. They are found as described [below](#what-a-change-can-break), with the same gaps.
+- **Users** are the functions and files that use it, in this file or another one, and what a file runs outside its functions counts once; **tests** are those in test files. `none` means that no test leads to it, directly or through other functions, as far as the code shows; it is left out when not all code could be followed, such as when a test file (`test_*.py` or `*_test.py`) cannot be parsed, which is then named, and for code outside functions, which an import alone runs. They are found as described [below](#what-a-change-can-break), with the same gaps.
 - **Order.** The most used first, then the most complex.
 - `--change changes`, `branch` or `pr:12` shows the file as it is after that change, without a checkout. A file that only the change has can be named too. New and changed functions come first with a `*`, and removed ones are named at the end. A changed comment inside a function counts, empty lines do not.
 - `--json` prints everything, also who uses what inside the file.
@@ -43,7 +43,7 @@ Other languages are not supported yet. After 50 seconds Sophon stops and says so
 - **How.** Sophon parses the project's Python files, without running them, and follows names across files. The files on disk may be from before or after the change, so a pull request needs no checkout: Sophon puts each changed file together as it was and as it will be, and compares the two. Files where neither side fits are named. After 50 seconds it stops and says so.
 - **uses / may use.** `may use` marks a method called on an object whose class the text does not show. It is counted when only one class of the project has a method of that name, or when the file imports the class. It also marks a name that can come from more than one place, such as an import with a fallback.
 - **Removed or renamed** functions and files are named with whoever still uses or imports them after the change.
-- **No test leads to it** means that no test uses the changed code, directly or through other functions, as far as the code shows. Tests in the same change count. It is left out when not all code was read.
+- **No test leads to it** means that no test uses the changed code, directly or through other functions, as far as the code shows. Tests in the same change count. It is left out when not all code was read or a test file cannot be parsed.
 - **Moved code** is followed when the old file still imports it. A method that a class loses while the class moves to another file is not noticed.
 - **Not seen:** other languages, files that Python cannot parse, names put together at run time, and many calls through objects. An empty list does not mean that nothing breaks.
 

@@ -685,6 +685,14 @@ class ImpactTests(unittest.TestCase):
         self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "two")
         self.assertEqual(self.uses(self.whole({"empty.py": "x = 1\n"})), set())
 
+    def test_a_test_that_cannot_be_parsed_is_named(self) -> None:
+        change = {"lib.py": _LIB.replace('"x")', '"y")')}
+        self.assertEqual(self.whole(change)["untested"], [["lib.py", "load"]])
+        self.commit(test_bad="def (:\n")
+        self.write("lib.py", change["lib.py"])
+        found = as_data(impact(self.root, uncommitted(self.root)))
+        self.assertEqual((found["unplaced"], found["untested"]), (["test_bad.py"], []))
+
     def test_nothing_is_called_untested_when_not_all_was_read(self) -> None:
         self.write("lib.py", _LIB.replace('"x")', '"y")'))
         diff = parse_diff(self.git("diff", "HEAD"))
@@ -696,7 +704,7 @@ class ImpactTests(unittest.TestCase):
         with unittest.mock.patch("cli.change_impact.MAX_USING_FILES", 0):
             self.assertTrue(impact(self.root, diff).cut)
         files, lines, _ = Code().read(self.root, math.inf, {"lib.py"})
-        read = types.SimpleNamespace(read=lambda *_: (files, lines, False))
+        read = types.SimpleNamespace(read=lambda *_: (files, lines, False), unread_tests=lambda: [])
         for code in (None, read):  # the time is up while reading, or after it
             with unittest.mock.patch("cli.change_impact._MAX_SECONDS", -1):
                 found = impact(self.root, diff, code)  # type: ignore[arg-type]
@@ -765,7 +773,7 @@ class ImpactTests(unittest.TestCase):
         diff = parse_diff(self.git("diff", "HEAD"))
         files, lines, _ = Code().read(self.root, math.inf, {"lib.py"})
         for early, late in ((0.0, 9.0), (9.0, 0.0)):  # when linking, when comparing
-            code = types.SimpleNamespace(read=lambda *_: (dict(files), dict(lines), False))  # fmt: skip
+            code = types.SimpleNamespace(read=lambda *_: (dict(files), dict(lines), False), unread_tests=lambda: [])  # fmt: skip
             ticks = iter([0.0])
             clock = types.SimpleNamespace(monotonic=lambda: next(ticks, early))  # noqa: B023
             other = types.SimpleNamespace(monotonic=lambda: late)  # noqa: B023

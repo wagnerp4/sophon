@@ -94,7 +94,8 @@ def look_inside(root: Path, path: str, diff: Diff | None = None, code: Code | No
     if not path.lower().endswith(".py"):
         raise DiffError("only Python files can be opened so far")
     changed = {name for at in diff.files for name in (at.path, at.old_path)} | {path}
-    files, texts, cut = (code or Code()).read(checkout_top(root), end, changed)
+    code = code or Code()
+    files, texts, cut = code.read(checkout_top(root), end, changed)
     if file is not None:
         if file.status == "deleted":
             raise DiffError("the change deletes this file")
@@ -105,7 +106,11 @@ def look_inside(root: Path, path: str, diff: Diff | None = None, code: Code | No
             and not here
             and not (sides[2] and (file.hunks or file.status == "added"))
         ):
-            raise DiffError("this file is not here, so only a part of it is known")
+            if file.hunks:
+                raise DiffError("this file is not here, so only a part of it is known")
+            raise DiffError("this file is empty or not here")
+        if file.status == "added" and not here and not file.hunks:
+            raise DiffError("this file is empty, too large or not text")
     else:
         text = texts.get(path)
         sides = None if text is None else (lines_of(text), lines_of(text), True)
@@ -137,7 +142,8 @@ def look_inside(root: Path, path: str, diff: Diff | None = None, code: Code | No
     links = Links(files, (), end)
     _connect(found, files, links)
     found.cut |= laid.cut or links.cut
-    found.unplaced = [name for name in laid.unplaced if name != path]
+    unplaced = dict.fromkeys([*laid.unplaced, *code.unread_tests()])
+    found.unplaced = [name for name in unplaced if name != path]
     if not found.cut and not found.unplaced:  # else a test could be in what is missing
         _find_tested(found, files, links)
     _shorten(found)
@@ -252,7 +258,9 @@ def _connect(found: Inside, files: dict[str, FileCode], links: Links) -> None:
                 if special > _MAX_SPECIAL:
                     found.cut = True
                     continue
-            for user, sure in links.users_of((found.path, name)).items():
+            for (path, who), sure in links.users_of((found.path, name)).items():
+                # What gives a value a name runs with the file, so that is one user.
+                user = path, "" if who in files[path].values else who
                 users[user] = users.get(user, False) or sure
         for (path, who), sure in users.items():
             if path == found.path:
@@ -303,7 +311,7 @@ def as_lines(found: Inside, limit: int) -> list[str]:
     rows = sorted(found.parts, key=lambda part: (not part.change, -part.users, -part.complexity, part.line))  # fmt: skip
     count = len(found.parts)
     out = [
-        f"{plain(redact_text(found.path))}: {found.lines:,} lines, {count:,} part{'' if count == 1 else 's'}",
+        f"{plain(redact_text(found.path))}: {found.lines:,} line{'' if found.lines == 1 else 's'}, {count:,} part{'' if count == 1 else 's'}",
         "",
         f"{'FUNCTION':38} {'LINE':>6} {'LINES':>6} {'COMPLEX':>8} {'USERS':>6} {'TESTS':>6}",
     ]

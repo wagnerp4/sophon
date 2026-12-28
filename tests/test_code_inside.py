@@ -221,6 +221,34 @@ class PartsTests(Project):
         found = self.look("pkg/one.py", self.change(pkg__one=getter + setter.replace("= to", "= [to]")))  # fmt: skip
         self.assertEqual([part.name for part in found.parts if part.change], ["A.x"])
 
+    def test_values_of_a_file_are_one_user(self) -> None:
+        self.write("pkg/app.py", "from lib import lonely\n\nA = lonely()\nB = lonely()\nC, D = lonely(), 1\n")  # fmt: skip
+        self.write("pkg/lib.py", _LIB + "\n\nE = lonely()\nF = lonely()\n")
+        lonely = by_name(self.look())["lonely"]
+        self.assertEqual(lonely.users, 2)
+        self.assertEqual(sorted(lonely.used_by), [("pkg/app.py", "", True), ("pkg/lib.py", "", True)])  # fmt: skip
+
+    def test_a_name_that_is_also_a_function_stays_a_user(self) -> None:
+        self.write("pkg/app.py", "from lib import lonely\n\ntry:\n    go = None\nexcept OSError:\n    def go():\n        lonely()\n")  # fmt: skip
+        self.assertEqual(by_name(self.look())["lonely"].used_by, [("pkg/app.py", "go", True)])  # fmt: skip
+
+    def test_a_test_that_cannot_be_parsed_is_named(self) -> None:
+        self.assertIs(by_name(self.look())["lonely"].tested, False)
+        self.write("tests/broken_sample.py", "def (:\n")  # what a test reads, not a test
+        self.assertIs(by_name(self.look())["lonely"].tested, False)
+        for name in ("tests/test_bad.py", "tests/bad_test.py"):
+            self.write(name, "def (:\n")
+            found = self.look()
+            self.assertEqual(found.unplaced, [name])
+            self.assertEqual({part.tested for part in found.parts}, {None})
+            (self.root / name).unlink()
+
+    def test_a_broken_test_that_changes_is_named_once(self) -> None:
+        self.write("tests/test_bad.py", "def (:\n")
+        self.commit()
+        found = self.look(change=self.change(tests__test_bad="def test_it(): pass\n"))
+        self.assertEqual(found.unplaced, ["tests/test_bad.py"])
+
     def test_not_all_read_says_nothing_about_tests(self) -> None:
         with unittest.mock.patch("cli.change_impact._MAX_FILES", 2):
             found = self.look()
@@ -371,6 +399,24 @@ class ChangeTests(Project):
         with self.assertRaisesRegex(DiffError, "not here"):
             self.look("pkg/new.py", change)
 
+    def test_an_empty_file_that_only_moves(self) -> None:
+        self.write("pkg/empty.py", "")
+        self.commit()
+        change = self.change(pkg__empty=None, pkg__other="")
+        self.write("pkg/other.py", "")
+        with self.assertRaisesRegex(DiffError, "empty or not here"):
+            self.look("pkg/other.py", change)
+
+    def test_a_new_file_without_text_to_show(self) -> None:
+        self.write("pkg/empty.py", "")
+        self.write("pkg/binary.py", "a = 1\0")
+        self.write("pkg/large.py", "a = 1\n" * 400_000)
+        (self.root / "pkg/link.py").symlink_to("lib.py")
+        diff = uncommitted(self.root)
+        for name in ("empty", "binary", "large", "link"):
+            with self.subTest(name), self.assertRaisesRegex(DiffError, "empty, too large or not text"):  # fmt: skip
+                look_inside(self.root, f"pkg/{name}.py", diff)
+
     def test_a_file_that_is_not_here(self) -> None:
         change = self.change(pkg__lib=_LIB.replace("return 1", "return 2"))
         (self.root / "pkg/lib.py").unlink()
@@ -411,7 +457,9 @@ class RefusedTests(Project):
 
     def test_an_empty_file(self) -> None:
         self.write("pkg/one.py", "\n")
-        self.assertEqual([part.kind for part in self.look("pkg/one.py").parts], ["rest"])  # fmt: skip
+        found = self.look("pkg/one.py")
+        self.assertEqual([part.kind for part in found.parts], ["rest"])
+        self.assertEqual(as_lines(found, 5)[0], "pkg/one.py: 1 line, 1 part")
 
     def test_random_code_and_changes_raise_nothing_else(self) -> None:
         pick = random.Random(7)
