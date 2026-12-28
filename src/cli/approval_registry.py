@@ -28,6 +28,12 @@ DECISION_TIMEOUT = "timeout"
 SOURCE_UI = "ui"
 SOURCE_TIMEOUT = "timeout"
 TIMEOUT_ENV = "SOPHON_APPROVAL_TIMEOUT_S"
+# What the model is told instead of "declined": nobody refused, so it must not look for a way around.
+NO_ANSWER = (
+    "error: permission denied (nobody answered in time). This was not run, and the user did not "
+    "refuse it. The user seems to be away and is not asked again in this turn. Finish with what you "
+    "have, and tell the user what is still waiting for their permission."
+)
 _ANSWERABLE = frozenset({DECISION_ONCE, DECISION_PERSIST, DECISION_DENY})
 
 
@@ -85,6 +91,8 @@ class ApprovalRegistry:
 
     def __init__(self, timeout_s: float | None = None, *, clock=time.monotonic) -> None:
         self.timeout_s = timeout_s
+        # The last request ran out of time. Nothing more is asked until the next turn starts.
+        self.unanswered = False
         self._clock = clock
         self._lock = threading.Lock()
         self._pending: dict[str, PendingApproval] = {}
@@ -152,6 +160,7 @@ class ApprovalRegistry:
             if not still_open:
                 # An answer arrived as the time ran out: it stands.
                 return pending.future.result(), SOURCE_UI
+        self.unanswered = True
         return DECISION_TIMEOUT, SOURCE_TIMEOUT
 
 

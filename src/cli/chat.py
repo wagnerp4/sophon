@@ -48,7 +48,12 @@ from cli.session_io import (
     reset_process_io,
     set_process_io,
 )
-from cli.approval_registry import DECISION_TIMEOUT, ApprovalRegistry, approval_timeout_from_env
+from cli.approval_registry import (
+    DECISION_TIMEOUT,
+    NO_ANSWER,
+    ApprovalRegistry,
+    approval_timeout_from_env,
+)
 from cli.turn_events import (
     approval_decided,
     approval_requested,
@@ -232,6 +237,9 @@ def _emit_step(step: HeartbeatStep) -> None:
 def _ask_permission(request: object) -> str:
     from harness.approval import DECISION_DENY, PermissionRequest
 
+    registry = active_approvals()
+    if registry.unanswered:
+        return DECISION_DENY  # nobody was there for the last one; asking again only costs time
     name = getattr(request, "tool", "tool") if request is not None else "tool"
     _emit_step(
         HeartbeatStep(kind="permission", name=str(name), preview="waiting 1/2/3", ok=True)
@@ -239,7 +247,6 @@ def _ask_permission(request: object) -> str:
     if not isinstance(request, PermissionRequest):
         return DECISION_DENY
     io = active_io()
-    registry = active_approvals()
     pending = registry.open(request)
     state = active_state()
     span = approval_requested(state, pending)
@@ -5557,6 +5564,8 @@ def _authorize_tool(state: _SessionState, name: str, args: dict, *, human: bool 
     if result.allowed:
         return None
     mark_refused(state)
+    if result.permission == "ask:deny" and ask is not None and active_approvals().unanswered:
+        return NO_ANSWER
     return result.message or "error: permission denied"
 
 
@@ -6462,6 +6471,7 @@ def run_chat_generation(state: _SessionState, *, keep_stop: bool = False) -> Non
 
 def _run_bound_turn(state: _SessionState) -> None:
     with bound_session(state):
+        active_approvals().unanswered = False  # a new message: someone is there again
         blocked = apply_prompt_hook(state, state.messages)
         if blocked:
             _emit(f"prompt blocked by hook: {blocked}")

@@ -154,6 +154,8 @@ def execute_shell_tool(
     """
     session.last_refusal = None
     result = _execute_shell_tool(session, name, arguments, human=human)
+    if name == SHELL_READ and result.startswith("%PDF-"):
+        return "error: this file is a PDF, not text. editor_read, where it is offered, reads its text."
     if human:
         return result
     refusal = classify(
