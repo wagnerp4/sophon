@@ -100,7 +100,11 @@ def look_inside(root: Path, path: str, diff: Diff | None = None, code: Code | No
             raise DiffError("the change deletes this file")
         sides = sides_of(file, texts)
         here = path in texts or (bool(moved) or file.status == "renamed") and file.old_path in texts  # fmt: skip
-        if sides is not None and not (here or sides[2]):
+        if (
+            sides is not None
+            and not here
+            and not (sides[2] and (file.hunks or file.status == "added"))
+        ):
             raise DiffError("this file is not here, so only a part of it is known")
     else:
         text = texts.get(path)

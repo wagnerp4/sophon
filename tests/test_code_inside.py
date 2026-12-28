@@ -18,6 +18,7 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from cli import code_inside
+from cli.change_impact import impact
 from cli.code_inside import Inside, Part, as_data, as_lines, look_inside
 from cli.code_map import map_command
 from cli.serve.engine import ChatSessionEngine
@@ -334,6 +335,25 @@ class ChangeTests(Project):
         new = self.change(pkg__other="\ufeffdef f(): return 1\n")  # which is not here
         found = self.look("pkg/other.py", new)
         self.assertEqual([part.name for part in found.parts], ["f"])
+
+    def test_an_empty_file_that_changes_counts_as_followed(self) -> None:
+        self.write("more/__init__.py", "")
+        self.commit()
+        changes = {
+            "deleted": ["rm", "-q", "more/__init__.py"],
+            "moved": ["mv", "more", "other"],
+            "mode": ["update-index", "--chmod=+x", "more/__init__.py"],
+        }
+        for name, command in changes.items():
+            with self.subTest(name):
+                self.git(*command)
+                diff = parse_diff(self.git("diff", "--cached", "--find-renames"))
+                self.git("reset", "-q", "--hard")
+                self.assertEqual(len(diff.files), 1)
+                found = look_inside(self.root, "pkg/lib.py", diff)
+                self.assertEqual(found.unplaced, [])
+                self.assertIs(by_name(found)["lonely"].tested, False)
+                self.assertEqual(impact(self.root, diff).unplaced, [])
 
     def test_a_link_that_becomes_a_file(self) -> None:
         link = self.root / "pkg/ln.py"

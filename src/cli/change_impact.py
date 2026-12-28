@@ -375,7 +375,7 @@ def _both(file: FileDiff, lines: list[str] | None) -> tuple[list[str], list[str]
         whole = [line for hunk in hunks for line in hunk.lines]
         sides = [[line.text for line in whole if line.kind == kind] for kind in "-+"]
         # An empty file counts as not here. The change then shows all of the other side.
-        all_shown = bool(whole) and not all(sides) and len(whole) == len(sides[0] + sides[1])
+        all_shown = not all(sides) and len(whole) == len(sides[0] + sides[1])
         return sides[0], sides[1], all_shown
     spots: dict[str, list[int]] = defaultdict(list)
     for at, text in enumerate(lines):
