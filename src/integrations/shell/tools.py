@@ -154,8 +154,8 @@ def execute_shell_tool(
     """
     session.last_refusal = None
     result = _execute_shell_tool(session, name, arguments, human=human)
-    if name == SHELL_READ and result.startswith("%PDF-"):
-        return "error: this file is a PDF, not text. editor_read, where it is offered, reads its text."
+    if name == SHELL_READ and (what := _not_text(result, str(arguments.get("path") or ""))):
+        return f"error: this file is {what}"
     if human:
         return result
     refusal = classify(
@@ -170,6 +170,17 @@ def execute_shell_tool(
         return result
     session.last_refusal = refusal
     return f"{result}\n{refusal.line()}"
+
+
+def _not_text(result: str, path: str) -> str:
+    """What a file is whose content says nothing to a model, or "" for text."""
+    reader = "editor_read, where it is offered, reads its text."
+    if result.startswith("%PDF-"):
+        return f"a PDF, not text. {reader}"
+    if result.startswith("PK\x03\x04"):
+        office = path.lower().endswith((".docx", ".xlsx", ".pptx", ".docm", ".xlsm", ".pptm"))
+        return f"an Office file, not text. {reader}" if office else "a ZIP archive, not text"
+    return "binary, not text" if "\0" in result[:8192] else ""
 
 
 def _execute_shell_tool(

@@ -16,7 +16,7 @@ from cli.code_assist import (
     truncate_text,
     unified_diff_text,
 )
-from cli.pdf_text import is_pdf, page_number, read_pdf
+from cli.file_kinds import document_kind, not_text, read_document
 from cli.session_io import active_io
 
 EDITOR_READ = "editor_read"
@@ -30,7 +30,8 @@ EDITOR_READ_TOOL: dict[str, Any] = {
     "function": {
         "name": EDITOR_READ,
         "description": (
-            "Read a text file or a PDF. A PDF comes back as its text, page by page. "
+            "Read a text file, a PDF, or a Word, Excel or PowerPoint file (.docx, .xlsx, .pptx). "
+            "Documents come back as their text, in parts when they are long. "
             "A text file is read as the editor sees it: the open buffer when that "
             "file is open, then any pending proposal, then disk. Empty path reads the open file."
         ),
@@ -43,7 +44,7 @@ EDITOR_READ_TOOL: dict[str, Any] = {
                 },
                 "page": {
                     "type": "integer",
-                    "description": "For a long PDF: the page to start at. Default 1.",
+                    "description": "For a long document: the page or part to start at. Default 1.",
                 },
             },
             "additionalProperties": False,
@@ -225,8 +226,10 @@ def _workspace(state: object):
 def _execute_read(state: object, arguments: dict[str, Any]) -> str:
     try:
         path = resolve_assist_path(state, str(arguments.get("path") or ""))
-        if is_pdf(path):
-            return truncate_text(read_pdf(path, page_number(arguments.get("page"))))
+        if kind := document_kind(path):
+            return truncate_text(read_document(path, kind, arguments.get("page")))
+        if what := not_text(path):
+            return f"error: {path} is {what}, not text, so it cannot be read here"
         text = current_file_text(state, path)
     except (OSError, ValueError) as exc:
         return f"error: {exc}"
@@ -239,8 +242,10 @@ def _execute_read(state: object, arguments: dict[str, Any]) -> str:
 def _execute_propose(state: object, arguments: dict[str, Any]) -> str:
     try:
         path = resolve_assist_path(state, str(arguments.get("path") or ""))
-        if is_pdf(path):
-            return f"error: {path} is a PDF. It can be read, but not edited as text."
+        if kind := document_kind(path):
+            return f"error: {path} is a {kind} file. It can be read, but not edited as text."
+        if what := not_text(path):
+            return f"error: {path} is {what}, so it cannot be edited as text"
         current = current_file_text(state, path)
     except (OSError, ValueError) as exc:
         return f"error: {exc}"
