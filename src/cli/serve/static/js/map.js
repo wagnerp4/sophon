@@ -218,7 +218,7 @@ export function createMap({ get, ask, open, report }) {
     box.replaceChildren(...rows);
     box.scrollTop = top;
     listed = source;
-    if (title !== null) rows.find((row) => row.firstChild?.title === title)?.firstChild.focus({ preventScroll: true });
+    if (title !== null) rows.flatMap((row) => [...row.children]).find((button) => button.title === title)?.focus({ preventScroll: true });
   }
 
   function listChanges() {
@@ -337,12 +337,6 @@ export function createMap({ get, ask, open, report }) {
   return {
     start() {
       stage.start();
-      $("map").addEventListener("keydown", (event) => {
-        if (event.key !== "Escape" || !inside.isBusy()) return;
-        leaveFile();
-        event.preventDefault();
-        event.stopPropagation(); // it must not also stop the running turn
-      });
       $("map-source").addEventListener("click", () => {
         const none = { value: "", label: "No changes", detail: "Color shows the complexity.", current: !wanted };
         sourceMenu({ button: $("map-source"), title: "Which changes light up", current: wanted, first: [none], get, choose: readChanges, report });
@@ -369,6 +363,12 @@ export function createMap({ get, ask, open, report }) {
         step.style.background = color;
         return step;
       }));
+    },
+    // Escape: goes back to the city. False when no file is open.
+    leave() {
+      if (!inside.isBusy()) return false;
+      leaveFile();
+      return true;
     },
     // Lights up changes that were read already, for the next time the view opens.
     give(root, next, data) {

@@ -377,7 +377,10 @@ function onKey(event) {
   if ($("rules").open || $("cloud").open) return; // Esc closes the dialog; it must not also stop the turn
   const view = currentView();
   if (event.key === "Escape") {
-    if (isRunning(view)) {
+    // Wherever the focus is: Safari's engine gives none to a button that is clicked.
+    if (state.mode === "map" && event.target !== $("message") && map.leave()) {
+      event.preventDefault(); // it must not also stop the running turn
+    } else if (isRunning(view)) {
       event.preventDefault();
       interrupt();
     }

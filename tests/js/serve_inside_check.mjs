@@ -153,19 +153,13 @@ assert.equal(asked.at(-1).path, "inside?path=src%2Fb.py&source=");
 await answer(file([part("run"), part("")], { path: "src/b.py" }));
 assert.equal(text("map-card-name"), "run");
 // Escape goes back to the city as it was.
-const escape = () => {
-  const did = [];
-  page.map["on keydown"]({ key: "Escape", preventDefault: () => did.push("prevented"), stopPropagation: () => did.push("stopped") });
-  return did.join(" ");
-};
-let stopped = escape();
-assert.equal(stopped, "prevented stopped", "it must not also stop the running turn");
+const escape = () => map.leave();
+assert.equal(escape(), true);
 assert.equal(document.activeElement, page["map-canvas"]);
-stopped = true;
-assert.deepEqual([stopped, page["map-back"].hidden, text("map-list-name"), text("map-card-name")], [true, true, "Look at first", "a.py"]);
+assert.deepEqual([page["map-back"].hidden, text("map-list-name"), text("map-card-name")], [true, "Look at first", "a.py"]);
 assert.match(text("map-since"), /commits since x/);
 assert.match(page["map-canvas"].attributes["aria-label"], /every block is a file/);
-assert.equal(escape(), "", "Escape in the city is not the map's");
+assert.equal(escape(), false, "Escape in the city is not the map's");
 
 // An error leaves the city, and says what went wrong.
 click("map-inside");
@@ -226,6 +220,16 @@ assert.deepEqual([page["map-diff"].hidden, page["map-by-part"].hidden, page["map
 assert.deepEqual(rows().map((item) => item.children.length).slice(0, 3), [2, 1, 1]);
 rows()[0].children[1]["on click"]();
 assert.equal(asked.at(-1).path, "inside?path=src%2Fa.py&source=pr%3A7");
+await answer(file(lit, { links }));
+
+// When a file cannot be opened from the list, the keyboard stays on its button.
+click("map-back");
+document.activeElement = rows()[0].children[1];
+rows()[0].children[1]["on click"]();
+asked.at(-1).reject(new Error("too long"));
+await settle();
+assert.deepEqual([errors.pop(), document.activeElement === rows()[0].children[1]], ["too long", true]);
+rows()[0].children[1]["on click"]();
 await answer(file(lit, { links }));
 
 // The pointer finds a function, says what it is, and a click chooses it.
