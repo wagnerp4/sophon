@@ -65,6 +65,7 @@ jobs:
       - name: Packages
         run: |
           uv venv --python "$(cat .python-version)"
+          uv pip install --no-deps -e .
           uv export --frozen --quiet --extra tui --extra app --no-emit-project \
             --no-emit-package torch --no-emit-package torchvision -o "$RUNNER_TEMP/locked"
           # A lock entry is its first line and the hashes below it.
