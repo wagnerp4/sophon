@@ -68,11 +68,12 @@ jobs:
           uv export --frozen --quiet --extra tui --extra app --no-emit-project \
             --no-emit-package torch --no-emit-package torchvision -o "$RUNNER_TEMP/locked"
           # A lock entry is its first line and the hashes below it.
-          awk '/^[^ #]/ { skip = /^(nvidia-cu|nvidia-nccl|nvidia-nvjitlink|nvidia-nvshmem|nvidia-nvtx|triton)/ } !skip' \
+          awk '/^[^ #]/ { skip = /^(cuda-|nvidia-cu|nvidia-nccl|nvidia-nvjitlink|nvidia-nvshmem|nvidia-nvtx|triton)/ } !skip' \
             "$RUNNER_TEMP/locked" > "$RUNNER_TEMP/packages"
           version() { awk -v name="$1" '$0 == "name = \"" name "\"" { getline; gsub(/version = |"|\+.*/, ""); print; exit }' uv.lock; }
           # The lock already fixes these versions; some can be newer than the date above.
           unset UV_EXCLUDE_NEWER
+          export UV_NO_CONFIG=1 # or pyproject's override of transformers replaces the locked version
           uv pip install --no-deps --require-hashes -r "$RUNNER_TEMP/packages"
           uv pip install --no-deps --index-url https://download.pytorch.org/whl/cpu \
             "torch==$(version torch)+cpu" "torchvision==$(version torchvision)+cpu"
