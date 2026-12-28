@@ -15,6 +15,7 @@ const LISTED = 40;
 const HALF = 50; // the ground reaches from -50 to 50, like that of the city
 const TALLEST = 22;
 const MAX_ARCS = 200;
+const ROOMY = 0.08; // of the ground, for a block and what is around it
 
 const count = (value, word) => `${value.toLocaleString("en")} ${word}${value === 1 ? "" : "s"}`;
 const join = (folder, name) => [folder, name].filter(Boolean).join("/");
@@ -73,30 +74,33 @@ export function unitQuestion(unit, folder) {
   return `Look at ${what} and explain what it is for, what it should not depend on, and whether it does.`;
 }
 
-// A layer with many folders takes several rows, so that the blocks are as large as they can be.
+// A layer takes several rows only when its blocks would be too small to click otherwise.
 function wrapped(layers) {
-  const linesFor = (most) => layers.reduce((sum, layer) => sum + Math.ceil(layer.length / most), 0);
-  const roomFor = (most) => Math.min(1 / linesFor(most), 0.8 / most);
-  let best = 1;
-  for (let most = 2; most <= Math.max(...layers.map((layer) => layer.length)); most += 1) if (roomFor(most) >= roomFor(best)) best = most;
-  return layers.flatMap((layer) => Array.from({ length: Math.ceil(layer.length / best) }, (_, at) => layer.slice(at * best, (at + 1) * best)));
+  const roomFor = (most) => Math.min(1 / layers.reduce((sum, layer) => sum + Math.ceil(layer.length / most), 0), 0.8 / most);
+  const longest = Math.max(1, ...layers.map((layer) => layer.length));
+  let best = longest;
+  if (roomFor(longest) < ROOMY) for (let most = longest - 1; most > 0; most -= 1) if (roomFor(most) > roomFor(best)) best = most;
+  return layers.map((layer) => Array.from({ length: Math.ceil(layer.length / best) }, (_, at) => layer.slice(at * best, (at + 1) * best)));
 }
 
 // The city of the folders: the top layer at the back, the lowest in front. Rows and what stands in
 // them are nested as in city.js, so that the farthest can be drawn first from any side.
 export function rows(units, arrows) {
   const layers = wrapped([...new Set(units.map((unit) => unit.layer))].sort((a, b) => a - b).map((layer) => units.filter((unit) => unit.layer === layer)));
+  const lines = layers.flat();
+  const gap = lines.length > layers.length ? 0.8 : 0; // else the rows of one layer would look like layers
+  const places = layers.flatMap((layer, at) => layer.map(() => at * gap)).map((above, line) => above + line + 0.5);
   const used = new Map(units.map((unit) => [unit, arrows.reduce((sum, at) => sum + (at.used === unit.name ? at.count : 0), 0)]));
   const [most, largest] = [Math.max(1, ...used.values()), Math.max(1, ...units.map((unit) => unit.files))];
-  const deep = (2 * HALF) / Math.max(1, layers.length);
-  const widest = (2 * HALF * 0.8) / Math.max(1, ...layers.map((row) => row.length));
+  const deep = (2 * HALF) / Math.max(1, lines.length + gap * (layers.length - 1));
+  const widest = (2 * HALF * 0.8) / Math.max(1, ...lines.map((row) => row.length));
   const room = Math.min(deep, widest, 30) * 0.75;
   const blocks = [];
   const nest = (parts, across) => parts.reduceRight((two, one) => (two ? { across, one, two } : one), null);
-  const inside = nest(layers.map((row, line) => nest(row.map((unit, at) => {
+  const inside = nest(lines.map((row, line) => nest(row.map((unit, at) => {
     const side = room * Math.max(0.2, Math.sqrt(unit.files / largest));
     const aside = line % 2 ? 0.7 : 0.3; // else rows of one would stand behind each other
-    const [x, y] = [-HALF + ((at + aside) * 2 * HALF) / row.length, -HALF + (line + 0.5) * deep];
+    const [x, y] = [-HALF + ((at + aside) * 2 * HALF) / row.length, -HALF + places[line] * deep];
     const block = { file: unit, x: x - side / 2, y: y - side / 2, w: side, h: side, tall: 1 + (TALLEST * used.get(unit)) / most };
     blocks.push(block);
     return { block };
@@ -107,8 +111,8 @@ export function rows(units, arrows) {
 
 // stage() is the drawing, get and ask are the map's, openFile(path, name) shows a file from the inside,
 // covered() says if a file lies over the folders: then nothing here touches the page. refresh() shows
-// what is on top now, report(error) shows an error, and stopFile() drops a file still on its way.
-export function createFolders({ stage, get, ask, openFile, covered, stopFile, refresh, report }) {
+// what is on top now, report(error) shows an error, stopFile() drops a file still on its way, and current() is whose changes are chosen now.
+export function createFolders({ stage, get, ask, openFile, covered, stopFile, refresh, report, current }) {
   const $ = (id) => document.getElementById(id);
   let shown = null; // { data, source, scene }
   let picked = null; // a unit or an arrow
@@ -147,7 +151,7 @@ export function createFolders({ stage, get, ask, openFile, covered, stopFile, re
   // Opens a folder that was asked for. The last click counts, not a file that is still being read.
   function visit(path, choose) {
     stopFile();
-    return open(path, shown?.source ?? "", choose);
+    return open(path, current(), choose);
   }
 
   const isSame = (one, two) => one === two || Boolean(one && two && one.name === two.name && one.user === two.user && one.used === two.used);

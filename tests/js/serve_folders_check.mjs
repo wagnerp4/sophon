@@ -51,6 +51,11 @@ for (const units of [many, [unit("one", 0)], data().units]) {
   assert.deepEqual(new Set(drawn), new Set(units));
   assert.equal(drawn[0].layer, 0, "the top one is the farthest");
 }
+// A layer is one row while there is room. Else its rows stand closer to each other than to the next layer.
+const linesOf = (units) => [...new Set(layout(units, []).blocks.map((block) => Math.round((block.y + block.h / 2) * 100) / 100))];
+assert.equal(linesOf([1, 4, 1].flatMap((amount, layer) => Array.from({ length: amount }, (_, at) => unit(`u${layer}${at}`, layer)))).length, 3);
+const [one, two, three] = linesOf([...Array.from({ length: 18 }, (_, at) => unit(`u${at}`, 0)), unit("low", 1)]).slice(-3);
+assert.ok(three - two > 1.5 * (two - one));
 // Many in one layer stay large enough to click: about 7 pixels are 1 of the ground in a small window.
 for (const [amount, least] of [[20, 8], [50, 6], [200, 4]]) assert.ok(layout(Array.from({ length: amount }, (_, at) => unit(`u${at}`, 0)), []).blocks[0].w > least, `${amount}`);
 assert.ok(layout(data().units, data().arrows).blocks[2].tall > layout(data().units, data().arrows).blocks[1].tall);
@@ -326,13 +331,55 @@ await settleWith("folders", data());
 map.leave();
 isWhole("city");
 
+// Changes chosen a moment ago count for the folder that opens next, also when they are none.
+const choose = (name) => {
+  click("map-source");
+  page.menu.children.find((item) => item["on click"] && item.textContent.startsWith(name))["on click"]();
+};
+const review = { title: "Mine", cut: false, files: [] };
+click("map-folders");
+await settleWith("folders", data({ arrows: both }));
+press("app");
+choose("Uncommitted");
+await settleWith("review", review);
+click("map-inside");
+assert.equal(last(), "folders?source=changes&path=src%2Fapp");
+await settleWith("folders", data({ path: "src/app", compared: true, arrows: both }));
+choose("No changes");
+map.leave();
+assert.equal(last(), "folders?source=&path=src");
+await settleWith("folders", data({ arrows: both }));
+// The same for a file that is opened from another one.
+press("← All folders");
+press("base → app");
+press("run uses");
+await answer({ ...fileData, parts: [{ ...fileData.parts[0], users: 1, used_by: [["src/x.py", "far", true]] }] });
+choose("Uncommitted");
+await settleWith("review", review);
+press("far");
+assert.equal(last(), "inside?path=src%2Fx.py&source=changes");
+await answer({ ...fileData, path: "src/x.py" });
+choose("No changes");
+await settle();
+for (const item of asked.slice(-2)) item.resolve(item.path.startsWith("inside") ? fileData : data({ arrows: both }));
+await settle();
+map.leave();
+map.leave();
+isWhole("city");
+
 // Any order of clicks and answers ends in one whole view.
 let seed = 7;
 const random = (most) => { seed = (seed * 48271) % 2147483647; return seed % most; };
 const open = [];
 const push = asked.push.bind(asked);
 asked.push = (item) => { open.push(item); return push(item); };
-const value = (path) => (path === "map" ? city : path.startsWith("inside") ? fileData : data({ arrows: both, path: path.includes("app") ? "src/app" : "src" }));
+const value = (path) => {
+  const isLit = !path.includes("source=&") && !path.endsWith("source=");
+  if (path === "map") return city;
+  if (path.startsWith("review")) return review;
+  if (path.startsWith("inside")) return { ...fileData, parts: [{ ...fileData.parts[0], change: isLit ? "changed" : "", used_by: [["src/x.py", "far", true]] }] };
+  return data({ arrows: both, compared: isLit, path: path.includes("app") ? "src/app" : "src" });
+};
 const reply = () => {
   const [item] = open.splice(random(open.length), 1);
   if (random(6)) item.resolve(value(item.path));
@@ -344,10 +391,15 @@ const actions = [
   () => page["map-card"].hidden || page["map-inside"].hidden || click("map-inside"),
   () => click("map-reload"),
   () => map.leave(),
+  () => {
+    click("map-source");
+    const rows = page.menu.children.filter((item) => item["on click"] && !/pull/i.test(item.textContent));
+    rows[random(rows.length)]["on click"]();
+  },
   () => { const buttons = items().map((item) => item.firstChild).filter((node) => node?.["on click"]); if (buttons.length) buttons[random(buttons.length)]["on click"](); },
 ];
 const seen = new Set();
-for (let round = 0; round < 400; round += 1) {
+for (let round = 0; round < 1000; round += 1) {
   for (let step = 0; step < 12; step += 1) {
     if (open.length && random(2)) reply();
     else actions[random(actions.length)]();
@@ -355,8 +407,11 @@ for (let round = 0; round < 400; round += 1) {
   }
   while (open.length) { reply(); await settle(); }
   isWhole(shows());
-  seen.add(shows());
+  const isLit = text("map-source") !== "Show changes";
+  if (shows() === "folders") assert.equal(/The change adds/.test(text("map-sum")), isLit, `round ${round}`);
+  if (shows() === "file") assert.equal(!page["map-by-part"].hidden, isLit, `round ${round}`);
+  seen.add(`${shows()} ${isLit}`);
 }
-assert.equal(seen.size, 3);
+assert.equal(seen.size, 6);
 
 console.log("folders checks passed");

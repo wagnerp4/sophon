@@ -72,8 +72,8 @@ export function createMap({ get, ask, open, report }) {
     pick: (file) => (lit.has(file) ? open(source, changed, lit.get(file)) : pick(file)),
   };
   const stage = createStage({ scene: () => inside.scene() || folders.scene() || (town.city ? town : null) });
-  const inside = createInside({ stage: () => stage, get, ask, diffOf: diffFor, back: () => (folders.isOpen() ? "← Folders" : "← City"), closed: atHome, report });
-  const folders = createFolders({ stage: () => stage, get, ask, openFile: (path, name) => inside.open(path, source, name), covered: () => inside.isOpen(), stopFile: () => inside.stop(), refresh: () => (inside.isOpen() ? inside.rename() : atHome()), report });
+  const inside = createInside({ stage: () => stage, get, ask, diffOf: diffFor, back: () => (folders.isOpen() ? "← Folders" : "← City"), current: () => source, closed: atHome, report });
+  const folders = createFolders({ stage: () => stage, get, ask, openFile: (path, name) => inside.open(path, source, name), covered: () => inside.isOpen(), stopFile: () => inside.stop(), refresh: () => (inside.isOpen() ? inside.rename() : atHome()), report, current: () => source });
   let since = "";
 
   async function load() {

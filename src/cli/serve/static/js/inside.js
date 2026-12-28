@@ -96,8 +96,9 @@ export function section(title, rows, total = rows.length) {
 }
 
 // stage() is the drawing, get and ask are the map's, diffOf(path) gives what opens the diff of a file
-// or null, back() names where closing leads, closed() goes there, report(error) shows an error.
-export function createInside({ stage, get, ask, diffOf, back = () => "← City", closed, report }) {
+// or null, back() names where closing leads, closed() goes there, report(error) shows an error,
+// current() is whose changes are chosen now.
+export function createInside({ stage, get, ask, diffOf, back = () => "← City", current, closed, report }) {
   const $ = (id) => document.getElementById(id);
   let shown = null; // { data, source, parts, scene }
   let picked = null;
@@ -230,13 +231,13 @@ export function createInside({ stage, get, ask, diffOf, back = () => "← City",
 
   // Who uses a part, also from other files, and what it uses in this one.
   function around(part, links) {
-    const { data, parts, source } = shown;
+    const { data, parts } = shown;
     const users = part.used_by.map(([path, who, sure]) => {
       const here = path === data.path && parts.find((other) => other.name === who);
       const why = sure ? "" : "may use it";
       if (here) return rowOf(here, why);
       const name = showHidden(who) || "The file";
-      return listRow({ name, title: `${name} in ${showHidden(path)}`, why: `${showHidden(path)}${why ? `, ${why}` : ""}`, go: () => open(path, source, who) });
+      return listRow({ name, title: `${name} in ${showHidden(path)}`, why: `${showHidden(path)}${why ? `, ${why}` : ""}`, go: () => open(path, current(), who) });
     });
     const uses = links.filter(([from]) => from === part).map(([, to]) => rowOf(to));
     const all = listRow({ name: "← All functions", title: "All functions", go: () => pick(null) });
