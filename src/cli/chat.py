@@ -5629,6 +5629,8 @@ def _execute_one_tool(state: _SessionState, call) -> str:
     denied = _authorize_tool(state, str(name), args, human=bool(getattr(call, "human", False)))
     if denied:
         return denied
+    if not human and (off := _switched_off(state, str(name))):
+        return off  # it was switched off while the question was open
     if name in SUBAGENT_TOOL_NAMES:
         preview = args.get("description") or args.get("prompt") or ""
         progress(name, preview)

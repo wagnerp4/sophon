@@ -7,8 +7,26 @@ or a mode answers "may it do this now", not "is this feature on".
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from typing import Any
+
+_OFF = frozenset({"0", "false", "no", "off"})
+
+
+def turned_off(setting: str) -> bool:
+    """If the user switched it off in so many words. False when it is not set."""
+    return os.environ.get(setting, "").strip().lower() in _OFF
+
+
+def _zotero_tools() -> list[dict[str, Any]]:
+    """Without a setting they are on while Zotero answers. One that is slow or closed is not
+    switched off: the call itself then says what is wrong."""
+    from integrations.zotero.tools import ZOTERO_TOOL_NAMES
+
+    if turned_off("SOPHON_ZOTERO_TOOLS"):
+        return []
+    return [{"name": name} for name in ZOTERO_TOOL_NAMES]
 
 
 def _families() -> list[tuple[frozenset[str], Callable[[], list[dict[str, Any]]], str]]:
@@ -22,7 +40,7 @@ def _families() -> list[tuple[frozenset[str], Callable[[], list[dict[str, Any]]]
     from integrations.overleaf.tools import OVERLEAF_TOOL_NAMES, overleaf_chat_tools
     from integrations.shell.tools import SHELL_TOOL_NAMES, shell_chat_tools
     from integrations.shell.vm_tools import VM_TOOL_NAMES, vm_chat_tools
-    from integrations.zotero.tools import ZOTERO_TOOL_NAMES, zotero_chat_tools
+    from integrations.zotero.tools import ZOTERO_TOOL_NAMES
     from processing.text.memory.tools import MEMORY_TOOL_NAMES, memory_chat_tools
     from processing.text.skills import SKILL_TOOL_NAMES, skill_chat_tools
 
@@ -36,7 +54,7 @@ def _families() -> list[tuple[frozenset[str], Callable[[], list[dict[str, Any]]]
         (GITHUB_TOOL_NAMES, github_chat_tools, "SOPHON_GITHUB_TOOLS"),
         (ARXIV_TOOL_NAMES, arxiv_chat_tools, "SOPHON_ARXIV_TOOLS"),
         (VAULT_TOOL_NAMES, obsidian_chat_tools, "SOPHON_OBSIDIAN_TOOLS"),
-        (ZOTERO_TOOL_NAMES, zotero_chat_tools, "SOPHON_ZOTERO_TOOLS"),
+        (ZOTERO_TOOL_NAMES, _zotero_tools, "SOPHON_ZOTERO_TOOLS"),
         (
             OVERLEAF_TOOL_NAMES,
             overleaf_chat_tools,

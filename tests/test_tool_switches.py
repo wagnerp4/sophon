@@ -18,6 +18,7 @@ from cli import chat, tool_switches
 from cli.turn_events import begin_tool_call, call_refused
 from harness.gate import Harness
 from harness.policy import Policy
+from integrations.zotero.tools import ZOTERO_TOOL_NAMES
 
 _VOICE = {"speak": True, "transcribe": True}
 # One tool of each group, and the setting that turns the group off.
@@ -86,6 +87,28 @@ class SwitchedOffTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"SOPHON_SHELL_TOOLS": "0"}):
             said = self.call("shell_exec", {"command": "echo typed"}, human=True)
         self.assertNotIn("switched off", said)
+
+    def test_switched_off_while_the_question_is_open(self) -> None:
+        made = self.root / "made"
+
+        def authorize(*_args, **_more) -> None:
+            os.environ["SOPHON_SHELL_TOOLS"] = "0"
+
+        with (
+            mock.patch.dict(os.environ, {"SOPHON_SHELL_TOOLS": "1"}),
+            mock.patch.object(chat, "_authorize_tool", authorize),
+        ):
+            said = self.call("shell_exec", {"command": f"touch '{made}'"})
+        self.assertIn("switched off", said)
+        self.assertFalse(made.exists())
+
+    def test_a_zotero_that_does_not_answer_is_not_switched_off(self) -> None:
+        with (
+            mock.patch.dict(os.environ, {"SOPHON_ZOTERO_TOOLS": ""}),
+            mock.patch("integrations.zotero.client.zotero_available", return_value=False),
+        ):  # fmt: skip
+            for name in ZOTERO_TOOL_NAMES:
+                self.assertIsNone(tool_switches.switched_off(name, voice=_VOICE))
 
     def test_every_group_is_stopped_by_its_own_setting(self) -> None:
         for name, setting in _SETTINGS.items():
