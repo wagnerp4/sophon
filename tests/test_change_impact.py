@@ -668,6 +668,23 @@ class ImpactTests(unittest.TestCase):
                 found = impact(self.root, diff, code)  # type: ignore[arg-type]
             self.assertEqual((found.cut, found.untested, found.uses), (True, [], {}))
 
+    def test_a_file_that_is_too_long(self) -> None:
+        self.commit(big="x = 1\n" * 60_000)
+        self.write("big.py", "y = 1\n" + "x = 1\n" * 60_000)
+        diff = parse_diff(self.git("diff", "HEAD"))
+        found = impact(self.root, diff)
+        self.assertEqual((found.unplaced, found.touched), (["big.py"], {}))
+        self.assertEqual(Code().read(self.root, math.inf, {"big.py"})[1], {"big.py": None})  # fmt: skip
+
+    def test_a_class_that_becomes_a_dataclass(self) -> None:
+        text = "class S:\n    def __init__(self, a):\n        self.a = a\n"
+        self.commit(s=text, u="from s import S\n\n\ndef f():\n    S(1)\n")
+        new = (
+            "from dataclasses import dataclass\n\n\n@dataclass\nclass S:\n    a: int\n"
+        )
+        used = self.uses(self.whole({"s.py": new}))
+        self.assertEqual(used, {"u.py:f uses S", "u.py:f uses S.__init__"})
+
     def test_methods_that_python_calls_itself(self) -> None:
         init, one = "    def __init__(self, a):\n        pass\n", "        return 1\n"
         many = "".join(f"    def __m{at}__(self):\n{one}" for at in range(8))
@@ -777,7 +794,7 @@ class ImpactTests(unittest.TestCase):
         first = code.read(self.root, math.inf, ())[0]
         self.write("use.py", "x = 1\n")
         again, lines, _ = code.read(self.root, math.inf, {"use.py"})
-        self.assertEqual(list(lines), ["use.py"])
+        self.assertEqual(lines, {"use.py": "x = 1\n"})
         self.assertIs(first["lib.py"], again["lib.py"])
         self.assertEqual(list(again["use.py"].definitions), ["x"])
 

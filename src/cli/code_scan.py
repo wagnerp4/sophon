@@ -91,6 +91,8 @@ def _define(code: FileCode, node: ast.stmt) -> Iterator[_Part]:
     elif isinstance(node, ast.ClassDef):
         code.definitions.setdefault(node.name, []).append(_span(node))
         code.classes.setdefault(node.name, set()).update(map(_base, node.bases))
+        if node.decorator_list:  # @dataclass and others can write it
+            code.fields.add(f"{node.name}.__init__")
         yield _Part(node.name, [*node.bases, *node.keywords, *node.decorator_list])
         for part in _statements(node.body):
             if isinstance(part, _FUNCTIONS):

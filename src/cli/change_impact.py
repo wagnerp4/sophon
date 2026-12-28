@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from cli.code_links import Links, Symbol
-from cli.code_scan import FileCode, Span, scan
+from cli.code_scan import MAX_PARSED_CHARS, FileCode, Span, scan
 from cli.host.event_log import redact_text
 from integrations.git_diff import Diff, FileDiff, Hunk, checkout_top, git_names
 
@@ -50,8 +50,9 @@ class Code:
     def __init__(self) -> None:
         self._parsed: dict[str, tuple[int, FileCode | None]] = {}
 
-    def read(self, top: Path, end: float, changed: Collection[str]) -> tuple[dict[str, FileCode], dict[str, list[str]], bool]:  # fmt: skip
-        """The code of each file, the lines of the changed ones, and if there is more."""
+    def read(self, top: Path, end: float, changed: Collection[str]) -> tuple[dict[str, FileCode], dict[str, str | None], bool]:  # fmt: skip
+        """The code of each file, the text of the changed ones (None: too long), and if
+        there is more."""
         from cli.code_map import read_texts
 
         names, cut = git_names(
@@ -59,7 +60,7 @@ class Code:
         )
         python = [name for name in dict.fromkeys(names) if name.lower().endswith(".py")]
         parsed: dict[str, tuple[int, FileCode | None]] = {}
-        lines: dict[str, list[str]] = {}
+        texts: dict[str, str | None] = {}
         for path, text in read_texts(top, python[:_MAX_FILES], end):
             if text is None:
                 cut = True
@@ -68,10 +69,10 @@ class Code:
             same = before is not None and before[0] == hash(text)
             parsed[path] = before if same else (hash(text), scan(text))
             if path in changed:
-                lines[path] = [line.removesuffix("\r") for line in text.split("\n")]
+                texts[path] = text if len(text) <= MAX_PARSED_CHARS else None
         self._parsed = parsed
         files = {path: code for path, (_, code) in parsed.items() if code is not None}
-        return files, lines, cut or len(python) > _MAX_FILES
+        return files, texts, cut or len(python) > _MAX_FILES
 
 
 @dataclass
@@ -134,14 +135,14 @@ def impact(root: Path, diff: Diff, code: Code | None = None) -> Impact:
     """What the change touches in the project on disk, and what uses that. Raises DiffError."""
     end = time.monotonic() + _MAX_SECONDS
     changed = {name for file in diff.files for name in (file.path, file.old_path)}
-    files, lines, cut = (code or Code()).read(checkout_top(root), end, changed)
+    files, texts, cut = (code or Code()).read(checkout_top(root), end, changed)
     found = Impact(cut=cut or diff.cut)
     changes: list[_Change] = []
     for file in diff.files:
         if time.monotonic() > end:
             found.cut = True
             break
-        if (change := _lay_over(file, files, lines, found)) is not None:
+        if (change := _lay_over(file, files, texts, found)) is not None:
             changes.append(change)
     modules = {path.removesuffix(".py") for path in files}
     modules |= {"/".join(path.split("/")[:at]) for path in files for at in range(1, path.count("/") + 1)}  # fmt: skip
@@ -218,26 +219,32 @@ def is_test(path: str) -> bool:
     return bool(_TEST.search(path))
 
 
-def _lay_over(file: FileDiff, files: dict[str, FileCode], lines: dict[str, list[str]], found: Impact) -> _Change | None:  # fmt: skip
+def _lay_over(file: FileDiff, files: dict[str, FileCode], texts: dict[str, str | None], found: Impact) -> _Change | None:  # fmt: skip
     """Puts one file as it is after the change into files, and tells it from the one before."""
     if not _is_python(file):
         return None
     old = file.old_path if file.status == "renamed" else file.path
-    here = file.path if file.path in lines else old
-    before, after, fits = _both(file, lines.get(here))
+    here = file.path if file.path in texts else old
+    lines: list[str] | None = None
+    if here in texts:
+        if (text := texts[here]) is None:
+            found.unplaced.append(file.path)
+            return None
+        lines = [line.removesuffix("\r") for line in text.split("\n")]
+    before, after, fits = _both(file, lines)
     if file.status == "added":
-        before, after, fits = [], lines.get(here, after), True
+        before, after, fits = [], after if lines is None else lines, True
     elif file.status == "deleted":
         after = []
     was, now = scan("\n".join(before)), scan("\n".join(after))
     if not fits or was is None or now is None:
         found.unplaced.append(file.path)
-    if was is None or now is None or (here not in lines and not fits):
+    if was is None or now is None or (lines is None and not fits):
         return None
     files.pop(old, None)
-    lines.pop(old, None)
+    texts.pop(old, None)
     if file.status != "deleted":
-        files[file.path], lines[file.path] = now, after
+        files[file.path], texts[file.path] = now, "\n".join(after)
     return _Change(old, file.path, was, now, _texts(was, before), _texts(now, after))
 
 
