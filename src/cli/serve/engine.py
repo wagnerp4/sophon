@@ -11,7 +11,8 @@ from __future__ import annotations
 import subprocess
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
@@ -159,19 +160,40 @@ class ChatSessionEngine:
 
     def impact(self, source: str) -> dict[str, Any]:
         """What uses the functions that a change touches, for the Map view. Raises DiffError."""
-        from cli.change_impact import Code, as_data, impact
+        from cli.change_impact import as_data, impact
+
+        change = self._diff(source)
+        with self._parsed() as code:
+            return as_data(impact(self._root(), change, code))
+
+    def inside(self, path: str, source: str) -> dict[str, Any]:
+        """The functions of one file, for the Map view. source: the change to show in it, or "".
+        Raises DiffError."""
+        from cli.code_inside import as_data, look_inside
+
+        change = self._diff(source) if source else None
+        with self._parsed() as code:
+            return as_data(look_inside(self._root(), path, change, code))
+
+    def _diff(self, source: str) -> Any:
+        """The one that the page shows, without asking GitHub again, or another one."""
         from cli.review import parse_source, read
-        from integrations.git_diff import DiffError
 
         source = parse_source(source)
         shown, change = self._change
-        if shown != source:  # else the one that the page shows, without asking GitHub again
-            change = read(self._root(), source).diff
+        return change if shown == source else read(self._root(), source).diff
+
+    @contextmanager
+    def _parsed(self) -> Iterator[Any]:
+        """What was parsed of the project. One chat at a time reads code."""
+        from cli.change_impact import Code
+        from integrations.git_diff import DiffError
+
         if not _ONE_MAP.acquire(timeout=60):
             raise DiffError("other code is still being read; try again in a moment")
         try:
             self._code = self._code or Code()
-            return as_data(impact(self._root(), change, self._code))
+            yield self._code
         finally:
             _ONE_MAP.release()
 
