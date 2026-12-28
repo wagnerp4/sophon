@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import math
 import random
 import subprocess
 import sys
@@ -19,7 +21,8 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from cli.change_impact import Code, as_data, as_lines, impact
-from cli.code_links import Links, scan
+from cli.code_links import Links
+from cli.code_scan import scan
 from cli.serve.engine import ChatSessionEngine
 from integrations.git_diff import Diff, FileDiff, Hunk, Line, parse_diff
 
@@ -122,6 +125,81 @@ class LinkTests(unittest.TestCase):
         users = Links(code).users_of(("lib.py", "Store.__init__"))  # type: ignore[arg-type]
         self.assertEqual(users, {("use.py", "x"): True})
 
+    def test_a_name_with_more_than_one_meaning(self) -> None:
+        body = "from o import load\n    return load()"
+        found = links(
+            o="def load(): pass\n",
+            fast="def load(): pass\n",
+            a=f"def load(): pass\ndef one():\n    {body}\ndef two(): return load()\n",
+            b="try:\n    from fast import load\nexcept ImportError:\n    def load(): pass\n"
+            "def g(): return load()\n",
+            c="try:\n    from fast import load\nexcept ImportError:\n    from o import load\n",
+            d="import c\ndef h(): return c.load()\n",
+            e="try:\n    from orjson import load\nexcept ImportError:\n    def load(): pass\n"
+            "def k(): return load()\n",
+        )
+        self.assertEqual(found["o:load"], {"a:one", "d:h?"})
+        self.assertEqual(found["fast:load"], {"b:g?", "d:h?"})
+        self.assertEqual(found["a:load"], {"a:two"})
+        self.assertEqual(found["b:load"], {"b:g?"})
+        self.assertEqual(found["e:load"], {"e:k?"})
+
+    def test_names_that_mean_something_else_in_a_function(self) -> None:
+        found = links(
+            lib="def load(): pass\n",
+            a="from lib import load\ndef arg(load): return load()\n"
+            "def nested():\n    def load(): pass\n    return load()\n"
+            "def outer(load):\n    def inner(): return load()\n    return inner\n"
+            "def small(): return [lambda load: load(), load()]\n"
+            "def stored():\n    load = 1\n    return load\n"
+            "def caught():\n    try: pass\n    except E as load: load()\n"
+            "def matched(x):\n    match x:\n        case [*load]: load()\n"
+            "def again():\n    from lib import load\n    load = load()\n"
+            "def default(load=load): pass\n"
+            "def typed(x: load): pass\n"
+            "def method():\n    class A:\n        def load(self): pass\n    load()\n"
+            "def world():\n    global load\n    load = load()\n",
+        )
+        self.assertEqual(
+            found["lib:load"],
+            {"a:small", "a:again", "a:default", "a:typed", "a:method", "a:world"},
+        )
+
+    def test_names_passed_on_by_import_star(self) -> None:
+        found = links(
+            pkg__INIT="from .api import *\n",
+            pkg__api="from .core import load\nfrom .deep import *\n",
+            pkg__core="def load(): pass\n",
+            pkg__deep="from .deeper import *\nfrom .api import *\n",
+            pkg__deeper="def save(): pass\n",
+            use="import pkg\nfrom pkg import save\ndef f(): pkg.load(); save()\n",
+        )
+        self.assertEqual(found["pkg/core:load"], {"use:f"})
+        self.assertEqual(found["pkg/deeper:save"], {"use:f"})
+
+    def test_a_package_does_not_find_its_own_files_by_their_short_name(self) -> None:
+        use = "from json import dumps\ndef f(): dumps()\n"
+        dumps = "def dumps(): pass\n"
+        self.assertEqual(links(pkg__INIT="", pkg__json=dumps, pkg__a=use), {})
+        found = links(scripts__json=dumps, scripts__a=use)
+        self.assertEqual(found["scripts/json:dumps"], {"scripts/a:f"})
+
+    def test_what_is_gone_is_found_only_where_nothing_else_has_the_name(self) -> None:
+        use = scan("from lib import load\ndef f(): return load()\n")
+        core = scan("def load(): pass\n")
+        gone = {("lib.py", "load")}
+        for files, wanted in (
+            ({}, "lib.py"),
+            ({"lib.py": scan("")}, "lib.py"),
+            ({"lib/__init__.py": core}, "lib/__init__.py"),
+            ({"src/lib.py": core}, "src/lib.py"),
+            ({"lib.py": scan("from core import load\n"), "core.py": core}, "core.py"),
+            ({"lib.py": scan("from core import *\n"), "core.py": core}, "core.py"),
+        ):
+            with self.subTest(list(files)):
+                found = Links({"use.py": use, **files}, gone)
+                self.assertEqual(set(found.users), {(wanted, "load")})
+
     def test_a_name_that_lists_and_files_have_is_not_guessed(self) -> None:
         own = "class Log:\n    def append(self): pass\n    def append_all(self): pass\n"
         found = links(own=own, far="def f(x): x.append(1); x.append_all()\n")
@@ -180,6 +258,22 @@ class ImpactTests(unittest.TestCase):
         diff = parse_diff(self.git("diff", "HEAD"))
         after = as_data(impact(self.root, diff))
         self.write(name, text)
+        before = as_data(impact(self.root, diff))
+        self.assertEqual(before, after)
+        self.assertEqual(after["unplaced"], [])
+        return after
+
+    def whole(self, files: dict[str, str | None]) -> dict:
+        """The impact of new texts for files (None: deleted), with the change checked out or not."""
+        for name, text in files.items():
+            if text is None:
+                (self.root / name).unlink()
+            else:
+                self.write(name, text)
+        self.git("add", "-A")
+        diff = parse_diff(self.git("diff", "HEAD", "--find-renames"))
+        after = as_data(impact(self.root, diff))
+        self.git("reset", "-q", "--hard")
         before = as_data(impact(self.root, diff))
         self.assertEqual(before, after)
         self.assertEqual(after["unplaced"], [])
@@ -277,11 +371,21 @@ class ImpactTests(unittest.TestCase):
         )
 
     def test_a_function_that_moved_but_is_still_passed_on_is_not_gone(self) -> None:
-        text = _LIB.replace('def load(path):\n    text = os.path.join(path, "x")\n    return text\n\n\n', "")  # fmt: skip
-        self.write("lib.py", text.replace("import os\n", "from other import load\n"))
-        self.write("other.py", "def load(path):\n    return path\n")
-        found = as_data(impact(self.root, parse_diff(self.git("diff", "HEAD"))))
-        self.assertEqual([use for use in self.uses(found) if "gone" in use], [])
+        load = 'def load(path):\n    text = os.path.join(path, "x")\n    return text\n'
+        rest = _LIB.replace(load, "")
+        for passed_on, moved, wanted in (
+            ("from core import load\n", load, set()),
+            ("from core import *\n", load, set()),
+            ("from core import load\n", load + "    # more\n    print(1)\n", {"use.py:first uses load"}),
+            ("from elsewhere import load\n", "", {"use.py:first uses load"}),
+        ):  # fmt: skip
+            with self.subTest(passed_on + moved):
+                files = {
+                    "lib.py": rest.replace("import os\n", passed_on),
+                    "core.py": "import os\n\n\n" + moved,
+                }
+                found = self.whole(files)
+                self.assertEqual(self.uses(found), wanted)
 
     def test_a_file_that_is_deleted_or_renamed(self) -> None:
         everything = {"use.py:first uses load (gone)", "use.py:second uses Store (gone)", "use.py:second uses save (gone)", "tests/test_lib.py:test_save uses save (gone)"}  # fmt: skip
@@ -294,6 +398,124 @@ class ImpactTests(unittest.TestCase):
                 before = self.uses(as_data(impact(self.root, diff)))
                 self.assertLessEqual(everything, after)
                 self.assertLessEqual(everything, before)
+
+    def test_changed_code_that_still_uses_what_is_gone_is_named(self) -> None:
+        load = 'def load(path):\n    text = os.path.join(path, "x")\n    return text\n'
+        use = (self.root / "use.py").read_text(encoding="utf-8")
+        gone = {"lib.py": _LIB.replace(load, "")}
+        found = self.whole({**gone, "use.py": use.replace("    return load", "    print(1)\n    return load")})  # fmt: skip
+        main = {"top.py:main uses first"}  # it changed too
+        self.assertEqual(self.uses(found), {"use.py:first uses load (gone)", *main})
+        found = self.whole({**gone, "use.py": use.replace("load(p)", "1")})
+        self.assertEqual(
+            self.uses(found), {"use.py: uses load (gone)", *main}
+        )  # the import
+        fixed = use.replace("load(p)", "1").replace("load, ", "")
+        self.assertEqual(self.uses(self.whole({**gone, "use.py": fixed})), main)
+        new = {**gone, "use.py": fixed, "new.py": "import lib\nlib.load(1)\n"}
+        self.assertEqual(
+            self.uses(self.whole(new)), {"new.py: uses load (gone)", *main}
+        )
+
+    def test_what_a_file_no_longer_passes_on_is_gone(self) -> None:
+        self.write("pkg/__init__.py", "import os\nfrom lib import load\n")
+        self.write("more.py", "from pkg import load\n")
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "two")
+        found = self.whole({"pkg/__init__.py": ""})
+        self.assertEqual(self.uses(found), {"more.py: uses load (gone)"})
+        self.assertEqual(found["touched"], 1)
+
+    def test_a_file_that_moved_but_is_found_by_the_same_name(self) -> None:
+        for place in ("lib/__init__.py", "src/lib.py"):
+            with self.subTest(place):
+                found = self.whole({"lib.py": None, place: _LIB})
+                self.assertEqual(self.uses(found), set())
+                text = _LIB.replace('"x")', '"y")')
+                found = self.whole({"lib.py": None, place: text})
+                self.assertEqual(self.uses(found), {"use.py:first uses load"})
+
+    def test_a_method_that_moved_to_another_class(self) -> None:
+        pick = "    def pick(self):\n        return LIMIT\n"
+        for head, gone in (("class Other:\n", " (gone)"), ("class Base:\n", "")):
+            text = _LIB.replace(pick, "").replace("class Store:", head + pick + "\n\nclass Store:")  # fmt: skip
+            if not gone:
+                text = text.replace("class Store:", "class Store(Base):")
+            with self.subTest(head):
+                self.assertIn(
+                    f"lib.py:Store.fetch_all uses Store.pick{gone}",
+                    self.uses(self.whole({"lib.py": text})),
+                )
+
+    def test_definitions_that_come_in_two_or_together(self) -> None:
+        text = (
+            "import sys\n\nA, (B, *C) = 1, (2, 3)\n\nif sys.platform == 'win32':\n"
+            "    def where():\n        return 1\nelse:\n    def where():\n        return 2\n\n\n"
+            "class P:\n    @property\n    def side(self):\n        return 3\n\n"
+            "    @side.setter\n    def side(self, value):\n        pass\n"
+        )
+        self.write("two.py", text)
+        self.write("uses.py", "from two import B, C, P, where\n\n\ndef f(p: P):\n    return where(), p.side\n\n\ndef g():\n    return B, C\n")  # fmt: skip
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "two")
+        for old, wanted in (
+            ("return 1", {"uses.py:f uses where"}),
+            ("return 2", {"uses.py:f uses where"}),
+            ("return 3", {"uses.py:f may use P.side"}),
+            ("(2, 3)", {"uses.py:g uses B", "uses.py:g uses C"}),
+        ):
+            with self.subTest(old):
+                found = self.both_ways((old, old + "+ 1" if old[0] == "r" else "(2, 4)"), name="two.py")  # fmt: skip
+                self.assertEqual(self.uses(found), wanted)
+
+    def test_a_test_in_the_same_change_counts(self) -> None:
+        text = "from lib import load\n\n\ndef test_load():\n    load(1)\n"
+        change = {"lib.py": _LIB.replace('"x")', '"y")')}
+        self.assertEqual(self.whole(change)["untested"], [["lib.py", "load"]])
+        new = {"tests/test_load.py": text, "new.py": "import lib\nlib.load(1)\n"}
+        found = self.whole({**change, **new})
+        self.assertEqual(found["untested"], [])
+        self.assertEqual(self.uses(found), {"use.py:first uses load"})
+
+    def test_an_empty_file_that_gets_code(self) -> None:
+        self.write("empty.py", "")
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "two")
+        self.assertEqual(self.uses(self.whole({"empty.py": "x = 1\n"})), set())
+
+    def test_nothing_is_called_untested_when_not_all_was_read(self) -> None:
+        self.write("lib.py", _LIB.replace('"x")', '"y")'))
+        diff = parse_diff(self.git("diff", "HEAD"))
+        self.assertEqual(as_data(impact(self.root, diff))["cut"], False)
+        diff.cut = True
+        found = as_data(impact(self.root, diff))
+        self.assertEqual((found["cut"], found["untested"]), (True, []))
+        diff.cut = False
+        with unittest.mock.patch("cli.change_impact.MAX_USING_FILES", 0):
+            self.assertTrue(impact(self.root, diff).cut)
+        files, lines, _ = Code().read(self.root, math.inf)
+        read = types.SimpleNamespace(read=lambda *_: (files, lines, False))
+        for code in (None, read):  # the time is up while reading, or after it
+            with unittest.mock.patch("cli.change_impact._MAX_SECONDS", -1):
+                found = impact(self.root, diff, code)  # type: ignore[arg-type]
+            self.assertEqual((found.cut, found.untested, found.uses), (True, [], {}))
+
+    def test_a_deleted_file_whose_lines_are_not_shown(self) -> None:
+        found = impact(self.root, Diff([FileDiff("lib.py", "deleted")]))
+        self.assertIn(("lib.py", "load"), found.touched)
+        self.assertTrue(all(found.touched.values()))
+
+    def test_secrets_in_names_are_masked(self) -> None:
+        key = "ghp_" + "a1B2" * 9
+        self.write("lib.py", f"def {key}():\n    return 1\n")
+        self.write("use.py", f"import lib\n\n\ndef by_{key}():\n    lib.{key}()\n\n\ndef {key}():\n    lib.{key}()\n")  # fmt: skip
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "two")
+        self.write("lib.py", f"def {key}():\n    return 2\n")
+        found = impact(self.root, parse_diff(self.git("diff", "HEAD")))
+        self.assertEqual(len(found.uses["use.py"]), 2)
+        self.assertNotIn("a1B2a1B2a1B2a1B2 uses", "\n".join(as_lines(found)))
+        self.assertNotIn(f'"{key}"', json.dumps(as_data(found)))
 
     def test_code_that_moved_is_found_and_other_code_is_named(self) -> None:
         self.write("lib.py", _LIB.replace('"x")', '"y")'))
@@ -326,9 +548,9 @@ class ImpactTests(unittest.TestCase):
 
     def test_code_is_read_again_only_when_it_changed(self) -> None:
         code = Code()
-        first = code.read(self.root)[0]
+        first = code.read(self.root, math.inf)[0]
         self.write("use.py", "x = 1\n")
-        again = code.read(self.root)[0]
+        again = code.read(self.root, math.inf)[0]
         self.assertIs(first["lib.py"], again["lib.py"])
         self.assertEqual(list(again["use.py"].definitions), ["x"])
 
@@ -373,7 +595,7 @@ class ImpactTests(unittest.TestCase):
         many = 7_500
         for name, text in {
             "one method in many classes": "".join(f"class A{at}:\n def go_on(s): s.go_on()\n" for at in range(many)),
-            "many meanings": "".join(f"from m{at} import f as x\n" for at in range(many)) + "x.y\n" * many,
+            "many meanings": "".join(f"from m{at} import f as x\n" for at in range(many)) + "".join(f"x.a{at}\n" for at in range(many)),
             "long chains": "a" + ".b" * 90 + "\n" + ("a" + ".b" * 900 + "\n") * 100,
             "one function": "def f():\n" + "    f()\n" * (many * 2),
         }.items():  # fmt: skip

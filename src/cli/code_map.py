@@ -18,7 +18,7 @@ from pathlib import Path
 
 import click
 
-from cli.code_links import parse
+from cli.code_scan import parse
 from cli.review import CODE_SUFFIXES, plain
 from integrations.git_diff import (
     DiffError,

@@ -1,7 +1,8 @@
 """What a change can break: which functions it touches, and what uses them.
 
-The change is laid over the code on disk, which can be from before or after it, so a pull request
-needs no checkout. Only Python is followed. Finding nothing does not mean that nothing breaks.
+The files on disk can be from before or after the change, so a pull request needs no checkout: each
+changed file is put together as it was and as it will be, and the two are compared. Who uses what is
+looked up in the code after the change. Only Python is followed. Finding nothing does not mean that nothing breaks.
 """
 
 from __future__ import annotations
@@ -14,7 +15,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from cli.code_links import Definition, FileCode, Links, Symbol, scan
+from cli.code_links import Links, Symbol
+from cli.code_scan import FileCode, Span, scan
 from cli.host.event_log import redact_text
 from integrations.git_diff import Diff, FileDiff, Hunk, checkout_top, git_names
 
@@ -22,10 +24,8 @@ MAX_USING_FILES = 500
 _MAX_CALLS = 20  # for one file
 _MAX_SPOTS = 200  # where a part of the change could belong
 _MAX_FILES = 20_000
-_MAX_SECONDS = 60.0
+_MAX_SECONDS = 50.0  # others wait for up to 60
 _TEST = re.compile(r"(^|[/_.-])(tests?|specs?)([/_.-]|$)", re.IGNORECASE)
-# A function, a class, or a constant at the left edge.
-_DEFINES = re.compile(r"\s*(?:async\s+def|def|class)\s+(\w+)|(\w+)\s*(?::[^=]+)?=(?!=)")
 
 
 @dataclass
@@ -46,7 +46,7 @@ class Code:
     def __init__(self) -> None:
         self._parsed: dict[str, tuple[int, FileCode | None]] = {}
 
-    def read(self, top: Path) -> tuple[dict[str, FileCode], dict[str, list[str]], bool]:
+    def read(self, top: Path, end: float) -> tuple[dict[str, FileCode], dict[str, list[str]], bool]:  # fmt: skip
         """The code and the lines of each file, and if there is more."""
         from cli.code_map import read_texts
 
@@ -56,7 +56,6 @@ class Code:
         python = [name for name in dict.fromkeys(names) if name.lower().endswith(".py")]
         parsed: dict[str, tuple[int, FileCode | None]] = {}
         lines: dict[str, list[str]] = {}
-        end = time.monotonic() + _MAX_SECONDS
         for path, text in read_texts(top, python[:_MAX_FILES], end):
             if text is None:
                 cut = True
@@ -70,32 +69,65 @@ class Code:
         return files, lines, cut or len(python) > _MAX_FILES
 
 
+@dataclass
+class _Change:
+    """One file before and after the change, with the text of each definition."""
+
+    old: str
+    new: str
+    before: FileCode
+    after: FileCode
+    was: dict[str, str]
+    now: dict[str, str]
+
+    def gone(self) -> set[Symbol]:
+        """The names that others could use or import, and that are no longer there."""
+        before = {*self.before.definitions, *self.before.imports}
+        if self.old == self.new:
+            before -= {*self.after.definitions, *self.after.imports}
+        # Of a class that is gone, the class is enough.
+        return {
+            (self.old, name)
+            for name in before
+            if "." not in name
+            or (self.old == self.new and name.split(".")[0] in self.after.definitions)
+        }
+
+    def written(self) -> set[Symbol]:
+        return {(self.new, name) for name in self.after.definitions.keys() - self.before.definitions.keys()}  # fmt: skip
+
+
 def impact(root: Path, diff: Diff, code: Code | None = None) -> Impact:
     """What the change touches in the project on disk, and what uses that. Raises DiffError."""
-    files, lines, cut = (code or Code()).read(checkout_top(root))
+    end = time.monotonic() + _MAX_SECONDS
+    files, lines, cut = (code or Code()).read(checkout_top(root), end)
     found = Impact(cut=cut or diff.cut)
-    for file in diff.files:
-        _lay_over(file, files, lines, found)
-    links = Links(files)
-    tested = links.reached_from(
-        (path, who)
-        for path in files
-        if is_test(path)
-        for who in ("", *files[path].definitions)
-    )
-    found.untested = [
-        symbol
-        for symbol, gone in found.touched.items()
-        if not (gone or symbol in tested or is_test(symbol[0]))
+    changes = [
+        change
+        for file in diff.files
+        if (change := _lay_over(file, files, lines, found)) is not None
     ]
+    gone = {symbol for change in changes for symbol in change.gone()}
+    links = Links(files, gone, end)
+    importers = links.importers_of(gone)
+    found.touched = _touched(changes, links, {*links.users, *importers})
+    # What the change itself writes is in the diff already, unless it uses what is gone.
+    new_files = {file.path for file in diff.files if file.status == "added"}
+    written = {symbol for change in changes for symbol in change.written()}
+    written |= found.touched.keys()
     near: set[Symbol] = set()
     uses: dict[str, list[tuple[str, Symbol, bool]]] = defaultdict(list)
-    for symbol in found.touched:
-        for (path, who), sure in links.users_of(symbol).items():
-            if (path, who) not in found.touched:
-                uses[path].append((who, symbol, sure))
-                if who and not is_test(path):
-                    near.add((path, who))
+    for symbol, is_gone in found.touched.items():
+        users = links.users_of(symbol)
+        using = {path for path, _ in users}
+        more = importers.get(symbol, {}).items() if is_gone else ()
+        users.update({user: sure for user, sure in more if user[0] not in using})
+        for (path, who), sure in users.items():
+            if not is_gone and ((path, who) in written or path in new_files):
+                continue
+            uses[path].append((who, symbol, sure))
+            if who and not is_test(path):
+                near.add((path, who))
     for path in sorted(uses)[:MAX_USING_FILES]:
         found.uses[path] = sorted(
             uses[path], key=lambda use: (not use[2], use[0], use[1])
@@ -108,8 +140,24 @@ def impact(root: Path, diff: Diff, code: Code | None = None) -> Impact:
         if not is_test(path)
     }
     found.far = sorted(far - set(uses) - changed)[:MAX_USING_FILES]
-    found.cut = found.cut or len(uses) > MAX_USING_FILES
+    found.cut = found.cut or links.cut or len(uses) > MAX_USING_FILES
+    if not found.cut:  # else a test could be in what is missing
+        found.untested = _untested(found, files, links)
     return found
+
+
+def _untested(found: Impact, files: dict[str, FileCode], links: Links) -> list[Symbol]:
+    tested = links.reached_from(
+        (path, who)
+        for path in files
+        if is_test(path)
+        for who in ("", *files[path].definitions)
+    )
+    return [
+        symbol
+        for symbol, gone in found.touched.items()
+        if not (gone or symbol in tested or is_test(symbol[0]))
+    ]
 
 
 def python_part(diff: Diff) -> Diff:
@@ -127,142 +175,108 @@ def is_test(path: str) -> bool:
     return bool(_TEST.search(path))
 
 
-def _lay_over(file: FileDiff, files: dict[str, FileCode], lines: dict[str, list[str]], found: Impact) -> None:  # fmt: skip
-    """Notes what one file of the change touches. What the change removes stays in files, so that
-    those who still use it are found."""
+def _lay_over(file: FileDiff, files: dict[str, FileCode], lines: dict[str, list[str]], found: Impact) -> _Change | None:  # fmt: skip
+    """Puts one file as it is after the change into files, and tells it from the one before."""
+    if not _is_python(file):
+        return None
+    old = file.old_path if file.status == "renamed" else file.path
+    here = file.path if file.path in lines else old
+    before, after, fits = _both(file, lines.get(here))
     if file.status == "added":
-        return  # nothing used it before
-    path = file.path if file.path in lines else file.old_path
-    if path in files and path in lines:
-        touched, missed = _touched(file, files[path], lines[path])
-        found.touched.update({(path, name): gone for name, gone in touched.items()})
-        files[path] = _with_removed(files[path], touched)
-        if missed:
-            found.unplaced.append(path)
-    elif path in lines:
-        found.unplaced.append(path)
-    gone: FileCode | None = None
-    old = file.old_path or file.path
-    if not old.lower().endswith(".py"):
-        return
-    if file.status == "renamed":
-        gone = files.get(old) or files.get(file.path)
-    elif file.status == "deleted" and path not in lines:
-        removed = [
-            line.text for hunk in file.hunks for line in hunk.lines if line.kind == "-"
-        ]
-        gone = scan("\n".join(removed))
-    if gone is not None:
-        names = [name for name in gone.definitions if "." not in name]
-        files.setdefault(old, FileCode({name: Definition(0, 0, 0) for name in names}))
-        found.touched.update({(old, name): True for name in names})
-
-
-def _with_removed(code: FileCode, touched: dict[str, bool]) -> FileCode:
-    """The code as if what was removed were still there, so that its users are found."""
-    gone = {
-        name: Definition(0, 0, 0) for name in touched if name not in code.definitions
-    }
-    if not gone:
-        return code
-    return FileCode({**code.definitions, **gone}, code.imports, code.stars, code.uses)
+        before, after, fits = [], lines.get(here, after), True
+    elif file.status == "deleted":
+        after = []
+    was, now = scan("\n".join(before)), scan("\n".join(after))
+    if not fits or was is None or now is None:
+        found.unplaced.append(file.path)
+    if was is None or now is None or (here not in lines and not fits):
+        return None
+    files.pop(old, None)
+    lines.pop(old, None)
+    if file.status != "deleted":
+        files[file.path], lines[file.path] = now, after
+    return _Change(old, file.path, was, now, _texts(was, before), _texts(now, after))
 
 
 def _touched(
-    file: FileDiff, code: FileCode, lines: list[str]
-) -> tuple[dict[str, bool], bool]:
-    """The definitions that a change touches (True: it removes them), and if a part of the change
-    was not found in the file."""
-    touched: dict[str, bool] = {}
-    missed = False
-    names: dict[str, set[str]] = {
-        "+": set(),
-        "-": set(),
-    }  # defined in the lines of each side
-    for hunk in file.hunks:
-        for line in hunk.lines:
-            if line.kind != " " and (match := _DEFINES.match(line.text)):
-                names[line.kind].add(match[1] or match[2])
-    written, lost = names["+"] - names["-"], names["-"] - names["+"]
-    owners = _owners(code, len(lines))
+    changes: list[_Change], links: Links, used: set[Symbol]
+) -> dict[Symbol, bool]:
+    """The definitions that the change touches (True: it removes them), and what a file only
+    passed on, when that is used."""
+    touched: dict[Symbol, bool] = {}
+    now = {
+        (change.new, name): text
+        for change in changes
+        for name, text in change.now.items()
+    }
+    for change in changes:
+        for name, text in change.was.items():
+            if now.get((change.new, name), text) != text:
+                touched[change.new, name] = False
+        for symbol in sorted(change.gone()):
+            name = symbol[1]
+            if "." in name:  # a class can still have it from another one
+                touched[symbol] = not change.after.classes.get(name.split(".")[0])
+            elif name in change.was or symbol in used:
+                touched[symbol] = True
+        for name in change.was.keys() - change.after.definitions.keys():
+            # It moved, and is passed on under the old name.
+            if change.old == change.new and name in change.after.imports:
+                touched[change.new, name] = False  # users can end here: another package
+            for symbol in links.origins((change.old, name)) if "." not in name else ():
+                if links.has(symbol) and now.get(symbol, change.was[name]) != change.was[name]:  # fmt: skip
+                    touched[symbol] = False
+                if links.has(symbol):
+                    touched.pop((change.old, name), None)
+    return touched
+
+
+def _texts(code: FileCode, lines: list[str]) -> dict[str, str]:
+    """The text of each definition without empty lines. A class is without its methods."""
+    in_method = bytearray(len(lines) + 2)
+    for name, spans in code.definitions.items():
+        for start, end in spans if "." in name else ():
+            in_method[start : end + 1] = b"\1" * len(in_method[start : end + 1])
+    known: dict[tuple[Span, bool], str] = {}  # many names can share a statement
+
+    def text(span: Span, is_class: bool) -> str:
+        if (span, is_class) not in known:
+            known[span, is_class] = "\n".join(
+                lines[at - 1].rstrip()
+                for at in range(span[0], min(span[1], len(lines)) + 1)
+                if lines[at - 1].strip() and not (is_class and in_method[at])
+            )
+        return known[span, is_class]
+
+    return {
+        name: "\n".join(text(span, name in code.classes) for span in spans)
+        for name, spans in code.definitions.items()
+    }
+
+
+def _both(file: FileDiff, lines: list[str] | None) -> tuple[list[str], list[str], bool]:
+    """The lines before and after the change, and if every part of it was found in the file."""
+    if lines is None:  # it is not here, so there is only what the change shows
+        whole = [line for hunk in file.hunks for line in hunk.lines]
+        sides = [[line.text for line in whole if line.kind == kind] for kind in "-+"]
+        # An empty file counts as not here. The change then shows all of the other side.
+        all_shown = not all(sides) and len(whole) == len(sides[0] + sides[1])
+        return sides[0], sides[1], all_shown
     spots: dict[str, list[int]] = defaultdict(list)
     for at, text in enumerate(lines):
         spots[text].append(at)
-    # (side, definition), when its def or class line is a changed one.
-    heads: set[tuple[str, str]] = set()
-    for hunk in file.hunks:
-        placed = _place(hunk, lines, spots)
-        if placed is None:
-            missed = True
+    placed = [(_place(hunk, lines, spots), hunk) for hunk in file.hunks]
+    fits = all(place is not None for place, _ in placed)
+    before, after, done = [], [], 0
+    for place, hunk in sorted(((place, hunk) for place, hunk in placed if place), key=lambda item: item[0]):  # fmt: skip
+        at, count = place
+        if at < done:
+            fits = False
             continue
-        own, shift = placed
-        here = _start(hunk, own) + shift - 1  # the line of the file that was reached
-        here = max(0, min(here, len(lines)))
-        decorated = False  # the other side has a decorator here
-        # The indent of a definition that only the other side has.
-        skipping: int | None = None
-        for line in hunk.lines:
-            number = line.new if own == "+" else line.old
-            if number is not None:
-                here = max(0, min(number + shift, len(lines)))
-                skipping = None
-                name = owners[here]
-                if decorated and name and code.definitions[name].start == here:
-                    touched.setdefault(name, False)
-                decorated = False
-                if line.kind == own and line.text.strip() and name:
-                    touched.setdefault(name, False)
-                    if _DEFINES.match(line.text):
-                        heads.add((own, name))
-                continue
-            if not line.text.strip():
-                continue
-            indent = len(line.text) - len(line.text.lstrip())
-            if skipping is not None and indent > skipping:
-                continue
-            skipping = None
-            above = here
-            while above and not lines[above - 1].strip():
-                above -= 1
-            around = _around(code, owners[above], above, indent)
-            in_function = bool(around) and code.definitions[around].kind != "class"
-            if not in_function:
-                match = _DEFINES.match(line.text)
-                word = match and (match[1] or match[2])
-                if word and own == "+" and word in lost:
-                    name = f"{around}.{word}" if around else word
-                    if name not in code.definitions and name not in code.imports:
-                        touched[name] = True
-                if match or line.text.lstrip().startswith("@"):
-                    skipping, decorated = indent, not match
-                    continue
-            if around:
-                touched.setdefault(around, False)
-    for own, name in heads:
-        last = name.rpartition(".")[2]
-        if own == "+" and last in written:
-            touched.pop(name, None)  # it is new, so nothing used it before
-        elif own == "-" and last in lost:
-            touched[name] = True
-    return touched, missed
-
-
-def _owners(code: FileCode, count: int) -> list[str]:
-    """The innermost definition at each line, from line 1 on; "" for none."""
-    owners = [""] * (count + 1)
-    for name, place in sorted(code.definitions.items(), key=lambda item: (item[1].start, "." in item[0])):  # fmt: skip
-        for at in range(max(place.start, 1), min(place.end, count) + 1):
-            owners[at] = name
-    return owners
-
-
-def _around(code: FileCode, name: str, here: int, indent: int) -> str:
-    """What a line with this indent would stand in, when it came after line here."""
-    while name and here == (place := code.definitions[name]).end:
-        if place.kind != "value" and indent > place.indent:
-            break
-        name = name.rpartition(".")[0]
-    return name
+        before += lines[done:at] + [line.text for line in hunk.lines if line.kind != "+"]  # fmt: skip
+        after += lines[done:at] + [line.text for line in hunk.lines if line.kind != "-"]
+        done = at + count
+    return before + lines[done:], after + lines[done:], fits
 
 
 def _start(hunk: Hunk, own: str) -> int:
@@ -275,9 +289,9 @@ def _start(hunk: Hunk, own: str) -> int:
 
 def _place(
     hunk: Hunk, lines: list[str], spots: dict[str, list[int]]
-) -> tuple[str, int] | None:
-    """Which side of a hunk the file holds ("+" after the change, "-" before it), and by how many
-    lines it moved. None: neither."""
+) -> tuple[int, int] | None:
+    """Where the file holds a hunk, as it is after the change or before it: the first line, from 0
+    on, and how many. None: neither."""
     sides = {
         own: [line.text for line in hunk.lines if line.kind in (" ", own)]
         for own in "+-"
@@ -285,9 +299,9 @@ def _place(
     # The longer side first: it can hold the other one, never the other way round.
     order = sorted(sides.items(), key=lambda item: -len(item[1]))
     for own, side in order:
-        at = _start(hunk, own) - 1
+        at = max(0, _start(hunk, own) - 1)
         if side and lines[at : at + len(side)] == side:
-            return own, 0
+            return at, len(side)
     for own, side in order:
         if len(side) < 3:
             continue  # so few lines stand in many places
@@ -299,7 +313,7 @@ def _place(
         ]
         if found and side[rare].strip():
             first = _start(hunk, own) - 1
-            return own, min((at - first for at in found), key=abs)
+            return min(found, key=lambda at: abs(at - first)), len(side)
     return None
 
 

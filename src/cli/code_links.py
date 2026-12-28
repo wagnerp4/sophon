@@ -1,25 +1,24 @@
 """Which function uses which, in the Python files of a project.
 
-The code is only parsed, never run or imported, so some uses stay unseen: names put together at run
-time, and methods of objects whose class the text does not show. A method that only one class has is
-taken to be meant wherever its name stands, and marked as not sure.
+Some uses stay unseen: names put together at run time, and methods of objects whose class the text
+does not show. A method that only one class has is taken to be meant wherever its name stands, and
+marked as not sure.
 """
 
 from __future__ import annotations
 
-import ast
-import warnings
+import math
+import time
 from collections import defaultdict
-from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, field
+from collections.abc import Iterable
 from pathlib import Path
 
-MAX_PARSED_CHARS = 300_000  # Python needs minutes and gigabytes for some larger files
+from cli.code_scan import FileCode, Import
+
 _MAX_HOPS = 6  # how often a name may be passed on from file to file
-_MAX_WORDS = 8  # of a.b.c...
+_MAX_VISITS = 200  # files that are asked for one name
 _MAX_MEANINGS = 5  # of one imported name
 _MAX_OWNERS = 20  # classes with a method of the same name
-_FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 # Methods that every string, list, file and so on has say nothing about whose they are.
 _COMMON = frozenset(
     name
@@ -43,200 +42,54 @@ Symbol = tuple[
 ]  # the file, and the function, "Class.method", class or constant in it
 
 
-@dataclass(frozen=True)
-class Definition:
-    start: int
-    end: int
-    indent: int
-    kind: str = "value"  # or "function" or "class"
-
-
-@dataclass
-class FileCode:
-    """What one file defines, imports and uses. Knows nothing about other files."""
-
-    definitions: dict[str, Definition] = field(default_factory=dict)
-    # What a name in this file stands for: (dots before the module, module, name in it or "").
-    imports: dict[str, set[tuple[int, str, str]]] = field(default_factory=dict)
-    stars: list[tuple[int, str]] = field(default_factory=list)
-    # (who uses it, the words of a.b.c). The first word is "" for an object nothing is known of.
-    uses: set[tuple[str, tuple[str, ...]]] = field(default_factory=set)
-
-
-def parse(text: str) -> ast.Module | None:
-    """The tree of a Python file, or None when this Python version cannot read it."""
-    if len(text) > MAX_PARSED_CHARS:
-        return None
-    try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")  # about the code that is read, not Sophon's
-            return ast.parse(text)
-    except (SyntaxError, ValueError, RecursionError, MemoryError):
-        return None
-
-
-def scan(text: str) -> FileCode | None:
-    """What a file defines and uses. None: it cannot be parsed."""
-    tree = parse(text)
-    if tree is None:
-        return None
-    code = FileCode()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for name in node.names:
-                word = name.asname or name.name.split(".")[0]
-                module = name.name if name.asname else word
-                code.imports.setdefault(word, set()).add((0, module, ""))
-        elif isinstance(node, ast.ImportFrom):
-            for name in node.names:
-                if name.name == "*":
-                    code.stars.append((node.level, node.module or ""))
-                else:
-                    found = (node.level, node.module or "", name.name)
-                    code.imports.setdefault(name.asname or name.name, set()).add(found)
-    for node in _statements(tree.body):
-        _define(code, node)
-    return code
-
-
-def _statements(body: list[ast.stmt]) -> Iterator[ast.stmt]:
-    """The statements of a file or class, also those under an if, try or with."""
-    waiting = list(reversed(body))
-    while waiting:
-        node = waiting.pop()
-        yield node
-        if isinstance(node, (ast.If, ast.Try, ast.TryStar, ast.With)):
-            inner = [
-                *node.body,
-                *getattr(node, "orelse", []),
-                *getattr(node, "finalbody", []),
-            ]
-            for handler in getattr(node, "handlers", []):
-                inner += handler.body
-            waiting += reversed(inner)
-
-
-def _define(code: FileCode, node: ast.stmt) -> None:
-    if isinstance(node, _FUNCTIONS):
-        code.definitions[node.name] = _place(node)
-        _use(code, node.name, [node], node)
-    elif isinstance(node, ast.ClassDef):
-        code.definitions[node.name] = _place(node)
-        _use(code, node.name, [*node.bases, *node.keywords, *node.decorator_list])
-        for part in _statements(node.body):
-            if isinstance(part, _FUNCTIONS):
-                name = f"{node.name}.{part.name}"
-                code.definitions[name] = _place(part)
-                _use(code, name, [part], part, owner=node.name)
-            else:
-                _use(code, node.name, _heads(part))
-    else:
-        targets = (
-            node.targets
-            if isinstance(node, ast.Assign)
-            else [getattr(node, "target", None)]
-        )
-        names = [target.id for target in targets if isinstance(target, ast.Name)]
-        for name in names:
-            code.definitions.setdefault(name, _place(node))
-        _use(code, names[0] if names else "", _heads(node))
-
-
-def _heads(node: ast.stmt) -> list[ast.AST]:
-    """The statement without those inside it, which are looked at one by one."""
-    if isinstance(node, ast.If):
-        return [node.test]
-    if isinstance(node, ast.With):
-        return list(node.items)
-    if isinstance(node, (ast.Try, ast.TryStar)):
-        return [handler.type for handler in node.handlers if handler.type]
-    return [node]
-
-
-def _place(node: ast.stmt) -> Definition:
-    first = min(
-        [node.lineno, *(at.lineno for at in getattr(node, "decorator_list", []))]
-    )
-    kind = "class" if isinstance(node, ast.ClassDef) else "value"
-    if isinstance(node, _FUNCTIONS):
-        kind = "function"
-    return Definition(first, node.end_lineno or node.lineno, node.col_offset, kind)
-
-
-def _use(
-    code: FileCode,
-    who: str,
-    nodes: Iterable[ast.AST],
-    function: ast.FunctionDef | ast.AsyncFunctionDef | None = None,
-    owner: str = "",
-) -> None:
-    local, me = _own_names(function, code) if function else (set(), "")
-    for root in nodes:
-        inner: set[int] = set()  # the a.b in a.b.c
-        for node in ast.walk(root):
-            if id(node) in inner:
-                continue
-            words: list[str] = []
-            while isinstance(node, ast.Attribute):
-                words.append(node.attr)
-                node = node.value
-                inner.add(id(node))
-            if isinstance(node, ast.Name):
-                words.append(node.id)
-            elif words:
-                words.append("")
-            else:
-                continue
-            words = words[: -_MAX_WORDS - 1 : -1]
-            if owner and words[0] == me and len(words) > 1:
-                words[0:1] = [owner]
-            elif words[0] in local:
-                words[0] = ""
-            if len(words) > 1 or words[0]:
-                code.uses.add((who, tuple(words)))
-
-
-def _own_names(
-    function: ast.FunctionDef | ast.AsyncFunctionDef, code: FileCode
-) -> tuple[set[str], str]:
-    """The names that mean something else inside this function, and what it calls its object."""
-    names: set[str] = set()
-    shared: set[str] = set()
-    for node in ast.walk(function):
-        if isinstance(node, ast.arg):
-            names.add(node.arg)
-        elif isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
-            names.add(node.id)
-        elif isinstance(node, ast.Global):
-            shared.update(node.names)
-    first = [*function.args.posonlyargs, *function.args.args][:1]
-    me = first[0].arg if first and first[0].arg in ("self", "cls") else ""
-    return names - shared - {name for name in names if name in code.imports}, me
-
-
 class Links:
-    """Who uses what across files. users[symbol] = {who uses it: is that sure}."""
+    """Who uses what across files. users[symbol] = {who uses it: is that sure}.
 
-    def __init__(self, files: dict[str, FileCode]) -> None:
-        self.files = files
+    gone: what is no longer there. It is found only where nothing else has the name. After the
+    time `end` the rest is left out, and cut is set."""
+
+    def __init__(
+        self,
+        files: dict[str, FileCode],
+        gone: Iterable[Symbol] = (),
+        end: float = math.inf,
+    ) -> None:
+        self.cut = False
+        self._end = end
+        self._gone: dict[str, set[str]] = defaultdict(set)
+        for path, name in gone:
+            self._gone[path].add(name)
+        self.files = {**{path: FileCode() for path in self._gone}, **files}
         self.users: dict[Symbol, dict[Symbol, bool]] = defaultdict(dict)
-        self._folders = {"/".join(path.split("/")[:at]) for path in files for at in range(path.count("/") + 1)}  # fmt: skip
+        # Where a module can be: first what is there, then what was.
+        self._places = [
+            (set(paths), {"/".join(path.split("/")[:at]) for path in paths for at in range(path.count("/") + 1)})
+            for paths in (files, self._gone.keys() - files.keys())
+        ]  # fmt: skip
         self._roots = self._find_roots()
         self._methods: dict[str, list[Symbol]] = defaultdict(list)
-        for path, code in files.items():
-            for name in code.definitions:
+        for path, code in self.files.items():
+            for name in {**code.definitions, **dict.fromkeys(self._gone.get(path, ()))}:
                 if "." in name:
                     self._methods[name.split(".")[1]].append((path, name))
         self._modules: dict[tuple[str, int, str], str | None] = {}
+        self._origins: dict[Symbol, list[Symbol]] = {}
+        self._meant: dict[tuple[str, str, str], tuple[list[tuple[str, str]], bool]] = {}
         for path, code in files.items():
             known = self._classes_in_reach(path)
             for who, words in code.uses:
+                if self._late():
+                    return
                 self._link((path, who), words, known)
+
+    def _late(self) -> bool:
+        self.cut = self.cut or time.monotonic() > self._end
+        return self.cut
 
     def _find_roots(self) -> list[str]:
         """The folders that imports can start from."""
         roots = {"", "src"}
-        for folder in self._folders:
+        for folder in self._places[0][1] | self._places[1][1]:
             if f"{folder}/__init__.py" in self.files:
                 above = folder.rpartition("/")[0]
                 if f"{above}/__init__.py" not in self.files:
@@ -261,98 +114,148 @@ class Links:
             starts = ["/".join(above[: len(above) - dots + 1])]
         else:
             near = [root for root in self._roots if f"{folder}/".startswith(f"{root}/")]
-            starts = [*reversed(near), *self._roots, folder]
-        for start in starts:
-            place = "/".join(part for part in (start, inner) if part)
-            if self._file(place) or place in self._folders:
-                return place
+            starts = [*reversed(near), *self._roots]
+            if f"{folder}/__init__.py" not in self.files:
+                starts.append(folder)  # a script finds what lies next to it
+        for paths, folders in self._places:
+            for start in starts:
+                place = "/".join(part for part in (start, inner) if part)
+                if place in folders or not paths.isdisjoint(_module_files(place)):
+                    return place
         return None
 
     def _file(self, place: str) -> str | None:
-        for path in (f"{place}.py", f"{place}/__init__.py" if place else "__init__.py"):
-            if path in self.files:
-                return path
+        for paths, _ in self._places:
+            for path in _module_files(place):
+                if path in paths:
+                    return path
         return None
+
+    def _is_module(self, place: str) -> bool:
+        return bool(self._file(place)) or any(place in at for _, at in self._places)
 
     def _classes_in_reach(self, path: str) -> set[Symbol]:
         """The classes that a file defines or imports."""
         code = self.files[path]
-        found = {(path, name) for name in code.definitions}
-        for targets in code.imports.values():
-            for dots, module, name in targets:
-                place = self._module(path, dots, module)
-                file = place is not None and self._file(place)
-                if file and name:
-                    found.add(self._origin((file, name)))
+        found = {
+            (path, name) for name in (*code.definitions, *self._gone.get(path, ()))
+        }
+        for names in (code.imports, *code.inner.values()):
+            for targets in names.values():
+                for target in targets:
+                    if self._late():
+                        return found
+                    found.update(self._imported(path, target))
         return found
 
-    def _origin(self, symbol: Symbol) -> Symbol:
-        """Where a name is defined that a file only passes on."""
-        for _ in range(_MAX_HOPS):
-            path, name = symbol
+    def _imported(self, path: str, target: Import) -> list[Symbol]:
+        """Where the name of an import is defined. Nothing for a whole module."""
+        dots, module, name = target
+        place = self._module(path, dots, module) if name else None
+        file = self._file(place) if place is not None else None
+        return self.origins((file, name)) if file else []
+
+    def has(self, symbol: Symbol) -> bool:
+        return symbol[1] in self.files[symbol[0]].definitions
+
+    def _had(self, symbol: Symbol) -> bool:
+        return self.has(symbol) or symbol[1] in self._gone.get(symbol[0], ())
+
+    def origins(self, symbol: Symbol) -> list[Symbol]:
+        """Where a name is defined that a file can only pass on. More than one, when it depends
+        on what is installed. The last place that is known, when it is defined nowhere."""
+        if symbol not in self._origins:
+            self._origins[symbol] = self._find_origins(symbol)
+        return self._origins[symbol]
+
+    def _find_origins(self, symbol: Symbol) -> list[Symbol]:
+        found: list[Symbol] = []
+        was: list[Symbol] = []
+        last = symbol
+        seen: set[Symbol] = set()
+        # (what, over how many files, came through import *)
+        waiting = [(symbol, 0, False)]
+        while waiting and len(seen) < _MAX_VISITS and len(found) < _MAX_MEANINGS:
+            at, hops, by_star = waiting.pop()
+            if at in seen or (by_star and found):
+                continue
+            seen.add(at)
+            path, name = at
             code = self.files[path]
-            if name in code.definitions:
-                break
-            passed = [
+            if self.has(at):
+                found.append(at)
+            elif self._had(at):
+                was.append(at)
+            if hops == _MAX_HOPS:
+                continue
+            named = [
                 (file, inner)
                 for dots, module, inner in sorted(code.imports.get(name, ()))
                 if inner and (place := self._module(path, dots, module)) is not None
                 if (file := self._file(place))
             ]
-            passed += [
-                (file, name)
-                for dots, module in code.stars
-                if (place := self._module(path, dots, module)) is not None
-                if (file := self._file(place)) and name in self.files[file].definitions
-            ]
-            if not passed:
-                break
-            symbol = passed[0]
-        return symbol
+            if named and not by_star:
+                last = named[0]
+            if not self.has(at):
+                for dots, module in reversed(code.stars):
+                    place = self._module(path, dots, module)
+                    if place is not None and (file := self._file(place)):
+                        waiting.append(((file, name), hops + 1, True))
+            waiting += [(target, hops + 1, by_star) for target in reversed(named)]
+        return found or was[:1] or [last]
 
     def _link(self, user: Symbol, words: tuple[str, ...], known: set[Symbol]) -> None:
-        path, code = user[0], self.files[user[0]]
-        first, rest = words[0], words[1:]
-        if first in code.imports:
-            for dots, module, name in sorted(code.imports[first])[:_MAX_MEANINGS]:
-                place = self._module(path, dots, module)
-                if (
-                    place is not None
-                ):  # else another package, whose objects are not ours
-                    self._follow(user, place, (name, *rest) if name else rest, known)
-        elif first in code.definitions:
-            self._reach(user, (path, first), rest, known)
-        elif first:
-            origin = self._origin((path, first))
-            if origin != (path, first):
-                self._reach(user, origin, rest, known)
-        else:
-            self._guess(user, rest, known)
+        path, first, rest = user[0], words[0], words[1:]
+        if not first:
+            return self._guess(user, rest, known)
+        places, count = self._meanings(user, first)
+        near = first in self.files[path].inner.get(user[1], {})
+        own = not near and self._had((path, first))
+        for place, name in places:
+            words = (name, *rest) if name else rest
+            self._follow(user, place, words, known, count + own == 1)
+        if own:
+            self._reach(user, (path, first), rest, known, not count)
+        elif not count:
+            for origin in (origins := self.origins((path, first))):
+                if origin != (path, first):
+                    self._reach(user, origin, rest, known, len(origins) == 1)
 
-    def _follow(
-        self, user: Symbol, place: str, words: tuple[str, ...], known: set[Symbol]
-    ) -> None:
+    def _meanings(self, user: Symbol, first: str) -> tuple[list[tuple[str, str]], int]:
+        """What the imports of a file say that a name stands for: (module, name in it). And how
+        many things that can be, with those from other packages."""
+        path, code = user[0], self.files[user[0]]
+        near = code.inner.get(user[1], {}).get(first)
+        key = (path, user[1] if near else "", first)
+        if key not in self._meant:
+            targets = sorted(near or code.imports.get(first, ()))[:_MAX_MEANINGS]
+            places = [(self._module(path, dots, module), name) for dots, module, name in targets]  # fmt: skip
+            here = dict.fromkeys((place, name) for place, name in places if place is not None)  # fmt: skip
+            others = sum(place is None for place, _ in places)
+            self._meant[key] = (list(here), len(here) + others)
+        return self._meant[key]
+
+    def _follow(self, user: Symbol, place: str, words: tuple[str, ...], known: set[Symbol], sure: bool) -> None:  # fmt: skip
         """Goes from a module to what the words name in it."""
         for at, word in enumerate(words):
             file = self._file(place)
             deeper = f"{place}/{word}" if place else word
-            symbol = self._origin((file, word)) if file else None
-            defined = symbol and symbol[1] in self.files[symbol[0]].definitions
-            if not defined and (self._file(deeper) or deeper in self._folders):
+            symbols = self.origins((file, word)) if file else []
+            if not any(map(self._had, symbols)) and self._is_module(deeper):
                 place = deeper
                 continue
-            if symbol:
-                self._reach(user, symbol, words[at + 1 :], known)
+            for symbol in symbols:
+                self._reach(user, symbol, words[at + 1 :], known, sure and len(symbols) == 1)  # fmt: skip
             return
 
-    def _reach(self, user: Symbol, symbol: Symbol, rest: tuple[str, ...], known: set[Symbol]) -> None:  # fmt: skip
+    def _reach(self, user: Symbol, symbol: Symbol, rest: tuple[str, ...], known: set[Symbol], sure: bool) -> None:  # fmt: skip
         # A method names its class with self all the time; that says nothing.
         if user[0] != symbol[0] or not user[1].startswith(f"{symbol[1]}."):
-            self._add(user, symbol, True)
+            self._add(user, symbol, sure)
         if rest:
             method = (symbol[0], f"{symbol[1]}.{rest[0]}")
-            if method[1] in self.files[method[0]].definitions:
-                self._add(user, method, True)
+            if self._had(method):
+                self._add(user, method, sure)
                 rest = rest[1:]
             self._guess(user, rest, known)
 
@@ -366,8 +269,9 @@ class Links:
                 for path, method in owners
                 if (path, method.split(".")[0]) in known
             ]
-            if not near and len(owners) == 1 and name not in _COMMON:
-                near = list(owners)
+            if not near and name not in _COMMON:
+                there = list(filter(self.has, owners)) or list(owners)
+                near = there if len(there) == 1 else []
             for symbol in near:
                 self._add(user, symbol, False)
 
@@ -375,6 +279,20 @@ class Links:
         if user != symbol:
             users = self.users[symbol]
             users[user] = users.get(user, False) or sure
+
+    def importers_of(self, symbols: set[Symbol]) -> dict[Symbol, dict[Symbol, bool]]:
+        """Who imports them, used or not: an import of something that is gone fails."""
+        found: dict[Symbol, dict[Symbol, bool]] = defaultdict(dict)
+        for path, code in self.files.items():
+            for who, names in (("", code.imports), *code.inner.items()):
+                for targets in names.values():
+                    for target in targets if symbols else ():
+                        if self._late():
+                            return found
+                        for symbol in self._imported(path, target):
+                            if symbol in symbols:
+                                found[symbol][path, who] = True
+        return found
 
     def users_of(self, symbol: Symbol) -> dict[Symbol, bool]:
         """Who uses it. Python calls methods like __init__ itself, for whoever uses the class."""
@@ -404,6 +322,10 @@ class Links:
                     seen.add(symbol)
                     waiting.append(symbol)
         return seen
+
+
+def _module_files(place: str) -> tuple[str, str]:
+    return f"{place}.py", f"{place}/__init__.py" if place else "__init__.py"
 
 
 def _is_called_by_python(name: str) -> bool:
