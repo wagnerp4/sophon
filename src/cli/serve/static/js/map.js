@@ -1,22 +1,20 @@
 // The Map view: the project's code as a city that can be turned. The files to look at first stand
 // beside it. File names can come from strangers, so they go in as text, hidden characters visible.
 
-import { ABOVE, COLORS, MAX_BLOCKS, colorOf, covers, faces, farthestFirst, firstLook, hottest, lens, plan, shade, turned, zoomed } from "./city.js";
+import { COLORS, MAX_BLOCKS, colorOf, firstLook, hottest, plan } from "./city.js";
 import { caveats, changesSummary, drawArcs, litBy, plainPath, reasons, sorted, useQuestion, usesSummary } from "./impact.js";
 import { el, showHidden } from "./render.js";
 import { counts, sourceMenu } from "./review.js";
+import { REST, createStage } from "./stage.js";
 
 const LISTED = 40;
-const GROUND = ["#141922", "#1b212c", "#222a37"];
 const PICKED = "#f3c969";
 const CHANGED = "#eb6834";
 const USES = "#f3c969"; // uses what changed
 const FAR = "#8a7440"; // uses those
 const CHOSEN = "#e8ebf1"; // the picked file while changes are lit, when the other colors are taken
 const MAX_ARCS = 120;
-const REST = "#4a505c"; // files that did not change; seen through, so that no tower hides a change
 const NAMED = 6; // changed files with a name in the city
-const CLICK_PIXELS = 5; // a hand moves a little during a click
 
 const count = (value, word) => `${value.toLocaleString("en")} ${word}${value === 1 ? "" : "s"}`;
 
@@ -58,15 +56,25 @@ export function createMap({ get, ask, open, report }) {
   let seeking = 0; // which search for uses is the latest
   let asking = 0; // which reading of the changes is the latest
   let given = false; // the Review view handed over what it shows
-  let city = null;
-  let look = firstLook();
   let picked = null;
-  let pointed = null;
-  let shapes = []; // what was drawn, for finding the block under the pointer
-  let drag = null;
   let reading = 0; // which reading is the latest
   let loading = false;
-  let queued = false;
+  const town = {
+    city: null, // where each file stands
+    look: firstLook(),
+    district: "/",
+    color: colorFor,
+    outlined: (file) => file === picked && Boolean(changed),
+    lit: (file) => lit.has(file) || used.has(file),
+    anyLit: () => lit.size + used.size > 0,
+    lines,
+    names,
+    about,
+    opens: (file) => lit.has(file),
+    pick: (file) => (lit.has(file) ? open(source, changed, lit.get(file)) : pick(file)),
+    back: () => false,
+  };
+  const stage = createStage({ scene: () => (town.city ? town : null) });
 
   async function load() {
     if (loading) return;
@@ -79,9 +87,9 @@ export function createMap({ get, ask, open, report }) {
       if (turn !== reading) return;
       files = found.files.map(fileFrom);
       [folder, cut] = [found.folder, found.cut];
-      city = files.length ? plan(files, found.name) : null;
+      town.city = files.length ? plan(files, found.name) : null;
       if (!picked?.outside) picked = files.find((file) => file.path === picked?.path) || null;
-      pointed = null;
+      stage.fresh();
       say(files.length ? "" : "There are no code files here.");
       $("map-since").textContent = `Height: commits since ${showHidden(found.since)}`;
       relight();
@@ -140,7 +148,7 @@ export function createMap({ get, ask, open, report }) {
   const changedPaths = () => new Set(changed.files.flatMap((file) => [file.path, file.old_path]));
 
   function relight() {
-    const drawn = city ? city.blocks.map((block) => block.file) : [];
+    const drawn = town.city ? town.city.blocks.map((block) => block.file) : [];
     lit = changed ? litBy(changed.files, drawn, folder) : new Map();
     const place = new Map(drawn.map((file) => [(folder ? `${folder}/` : "") + file.path, file]));
     const uses = impact && !impact.error ? impact : { uses: [], far: [] };
@@ -158,10 +166,11 @@ export function createMap({ get, ask, open, report }) {
   }
 
   function forget() {
-    files = city = picked = pointed = null;
+    files = town.city = picked = null;
+    stage.fresh();
     $("map-sum").textContent = "";
     $("map-files").replaceChildren();
-    $("map-card").hidden = $("map-tip").hidden = true;
+    $("map-card").hidden = true;
   }
 
   function say(text) {
@@ -212,8 +221,8 @@ export function createMap({ get, ask, open, report }) {
     show.append(el("span", "name", `\u200e${showHidden(path)}\u200e`), ...more);
     if (why) show.append(el("span", "why", why));
     show.addEventListener("click", go);
-    for (const type of ["pointerenter", "focus"]) show.addEventListener(type, () => mark(file || null));
-    for (const type of ["pointerleave", "blur"]) show.addEventListener(type, () => mark(null));
+    for (const type of ["pointerenter", "focus"]) show.addEventListener(type, () => stage.mark(file || null));
+    for (const type of ["pointerleave", "blur"]) show.addEventListener(type, () => stage.mark(null));
     row.appendChild(show);
     return row;
   }
@@ -240,12 +249,6 @@ export function createMap({ get, ask, open, report }) {
     ];
   }
 
-  function mark(file) {
-    if (file === pointed) return;
-    pointed = file;
-    draw();
-  }
-
   function pick(file) {
     picked = file;
     for (const row of changed ? [] : $("map-files").children) row.firstChild.setAttribute("aria-pressed", String(row.file === file));
@@ -256,44 +259,7 @@ export function createMap({ get, ask, open, report }) {
       $("map-card-facts").replaceChildren(...[file.outside ? "Not in the city" : facts(file), ...(use ? reasons(use) : [])].map((text) => el("span", "", text)));
       $("map-ask").textContent = use ? "Ask if the change breaks it" : "Ask about this file";
     }
-    draw();
-  }
-
-  function draw() {
-    if (queued) return;
-    queued = true;
-    requestAnimationFrame(() => {
-      queued = false;
-      if (city && $("map-canvas").clientWidth) paint();
-    });
-  }
-
-  function paint() {
-    const canvas = $("map-canvas");
-    const [width, height, ratio] = [canvas.clientWidth, canvas.clientHeight, devicePixelRatio || 1];
-    const [wide, high] = [Math.round(width * ratio), Math.round(height * ratio)];
-    if (canvas.width !== wide || canvas.height !== high) Object.assign(canvas, { width: wide, height: high });
-    const pen = canvas.getContext("2d");
-    pen.setTransform(ratio, 0, 0, ratio, 0, 0);
-    pen.clearRect(0, 0, width, height);
-    pen.lineJoin = "round";
-    pen.lineWidth = 0.6;
-    const at = lens(look, width, height);
-    shapes = [];
-    farthestFirst(city.root, look.yaw, (ground, block) => {
-      if (ground) {
-        const { x, y, w, h } = ground;
-        return fill(pen, [at(x, y), at(x + w, y), at(x + w, y + h), at(x, y + h)], GROUND[Math.min(ground.depth, 2)], "#2b3443");
-      }
-      const color = colorFor(block.file);
-      pen.globalAlpha = color === REST ? 0.35 : 1;
-      const sides = faces(block, look, at);
-      for (const [points, light] of sides) fill(pen, points, light < 1 ? shade(color, light) : color, block.file === pointed || (block.file === picked && changed) ? "#ffffff" : shade(color, light * 0.85));
-      shapes.push([block, sides]);
-      pen.globalAlpha = 1;
-    });
-    if (used.size) arcs(pen, at);
-    labels(pen, at);
+    stage.draw();
   }
 
   function colorFor(file) {
@@ -304,136 +270,32 @@ export function createMap({ get, ask, open, report }) {
   }
 
   // Lines from the files that use changed code to it. One that is chosen or pointed at stands out.
-  function arcs(pen, at) {
-    const top = new Map(city.blocks.map((block) => [block.file, at(block.x + block.w / 2, block.y + block.h / 2, block.tall)]));
+  function lines(pen, over, pointed) {
+    if (!used.size) return;
     const place = new Map([...lit].map(([file, index]) => [changed.files[index].path, file]));
     for (const [file, index] of lit) if (changed.files[index].old_path) place.set(changed.files[index].old_path, file);
-    const lines = [...used].flatMap(([file, use]) => [...new Set(use.calls.map((call) => place.get(call[2])))].filter(Boolean).map((to) => [file, to]));
-    const own = lines.filter(([file, to]) => [file, to].includes(pointed) || file === picked);
-    const shown = own.length ? own : lines.slice(0, MAX_ARCS);
-    drawArcs(pen, USES, own.length > 0, shown.map(([from, to]) => [top.get(from), top.get(to)]));
+    const all = [...used].flatMap(([file, use]) => [...new Set(use.calls.map((call) => place.get(call[2])))].filter(Boolean).map((to) => [file, to]));
+    const own = all.filter(([file, to]) => [file, to].includes(pointed) || file === picked);
+    const shown = own.length ? own : all.slice(0, MAX_ARCS);
+    drawArcs(pen, USES, own.length > 0, shown.map(([from, to]) => [over(from), over(to)]));
   }
 
-  function fill(pen, points, color, line) {
-    pen.beginPath();
-    for (const point of points) pen.lineTo(...point);
-    pen.closePath();
-    pen.fillStyle = color;
-    pen.fill();
-    pen.strokeStyle = line;
-    pen.stroke();
-  }
-
-  function labels(pen, at) {
-    const over = (block) => at(block.x + block.w / 2, block.y + block.h / 2, block.tall);
-    const blocks = new Map(city.blocks.map((block) => [block.file, block]));
+  // The files with a name over them: [file, name, color, how far above], the most telling first.
+  function names(pointed) {
     const size = ([, at]) => changed.files[at].added + changed.files[at].removed;
     const first = changed
-      ? [...lit].filter(([file]) => blocks.has(file)).sort((a, b) => size(b) - size(a)).slice(0, NAMED).map(([file]) => file)
+      ? [...lit].sort((a, b) => size(b) - size(a)).slice(0, NAMED).map(([file]) => file)
       : hottest(files).slice(0, 3).filter((file) => file.commits);
-    const named = [pointed && (lit.has(pointed) || used.has(pointed)) ? pointed : null, picked, ...first, ...[...used].filter(([, use]) => !use.test).slice(0, NAMED).map(([file]) => file)].filter((file) => blocks.has(file));
-    const names = [...new Set(named)].map((file) => {
-      const [x, y] = over(blocks.get(file));
-      // A changed block can be small, so its name stands above it and not on it.
-      return [file.path.split("/").pop(), [x, changed ? y - 20 : y], lit.has(file) ? "#ffb38f" : used.has(file) || !changed ? PICKED : CHOSEN];
-    });
-    const top = city.grounds.filter((ground) => ground.depth === 1).sort((a, b) => b.w * b.h - a.w * a.h).slice(0, 14);
-    names.push(...top.map((ground) => [`${ground.name}/`, at(ground.x + ground.w / 2, ground.y + ground.h / 2), "#e8ebf1"]));
-    pen.font = `600 12px ${getComputedStyle(document.body).fontFamily}`;
-    pen.textAlign = "center";
-    pen.textBaseline = "middle";
-    const taken = [];
-    for (const [name, [x, y], color] of names) {
-      const shown = showHidden(name);
-      const text = shown.length > 28 ? `${shown.slice(0, 27)}…` : shown;
-      const half = pen.measureText(text).width / 2 + 6;
-      if (taken.some(([ox, oy, other]) => Math.abs(x - ox) < half + other && Math.abs(y - oy) < 20)) continue;
-      taken.push([x, y, half]);
-      pen.fillStyle = "#0b0d11d0";
-      pen.fillRect(x - half, y - 10, 2 * half, 20);
-      pen.fillStyle = color;
-      pen.fillText(text, x, y);
-    }
+    const named = [pointed && town.lit(pointed) ? pointed : null, picked, ...first, ...[...used].filter(([, use]) => !use.test).slice(0, NAMED).map(([file]) => file)].filter(Boolean);
+    // A changed block can be small, so its name stands above it and not on it.
+    return [...new Set(named)].map((file) => [file, file.path.split("/").pop(), lit.has(file) ? "#ffb38f" : used.has(file) || !changed ? PICKED : CHOSEN, changed ? 20 : 0]);
   }
 
-  function under(event) {
-    let front = null;
-    for (let at = shapes.length - 1; at >= 0; at -= 1) {
-      const [{ file }, sides] = shapes[at];
-      const bright = lit.has(file) || used.has(file);
-      if ((front && !bright) || !sides.some(([points]) => covers(points, event.offsetX, event.offsetY))) continue;
-      if ((!lit.size && !used.size) || bright) return file;
-      front = file; // what is lit shows through it, so look for one behind it
-    }
-    return front;
-  }
-
-  function point(event) {
-    const file = event && city ? under(event) : null;
-    const tip = $("map-tip");
-    tip.hidden = !file;
-    $("map-canvas").style.cursor = lit.has(file) ? "pointer" : "";
-    if (file) {
-      const change = changed?.files[lit.get(file)];
-      const lines = change ? [`+${change.added} −${change.removed}. Click for the diff.`] : used.has(file) ? reasons(used.get(file)) : far.has(file) ? ["Uses a file that uses what changed."] : [];
-      const more = lines.map((text) => el("span", "", text));
-      tip.replaceChildren(el("strong", "", showHidden(file.path)), el("span", "", facts(file)), ...more);
-      const canvas = $("map-canvas");
-      tip.style.left = `${Math.max(8, Math.min(event.offsetX + 14, canvas.clientWidth - tip.offsetWidth - 8))}px`;
-      tip.style.top = `${Math.max(8, Math.min(event.offsetY + 16, canvas.clientHeight - tip.offsetHeight - 8))}px`;
-    }
-    mark(file);
-  }
-
-  function change(next) {
-    look = next;
-    $("map-above").setAttribute("aria-pressed", String(look.pitch === ABOVE));
-    point(null);
-    draw();
-  }
-
-  function key(event) {
-    const step = { ArrowLeft: [0.15, 0], ArrowRight: [-0.15, 0], ArrowUp: [0, 0.1], ArrowDown: [0, -0.1] }[event.key];
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
-    if (step) change(turned(look, ...step));
-    else if (event.key === "+" || event.key === "=") change(zoomed(look, 1.25));
-    else if (event.key === "-") change(zoomed(look, 0.8));
-    else return;
-    event.preventDefault();
-  }
-
-  function listen(canvas) {
-    canvas.addEventListener("pointerdown", (event) => {
-      if (event.button !== 0) return;
-      drag = { x: event.clientX, y: event.clientY, moved: 0 };
-      canvas.setPointerCapture(event.pointerId);
-    });
-    canvas.addEventListener("pointermove", (event) => {
-      if (!drag) return point(event);
-      const [dx, dy] = [event.clientX - drag.x, event.clientY - drag.y];
-      drag = { x: event.clientX, y: event.clientY, moved: drag.moved + Math.abs(dx) + Math.abs(dy) };
-      if (drag.moved < CLICK_PIXELS) return;
-      if (event.shiftKey) change({ ...look, x: look.x + dx, y: look.y + dy });
-      else change(turned(look, -dx * 0.008, dy * 0.006));
-    });
-    canvas.addEventListener("pointerup", (event) => {
-      const click = drag && drag.moved < CLICK_PIXELS;
-      drag = null;
-      const file = click && city ? under(event) : null;
-      if (lit.has(file)) open(source, changed, lit.get(file));
-      else if (click && city) pick(file);
-    });
-    canvas.addEventListener("pointercancel", () => {
-      drag = null;
-    });
-    canvas.addEventListener("pointerleave", () => point(null));
-    canvas.addEventListener("wheel", (event) => {
-      event.preventDefault();
-      const pixels = event.deltaY * (event.deltaMode ? 16 : 1);
-      const [x, y] = [event.offsetX - canvas.clientWidth / 2, event.offsetY - canvas.clientHeight / 2];
-      change(zoomed(look, Math.exp(-Math.max(-100, Math.min(100, pixels)) * 0.004), x, y));
-    }, { passive: false });
-    canvas.addEventListener("keydown", key);
+  // What stands beside the pointer.
+  function about(file) {
+    const change = changed?.files[lit.get(file)];
+    const more = change ? [`+${change.added} −${change.removed}. Click for the diff.`] : used.has(file) ? reasons(used.get(file)) : far.has(file) ? ["Uses a file that uses what changed."] : [];
+    return [showHidden(file.path), facts(file), ...more];
   }
 
   // Another project: nothing of the last one stays.
@@ -442,7 +304,7 @@ export function createMap({ get, ask, open, report }) {
       asking += 1;
       light("", null);
       forget();
-      look = firstLook();
+      town.look = firstLook();
       loading = false; // the next reading makes an answer about the other project too late
     }
     if (root) project = root;
@@ -450,14 +312,11 @@ export function createMap({ get, ask, open, report }) {
 
   return {
     start() {
-      listen($("map-canvas"));
+      stage.start();
       $("map-source").addEventListener("click", () => {
         const none = { value: "", label: "No changes", detail: "Color shows the complexity.", current: !wanted };
         sourceMenu({ button: $("map-source"), title: "Which changes light up", current: wanted, first: [none], get, choose: readChanges, report });
       });
-      $("map-above").addEventListener("click", () => change(look.pitch === ABOVE ? firstLook() : { ...firstLook(), yaw: 0, pitch: ABOVE }));
-      $("map-in").addEventListener("click", () => change(zoomed(look, 1.4)));
-      $("map-out").addEventListener("click", () => change(zoomed(look, 1 / 1.4)));
       $("map-reload").addEventListener("click", () => {
         load();
         if (wanted) readChanges(wanted);
@@ -471,7 +330,6 @@ export function createMap({ get, ask, open, report }) {
         step.style.background = color;
         return step;
       }));
-      new ResizeObserver(draw).observe($("map-canvas"));
     },
     // Lights up changes that were read already, for the next time the view opens.
     give(root, next, data) {
@@ -486,7 +344,7 @@ export function createMap({ get, ask, open, report }) {
       if (wanted && !given && !(wanted === source && source.startsWith("pr:"))) readChanges(wanted);
       given = false;
       if (!files) load();
-      else draw();
+      else stage.draw();
     },
   };
 }
