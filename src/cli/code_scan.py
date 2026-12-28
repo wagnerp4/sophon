@@ -20,9 +20,8 @@ class FileCode:
 
     # A name can be defined more than once: for each system, or as a property and its setter.
     definitions: dict[str, list[Span]] = field(default_factory=dict)
-    classes: dict[str, bool] = field(
-        default_factory=dict
-    )  # name -> has it base classes
+    # Name -> the words of each base class, () for one that is not a plain name.
+    classes: dict[str, set[tuple[str, ...]]] = field(default_factory=dict)
     fields: set[str] = field(default_factory=set)  # "Class.name" for its values
     imports: dict[str, set[Import]] = field(default_factory=dict)
     # Imports inside a function or class count only there.
@@ -91,7 +90,7 @@ def _define(code: FileCode, node: ast.stmt) -> Iterator[_Part]:
         yield _Part(node.name, [node], own_scope=True)
     elif isinstance(node, ast.ClassDef):
         code.definitions.setdefault(node.name, []).append(_span(node))
-        code.classes[node.name] = bool(node.bases) or code.classes.get(node.name, False)
+        code.classes.setdefault(node.name, set()).update(map(_base, node.bases))
         yield _Part(node.name, [*node.bases, *node.keywords, *node.decorator_list])
         for part in _statements(node.body):
             if isinstance(part, _FUNCTIONS):
@@ -106,6 +105,16 @@ def _define(code: FileCode, node: ast.stmt) -> Iterator[_Part]:
         for name in names:
             code.definitions.setdefault(name, []).append(_span(node))
         yield _Part(names[0] if names else "", _heads(node))
+
+
+def _base(node: ast.AST) -> tuple[str, ...]:
+    if isinstance(node, ast.Subscript):  # Base[int]
+        node = node.value
+    words: list[str] = []
+    while isinstance(node, ast.Attribute):
+        words.append(node.attr)
+        node = node.value
+    return (node.id, *reversed(words)) if isinstance(node, ast.Name) else ()
 
 
 def _targets(node: ast.stmt) -> list[str]:

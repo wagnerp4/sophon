@@ -81,7 +81,7 @@ class _Change:
     was: dict[str, str]
     now: dict[str, str]
 
-    def gone(self) -> set[Symbol]:
+    def gone(self, files: dict[str, FileCode]) -> set[Symbol]:
         """The names that others could use or import, and that are no longer there."""
         before = {*self.before.definitions, *self.before.imports}
         if self.old == self.new:
@@ -92,7 +92,28 @@ class _Change:
             for name in before
             if "." not in name
             or (self.old == self.new and name.split(".")[0] in self.after.definitions)
+            if name in self.before.definitions or not self._is_own_file(name, files)
         }
+
+    def _is_own_file(self, name: str, files: dict[str, FileCode]) -> bool:
+        """If a package only imported a file of its own, which others can still import from it."""
+        folder, _, start = self.old.rpartition("/")
+        package = folder.replace("/", ".")
+        return (
+            start == "__init__.py"
+            and all(
+                inner == name
+                and (
+                    (dots, module) == (1, "")
+                    or (not dots and f".{package}".endswith(f".{module}"))
+                )
+                for dots, module, inner in self.before.imports[name]
+            )
+            and any(
+                path == f"{folder}/{name}.py" or path.startswith(f"{folder}/{name}/")
+                for path in files
+            )
+        )
 
     def written(self) -> set[Symbol]:
         return {(self.new, name) for name in self.after.definitions.keys() - self.before.definitions.keys()}  # fmt: skip
@@ -110,10 +131,11 @@ def impact(root: Path, diff: Diff, code: Code | None = None) -> Impact:
             break
         if (change := _lay_over(file, files, lines, found)) is not None:
             changes.append(change)
-    gone = {symbol for change in changes for symbol in change.gone()}
+    gone_from = [change.gone(files) for change in changes]
+    gone = set().union(*gone_from)
     links = Links(files, gone, end)
-    importers = links.importers_of(links.gone)
-    found.touched = _touched(changes, links, {*links.users, *importers})
+    importers = links.importers_of(gone)
+    found.touched = _touched(changes, gone_from, links, {*links.users, *importers})
     # What the change itself writes is in the diff already, unless it uses what is gone.
     new_files = {file.path for file in diff.files if file.status == "added"}
     written = {symbol for change in changes for symbol in change.written()}
@@ -202,7 +224,10 @@ def _lay_over(file: FileDiff, files: dict[str, FileCode], lines: dict[str, list[
 
 
 def _touched(
-    changes: list[_Change], links: Links, used: set[Symbol]
+    changes: list[_Change],
+    gone_from: list[set[Symbol]],
+    links: Links,
+    used: set[Symbol],
 ) -> dict[Symbol, bool]:
     """The definitions that the change touches (True: it removes them), and what a file only
     passed on, when that is used."""
@@ -212,13 +237,13 @@ def _touched(
         for change in changes
         for name, text in change.now.items()
     }
-    for change in changes:
+    for change, gone in zip(changes, gone_from, strict=True):
         for name, text in change.was.items():
             if now.get((change.new, name), text) != text:
                 touched[change.new, name] = False
-        for symbol in sorted(change.gone() & links.gone):
+        for symbol in sorted(gone):
             if (symbol[1] in change.was and change.old == change.new) or symbol in used:
-                touched[symbol] = not _still_there(change, symbol[1])  # fmt: skip
+                touched[symbol] = not _still_there(change, symbol[1], links)
         for name in change.was.keys() - change.after.definitions.keys():
             # It moved, and is passed on under the old name.
             if change.old == change.new and name in change.after.imports:
@@ -236,15 +261,19 @@ def _touched(
     return touched
 
 
-def _still_there(change: _Change, name: str) -> bool:
+def _still_there(change: _Change, name: str, links: Links) -> bool:
     """If a name can still be used, though the file does not define or import it any more."""
-    owner, dot, _ = name.rpartition(".")
-    return (
-        name in change.after.fields
-        or f"{owner}{dot}__getattr__" in change.after.definitions
-        or bool(change.after.classes.get(owner))  # from the class it is based on
-        or hasattr(builtins, name)
-    )
+    owner, _, method = name.rpartition(".")
+    if owner:
+        return (
+            name in change.after.fields
+            or f"{owner}.__getattr__" in change.after.definitions
+            or links.may_inherit((change.new, owner), method)
+        )
+    if name not in change.was and hasattr(builtins, name):
+        return True
+    named = re.compile(rf"""(['"]){re.escape(name)}\1""")
+    return "__getattr__" in change.now and any(map(named.search, change.now.values()))
 
 
 def _texts(code: FileCode, lines: list[str]) -> dict[str, str]:

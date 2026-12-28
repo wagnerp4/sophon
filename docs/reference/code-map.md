@@ -32,6 +32,7 @@ At most 20,000 files are read, for a minute at most, and the picture draws the 3
 - **uses / may use.** `may use` marks a method called on an object whose class the text does not show. It is counted when only one class of the project has a method of that name, or when the file imports the class. It also marks a name that can come from more than one place, such as an import with a fallback.
 - **Removed or renamed** functions and files are named with whoever still uses or imports them after the change.
 - **No test leads to it** means that no test uses the changed code, directly or through other functions, as far as the code shows. Tests in the same change count. It is left out when not all code was read.
+- **Moved code** is followed when the old file still imports it. A method that a class loses while the class moves to another file is not noticed.
 - **Not seen:** other languages, files that Python cannot parse, names put together at run time, and many calls through objects. An empty list does not mean that nothing breaks.
 
 The picture in the [README](../../README.md) comes from this command, run in the Sophon folder:

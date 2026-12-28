@@ -184,6 +184,9 @@ class LinkTests(unittest.TestCase):
         found = links(scripts__json=dumps, scripts__a=use)
         self.assertEqual(found["scripts/json:dumps"], {"scripts/a:f"})
 
+    def test_a_file_that_is_not_known(self) -> None:
+        self.assertEqual(Links({}).origins(("x.py", "f")), [("x.py", "f")])
+
     def test_what_is_gone_is_found_only_where_nothing_else_has_the_name(self) -> None:
         use = scan("from lib import load\ndef f(): return load()\n")
         core = scan("def load(): pass\n")
@@ -451,7 +454,16 @@ class ImpactTests(unittest.TestCase):
         for name, text in files.items():
             self.write(name.replace("__", "/") + ".py", text)
         self.git("add", "-A")
-        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "more")
+        self.git(
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "more",
+        )
 
     def test_a_file_that_a_package_no_longer_imports_is_not_gone(self) -> None:
         self.commit(
@@ -459,7 +471,11 @@ class ImpactTests(unittest.TestCase):
             tests__test_core="from pkg import core\nimport pkg.core\n\n\ndef test_load():\n    core.load()\n    pkg.core.load()\n",
         )  # fmt: skip
         start, core = "pkg/__init__.py", "def load():\n    return 2\n"
-        for text in ("from . import core\n", "core = 1\n"):
+        self.commit(pkg__folder__a="def far():\n    return 1\n", more="from pkg import folder\nfrom pkg.folder import a\n")  # fmt: skip
+        self.write(start, "from . import folder\n")
+        self.commit()
+        self.assertEqual(self.uses(self.whole({start: ""})), set())
+        for text in ("from . import core\n", "from pkg import core\n"):
             with self.subTest(text):
                 self.write(start, text)
                 self.commit()
@@ -468,6 +484,46 @@ class ImpactTests(unittest.TestCase):
                 found = self.whole({start: "", "pkg/core.py": core})
                 self.assertEqual(self.uses(found), {"tests/test_core.py:test_load uses load"})  # fmt: skip
                 self.assertEqual(found["untested"], [])
+
+    def test_a_function_with_the_name_of_its_file(self) -> None:
+        load, start = "def load():\n    return 1\n", "pkg/__init__.py"
+        self.commit(
+            pkg__load=load, u="from pkg import load\n\n\ndef f():\n    load()\n"
+        )
+        for text in ("from .load import load\n", load):
+            for after in ("", None):
+                with self.subTest(text=text, after=after):
+                    self.write(start, text)
+                    self.commit()
+                    found = self.whole({start: after})
+                    self.assertEqual(self.uses(found), {"u.py:f uses load (gone)"})
+
+    def test_a_method_that_no_base_class_has_is_gone(self) -> None:
+        self.commit(
+            base="class Base:\n    kept = 1\n    def held(self):\n        return 1\n",
+            u="from s import S\n\n\ndef g():\n    return S.size, S.held, S.kept\n",
+        )
+        body = "    a = 1\n" + "".join(f"    def {name}(self):\n        return 1\n" for name in ("size", "held", "kept"))  # fmt: skip
+        every = {f"u.py:g uses S.{name}" for name in ("size", "held", "kept")}
+        for head, inherited in (
+            ("import abc\nclass S(abc.ABC):\n", set()),
+            ("from base import Base\nclass S(Base[int]):\n", {"held", "kept"}),
+            ("import base\nclass M(base.Base): pass\nclass S(M):\n", {"held", "kept"}),
+            ("from elsewhere import B\nclass S(B):\n", {"size", "held", "kept"}),
+            ("class S(make()):\n", {"size", "held", "kept"}),
+        ):
+            with self.subTest(head):
+                self.write("s.py", head + body)
+                self.commit()
+                used = self.uses(self.whole({"s.py": head + "    a = 1\n"}))
+                wanted = {use if use.split(".")[-1] in inherited else f"{use} (gone)" for use in every}  # fmt: skip
+                self.assertEqual(used, wanted)
+
+    def test_a_removed_function_with_a_name_that_python_has(self) -> None:
+        self.commit(m="def open():\n    return 1\n", u="from m import open\n")
+        self.assertEqual(self.uses(self.whole({"m.py": ""})), {"u.py: uses open (gone)"})  # fmt: skip
+        lazy = "def __getattr__(name):\n    return 1\n"
+        self.assertEqual(self.uses(self.whole({"m.py": lazy})), {"u.py: uses open (gone)"})  # fmt: skip
 
     def test_what_can_still_be_used_is_not_called_gone(self) -> None:
         size = "    @property\n    def size(self):\n        return 1\n"
@@ -488,7 +544,7 @@ class ImpactTests(unittest.TestCase):
                 self.assertNotIn("gone", str(self.uses(found)))
         for text in (
             "with open('x') as LIMIT:\n    pass\nx = range(3)\n",
-            "def __getattr__(name):\n    return 1\n\n\nx = range(3)\n",
+            "_LATER = {'LIMIT': 1}\n\n\ndef __getattr__(name):\n    return _LATER[name]\n\n\nx = range(3)\n",
         ):
             with self.subTest(text):
                 used = {use for use in self.uses(self.whole({"m.py": text})) if "gone" in use}  # fmt: skip

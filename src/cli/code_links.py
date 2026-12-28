@@ -18,6 +18,9 @@ from cli.code_scan import FileCode, Import
 _MAX_HOPS = 6  # how often a name may be passed on from file to file
 _MAX_VISITS = 200  # files that are asked for one name
 _MAX_MEANINGS = 5  # of one imported name
+_PLAIN = frozenset(
+    {"object", "ABC", "Protocol", "Generic"}
+)  # bases without methods of use
 _MAX_OWNERS = 20  # classes with a method of the same name
 # Methods that every string, list, file and so on has say nothing about whose they are.
 _COMMON = frozenset(
@@ -56,14 +59,8 @@ class Links:
     ) -> None:
         self.cut = False
         self._end = end
-        self.gone = {
-            (path, name)
-            for path, name in gone
-            # A file of the package has the name too.
-            if not (path.endswith("__init__.py") and files.keys() & set(_module_files(path.removesuffix("__init__.py") + name)))
-        }  # fmt: skip
         self._gone: dict[str, set[str]] = defaultdict(set)
-        for path, name in self.gone:
+        for path, name in gone:
             self._gone[path].add(name)
         self.files = {**{path: FileCode() for path in self._gone}, **files}
         self.users: dict[Symbol, dict[Symbol, bool]] = defaultdict(dict)
@@ -172,6 +169,8 @@ class Links:
     def origins(self, symbol: Symbol) -> list[Symbol]:
         """Where a name is defined that a file can only pass on. More than one, when it depends
         on what is installed. The last place that is known, when it is defined nowhere."""
+        if symbol[0] not in self.files:
+            return [symbol]
         if symbol not in self._origins:
             self._origins[symbol] = self._find_origins(symbol)
         return self._origins[symbol]
@@ -253,16 +252,57 @@ class Links:
 
     def _follow(self, user: Symbol, place: str, words: tuple[str, ...], known: set[Symbol], sure: bool) -> None:  # fmt: skip
         """Goes from a module to what the words name in it."""
+        symbols, rest, was = self._walk(place, words)
+        for symbol in symbols:
+            self._reach(user, symbol, rest, known, sure and len(symbols) == 1)
+        for symbol in was:
+            self._add(user, symbol, sure)
+
+    def _walk(
+        self, place: str, words: tuple[str, ...]
+    ) -> tuple[list[Symbol], tuple[str, ...], list[Symbol]]:
+        """What the words name, seen from a module, and the words after that. Then the names on the
+        way that are gone, where a file of a package has the same name."""
+        was: list[Symbol] = []
         for at, word in enumerate(words):
             file = self._file(place)
             deeper = f"{place}/{word}" if place else word
             symbols = self.origins((file, word)) if file else []
-            if not any(map(self._had, symbols)) and self._is_module(deeper):
+            if not any(map(self.has, symbols)) and self._is_module(deeper):
+                was += filter(self._had, symbols)
                 place = deeper
                 continue
-            for symbol in symbols:
-                self._reach(user, symbol, words[at + 1 :], known, sure and len(symbols) == 1)  # fmt: skip
-            return
+            return symbols, words[at + 1 :], was
+        return [], (), was
+
+    def may_inherit(self, owner: Symbol, name: str, hops: int = 0) -> bool:
+        """If a class can have this from the classes it is based on. True for one from elsewhere."""
+        path, _ = owner
+        for words in self.files[path].classes.get(owner[1], ()):
+            if words and words[-1] in _PLAIN:
+                continue
+            if self.late():
+                return True
+            bases = [(path, words[0])] if words and self.has((path, words[0])) else []
+            for place, inner in (
+                self._meanings((path, ""), words[0])[0] if words else ()
+            ):
+                bases += self._walk(place, (inner, *words[1:]) if inner else words[1:])[
+                    0
+                ]
+            if not bases or hops == _MAX_HOPS:
+                return True
+            for base in bases:
+                code = self.files[base[0]]
+                own = f"{base[1]}.{name}"
+                if (
+                    base[1] not in code.classes
+                    or own in code.definitions
+                    or own in code.fields
+                    or self.may_inherit(base, name, hops + 1)
+                ):
+                    return True
+        return False
 
     def _reach(self, user: Symbol, symbol: Symbol, rest: tuple[str, ...], known: set[Symbol], sure: bool) -> None:  # fmt: skip
         # A method names its class with self all the time; that says nothing.
