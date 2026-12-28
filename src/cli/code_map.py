@@ -308,6 +308,9 @@ def map_command(
 
         if svg is not None:
             raise click.ClickException("--svg draws files, not --folders")
+        given = click.get_current_context().get_parameter_source("since")
+        if given is not None and given.name != "DEFAULT":
+            raise click.ClickException("--since counts commits, which --folders does not")
         try:
             return show_folders(folder, change, limit, as_json)
         except DiffError as exc:

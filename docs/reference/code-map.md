@@ -33,8 +33,8 @@ At most 20,000 files are read, for a minute at most, and the picture draws the 3
 - **Which folder.** The one you name. At the top of a checkout Sophon goes down as long as one folder holds 80% of the files, so it shows what lies in `src` and not `src` itself. Name a folder in it to see further down.
 - **A use** is a function, class or file that uses a function, class or constant of another file, as described [below](#what-a-change-can-break). It belongs to the folder where the two paths part: `src/cli/chat.py` using `src/backend/hf/load.py` is `cli -> backend` in `src`. Files that lie in the folder itself are one row, `(files here)`.
 - **Against the way.** Folders that use each other, directly or through others, are lined up so that few uses go backwards; those that do are listed, each with an example. Whether one is a mistake is for you to judge: a base class beside the folders that use it can be fine.
-- **New.** A use between two folders is new when no other use went that way before. It is named when it closes a circle. A folder that is only renamed brings nothing new.
-- **Left out:** tests, other languages, and uses that are not sure. When not all code could be read, no use is called new, and Sophon says so.
+- **New.** A use between two folders is new when no other use went that way before. When a change brings a circle, the uses that close it are named. Code that only moves or gets another name keeps the circles it was in. When folders become one, uses that were there can close a circle; then the weakest is named.
+- **Left out:** tests, other languages, uses that are not sure, and imports of a name that the file does not use itself, so a circle of such imports is not seen. Files that cannot be parsed are named, because uses in them are missing. When the project is too large to be read in time, no use is called new, and Sophon says so.
 - `--json` prints everything: `units` with their `layer` from the top, `arrows` with `count`, `against`, `new` and up to five `places` (file, who, file it uses, what), and `new_against` for the whole project.
 
 ## Inside a file

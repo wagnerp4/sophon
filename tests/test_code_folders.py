@@ -17,17 +17,11 @@ _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from cli import code_folders
-from cli.code_folders import (
-    HERE,
-    Folders,
-    _line_up,
-    _order,
-    as_data,
-    as_lines,
-    look_at_folders,
-)
+from cli import code_folders, folder_links
+from cli.code_folders import HERE, Folders, as_data, as_lines, look_at_folders
+from cli.code_links import Links
 from cli.code_map import map_command
+from cli.folder_links import _circles, _closing, _inside, _line_up, order
 from integrations.git_diff import Diff, DiffError, uncommitted
 
 
@@ -163,8 +157,10 @@ class ChangeTest(Project):
         found = self.change()
         self.assertEqual(self.pairs(found, new=True), {("tool", "app")})
         self.assertEqual((found.new_against, found.compared), ([], True))
-        with unittest.mock.patch.object(code_folders, "MAX_UNITS", 1):
-            self.assertEqual(self.change().new_against, [])
+
+    def test_another_use_the_same_way_is_not_new(self) -> None:
+        self.write("src/store/disk.py", "from base.text import cut\n\n\ndef save(value):\n    return cut(value)\n")  # fmt: skip
+        self.assertEqual(self.pairs(self.change(), new=True), set())
 
     def test_the_new_use_is_blamed_also_when_it_is_the_stronger_one(self) -> None:
         self.write("src/app/main.py", "from store.disk import save\n\n\ndef main():\n    save(1)\n")  # fmt: skip
@@ -172,7 +168,7 @@ class ChangeTest(Project):
         self.write("src/base/more.py", "from app.main import main\n\n\ndef a():\n    main()\n\n\ndef b():\n    main()\n\n\ndef c():\n    main()\n")  # fmt: skip
         found = self.change()
         self.assertEqual(self.new(found), [("src", "base", "app")])
-        self.assertIn(("base", "app"), self.pairs(found, against=True))
+        self.assertEqual(self.pairs(found, against=True), {("base", "app")})
 
     def test_one_more_use_of_a_known_way_is_not_new(self) -> None:
         self.write("src/base/more.py", "from app.main import main\n\nmain()\n")
@@ -186,8 +182,8 @@ class ChangeTest(Project):
         self.write("src/one/a.py", "from two.b import f, g\n\n\ndef h():\n    f()\n    g()\n")  # fmt: skip
         self.write("src/two/b.py", "def f():\n    from one.a import h\n    h()\n\n\ndef g():\n    pass\n")  # fmt: skip
         self.assertEqual(self.new(self.change()), [("src", "two", "one")])
-        with unittest.mock.patch.object(code_folders, "MAX_UNITS", 1):
-            self.assertEqual(len(self.new(self.change())), 2)
+        with unittest.mock.patch.object(folder_links, "MAX_UNITS", 1):
+            self.assertEqual(self.new(self.change()), [("src", "two", "one")])
 
     def test_a_renamed_folder_brings_nothing_new(self) -> None:
         self.write("src/base/more.py", "from app.main import main\n\nmain()\n")
@@ -237,6 +233,19 @@ class ChangeTest(Project):
         found = look_at_folders(self.root, None, diff)
         self.assertEqual((found.unplaced, found.new_against), (["src/base/text.py"], []))  # fmt: skip
 
+    def test_when_the_time_is_up_nothing_is_called_new(self) -> None:
+        self.write("src/base/more.py", "from app.main import main\n\nmain()\n")
+        diff = uncommitted(self.root)
+
+        def closing(_arrows: object, _old: object, fresh: set, links: Links) -> set:
+            links.cut = True
+            return fresh
+
+        with unittest.mock.patch.object(folder_links, "_closing", closing):
+            found = look_at_folders(self.root, None, diff)
+        self.assertEqual((found.new_against, found.compared, found.cut), ([], False, True))  # fmt: skip
+        self.assertFalse(self.pairs(found, new=True))
+
     def test_when_not_all_was_read_nothing_is_called_new(self) -> None:
         self.write("src/base/more.py", "from app.main import main\n\nmain()\n")
         diff = uncommitted(self.root)
@@ -246,10 +255,161 @@ class ChangeTest(Project):
         self.assertIn("not all code could be read", "\n".join(as_lines(found, 20, True)))  # fmt: skip
 
 
+class MoveTest(Project):
+    """base uses app a little, and app uses base: a circle that every move leaves as it is."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.write("src/base/more.py", "from app.main import main\n\n\ndef more():\n    main()\n")  # fmt: skip
+        self.write("src/base/sub/low.py", "from app.main import main\n\n\ndef low():\n    main()\n")  # fmt: skip
+        self.write("src/base/z.py", "from app.main import main\n\n\ndef z():\n    main()\n")  # fmt: skip
+        self.write("src/app/use.py", "from base.z import z\n\nz()\n")
+        self.commit()
+
+    def move(self, moves: dict[str, str], imports: dict[str, str]) -> None:
+        for old, new in moves.items():
+            (self.root / new).parent.mkdir(parents=True, exist_ok=True)
+            self.git("mv", old, new)
+        for file in self.root.rglob("*.py"):
+            text = file.read_text(encoding="utf-8")
+            for old, new in imports.items():
+                text = text.replace(f"from {old}", f"from {new}")
+            file.write_text(text, encoding="utf-8")
+
+    def test_moves_bring_nothing_new(self) -> None:
+        for moves, imports in (
+            ({"src/base": "src/core"}, {"base.": "core."}),
+            ({"src/base": "src/lib/base"}, {"base.": "lib.base."}),
+            ({"src/app": "app", "src/base": "base", "src/store": "store"}, {}),
+            ({"src": "pkg/src"}, {}),
+            ({"src/base": "src/core", "src/core/z.py": "src/store/z.py"}, {"base.z": "store.z", "base.": "core."}),
+            ({"src/base": "src/core", "src/core/z.py": "src/zoo/z.py"}, {"base.z": "zoo.z", "base.": "core."}),
+            ({"src/base/sub": "src/y", "src/base": "src/core"}, {"base.": "core."}),
+        ):  # fmt: skip
+            for staged in (True, False):
+                with self.subTest(moves=moves, staged=staged):
+                    self.move(moves, imports)
+                    if (
+                        not staged
+                    ):  # then git sees files that are gone and others that are new
+                        self.git("reset", "-q")
+                    found = self.change()
+                    self.assertTrue(found.compared)
+                    self.assertEqual(self.new(found), [])
+                    self.assertTrue(self.pairs(found, against=True))
+                    self.assertFalse(self.pairs(found, against=True, new=True))
+                    self.git("reset", "-q", "--hard")
+                    self.git("clean", "-qfd")
+
+    def test_a_script_that_defines_nothing_is_known_by_its_name(self) -> None:
+        self.write("src/low/run.py", "from app.main import main\n\nmain()\n")
+        self.write("src/low/v.py", "def v():\n    pass\n")
+        self.write("src/app/v.py", "from low.v import v\n\nv()\n")
+        self.commit()
+        self.move({"src/low": "src/deep"}, {"low.": "deep."})
+        self.git("reset", "-q")
+        self.assertEqual(self.new(self.change()), [])
+
+    def test_folders_that_become_one_can_make_a_circle(self) -> None:
+        self.write("src/a/x.py", "def x():\n    pass\n")
+        self.write("src/b/y.py", "from top.t import t\n\n\ndef a():\n    t()\n\n\ndef b():\n    t()\n\n\ndef c():\n    t()\n")  # fmt: skip
+        self.write("src/top/t.py", "from a.x import x\n\n\ndef t():\n    x()\n\n\ndef u():\n    x()\n")  # fmt: skip
+        self.commit()
+        for into, wanted in (("c", ("top", "c")), ("a", ("a", "top"))):
+            for staged in (True, False):
+                moves = {"src/b/y.py": f"src/{into}/y.py"} | ({"src/a/x.py": "src/c/x.py"} if into == "c" else {})  # fmt: skip
+                self.move(moves, {"a.x": f"{into}.x"})
+                if not staged:
+                    self.git("reset", "-q")
+                (named,) = self.new(self.change())
+                self.assertEqual(named[1:], wanted)
+                self.git("reset", "-q", "--hard")
+                self.git("clean", "-qfd")
+
+    def test_a_circle_of_new_uses_whose_weakest_was_there(self) -> None:
+        self.write("src/one/a.py", "from two.b import b\n\n\ndef a():\n    b()\n")
+        self.write("src/two/b.py", "def b():\n    pass\n")
+        self.commit()
+        many = "".join(f"\n\ndef f{at}():\n    {{0}}()\n" for at in range(5))
+        self.write("src/two/b.py", "from mid.m import f1 as go\n\n\ndef b():\n    pass\n" + many.format("go"))  # fmt: skip
+        self.write("src/mid/m.py", "from one.a import a\n" + many.format("a"))
+        (named,) = self.new(self.change())
+        self.assertIn(named, [("src", "two", "mid"), ("src", "mid", "one")])
+
+    def test_what_was_not_sure_before_is_not_new(self) -> None:
+        self.write("src/low/t.py", "try:\n    from app.fast import go\nexcept ImportError:\n    from app.slow import go\n\n\ndef t():\n    go()\n")  # fmt: skip
+        self.write("src/app/slow.py", "def go():\n    pass\n")
+        self.write("src/app/fast.py", "def go():\n    pass\n")
+        self.write("src/app/t.py", "from low.t import t\n\nt()\n")
+        self.commit()
+        self.write("src/low/t.py", "from app.slow import go\n\n\ndef t():\n    go()\n")  # fmt: skip
+        found = self.change()
+        self.assertEqual(self.new(found), [])
+        self.assertNotIn(("low", "app"), self.pairs(found, new=True))
+
+    def test_a_file_that_the_change_breaks(self) -> None:
+        self.write("src/low/m.py", "from app.main import main\n\nmain()\n")
+        self.write("src/low/v.py", "def v():\n    pass\n")
+        self.write("src/app/v.py", "from low.v import v\n\nv()\n")
+        self.commit()
+        self.write("src/low/m.py", "from app.main import main\n\nmain((\n")
+        self.write("src/low/n.py", "from app.main import main\n\nmain()\n")
+        found = self.change()
+        self.assertEqual((self.new(found), found.unplaced), ([], ["src/low/m.py"]))
+        self.assertIn("in what could be followed", "\n".join(as_lines(found, 20, True)))  # fmt: skip
+
+    def test_a_text_that_becomes_python(self) -> None:
+        self.write("src/low/v.py", "def v():\n    pass\n")
+        self.write("src/app/v.py", "from low.v import v\n\nv()\n")
+        self.write("src/low/x.py.txt", "from app.main import main\n\nmain()\n")
+        self.commit()
+        self.git("mv", "src/low/x.py.txt", "src/low/x.py")
+        diff = uncommitted(self.root)
+        self.assertEqual(self.new(look_at_folders(self.root, None, diff)), [("src", "low", "app")])  # fmt: skip
+        self.git("reset", "-q", "--hard")
+        found = look_at_folders(self.root, None, diff)
+        self.assertEqual((self.new(found), found.unplaced), ([], ["src/low/x.py"]))
+
+
 class OrderTest(unittest.TestCase):
     @staticmethod
     def arrows(counts: dict[tuple[str, str], int]) -> dict:
         return {pair: [("", "", "", "")] * count for pair, count in counts.items()}
+
+    def test_circles(self) -> None:
+        """Beside asking for each pair of units if they reach each other."""
+        chance = random.Random(4)
+        for _ in range(400):
+            names = "abcdefg"[: chance.randint(1, 7)]
+            pairs = {(a, b) for a in names for b in names if a != b and chance.random() < 0.25}  # fmt: skip
+            reach = set(pairs)
+            for mid in names:
+                reach |= {(a, b) for a in names for b in names if (a, mid) in reach and (mid, b) in reach}  # fmt: skip
+            wanted = {pair for pair in pairs if pair[::-1] in reach}
+            self.assertEqual(_inside(_circles(pairs), pairs), wanted)
+
+    def test_no_new_circle_is_left_out_and_no_old_one_named(self) -> None:
+        chance = random.Random(6)
+        links = unittest.mock.Mock(late=lambda: False)
+        made = 0
+        for _ in range(6000):
+            names = "abcdef"
+            pairs = [(a, b) for a in names for b in names if a != b]
+            before = {pair for pair in pairs if chance.random() < 0.12}
+            after = {pair for pair in sorted(before) if chance.random() < 0.9} | {pair for pair in pairs if chance.random() < 0.08}  # fmt: skip
+            old = _inside(_circles(before), before) & after
+            counts = self.arrows({pair: chance.randint(1, 9) for pair in sorted(after)})
+            named = _closing(counts, old, after - before, links)
+            new = _inside(_circles(after), after) - old
+            self.assertLessEqual(named, new)
+            self.assertEqual(bool(named), bool(new))
+            self.assertLessEqual(_inside(_circles(after - named), after - named), old)
+            if new & (
+                after - before
+            ):  # what was there is named only for want of others
+                self.assertTrue(named & (after - before))
+            made += bool(new)
+        self.assertGreater(made, 300)
 
     def test_few_uses_go_backwards(self) -> None:
         """Beside the best order of all, which a small project allows to try."""
@@ -265,7 +425,7 @@ class OrderTest(unittest.TestCase):
                 place = {name: at for at, name in enumerate(line)}
                 return sum(count for (a, b), count in counts.items() if place[a] > place[b])  # fmt: skip
 
-            off += cost(_line_up(list(names), self.arrows(counts))) - min(map(cost, permutations(names)))  # fmt: skip
+            off += cost(_line_up(list(names), counts)) - min(map(cost, permutations(names)))  # fmt: skip
         self.assertLess(off, 60)
 
     def test_layers_fit_the_arrows(self) -> None:
@@ -273,7 +433,7 @@ class OrderTest(unittest.TestCase):
         for _ in range(300):
             names = [str(at) for at in range(chance.randint(1, 9))]
             counts = {(a, b): chance.randint(1, 9) for a in names for b in names if a != b and chance.random() < 0.3}  # fmt: skip
-            against, layers = _order(names, self.arrows(counts))
+            against, layers = order(names, self.arrows(counts))
             self.assertEqual(layers.keys(), set(names))
             for user, used in counts:
                 self.assertNotEqual((user, used) in against, layers[user] < layers[used])  # fmt: skip
@@ -307,6 +467,7 @@ class OutputTest(Project):
         file = str(self.root / "src/app/main.py")
         self.assertIn("needs a folder", CliRunner().invoke(map_command, [file, "--folders"]).output)  # fmt: skip
         self.assertEqual(self.cli("--folders", "--change", "nonsense")[0], 1)
+        self.assertIn("--since counts commits", self.cli("--folders", "--since", "2026-01-01")[1])  # fmt: skip
 
     def test_names_from_strangers(self) -> None:
         secret = "ghp_" + "a1B2" * 9
