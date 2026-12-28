@@ -174,7 +174,8 @@ def impact(root: Path, diff: Diff, code: Code | None = None) -> Impact:
                 near.add((path, who))
     for path in sorted(uses)[:MAX_USING_FILES]:
         found.uses[path] = sorted(
-            uses[path], key=lambda use: (not use[2], use[0], use[1])
+            uses[path],
+            key=lambda use: (not found.touched[use[1]], not use[2], use[0], use[1]),
         )
     far: set[str] = set()
     told = {}

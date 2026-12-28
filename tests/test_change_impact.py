@@ -25,7 +25,14 @@ from cli.change_impact import Code, as_data, as_lines, impact
 from cli.code_links import Links
 from cli.code_scan import scan
 from cli.serve.engine import ChatSessionEngine
-from integrations.git_diff import Diff, FileDiff, Hunk, Line, parse_diff
+from integrations.git_diff import (
+    Diff,
+    FileDiff,
+    Hunk,
+    Line,
+    parse_diff,
+    uncommitted,
+)
 
 _LIB = """import os
 
@@ -362,6 +369,16 @@ class ImpactTests(unittest.TestCase):
         self.assertEqual(
             self.uses(found), {"lib.py:Store.fetch_all uses Store.pick (gone)"}
         )
+
+    def test_what_uses_removed_code_comes_first(self) -> None:
+        self.write("use.py", "from lib import load, save\n\ndef a():\n    load(1)\n\ndef z():\n    save(1)\n")  # fmt: skip
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "two")
+        self.write("lib.py", _LIB.replace("return text", "return [text]").replace("def save", "def store"))  # fmt: skip
+        calls = as_data(impact(self.root, uncommitted(self.root)))["uses"]
+        calls = next(use["calls"] for use in calls if use["path"] == "use.py")
+        self.assertEqual([(call[1], call[4]) for call in calls][-1], ("load", False))
+        self.assertEqual(calls[0][1:2] + calls[0][4:], ["save", True])
 
     def test_a_removed_constant_and_a_new_file(self) -> None:
         found = self.both_ways(("LIMIT = 3\n", ""))
