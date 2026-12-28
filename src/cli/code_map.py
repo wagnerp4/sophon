@@ -266,7 +266,12 @@ def _bar(value: int, most: int) -> str:
 )
 @click.option(
     "--change",
-    help="With a file: mark what changed (changes, branch, or pr:NUMBER).",
+    help="With a file or --folders: mark what changed (changes, branch, or pr:NUMBER).",
+)
+@click.option(
+    "--folders",
+    is_flag=True,
+    help="Show which folders use which, and what goes against the others.",
 )
 def map_command(
     folder: Path,
@@ -275,10 +280,12 @@ def map_command(
     as_json: bool,
     svg: Path | None,
     change: str | None,
+    folders: bool,
 ) -> None:
     """Show where the code in a folder is large, complex and changed often.
 
     For a Python file: its functions, and how many places in the project use each one.
+    With --folders: which folders use which. With --change too: which of those uses are new.
 
     With --svg every file is a block: its ground is the lines, its height the commits, and its
     color the complexity.
@@ -286,6 +293,8 @@ def map_command(
     if not os.path.isdir(folder):  # unlike Path.is_dir it never raises
         from cli.code_inside import show
 
+        if folders:
+            raise click.ClickException("--folders needs a folder")
         if svg is not None:
             raise click.ClickException("--svg draws a folder, not a file")
         try:
@@ -294,8 +303,17 @@ def map_command(
             raise click.ClickException(str(exc)) from exc
         except (OSError, RuntimeError) as exc:  # a long name, no access, a link to itself
             raise click.ClickException(f"cannot read this path: {getattr(exc, 'strerror', None) or exc}") from exc  # fmt: skip
+    if folders:
+        from cli.code_folders import show as show_folders
+
+        if svg is not None:
+            raise click.ClickException("--svg draws files, not --folders")
+        try:
+            return show_folders(folder, change, limit, as_json)
+        except DiffError as exc:
+            raise click.ClickException(str(exc)) from exc
     if change is not None:
-        raise click.ClickException("--change needs a file")
+        raise click.ClickException("--change needs a file or --folders")
     try:
         found = read_map(folder.resolve(), since)
     except DiffError as exc:

@@ -1,0 +1,330 @@
+"""Which folders use which, and what a change adds against the way of the other uses."""
+
+from __future__ import annotations
+
+import json
+import random
+import subprocess
+import sys
+import tempfile
+import unittest
+import unittest.mock
+from pathlib import Path
+
+from click.testing import CliRunner
+
+_SRC = Path(__file__).resolve().parents[1] / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+from cli import code_folders
+from cli.code_folders import (
+    HERE,
+    Folders,
+    _line_up,
+    _order,
+    as_data,
+    as_lines,
+    look_at_folders,
+)
+from cli.code_map import map_command
+from integrations.git_diff import Diff, DiffError, uncommitted
+
+
+class Project(unittest.TestCase):
+    """app uses store and base, store uses base."""
+
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        self.git("init", "-q", "-b", "main")
+        self.write("src/base/text.py", "def clean(value):\n    return value\n\n\ndef cut(value):\n    return value\n")  # fmt: skip
+        self.write("src/store/disk.py", "from base.text import clean\n\n\ndef save(value):\n    return clean(value)\n")  # fmt: skip
+        self.write("src/app/main.py", "from base.text import clean, cut\nfrom store.disk import save\n\n\ndef main():\n    save(clean(cut(1)))\n\n\ndef again():\n    save(2)\n")  # fmt: skip
+        self.write("tests/test_all.py", "from app.main import main\n\n\ndef test_it():\n    main()\n")  # fmt: skip
+        self.commit()
+
+    def git(self, *args: str) -> str:
+        return subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+            cwd=self.root, check=True, capture_output=True, text=True, timeout=30,
+        ).stdout  # fmt: skip
+
+    def commit(self) -> None:
+        self.git("add", "-A")
+        self.git("commit", "-qm", "x")
+
+    def write(self, path: str, text: str) -> None:
+        file = self.root / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text, encoding="utf-8")
+
+    def look(self, path: str | None = None) -> Folders:
+        return look_at_folders(self.root, path)
+
+    def change(self, path: str | None = None) -> Folders:
+        return look_at_folders(self.root, path, uncommitted(self.root))
+
+    def cli(self, *args: str) -> tuple[int, str]:
+        result = CliRunner().invoke(map_command, [str(self.root), *args])
+        return result.exit_code, result.output
+
+    @staticmethod
+    def pairs(found: Folders, **wanted: bool) -> set[tuple[str, str]]:
+        return {
+            (at.user, at.used)
+            for at in found.arrows
+            if all(getattr(at, key) == value for key, value in wanted.items())
+        }
+
+    @staticmethod
+    def new(found: Folders) -> list[tuple[str, str, str]]:
+        return [(at.folder, at.user, at.used) for at in found.new_against]
+
+
+class LookTest(Project):
+    def test_what_uses_what_from_the_top_down(self) -> None:
+        found = self.look()
+        self.assertEqual(found.path, "src")
+        self.assertEqual([(at.name, at.layer, at.files) for at in found.units], [("app", 0, 1), ("store", 1, 1), ("base", 2, 1)])  # fmt: skip
+        self.assertEqual({(at.user, at.used): at.count for at in found.arrows}, {("app", "store"): 2, ("app", "base"): 2, ("store", "base"): 1})  # fmt: skip
+        self.assertFalse(self.pairs(found, against=True) | self.pairs(found, new=True))
+        self.assertEqual((found.new_against, found.compared, found.cut), ([], False, False))  # fmt: skip
+
+    def test_the_weaker_side_of_a_circle_is_against(self) -> None:
+        self.write("src/base/text.py", "def clean(value):\n    from app.main import again\n    return again()\n\n\ndef cut(value):\n    return value\n")  # fmt: skip
+        found = self.look()
+        self.assertEqual(self.pairs(found, against=True), {("base", "app")})
+        (arrow,) = [at for at in found.arrows if at.against]
+        self.assertEqual(arrow.places, [("src/base/text.py", "clean", "src/app/main.py", "again")])  # fmt: skip
+        self.assertEqual([at.name for at in found.units], ["app", "store", "base"])
+
+    def test_files_beside_the_folders_are_one_unit(self) -> None:
+        self.write("src/run.py", "from app.main import main\n\nmain()\n")
+        self.write("src/more.py", "import run\n\nrun.main()\n")
+        found = self.look("src")
+        self.assertEqual((found.units[0].name, found.units[0].files), (HERE, 2))
+        self.assertIn((HERE, "app"), self.pairs(found))
+
+    def test_a_use_shows_only_where_the_paths_part(self) -> None:
+        self.write("src/app/deep/one/a.py", "from store.disk import save\n\nsave(1)\n")
+        self.write("src/app/deep/two/b.py", "from app.deep.one.a import save\nfrom app.main import again\n\nagain()\n")  # fmt: skip
+        self.assertEqual(self.pairs(self.look("src/app")), {("deep", HERE)})
+        self.assertEqual(self.pairs(self.look("src/app/deep")), set())
+        self.assertIn(("app", "store"), self.pairs(self.look("src")))
+
+    def test_tests_and_guesses_do_not_count(self) -> None:
+        self.write("src/base/guess.py", "def f(it):\n    it.only_here()\n")
+        self.write("src/app/kind.py", "class Kind:\n    def only_here(self):\n        pass\n")  # fmt: skip
+        self.write("src/base/tests/test_x.py", "from app.main import main\n\nmain()\n")
+        self.write("src/app/tests/helper.py", "def aid():\n    pass\n")
+        self.write("src/base/odd.py", "from app.tests.helper import aid\n\naid()\n")
+        self.assertNotIn(("base", "app"), self.pairs(self.look()))
+
+    def test_the_first_folder(self) -> None:
+        for paths, wanted in (
+            (["src/a/x.py", "src/b/y.py"], "src"),
+            (["src/a/x.py", "lib/b/y.py"], ""),
+            (["src/x.py", "src/y.py"], ""),
+            (["x.py"], ""),
+            (["src/pkg/a/x.py", "src/pkg/b/y.py", "src/pkg/z.py"], "src/pkg"),
+        ):
+            self.assertEqual(code_folders._first(paths), wanted, paths)
+
+    def test_nothing_to_show(self) -> None:
+        for path in ("tests", "gone", "src/app/main.py"):
+            with self.assertRaises(DiffError):
+                self.look(path)
+
+    def test_a_file_that_cannot_be_parsed_is_named(self) -> None:
+        self.write("src/app/broken.py", "def (\n")
+        self.assertEqual(self.look().unplaced, ["src/app/broken.py"])
+
+
+class ChangeTest(Project):
+    def test_a_new_use_that_closes_a_circle(self) -> None:
+        self.write("src/base/text.py", "from app.main import again\n\n\ndef clean(value):\n    return again()\n\n\ndef cut(value):\n    return value\n")  # fmt: skip
+        for path in (None, "src", "src/app"):  # it is named from everywhere
+            found = self.change(path)
+            self.assertEqual(self.new(found), [("src", "base", "app")])
+            self.assertTrue(found.compared)
+        self.assertEqual(self.pairs(self.change(), new=True), {("base", "app")})
+        self.assertEqual({at.name: at.changed for at in self.change().units}, {"app": 0, "store": 0, "base": 1})  # fmt: skip
+
+    def test_a_circle_through_a_third_folder(self) -> None:
+        self.write("src/app/main.py", "from store.disk import save\n\n\ndef main():\n    save(1)\n")  # fmt: skip
+        self.commit()
+        self.write("src/base/more.py", "from app.main import main\n\nmain()\n")
+        self.assertEqual(self.new(self.change()), [("src", "base", "app")])
+
+    def test_a_new_use_the_right_way_is_not_blamed(self) -> None:
+        self.write("src/tool/x.py", "from app.main import main\n\nmain()\n")
+        found = self.change()
+        self.assertEqual(self.pairs(found, new=True), {("tool", "app")})
+        self.assertEqual((found.new_against, found.compared), ([], True))
+        with unittest.mock.patch.object(code_folders, "MAX_UNITS", 1):
+            self.assertEqual(self.change().new_against, [])
+
+    def test_the_new_use_is_blamed_also_when_it_is_the_stronger_one(self) -> None:
+        self.write("src/app/main.py", "from store.disk import save\n\n\ndef main():\n    save(1)\n")  # fmt: skip
+        self.commit()
+        self.write("src/base/more.py", "from app.main import main\n\n\ndef a():\n    main()\n\n\ndef b():\n    main()\n\n\ndef c():\n    main()\n")  # fmt: skip
+        found = self.change()
+        self.assertEqual(self.new(found), [("src", "base", "app")])
+        self.assertIn(("base", "app"), self.pairs(found, against=True))
+
+    def test_one_more_use_of_a_known_way_is_not_new(self) -> None:
+        self.write("src/base/more.py", "from app.main import main\n\nmain()\n")
+        self.commit()
+        self.write("src/base/yet.py", "from app.main import main\n\nmain()\n")
+        found = self.change()
+        self.assertEqual((found.new_against, self.pairs(found, new=True)), ([], set()))
+        self.assertEqual(self.pairs(found, against=True), {("base", "app")})
+
+    def test_a_whole_new_circle_blames_the_weaker_side(self) -> None:
+        self.write("src/one/a.py", "from two.b import f, g\n\n\ndef h():\n    f()\n    g()\n")  # fmt: skip
+        self.write("src/two/b.py", "def f():\n    from one.a import h\n    h()\n\n\ndef g():\n    pass\n")  # fmt: skip
+        self.assertEqual(self.new(self.change()), [("src", "two", "one")])
+        with unittest.mock.patch.object(code_folders, "MAX_UNITS", 1):
+            self.assertEqual(len(self.new(self.change())), 2)
+
+    def test_a_renamed_folder_brings_nothing_new(self) -> None:
+        self.write("src/base/more.py", "from app.main import main\n\nmain()\n")
+        self.commit()
+        self.git("mv", "src/base", "src/core")
+        for name in ("store/disk.py", "app/main.py"):
+            file = self.root / "src" / name
+            file.write_text(file.read_text().replace("base.", "core."), encoding="utf-8")  # fmt: skip
+        found = self.change()
+        self.assertIn(("core", "app"), self.pairs(found, against=True))
+        self.assertEqual((found.new_against, self.pairs(found, new=True)), ([], set()))
+
+    def test_a_file_that_moves_can_bring_something_new(self) -> None:
+        self.write("src/app/help.py", "def aid():\n    pass\n\n\ndef other():\n    pass\n\n\ndef third():\n    pass\n")  # fmt: skip
+        self.write("src/app/use.py", "from app.help import aid\n\naid()\n")
+        self.write("src/base/keep.py", "")
+        self.commit()
+        self.git("mv", "src/app/use.py", "src/base/use.py")
+        self.assertEqual(self.new(self.change()), [("src", "base", "app")])
+
+    def test_a_file_that_gets_a_folder_of_its_own(self) -> None:
+        self.write("src/app/help.py", "def aid():\n    pass\n\n\ndef other():\n    pass\n")  # fmt: skip
+        self.write("src/base/more.py", "from app.help import aid\n\naid()\n")
+        self.commit()
+        self.git("mv", "src/app/help.py", "src/base/more.py", "src/")
+        (self.root / "src/fresh").mkdir()
+        self.git("mv", "src/help.py", "src/fresh/help.py")
+        self.git("mv", "src/more.py", "src/base/more.py")
+        self.write("src/base/more.py", "from fresh.help import aid\n\naid()\n")
+        self.assertEqual(self.pairs(self.change(), new=True), {("base", "fresh")})
+
+    def test_code_from_after_the_change_or_before_it(self) -> None:
+        """A pull request can be looked at without a checkout."""
+        self.write("src/base/more.py", "from app.main import main\n\nmain()\n")
+        self.write("src/base/text.py", "from app.main import again\n\n\ndef clean(value):\n    return again()\n\n\ndef cut(value):\n    return value\n")  # fmt: skip
+        diff = uncommitted(self.root)
+        after = look_at_folders(self.root, None, diff)
+        self.git("stash", "-qu")
+        before = look_at_folders(self.root, None, diff)
+        self.assertEqual(as_data(after), as_data(before))
+        self.assertEqual(self.new(before), [("src", "base", "app")])
+
+    def test_what_does_not_fit_is_not_called_new(self) -> None:
+        self.write("src/base/text.py", "from app.main import again\n\n\ndef clean(value):\n    return again()\n\n\ndef cut(value):\n    return value\n")  # fmt: skip
+        diff = uncommitted(self.root)
+        self.write("src/base/text.py", "\n".join(f"x{at} = {at}" for at in range(30)))
+        found = look_at_folders(self.root, None, diff)
+        self.assertEqual((found.unplaced, found.new_against), (["src/base/text.py"], []))  # fmt: skip
+
+    def test_when_not_all_was_read_nothing_is_called_new(self) -> None:
+        self.write("src/base/more.py", "from app.main import main\n\nmain()\n")
+        diff = uncommitted(self.root)
+        found = look_at_folders(self.root, None, Diff(diff.files, True))
+        self.assertEqual((found.new_against, found.compared, found.cut), ([], False, True))  # fmt: skip
+        self.assertFalse(self.pairs(found, new=True))
+        self.assertIn("not all code could be read", "\n".join(as_lines(found, 20, True)))  # fmt: skip
+
+
+class OrderTest(unittest.TestCase):
+    @staticmethod
+    def arrows(counts: dict[tuple[str, str], int]) -> dict:
+        return {pair: [("", "", "", "")] * count for pair, count in counts.items()}
+
+    def test_few_uses_go_backwards(self) -> None:
+        """Beside the best order of all, which a small project allows to try."""
+        from itertools import permutations
+
+        chance = random.Random(3)
+        off = 0
+        for _ in range(150):
+            names = "abcde"
+            counts = {(a, b): chance.randint(1, 9) for a in names for b in names if a != b and chance.random() < 0.5}  # fmt: skip
+
+            def cost(line: object, counts: dict = counts) -> int:
+                place = {name: at for at, name in enumerate(line)}
+                return sum(count for (a, b), count in counts.items() if place[a] > place[b])  # fmt: skip
+
+            off += cost(_line_up(list(names), self.arrows(counts))) - min(map(cost, permutations(names)))  # fmt: skip
+        self.assertLess(off, 60)
+
+    def test_layers_fit_the_arrows(self) -> None:
+        chance = random.Random(5)
+        for _ in range(300):
+            names = [str(at) for at in range(chance.randint(1, 9))]
+            counts = {(a, b): chance.randint(1, 9) for a in names for b in names if a != b and chance.random() < 0.3}  # fmt: skip
+            against, layers = _order(names, self.arrows(counts))
+            self.assertEqual(layers.keys(), set(names))
+            for user, used in counts:
+                self.assertNotEqual((user, used) in against, layers[user] < layers[used])  # fmt: skip
+
+
+class OutputTest(Project):
+    def test_the_command(self) -> None:
+        code, text = self.cli("--folders")
+        self.assertEqual(code, 0, text)
+        self.assertIn("src: what is built on top first", text)
+        self.assertIn("no use goes against the others", text)
+        self.write("src/base/more.py", "from app.main import main\n\nmain()\n")
+        code, text = self.cli("--folders", "--change", "changes")
+        self.assertIn("  base -> app (in src), 1 use\n    src/base/more.py: the file uses main of src/app/main.py", text)  # fmt: skip
+        self.assertIn("* base", text)
+        code, text = self.cli("--folders", "--json", "--change", "changes")
+        self.assertEqual(json.loads(text)["new_against"][0]["used"], "app")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "y")
+        self.write("src/app/x.py", "")
+        self.assertIn("adds no use against", self.cli("--folders", "--change", "changes")[1])  # fmt: skip
+
+    def test_a_folder_in_the_project(self) -> None:
+        self.write("src/app/in/x.py", "from app.main import main\n\nmain()\n")
+        result = CliRunner().invoke(map_command, [str(self.root / "src/app"), "--folders"])  # fmt: skip
+        self.assertTrue(result.output.startswith("src/app: "), result.output)
+
+    def test_what_does_not_go_together(self) -> None:
+        self.assertIn("--svg draws files", self.cli("--folders", "--svg", "x.svg")[1])
+        self.assertIn("needs a file or --folders", self.cli("--change", "changes")[1])
+        file = str(self.root / "src/app/main.py")
+        self.assertIn("needs a folder", CliRunner().invoke(map_command, [file, "--folders"]).output)  # fmt: skip
+        self.assertEqual(self.cli("--folders", "--change", "nonsense")[0], 1)
+
+    def test_names_from_strangers(self) -> None:
+        secret = "ghp_" + "a1B2" * 9
+        self.write(f"src/{secret}/x.py", "from app.main import main\n\nmain()\n")
+        self.write("src/evil\u202e/x.py", "from app.main import main\n\nmain()\n")
+        for args in ((), ("--json",)):
+            text = self.cli("--folders", "--change", "changes", *args)[1]
+            self.assertNotIn(secret, text)
+            self.assertNotIn("\u202e", text)
+
+    def test_long_lists_end(self) -> None:
+        for at in range(6):
+            self.write(f"src/n{at}/x.py", "from app.main import main\n\nmain()\n")
+        self.assertIn("... and 7 more", self.cli("--folders", "--limit", "2")[1])
+        with unittest.mock.patch.object(code_folders, "MAX_UNITS", 3):
+            found = self.look()
+        self.assertEqual((len(found.units), found.cut), (3, True))
+
+
+if __name__ == "__main__":
+    unittest.main()
