@@ -143,7 +143,7 @@ class ChatSessionEngine:
         self._ran = False
         self._choices = choices or Choices()
         self._abilities: dict[str, Any] = {}
-        self._change: tuple[str, Any] = ("", None)  # the source shown last, and its diff
+        self._change: Any = None  # the one shown last
         self._code: Any = None  # what was parsed of the project
 
     def begin_turn(self) -> None:
@@ -151,12 +151,19 @@ class ChatSessionEngine:
 
     def review(self, source: str) -> dict[str, Any]:
         """What changed, for the Review view. Raises DiffError."""
-        from cli.change_impact import python_part
-        from cli.review import as_data, masked, parse_source, read
+        self._change = change = self._take(source)
+        return change.shown
 
-        found = read(self._root(), parse_source(source))
-        self._change = (found.source, python_part(found.diff))
-        return as_data(masked(found))
+    def steps(self, source: str) -> dict[str, Any]:
+        """A change block by block, for a guided review in the Map view. Raises DiffError."""
+        from cli.code_steps import as_data, steps_of
+        from cli.review import parse_source
+
+        change = self._change
+        if change is None or change.source != parse_source(source):
+            change = self._take(source)
+        with self._parsed() as code:
+            return as_data(steps_of(self._root(), change, code), change)
 
     def impact(self, source: str) -> dict[str, Any]:
         """What uses the functions that a change touches, for the Map view. Raises DiffError."""
@@ -192,13 +199,21 @@ class ChatSessionEngine:
         with self._parsed() as code:
             return as_data(advise(self._root(), code=code))
 
+    def _take(self, source: str) -> Any:
+        from cli.code_steps import take
+        from cli.review import parse_source, read
+
+        return take(read(self._root(), parse_source(source)))
+
     def _diff(self, source: str) -> Any:
         """The one that the page shows, without asking GitHub again, or another one."""
         from cli.review import parse_source, read
 
         source = parse_source(source)
-        shown, change = self._change
-        return change if shown == source else read(self._root(), source).diff
+        change = self._change
+        if change is not None and change.source == source:
+            return change.python
+        return read(self._root(), source).diff
 
     @contextmanager
     def _parsed(self) -> Iterator[Any]:

@@ -70,6 +70,15 @@ Other languages are not supported yet. After 50 seconds Sophon stops and says so
 - **Moved code** is followed when the old file still imports it. A method that a class loses while the class moves to another file is not noticed.
 - **Not seen:** other languages, files that Python cannot parse, names put together at run time, and many calls through objects. An empty list does not mean that nothing breaks.
 
+## A change block by block
+
+`sophon-cli review [changes | branch | pr 12] --steps` cuts a change into blocks and lists them in the order to look at them. With `--patch` each block shows its changed lines.
+
+- **A block** is a Python function, or what a class or a file has outside its functions. A deleted class is one block with its methods. Files in other languages, tests, deleted files and Python files that cannot be split are one block each. Every changed line that is not empty stands in exactly one block.
+- **Order.** Code comes first, then tests, then documents and data. The blocks of a file stay together, and the file with the riskiest block comes first. Riskiest is what the change removes although something still uses it, then what most places use, tests left out, then what is most complex.
+- **Users and tests** are found as described [above](#what-a-change-can-break), with the same gaps, and include code that the change touches too.
+- At most 2,000 blocks are listed. When the time runs out, the rest is shown as whole files, and Sophon says so.
+
 The picture in the [README](../../README.md) comes from this command, run in the Sophon folder:
 
 ```bash

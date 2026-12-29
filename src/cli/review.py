@@ -249,9 +249,9 @@ def _patch(file: FileDiff) -> str:
     return "\n".join(map(plain, out))
 
 
-def _rank(file: FileDiff) -> int:
+def rank_of(path: str) -> int:
     """Code first, then tests, then documents and data."""
-    path = file.path.lower()
+    path = path.lower()
     if not path.endswith(CODE_SUFFIXES):
         return 2
     return 1 if re.search(r"(^|[/_.-])(tests?|specs?)([/_.-]|$)", path) else 0
@@ -270,7 +270,7 @@ def model_task(review: Review, *, window: int, focus: str = "") -> tuple[str, in
         parts.append(note[: min(_MAX_BODY_CHARS, room // 8)])
     room -= sum(map(len, parts))
     left_out = []
-    for file in sorted(review.diff.files, key=_rank):  # what matters most gets the room
+    for file in sorted(review.diff.files, key=lambda file: rank_of(file.path)):  # what matters most gets the room
         text = _patch(file)
         if len(text) > room:
             left_out.append(file.path)
@@ -336,7 +336,8 @@ def handle_review(state: Any, arg: str) -> bool:
 @click.argument("source", nargs=-1)
 @click.option("--patch", is_flag=True, help="Show the changed lines too.")
 @click.option("--uses", is_flag=True, help="Show what uses the changed Python functions.")
-def review_command(source: tuple[str, ...], patch: bool, uses: bool) -> None:
+@click.option("--steps", is_flag=True, help="Show it block by block, what can break most first.")
+def review_command(source: tuple[str, ...], patch: bool, uses: bool, steps: bool) -> None:
     """Show what changed: changes (default), branch, or pr NUMBER. Ask the model with /review."""
     from cli.host.open_project import project_root_for
 
@@ -344,6 +345,8 @@ def review_command(source: tuple[str, ...], patch: bool, uses: bool) -> None:
         root = project_root_for(Path.cwd())
         review = read(root, parse_source(" ".join(source)))
         using = _using(root, review.diff) if uses else []
+        if steps:
+            using += _steps(root, review, patch)
     except DiffError as exc:
         raise click.ClickException(str(exc)) from exc
     review = masked(review)
@@ -358,7 +361,7 @@ def review_command(source: tuple[str, ...], patch: bool, uses: bool) -> None:
     if review.diff.cut:
         lines.append("(there is more than this)")
     lines += using
-    if patch:
+    if patch and not steps:
         lines += [
             line
             for file in review.diff.files
@@ -372,3 +375,9 @@ def _using(root: Path, diff: Diff) -> list[str]:
     from cli.change_impact import as_lines, impact
 
     return ["", *as_lines(impact(root, diff))]
+
+
+def _steps(root: Path, review: Review, patch: bool) -> list[str]:
+    from cli.code_steps import as_lines, steps_of, take
+
+    return ["", *as_lines(steps_of(root, take(review)), patch)]

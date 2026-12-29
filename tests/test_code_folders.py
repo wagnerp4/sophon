@@ -552,7 +552,7 @@ class EngineTest(Project):
     def test_the_app_starts_where_the_project_is(self) -> None:
         self.write("src/app/deep/in/x.py", "from app.main import main\n\nmain()\n")
         engine = object.__new__(ChatSessionEngine)
-        engine._change, engine._code = ("", None), None
+        engine._change = engine._code = None
         for root, path, wanted in (
             (self.root, "", "src"),
             (self.root, ".", ""),
