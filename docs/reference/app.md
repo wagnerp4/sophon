@@ -87,6 +87,10 @@ Click the project's name at the bottom of the list of chats. The menu shows the 
 
 From the terminal: `sophon-cli app --project FOLDER`. As with every command, the `.env` that counts is the one of the folder you run it in. A page of `sophon-cli serve` stays in the project that `serve` was started in.
 
+## Settings
+
+Cmd+, (Ctrl+, on Windows and Linux) opens the settings: keys, which tools the model can use, and which key sends. See [serve](serve.md#settings).
+
 ## Saved chats
 
 The chats of a project are in the list again after a restart. A new window starts a new chat. Where they are kept and what Delete removes: [serve](serve.md#saved-chats).

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from cli.serve.app import ServeApp
+from cli.serve.app_settings import AppSettings
 from cli.serve.http import ServeHTTPServer
 from cli.serve.saved_chats import ChatFolder
 from cli.serve.security import new_token
@@ -61,13 +62,19 @@ def start_server(
     on_quit: Callable[[], None],
     chats: ChatFolder | None = None,
     projects: ProjectSwitch | None = None,
+    settings: AppSettings | None = None,
 ) -> RunningServer:
     """Bind an ephemeral loopback port and serve in a background thread."""
     server = ServeHTTPServer(0)
     token = new_token()
     store = SessionStore(factory, approval_timeout_s=approval_timeout_s, chats=chats)
     server.app = ServeApp(
-        token=token, port=server.port, store=store, on_quit=on_quit, projects=projects
+        token=token,
+        port=server.port,
+        store=store,
+        on_quit=on_quit,
+        projects=projects,
+        settings=settings,
     )
     thread = threading.Thread(
         target=server.serve_forever,

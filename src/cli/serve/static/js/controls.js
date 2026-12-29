@@ -33,7 +33,7 @@ export function modelRows(options) {
 // How to get the models of the providers that have no key yet.
 export function keyNote(options) {
   const names = (options.no_key || []).map(backendName);
-  return names.length ? `For ${names.join(", ")} models, save a key with /key in sophon-cli chat, then start the app again.` : "";
+  return names.length ? `For ${names.join(", ")} models, add a key in Settings.` : "";
 }
 
 export function backendName(backend) {

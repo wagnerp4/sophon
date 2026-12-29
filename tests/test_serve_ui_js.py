@@ -32,6 +32,9 @@ class UiScriptTests(unittest.TestCase):
     def test_a_menu_works_with_the_mouse(self) -> None:
         self._run("serve_menu_check.mjs")
 
+    def test_the_settings_dialog(self) -> None:
+        self._run("serve_settings_check.mjs")
+
 
 if __name__ == "__main__":
     unittest.main()

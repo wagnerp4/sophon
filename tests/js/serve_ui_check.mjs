@@ -342,7 +342,7 @@ function run(records) {
   const reasoning = [{ name: "default", current: false }, { name: "xhigh", current: true }];
   assert.deepEqual(reasoningRows({ reasoning, default_reasoning: "high" }).map((row) => [row.label, row.detail]), [["Default", "The model's own setting: high."], ["Extra high", ""]]);
   assert.equal(reasoningLabel({ name: "off" }), "Thinking off");
-  assert.match(keyNote({ no_key: ["openai", "google"] }), /^For OpenAI, Google models, save a key/);
+  assert.match(keyNote({ no_key: ["openai", "google"] }), /^For OpenAI, Google models, add a key/);
   assert.equal(keyNote({ no_key: [] }), "");
   assert.deepEqual(accessRows({ access: { profiles } }).map((row) => [row.value, row.label]), [["read-only", "Read only"], ["mine", "mine"]]);
   assert.match(accessRows({ access: { profiles } })[0].detail, /No network/);

@@ -8,6 +8,7 @@ import { renderDetails } from "./details.js";
 import { applyRecord, emptyView, pendingApprovals, persistAllowed } from "./model.js";
 import { createReview } from "./review.js";
 import { createMap } from "./map.js";
+import { createSettings, sends } from "./settings.js";
 import { el, renderTerminal, renderTranscript, showQuestion, tickTimers } from "./render.js";
 
 const $ = (id) => document.getElementById(id);
@@ -29,6 +30,7 @@ const state = {
   renderQueued: false,
   focusRequest: null,
   cardFocusedAt: 0,
+  send: "enter", // or "command"
   rulesLater: new Set(), // projects whose AGENTS.md question was put off in this window
 };
 
@@ -66,6 +68,14 @@ const map = createMap({
   report: (error) => report(error),
 });
 
+const settings = createSettings({
+  dialog: $("settings"),
+  onMac: ON_MAC,
+  load: () => api("GET", "/api/settings"),
+  save: (kind, name, value) => api("POST", "/api/settings", { kind, name, value }),
+  changed: applySettings,
+});
+
 const handlers = {
   answer: (requestId, decision) => answerApproval(requestId, decision),
   continue: () => sendText("Continue from where you stopped."),
@@ -98,6 +108,9 @@ function start() {
     $("project-card").addEventListener("click", () => chooseProject());
   }
   $("new-key").textContent = ON_MAC ? "⌘N" : "Ctrl N";
+  $("settings-key").textContent = ON_MAC ? "⌘," : "Ctrl ,";
+  $("open-settings").addEventListener("click", () => settings.open().catch(report));
+  api("GET", "/api/settings").then(applySettings).catch(report);
   $("composer").addEventListener("submit", (event) => {
     event.preventDefault();
     if (state.mode === "review") return review.ask();
@@ -108,7 +121,7 @@ function start() {
   });
   message.addEventListener("input", fitMessage);
   message.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    if (sends(event, state.send, ON_MAC)) {
       event.preventDefault();
       $("composer").requestSubmit();
     }
@@ -149,6 +162,11 @@ function start() {
   // A missed refresh is retried by the next one; the stream reports a server that is gone.
   setInterval(() => loadSessions().catch(() => {}), REFRESH_LIST_MS);
   setInterval(() => tickTimers(document), 1000);
+}
+
+function applySettings(data) {
+  state.send = data.send;
+  $("message").title = `${data.send === "command" ? `${ON_MAC ? "⌘Enter" : "Ctrl+Enter"} sends, Enter` : "Enter sends, Shift+Enter"} starts a new line, Esc stops`;
 }
 
 // ---- Chats ----
@@ -362,9 +380,13 @@ async function changeSetting(id, kind, body) {
 
 function onKey(event) {
   const command = ON_MAC ? event.metaKey : event.ctrlKey;
+  if ($("settings").open) return; // its keys are its own; Esc closes it and must not stop the turn
   const letter = event.key.toLowerCase();
   if (command && !event.altKey && !event.shiftKey) {
-    if (letter === "n") {
+    if (letter === ",") {
+      event.preventDefault();
+      settings.open().catch(report);
+    } else if (letter === "n") {
       event.preventDefault();
       newChat();
     } else if (letter === "q" && !ON_MAC && document.body.classList.contains("native")) {

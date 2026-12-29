@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from cli.approval_registry import ApprovalRegistry
+from cli.serve.app_settings import AppSettings
 from cli.serve.bus import EventBus
 from cli.serve.controls import (
     Choices,
@@ -34,12 +35,14 @@ _ONE_MAP = threading.Lock()  # reading a large project keeps a processor busy fo
 MESSAGE_EVENT = "message.user"
 
 
-def chat_engine_factory(params: object, choices: Choices | None = None) -> EngineFactory:
+def chat_engine_factory(
+    params: object, choices: Choices | None = None, settings: AppSettings | None = None
+) -> EngineFactory:
     """A factory that builds a chat session from params (a ChatCliParams) for each new session.
 
     The session works in the project of the process's current folder, read when it is created: the
     double-click app changes there once the user has picked a folder. choices: what the user picks
-    in one chat, for the ones that start later."""
+    in one chat, for the ones that start later. settings: those of the app, for all of them."""
     choices = choices or Choices()
     named = getattr(params, "model", None)
     if named or getattr(params, "preset", None):
@@ -53,9 +56,12 @@ def chat_engine_factory(params: object, choices: Choices | None = None) -> Engin
         # The listener is attached inside the block, so the session's events reach the bus
         # whether or not SOPHON_EVENT_LOG writes a file.
         # The memory keeps a chat's turns under the chat's id, so deleting the chat finds them.
+        project = project_root_for(Path.cwd())
+        if settings is not None:
+            settings.start(project)
         opened = replace(  # type: ignore[type-var]
             params,
-            project_root=project_root_for(Path.cwd()),
+            project_root=project,
             memory_session=params.memory_session or bus.chat_id or None,  # type: ignore[attr-defined]
         )
         with event_listeners(bus.publish):
