@@ -64,7 +64,7 @@ class SuggestTests(_Case):
         self.assertEqual(find(self.root, "")[0], "other.txt")
 
     def test_only_what_an_at_name_can_say(self) -> None:
-        self.write("a b.md", "a.md", "a,", "ü.md")
+        self.write("a b.md", "a.md", "a,", "ü.md", "'q.md", "q'")
         self.assertEqual(sorted(FileNames().find(self.root, "")), ["a.md", "ü.md"])
 
     def test_git_leaves_out_what_is_ignored_or_gone(self) -> None:
@@ -94,6 +94,14 @@ class SuggestTests(_Case):
                 names.find(self.root / "..", "f")
             self.assertEqual(read.call_count, 3)
 
+    def test_a_link_out_of_the_project_is_not_suggested(self) -> None:
+        self.write("a.md")
+        (self.root.parent / "out.md").write_text("private", encoding="utf-8")
+        (self.root / "out.md").symlink_to("../out.md")
+        (self.root / "in.md").symlink_to("a.md")
+        (self.root / "ring.md").symlink_to("ring.md")
+        self.assertEqual(sorted(FileNames().find(self.root, "")), ["a.md", "in.md"])
+
     def test_odd_questions(self) -> None:
         self.write("a.md")
         for part in ("\0", "../", "*", "[", "\ud800", "x" * 100_000):
@@ -107,6 +115,20 @@ class SuggestTests(_Case):
 
 
 class ResolveTests(_Case):
+    def test_a_folder_of_the_project_comes_before_the_next_root(self) -> None:
+        self.write("sub/one.md", "sub/today.md")
+        other = self.root.parent / "other"
+        (other / "notes").mkdir(parents=True)
+        for name in ("one.md", "notes/today.md"):
+            (other / name).write_text("x", encoding="utf-8")
+        for name, wanted in {
+            "one.md": self.root / "sub/one.md",
+            "ONE.md": self.root / "sub/one.md",
+            "notes/today.md": other / "notes/today.md",
+            "gone/today.md": self.root / "sub/today.md",
+        }.items():
+            self.assertEqual(resolve_mention_path(name, [self.root, other]), wanted)
+
     def test_an_unknown_user_is_a_name_like_any_other(self) -> None:
         self.write("~nobody-here.md")
         self.assertIsNone(resolve_mention_path("~nobody-there", [self.root]))

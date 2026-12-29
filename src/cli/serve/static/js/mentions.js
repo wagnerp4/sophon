@@ -6,7 +6,7 @@ const PAUSE_MS = 80; // between the last letter and the question
 
 // The @name that the caret is in: where it starts and ends, and the part before the caret.
 export function nameAt(text, caret) {
-  const found = /(?:^|[^\w/\\@])@([^\s@]*)$/.exec(text.slice(0, caret));
+  const found = /(?:^|[^\p{L}\p{N}_/\\@])@([^\s@]*)$/u.exec(text.slice(0, caret));
   if (!found) return null;
   const start = caret - found[1].length;
   return { start, end: caret + /^[^\s]*/.exec(text.slice(caret))[0].length, part: found[1] };
@@ -16,6 +16,7 @@ export function nameAt(text, caret) {
 // here, changed() is told when the text did, tell(text) a screen reader.
 export function createMentions({ field, box, find, takes, changed, tell }) {
   let names = [];
+  let shownFor = ""; // the part that they were found for
   let at = 0;
   let asked = 0;
   let timer = 0;
@@ -39,8 +40,9 @@ export function createMentions({ field, box, find, takes, changed, tell }) {
     box.children[at].scrollIntoView?.({ block: "nearest" });
   }
 
-  function show(found) {
+  function show(found, part) {
     names = found;
+    shownFor = part;
     box.replaceChildren(...names.map((name, i) => {
       const row = el("li", "mention");
       row.id = `mention-${i}`;
@@ -66,7 +68,7 @@ export function createMentions({ field, box, find, takes, changed, tell }) {
     const rest = field.value.slice(place.end);
     const text = name + (/^\s/.test(rest) ? "" : " ");
     field.value = field.value.slice(0, place.start) + text + rest;
-    const caret = place.start + name.length + 1;
+    const caret = place.start + name.length + (rest.startsWith("\n") ? 0 : 1);
     field.setSelectionRange(caret, caret);
     changed();
   }
@@ -92,19 +94,25 @@ export function createMentions({ field, box, find, takes, changed, tell }) {
       if (mine !== asked) return;
       const same = now();
       if (!same || same.part !== place.part || !found.length || (found.length === 1 && found[0] === same.part)) close();
-      else show(found);
+      else show(found, same.part);
     }, PAUSE_MS);
   }
 
   // True when the key was for the list and must do nothing else.
   function key(event) {
     if (box.hidden || event.isComposing || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return false;
+    const place = now();
+    if (place?.part !== shownFor) {
+      close(); // more was typed, or the caret moved, since the list was made
+      look();
+      return false;
+    }
     if (event.key === "ArrowDown") mark((at + 1) % names.length);
     else if (event.key === "ArrowUp") mark((at + names.length - 1) % names.length);
-    else if (event.key === "Enter" && names[at] === now()?.part) return close(), false; // it is written out: send
+    else if (event.key === "Enter" && names[at] === place.part) return close(), false; // it is written out: send
     else if (event.key === "Enter" || event.key === "Tab") choose(at);
     else if (event.key === "Escape") {
-      closedAt = now()?.start ?? -1;
+      closedAt = place.start;
       close();
     } else return false;
     event.preventDefault();

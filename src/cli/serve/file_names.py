@@ -38,7 +38,7 @@ class FileNames:
         )
         found: list[str] = []
         for _rank_, _length, name in ranked:
-            if _is_there(root / name):  # git also lists a file that was deleted
+            if _is_there(root, name):
                 found.append(name)
                 if len(found) == MAX_SUGGESTIONS:
                     break
@@ -61,18 +61,17 @@ def _rank(name: str, part: str) -> int | None:
 
 
 def _can_be_typed(name: str) -> bool:
-    """An @name ends at a space, and a mark at its end belongs to the sentence."""
-    return (
-        name.isprintable()
-        and " " not in name
-        and not name.endswith((".", ",", ";", ":", ")"))
-    )
+    """An @name ends at a space, a mark at its end belongs to the sentence, and quotes around it go."""
+    ends = name.endswith((".", ",", ";", ":", ")", "'", '"'))
+    return name.isprintable() and " " not in name and not ends and name[0] not in "'\""
 
 
-def _is_there(path: Path) -> bool:
+def _is_there(root: Path, name: str) -> bool:
+    """git also lists a file that was deleted, and a link can lead out of the project."""
+    path = root / name
     try:
-        return path.is_file()
-    except OSError:
+        return path.is_file() and path.resolve().is_relative_to(root.resolve())
+    except (OSError, RuntimeError):
         return False
 
 

@@ -296,6 +296,7 @@ def resolve_mention_path(token: str, roots: list[Path]) -> Path | None:
             return direct.resolve()
     except (OSError, RuntimeError, ValueError):
         pass
+    name = Path(raw).name.lower()
     for root in roots:
         candidate = root / raw
         try:
@@ -303,16 +304,19 @@ def resolve_mention_path(token: str, roots: list[Path]) -> Path | None:
                 return candidate.resolve()
         except OSError:
             continue
-    name = Path(raw).name.lower()
-    for root in roots:
-        try:
-            for dirpath, dirnames, filenames in os.walk(root):
-                dirnames[:] = [d for d in dirnames if d not in SKIP_SCAN_DIRS]
-                for filename in filenames:
-                    if filename.lower() == name:
-                        return Path(dirpath) / filename
-        except OSError:
-            continue
+        # A bare name in a folder of the project comes before the same name in the next root.
+        if name == raw.lower() and (found := _file_named(name, root)):
+            return found
+    return next((found for root in roots if (found := _file_named(name, root))), None)
+
+
+def _file_named(name: str, root: Path) -> Path | None:
+    """The first file below root with this name, in any case."""
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_SCAN_DIRS]
+        for filename in filenames:
+            if filename.lower() == name:
+                return Path(dirpath) / filename
     return None
 
 

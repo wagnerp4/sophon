@@ -8,7 +8,7 @@ const { createMentions, nameAt } = await import("../../src/cli/serve/static/js/m
 assert.deepEqual(nameAt("see @src/a and", 10), { start: 5, end: 10, part: "src/a" });
 assert.deepEqual(nameAt("see @src/a", 7), { start: 5, end: 10, part: "sr" }, "the rest of the word is replaced too");
 assert.deepEqual(nameAt("(@", 2), { start: 2, end: 2, part: "" });
-for (const [text, caret] of [["mail me@home", 12], ["a/@b", 4], ["@a b", 4], ["none", 4], ["@@a", 3]]) assert.equal(nameAt(text, caret), null, text);
+for (const [text, caret] of [["mail me@home", 12], ["a/@b", 4], ["@a b", 4], ["none", 4], ["@@a", 3], ["ü@foo", 5]]) assert.equal(nameAt(text, caret), null, text);
 
 const field = Object.assign(node("textarea"), {
   value: "", selectionStart: 0, selectionEnd: 0,
@@ -49,6 +49,17 @@ await type("@app");
 box.children[1]["on mousedown"]({ preventDefault() {} });
 assert.equal(field.value, "@app.md ");
 
+await type("@ap\nsecond", 3);
+press("Enter");
+assert.deepEqual([field.value, field.selectionStart], ["@src/app.py\nsecond", 11]);
+await type("read @app");
+field.value = "read @app.md"; // typed on; no new answer yet
+field.setSelectionRange(12, 12);
+assert.deepEqual([press("Enter").taken, field.value, box.hidden], [false, "read @app.md", true], "an old list changes nothing");
+await type("@a1 and @b");
+field.setSelectionRange(3, 3); // with the arrow keys
+assert.deepEqual([press("Enter").taken, field.value], [false, "@a1 and @b"]);
+await pause();
 await type("@app");
 const escape = press("Escape");
 assert.deepEqual([escape.taken, escape.stopped, box.hidden], [true, 1, true], "it must not stop the reply");
