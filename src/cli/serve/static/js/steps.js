@@ -13,7 +13,8 @@ const USERS = 5; // named in the panel
 const NAMED = 6; // users with a name in the city
 
 const count = (value, word) => `${value.toLocaleString("en")} ${word}${value === 1 ? "" : "s"}`;
-const idOf = (step) => JSON.stringify([step.path, step.kind, step.name]);
+// A path can be deleted and added in one change, as a link that becomes a file.
+const idOf = (step) => JSON.stringify([step.path, step.kind, step.name || (step.kind === "file" && step.change)]);
 // What was looked at: other lines at the same place are another block.
 const contentOf = (step) => JSON.stringify([idOf(step), step.change, step.note, step.hunks.map((hunk) => hunk.lines.map((line) => line[0] + line[3]))]);
 
@@ -28,6 +29,7 @@ export const isBreaking = (step) => step.used_by.some((use) => use[4]);
 export function stepFacts(step) {
   const users = [step.users ? count(step.users, "place") : "", step.tests ? count(step.tests, "test") : ""].filter(Boolean).join(" and ");
   return [
+    ...(step.isLeft ? ["No longer in the change"] : []),
     { new: "New", changed: "Changed", removed: "Removed" }[step.change],
     ...(isBreaking(step) ? ["Something removed is still used"] : []),
     ...(step.complexity > 1 ? [`Complexity ${step.complexity.toLocaleString("en")}`] : []),
@@ -52,7 +54,7 @@ export function stepQuestion(step, source) {
 // The notes as one task. A pull request is not checked out, so nothing is edited for it.
 export function notesTask(noted, source) {
   const end = source.startsWith("pr:") ? "Say for each note if it is right and how to fix it. Do not edit anything." : "Go through them one by one: say if the note is right, and fix it if it is.";
-  return `I looked at ${changeName(source)} block by block. My notes:\n${noted.map(([step, note]) => `- ${nameIn(step)}: ${note}`).join("\n")}\n${end}`;
+  return `I looked at ${changeName(source)} block by block. My notes:\n${noted.map(([step, note, isIn = true]) => `- ${nameIn(step)}${isIn ? "" : " (no longer in the change)"}: ${note}`).join("\n")}\n${end}`;
 }
 
 export function stepsNotes(data) {
@@ -63,9 +65,12 @@ export function stepsNotes(data) {
   return out;
 }
 
+export const CUTTING = "Cutting the change into blocks…";
+
 // town is the scene of the city, blockOf(path) the file in it or undefined. openFile(path, name) opens
-// a file at a function. refresh() and report() are as for the folders.
-export function createSteps({ stage, get, ask, town, blockOf, openFile, refresh, report }) {
+// a file at a function, stopFile() drops one that is on its way. covered(), refresh() and report() are as
+// for the folders.
+export function createSteps({ stage, get, ask, town, blockOf, openFile, stopFile, covered, refresh, report }) {
   const $ = (id) => document.getElementById(id);
   let data = null;
   let at = -1; // the block that shows; data.steps.length: the end
@@ -74,13 +79,19 @@ export function createSteps({ stage, get, ask, town, blockOf, openFile, refresh,
   let drawn = ""; // the block whose lines stand in the panel
   let place = 0; // how far down the list was when something else opened from it
   let seen = new Set(); // what the blocks held when they were looked at
-  let notes = new Map(); // the notes, by the change and the block
+  let notes = new Map(); // { source, step, text } by the change and the block
 
   const now = () => data?.steps[at];
   const isSeen = (step) => seen.has(contentOf(step));
   const noteKey = (step) => JSON.stringify([data.source, idOf(step)]);
-  const noteOf = (step) => notes.get(noteKey(step)) || "";
-  const noted = () => data.steps.filter(noteOf).map((step) => [step, noteOf(step)]);
+  const noteOf = (step) => notes.get(noteKey(step))?.text || "";
+  // In the order of the list, then those whose block is no longer in the change.
+  function noted() {
+    const here = data.steps.filter((step) => !step.isLeft && noteOf(step));
+    const keys = new Set(here.map(noteKey));
+    const left = [...notes].filter(([key, note]) => note.source === data.source && !keys.has(key));
+    return [...here.map((step) => [step, noteOf(step)]), ...left.map(([, note]) => [note.step, note.text, false])];
+  }
   const unseenFrom = (start) => {
     const order = data.steps.map((_, place) => (place + start) % data.steps.length);
     return order.find((place) => !isSeen(data.steps[place])) ?? data.steps.length;
@@ -89,24 +100,29 @@ export function createSteps({ stage, get, ask, town, blockOf, openFile, refresh,
   async function open(source) {
     const turn = (asking += 1);
     opening = source;
-    if (!data) $("map-sum").textContent = "Cutting the change into blocks…";
+    if (data && data.source !== source) leave(); // these blocks are of another change
+    if (!data && !covered()) $("map-sum").textContent = CUTTING;
     let found;
     try {
       found = await get(`steps?source=${encodeURIComponent(source)}`);
     } catch (error) {
       if (turn !== asking) return;
       opening = null;
-      if (data && data.source !== source) close(); // these blocks are of another change
-      else refresh();
+      refresh();
       report(error);
       return;
     }
     if (turn !== asking) return;
     opening = null;
     const isFirst = !data;
-    const before = data?.source === source ? now() : null;
+    const before = now();
     data = found;
-    const same = before ? data.steps.findIndex((step) => idOf(step) === idOf(before)) : -1;
+    let same = before ? data.steps.findIndex((step) => idOf(step) === idOf(before)) : -1;
+    if (before && same < 0 && document.activeElement === $("step-note")) {
+      // Whoever writes a note goes on with it, though the block is gone.
+      same = Math.min(at, data.steps.length);
+      data.steps.splice(same, 0, { ...before, isLeft: true });
+    }
     at = same >= 0 ? same : unseenFrom(0);
     refresh();
     if (isFirst && document.activeElement === $("map-canvas") && !$("map-step").hidden) $("step-next").focus();
@@ -195,9 +211,9 @@ export function createSteps({ stage, get, ask, town, blockOf, openFile, refresh,
     const facts = stepFacts(step).join(". ");
     const mark = el("span", "seen", "");
     mark.setAttribute("role", "img");
+    mark.hidden = true;
     const row = listRow({ name: stepLabel(step), title: `${stepLabel(step)} in ${showHidden(step.path)}. ${facts}`, more: [mark, ...counts(step)], why: facts, go: () => go(place), mark: (on) => stage().mark((on && blockOf(step.path)) || null) });
-    row.step = step;
-    row.mark = mark;
+    Object.assign(row, { step, mark });
     return row;
   }
 
@@ -205,15 +221,12 @@ export function createSteps({ stage, get, ask, town, blockOf, openFile, refresh,
   function panel() {
     const [step, many] = [now(), noted().length];
     marked = onMap();
-    const done = data.steps.filter(isSeen).length;
-    $("map-sum").textContent = `${done.toLocaleString("en")} of ${count(data.steps.length, "block")} seen.${data.cut || data.unplaced.length ? " Not everything was followed." : ""}`;
+    const listed = data.steps.filter((one) => !one.isLeft);
+    $("map-sum").textContent = `${listed.filter(isSeen).length.toLocaleString("en")} of ${count(listed.length, "block")} seen.${data.cut || data.unplaced.length ? " Not everything was followed." : ""}`;
     for (const row of $("map-files").children) {
       if (!row.step) continue;
       row.firstChild.setAttribute("aria-pressed", String(row.step === step));
-      const [has, was] = [noteOf(row.step), isSeen(row.step)];
-      row.mark.textContent = `${has ? "✎" : ""}${was ? "✓" : ""}`;
-      row.mark.setAttribute("aria-label", [has ? "has a note" : "", was ? "seen" : ""].filter(Boolean).join(", "));
-      if (row.step === step) row.scrollIntoView?.({ block: "nearest" });
+      sign(row);
     }
     $("map-step").hidden = false;
     $("step-name").textContent = step ? `${at + 1}. ${stepLabel(step)}` : data.steps.length ? "That was all" : "Nothing changed here";
@@ -221,7 +234,7 @@ export function createSteps({ stage, get, ask, town, blockOf, openFile, refresh,
     const users = step ? step.used_by.slice(0, USERS) : [];
     const rest = step ? step.users + step.tests - users.length : 0;
     $("step-uses").replaceChildren(...users.map(userButton), ...(rest > 0 ? [el("span", "muted", `and ${rest.toLocaleString("en")} more`)] : []));
-    const shows = step ? contentOf(step) : "";
+    const shows = step ? JSON.stringify([idOf(step), step.hunks]) : "";
     if (shows !== drawn) {
       $("step-diff").replaceChildren(...(step?.hunks.length ? [diffTable(step, false)] : []));
       $("step-diff").scrollTop = 0;
@@ -235,6 +248,16 @@ export function createSteps({ stage, get, ask, town, blockOf, openFile, refresh,
     hand(many);
     stage().draw();
   }
+
+  // Marks a row of the list as seen, and as having a note.
+  function sign(row) {
+    const [has, was] = [noteOf(row.step), isSeen(row.step)];
+    row.mark.hidden = !has && !was;
+    row.mark.textContent = `${has ? "✎" : ""}${was ? "✓" : ""}`;
+    row.mark.setAttribute("aria-label", [has ? "has a note" : "", was ? "seen" : ""].filter(Boolean).join(", "));
+  }
+
+  const rowNow = () => [...$("map-files").children].find((row) => row.step && row.step === now());
 
   function hand(many) {
     $("step-hand").hidden = !many;
@@ -251,11 +274,14 @@ export function createSteps({ stage, get, ask, town, blockOf, openFile, refresh,
   function leaveFor(path, who) {
     place = $("map-files").scrollTop;
     openFile(path, who);
+    $("map-canvas").focus(); // the panel hides
   }
 
   function go(next) {
+    stopFile(); // the last click counts
     at = next;
     panel();
+    rowNow()?.scrollIntoView?.({ block: "nearest" });
   }
 
   function next() {
@@ -270,9 +296,11 @@ export function createSteps({ stage, get, ask, town, blockOf, openFile, refresh,
     const step = now();
     if (!step) return;
     const text = $("step-note").value;
-    if (text.trim()) notes.set(noteKey(step), text);
+    stopFile(); // it would hide the field
+    if (text.trim()) notes.set(noteKey(step), { source: data.source, step, text });
     else notes.delete(noteKey(step));
     hand(noted().length);
+    if (rowNow()) sign(rowNow());
   }
 
   function stop() {
@@ -281,15 +309,21 @@ export function createSteps({ stage, get, ask, town, blockOf, openFile, refresh,
     opening = null;
   }
 
-  function close() {
-    if (!data && opening === null) return;
-    stop();
+  // Nothing of the blocks shows any more.
+  function leave() {
     data = null;
     at = -1;
     place = 0;
     drawn = "";
-    $("map-back").hidden = $("map-step").hidden = true;
+    $("map-step").hidden = true;
+    if (!covered()) $("map-back").hidden = true; // else it leads out of the file
     refresh();
+  }
+
+  function close() {
+    if (!data && opening === null) return;
+    stop();
+    leave();
   }
 
   return {

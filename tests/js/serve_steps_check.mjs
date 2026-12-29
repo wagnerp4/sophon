@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { shade } from "../../src/cli/serve/static/js/city.js";
 import { createMap } from "../../src/cli/serve/static/js/map.js";
-import { notesTask, stepFacts, stepLabel, stepQuestion, stepsNotes, useText } from "../../src/cli/serve/static/js/steps.js";
+import { CUTTING, notesTask, stepFacts, stepLabel, stepQuestion, stepsNotes, useText } from "../../src/cli/serve/static/js/steps.js";
 import { fakePage, settle } from "./fake_page.mjs";
 
 const { page } = fakePage();
@@ -250,7 +250,9 @@ page.menu.children.filter((item) => item["on click"])[1]["on click"]();
 document.getElementById = plain;
 await answer("review", { ...change, source: "changes" });
 assert.equal(waiting("steps").path, "steps?source=changes");
-isSteps();
+isCity(); // the old blocks do not stand under the new name
+await answer("impact", impact);
+assert.equal(text("map-sum"), CUTTING);
 waiting("steps").reject(new Error("no"));
 await settle();
 assert.equal(errors.pop(), "no");
@@ -324,7 +326,153 @@ assert.equal(at(), "4. The whole file");
 click("step-next");
 assert.equal(at(), "1. old");
 
-// Without a city there is nothing to go through.
+// The numbers in the lines are those of now, though the text is the same.
+await refresh(answerOf(all().map((step) => ({ ...step, line: 40, hunks: step.hunks.map((one) => ({ ...one, lines: one.lines.map(([kind, was, now, line]) => [kind, was && 40, now && 40, line]) })) }))));
+assert.match(text("step-diff"), /40/);
+
+// A note whose block is gone stays in the field while it is written, and in the hand-over after that.
+await refresh(answerOf(all()));
+rowOf("run").firstChild["on click"]();
+page["step-note"].focus();
+type("important");
+assert.match(rowOf("run").textContent, /✎/, "at once");
+await refresh(answerOf([gone, c, doc]));
+assert.deepEqual([at(), page["step-note"].value, document.activeElement === page["step-note"]], ["2. run", "important", true]);
+assert.match(text("step-facts"), /No longer in the change/);
+assert.match(text("map-sum"), / of 3 blocks/);
+type("important words");
+assert.equal(text("step-hand"), "Hand over 1 note");
+page["map-canvas"].focus();
+await refresh(answerOf([gone, c, doc]));
+assert.notEqual(at(), "2. run");
+assert.equal(text("step-hand"), "Hand over 1 note");
+click("step-hand");
+assert.match(question, /- run in src\/app\/a\.py, line 4 \(no longer in the change\): important words\n/);
+await refresh(answerOf(all()));
+rowOf("run").firstChild["on click"]();
+assert.equal(page["step-note"].value, "important words");
+
+// Going on, or writing, drops a file that is on its way. The list moves only when a block is chosen.
+let moved = 0;
+for (const act of [() => rowOf("x").firstChild["on click"](), () => type("more")]) {
+  rowOf("run").firstChild["on click"]();
+  page["step-next"].focus();
+  click("step-inside");
+  assert.equal(document.activeElement, canvas, "the panel hides, so the focus moves");
+  act();
+  await answer("inside", inside);
+  isSteps();
+}
+for (const item of items()) item.scrollIntoView = () => { moved += 1; };
+click("step-back");
+assert.equal(moved, 1);
+await refresh(answerOf(all()));
+for (const item of items()) item.scrollIntoView = () => { moved += 1; };
+click("map-reload");
+await answer("map", city);
+assert.equal(moved, 1);
+await answer("review", change);
+await answer("steps", answerOf(all()));
+
+// The way out of a file stays when the blocks under it go.
+rowOf("run").firstChild["on click"]();
+click("step-inside");
+await answer("inside", { ...inside, path: "src/app/a.py" });
+click("map-reload");
+await answer("map", city);
+assert.match(text("map-sum"), /function/);
+map.give("/work/other", "branch", change, true);
+await answer("steps", answerOf(all()));
+rowOf("run").firstChild["on click"]();
+click("step-inside");
+await answer("inside", { ...inside, path: "src/app/a.py" });
+click("map-reload");
+await answer("map", city);
+await answer("review", { ...change, source: "branch" });
+await answer("inside", { ...inside, path: "src/app/a.py" });
+assert.match(text("map-sum"), /function/, "the blocks are read again below the file");
+click("map-reload");
+await answer("map", city);
+await answer("review", { ...change, files: [] });
+assert.deepEqual([page["map-step"].hidden, page["map-back"].hidden, text("map-back")], [true, false, "← City"]);
+await answer("inside", { ...inside, path: "src/app/a.py" });
+assert.deepEqual([page["map-back"].hidden, text("map-back")], [false, "← City"]);
+map.leave();
+assert.equal(page["map-back"].hidden, true);
+
+// A link that becomes a file is there twice, and each has its own note.
+map.give("/work/other", "branch", change, true);
+await answer("steps", answerOf([{ ...doc, change: "removed" }, doc]));
+type("one");
+assert.equal(text("step-hand"), "Hand over 2 notes", "with the one that is no longer in the change");
+
+// Any order of clicks and answers ends in one whole view, and no note is lost or changes its block.
+map.show("/work/random");
+await answer("map", city);
+let seed = 11;
+const random = (most) => { seed = (seed * 48271) % 2147483647; return seed % most; };
+const open = [];
+const push = asked.push.bind(asked);
+asked.push = (item) => { open.push(item); return push(item); };
+const pool = () => all().filter(() => random(4)).map((step) => (random(5) ? step : { ...step, hunks: [hunk(`v${random(3)}`)] }));
+const reply = () => {
+  const [item] = open.splice(random(open.length), 1);
+  if (item.path === "map") return item.resolve(city);
+  if (!random(6)) return item.reject(new Error("busy"));
+  const source = new URLSearchParams(item.path.split("?")[1]).get("source");
+  if (item.path.startsWith("review")) return item.resolve({ ...change, source });
+  item.resolve(item.path.startsWith("steps") ? answerOf(pool(), { source }) : item.path.startsWith("inside") ? inside : item.path.startsWith("impact") ? impact : item.path.startsWith("improve") ? { functions: [], files: [], uses: [], unplaced: [], cut: false } : { path: "src", units: [], arrows: [], new_against: [], unplaced: [], compared: true, cut: false });
+};
+const wrote = new Map(); // what was typed last for each change and block
+let showing = ""; // whose changes were handed over last
+const visible = (id) => !page[id].hidden;
+const blockNow = () => `${text("step-name").replace(/^\d+\. /, "")} ${text("step-facts").replace(/[.:].*/, "")}`;
+let written = 0;
+const actions = [
+  ...["map-steps", "map-folders", "map-improve"].map((id) => () => visible(id) && click(id)),
+  ...["step-next", "step-next", "step-back", "step-inside"].map((id) => () => visible("map-step") && visible(id) && !page[id].disabled && click(id)),
+  () => { if (visible("map-step") && visible("step-note")) { page["step-note"].focus(); type(`n${(written += 1)}`); wrote.set(`${showing} ${blockNow()}`, `n${written}`); } },
+  () => click("map-reload"),
+  () => map.leave(),
+  () => { showing = ["branch", "changes"][random(2)]; map.give("/work/random", showing, { ...change, source: showing }, Boolean(random(2))); },
+  () => { const buttons = items().map((item) => item.firstChild).filter((node) => node?.["on click"]); if (buttons.length) buttons[random(buttons.length)]["on click"](); },
+];
+const ways = new Set();
+for (let round = 0; round < 700; round += 1) {
+  for (let step = 0; step < 14; step += 1) {
+    if (open.length && random(2)) reply();
+    else actions[random(actions.length)]();
+    await settle();
+    if (visible("map-step") && visible("step-note")) assert.equal(page["step-note"].value, wrote.get(`${showing} ${blockNow()}`) || "", `round ${round}`);
+  }
+  while (open.length) { reply(); await settle(); }
+  const label = canvas.attributes["aria-label"];
+  const what = /to improve/.test(label) ? "work" : /is a folder/.test(label) ? "folder" : /is a function/.test(label) ? "part" : /this block/.test(label) ? "step" : "city";
+  assert.equal(visible("map-step"), what === "step", `round ${round}`);
+  assert.equal(visible("map-back"), what !== "city", `round ${round}`);
+  assert.equal(visible("map-folders"), what === "city", `round ${round}`);
+  if (["work", "folder", "step"].includes(what)) assert.ok(visible(`map-by-${what}`), `round ${round}`);
+  ways.add(`${what} ${text("map-back")}`);
+  if (what === "step" && wrote.size) {
+    const all = [...wrote].filter(([key]) => key.startsWith(`${showing} `)).length;
+    assert.equal(visible("step-hand") ? Number(text("step-hand").match(/\d+/)[0]) : 0, all, `round ${round}`);
+  }
+}
+assert.ok(["step ← City", "part ← Steps", "part ← City", "folder ← City", "work ← City"].every((one) => ways.has(one)), [...ways].join());
+
+// Documents alone have no city, but blocks. Without any answer there is nothing to go through.
+map.show("/work/docs");
+await answer("map", { ...city, files: [] });
+assert.match(text("map-note"), /no code files/);
+map.give("/work/docs", "branch", change, true);
+await answer("steps", answerOf([doc]));
+assert.deepEqual([page["map-body"].hidden, page["map-step"].hidden], [false, false]);
+map.leave();
+assert.deepEqual([page["map-body"].hidden, page["map-step"].hidden], [true, true]);
+map.show("/work/other");
+await answer("map", city);
+map.give("/work/other", "branch", change, true);
+await answer("steps", answerOf(all()));
 click("map-reload");
 waiting("map").reject(new Error("gone"));
 await settle();

@@ -9,9 +9,10 @@ import { canOpen, createInside, listRow, section } from "./inside.js";
 import { el, showHidden } from "./render.js";
 import { counts, sourceMenu } from "./review.js";
 import { CHANGED, CHOSEN, PICKED, REST, USES, choices, createStage, legend } from "./stage.js";
-import { createSteps } from "./steps.js";
+import { CUTTING, createSteps } from "./steps.js";
 
 const LISTED = 40;
+const NO_CODE = "There are no code files here.";
 const FAR = "#8a7440"; // uses those
 const MAX_ARCS = 120;
 const NAMED = 6; // changed files with a name in the city
@@ -79,7 +80,7 @@ export function createMap({ get, ask, open, report }) {
   const inside = createInside({ stage: () => stage, get, ask, diffOf: diffFor, back: () => (folders.isOpen() ? "← Folders" : home()), current: () => source, closed: atHome, report });
   const folders = createFolders({ stage: () => stage, get, ask, openFile: (path, name) => inside.open(path, source, name), covered: () => inside.isOpen(), stopFile: () => inside.stop(), refresh: () => (inside.isOpen() ? inside.rename() : atHome()), report, current: () => source, home });
   const improve = createImprove({ stage: () => stage, get, ask, town, blockOf: (path) => place.get(path), openFile: (path, name) => inside.open(path, source, name), openFolders: (use) => folders.openUse(use), refresh: () => (isCovered() ? inside.rename() : atHome()), report });
-  const steps = createSteps({ stage: () => stage, get, ask, town, blockOf, openFile: (path, name) => inside.open(path, source, name), refresh: () => (isCovered() ? inside.rename() : atHome()), report });
+  const steps = createSteps({ stage: () => stage, get, ask, town, blockOf, openFile: (path, name) => inside.open(path, source, name), stopFile: () => inside.stop(), covered: isCovered, refresh: () => (isCovered() ? inside.rename() : atHome()), report });
   let since = "";
   let place = new Map(); // path from the top of the checkout -> file in the city
 
@@ -97,7 +98,7 @@ export function createMap({ get, ask, open, report }) {
       town.city = files.length ? plan(files, found.name) : null;
       if (!picked?.outside) picked = files.find((file) => file.path === picked?.path) || null;
       stage.fresh();
-      say(files.length ? "" : "There are no code files here.");
+      say(files.length ? "" : NO_CODE);
       since = found.since;
       relight();
     } catch (error) {
@@ -172,7 +173,11 @@ export function createMap({ get, ask, open, report }) {
     if (!files) return;
     if (folders.isOpen()) return folders.show();
     if (improve.isOpen()) return improve.show();
-    if (steps.isOpen()) return steps.show();
+    if (steps.isOpen()) {
+      say(""); // the blocks need no city
+      return steps.show();
+    }
+    if (!files.length) say(NO_CODE);
     choices(true);
     $("map-steps").hidden = !changed?.files.length;
     $("map-canvas").setAttribute("aria-label", "The code as a city: every block is a file. Arrow keys turn it, plus and minus zoom.");
@@ -180,7 +185,7 @@ export function createMap({ get, ask, open, report }) {
     $("map-inside").textContent = "Look inside";
     legend(changed ? "map-by-change" : "map-by-color");
     $("map-since").textContent = `Height: commits since ${showHidden(since)}`;
-    $("map-sum").textContent = !files.length ? "" : changed ? `${changesSummary(changed, lit)}${changed.files.length ? ` ${usesSummary(impact, changedPaths())}` : ""}` : mapSummary(files, cut);
+    $("map-sum").textContent = steps.isBusy() ? CUTTING : !files.length ? "" : changed ? `${changesSummary(changed, lit)}${changed.files.length ? ` ${usesSummary(impact, changedPaths())}` : ""}` : mapSummary(files, cut);
     list();
     pick(picked);
   }
