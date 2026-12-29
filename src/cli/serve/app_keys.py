@@ -94,9 +94,17 @@ def _held(kind: KeyKind) -> list[str]:
     return [name for name in kind.names if os.environ.get(name, "").strip()]
 
 
+def _real(path: Path) -> Path:
+    """Where a write goes when the path is a link. Raises OSError for a ring of links."""
+    try:
+        return path.resolve()
+    except RuntimeError as exc:  # up to Python 3.12
+        raise OSError(errno.ELOOP, os.strerror(errno.ELOOP)) from exc
+
+
 def _would_be_shared(path: Path) -> bool:
     """If git would take the file along. A key must not end up in a commit."""
-    path = path.resolve()  # where the key goes when it is a link
+    path = _real(path)
     folder = next(above for above in path.parents if above.is_dir())
     try:
         done = subprocess.run(
@@ -111,15 +119,19 @@ def _would_be_shared(path: Path) -> bool:
 
 
 def _write(names: set[str], line: str = "") -> None:
-    """Take every entry with one of these names out of the file, and put the line at its end."""
-    kept = []
+    """Take every entry with one of these names out of the file. The line comes in place of the first
+    one, because a later entry can refer to it, or else at the end."""
+    kept: list[str] = []
     for name, _value, text in _entries(_text()):
-        # The empty lines above an entry belong to its text and stay.
-        kept.append(text[: len(text) - len(text.lstrip())] if name in names else text)
+        if name in names:
+            # The empty lines above an entry belong to its text and stay.
+            text = text[: len(text) - len(text.lstrip())] + line
+            line = ""
+        kept.append(text)
     text = "".join(kept)
     if line and text and not text.endswith("\n"):
         text += "\n"
-    path = key_file().resolve()  # a link stays a link
+    path = _real(key_file())  # a link stays a link
     path.parent.mkdir(parents=True, exist_ok=True)
     mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
     beside = path.with_name(f".env.{os.getpid()}.tmp")

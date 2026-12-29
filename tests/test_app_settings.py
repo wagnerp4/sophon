@@ -234,6 +234,25 @@ class AppSettingsTests(_Fixture):
         self.assertIn(KEY, real.read_text(encoding="utf-8"))
         self.assertEqual(real.stat().st_mode & 0o777, 0o640)
 
+    def test_a_replaced_key_stays_where_it_was(self) -> None:
+        self.env.parent.mkdir()
+        old = "A=1\n\nSOPHON_OPENAI_API_KEY=old\nB=${SOPHON_OPENAI_API_KEY}\nSOPHON_OPENAI_API_KEY=older\nC=3"
+        self.env.write_text(old, encoding="utf-8")
+        self.settings.change("key", "openai", KEY)
+        self.assertEqual(
+            self.env.read_text(encoding="utf-8"),
+            f"A=1\n\nSOPHON_OPENAI_API_KEY={KEY}\nB=${{SOPHON_OPENAI_API_KEY}}\nC=3",
+        )
+
+    def test_a_key_file_that_links_to_itself_is_refused(self) -> None:
+        self.env.parent.mkdir()
+        self.env.symlink_to(self.env)
+        for value in (KEY, None):
+            with self.assertRaises(ChangeRefused) as caught:
+                self.settings.change("key", "openai", value)
+            self.assertIn("could not be saved", str(caught.exception))
+        self.assertTrue(self.env.is_symlink())
+
     def test_the_file_that_the_next_start_reads_is_the_one_written(self) -> None:
         named = self.root / "named" / "my.env"
         with mock.patch("utils.device.env_bootstrap.DOTENV_LOAD_PATH", None):
