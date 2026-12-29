@@ -123,17 +123,18 @@ function fileSection(file, split) {
   section.appendChild(head);
   const words = [file.status === "changed" ? "" : { added: "New file.", deleted: "Deleted.", renamed: "Renamed." }[file.status] || "", file.note];
   if (words.some(Boolean)) section.appendChild(el("p", "why", words.filter(Boolean).join(" ")));
-  if (!file.hunks.length) return section;
+  if (file.hunks.length) section.appendChild(diffTable(file, split));
+  return section;
+}
+
+// The changed lines, or a button for them when there are many.
+export function diffTable(file, split) {
   const length = file.hunks.reduce((sum, hunk) => sum + hunk.lines.length, 0);
-  if (length <= LONG_FILE) {
-    section.appendChild(fileTable(file, split));
-    return section;
-  }
+  if (length <= LONG_FILE) return fileTable(file, split);
   const show = el("button", "link-button why", `Show ${length.toLocaleString("en")} lines`);
   show.type = "button";
   show.addEventListener("click", () => show.replaceWith(fileTable(file, split)));
-  section.appendChild(show);
-  return section;
+  return show;
 }
 
 export function summary(data) {
@@ -142,8 +143,8 @@ export function summary(data) {
   return `${files}, +${sum("added")} −${sum("removed")}${data.cut ? ", not all shown" : ""}`;
 }
 
-// get(path) asks the engine about the open chat, ask(source) starts the review, onMap(source, data)
-// shows the changed files in the city, report(error) shows an error.
+// get(path) asks the engine about the open chat, ask(source) starts the review, onMap(source, data, steps)
+// shows the changed files in the city, or block by block, report(error) shows an error.
 export function createReview({ get, ask, onMap, report }) {
   const $ = (id) => document.getElementById(id);
   let source = "changes";
@@ -175,7 +176,7 @@ export function createReview({ get, ask, onMap, report }) {
     said = message;
     const name = data ? data.title : LOCAL.find((row) => row.value === source)?.label || source.replace("pr:", "#");
     $("review-source").textContent = showHidden(name);
-    $("review-ask").disabled = $("review-map").disabled = !data?.files.length;
+    $("review-ask").disabled = $("review-map").disabled = $("review-steps").disabled = !data?.files.length;
     $("review-sum").textContent = data ? summary(data) : "";
     $("review-split").textContent = split ? "One column" : "Side by side";
     $("review-split").setAttribute("aria-pressed", String(split));
@@ -224,9 +225,11 @@ export function createReview({ get, ask, onMap, report }) {
       });
       $("review-reload").addEventListener("click", () => load());
       $("review-ask").addEventListener("click", askNow);
-      $("review-map").addEventListener("click", () => {
-        if (data?.files.length) onMap(source, data);
-      });
+      for (const [id, steps] of [["review-map", false], ["review-steps", true]]) {
+        $(id).addEventListener("click", () => {
+          if (data?.files.length) onMap(source, data, steps);
+        });
+      }
     },
     // Takes changes that were read already, for the next time the view opens.
     give(root, next, found) {

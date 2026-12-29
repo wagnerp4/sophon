@@ -65,6 +65,7 @@
         <button type="button" class="btn" id="review-source" aria-haspopup="menu" aria-expanded="false">Uncommitted changes</button>
         <span class="muted" id="review-sum"></span>
         <button type="button" class="link-button" id="review-split" aria-pressed="false">Side by side</button>
+        <button type="button" class="link-button" id="review-steps" disabled>Step by step</button>
         <button type="button" class="link-button" id="review-map" disabled>Show on the map</button>
         <button type="button" class="link-button" id="review-reload">Refresh</button>
         <button type="button" class="btn primary" id="review-ask" disabled>Review with Sophon</button>
@@ -78,6 +79,7 @@
       <div class="review-bar">
         <button type="button" class="btn" id="map-back" hidden>← City</button>
         <button type="button" class="btn" id="map-source" aria-haspopup="menu" aria-expanded="false">Show changes</button>
+        <button type="button" class="btn" id="map-steps" hidden>Step by step</button>
         <button type="button" class="btn" id="map-folders">Folders</button>
         <button type="button" class="btn" id="map-improve">What to improve</button>
         <span class="muted" id="map-sum"></span>
@@ -108,7 +110,21 @@
             <span id="map-by-folder" hidden>What the others stand on is in front <span class="map-changed uses"></span> Against the others <span class="map-changed new"></span> New <span class="map-changed"></span> Changed files</span>
             <span id="map-by-work" hidden><span class="map-changed"></span> Something to improve <span class="map-changed uses"></span> Chosen</span>
             <span id="map-by-part" hidden><span class="map-changed"></span> New or changed <span class="map-changed uses"></span> Uses what changed</span>
+            <span id="map-by-step" hidden>This block has a white edge <span class="map-changed"></span> To look at <span class="map-changed uses"></span> Uses this block <span class="map-changed seen"></span> Seen</span>
           </div>
+          <section class="map-step" id="map-step" aria-label="The block to look at" hidden>
+            <div class="step-head" aria-live="polite"><strong id="step-name"></strong> <span class="muted" id="step-facts"></span></div>
+            <div class="step-uses" id="step-uses"></div>
+            <div class="review-diff" id="step-diff" tabindex="0" aria-label="The changed lines of this block"></div>
+            <div class="step-bar">
+              <input type="text" id="step-note" maxlength="2000" autocomplete="off" aria-label="Note about this block" placeholder="Write a note for Sophon (optional)">
+              <button type="button" class="btn" id="step-back">← Previous</button>
+              <button type="button" class="btn" id="step-inside">Look inside</button>
+              <button type="button" class="btn" id="step-ask">Ask what can go wrong</button>
+              <button type="button" class="btn" id="step-hand" hidden>Hand over</button>
+              <button type="button" class="btn primary" id="step-next">Seen, next</button>
+            </div>
+          </section>
         </div>
       </div>
     </section>

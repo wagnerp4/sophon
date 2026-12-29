@@ -27,6 +27,7 @@ _IMPACT_CHECK = _CHECK.with_name("serve_impact_check.mjs")
 _INSIDE_CHECK = _CHECK.with_name("serve_inside_check.mjs")
 _FOLDERS_CHECK = _CHECK.with_name("serve_folders_check.mjs")
 _IMPROVE_CHECK = _CHECK.with_name("serve_improve_check.mjs")
+_STEPS_CHECK = _CHECK.with_name("serve_steps_check.mjs")
 
 
 class MapViewTests(unittest.TestCase):
@@ -59,6 +60,9 @@ class MapViewTests(unittest.TestCase):
 
     def test_the_script_for_the_folders(self) -> None:
         self.assertIn("folders checks passed", self._node(check=_FOLDERS_CHECK))
+
+    def test_the_script_for_going_step_by_step(self) -> None:
+        self.assertIn("steps checks passed", self._node(check=_STEPS_CHECK))
 
     def test_the_script_for_what_to_improve(self) -> None:
         self.assertIn("improve checks passed", self._node(check=_IMPROVE_CHECK))

@@ -6,7 +6,7 @@ import { COLORS, firstLook } from "./city.js";
 import { drawArcs, plainPath } from "./impact.js";
 import { listRow, section } from "./inside.js";
 import { el, showHidden } from "./render.js";
-import { CHANGED, PICKED, legend } from "./stage.js";
+import { CHANGED, PICKED, choices, legend } from "./stage.js";
 
 export const AGAINST = "#f3c969"; // a use against the way of the others
 export const NEW = "#ff5d5d"; // one that the change brings
@@ -198,7 +198,7 @@ export function createFolders({ stage, get, ask, openFile, covered, stopFile, re
     stage().fresh();
     $("map-back").hidden = false;
     $("map-back").textContent = backText();
-    $("map-folders").hidden = $("map-improve").hidden = true;
+    choices(false);
     $("map-canvas").setAttribute("aria-label", "The folders: every block is a folder, and lines run to what it uses. Arrow keys turn it, plus and minus zoom, Escape goes back.");
     $("map-ground").textContent = "Ground: files";
     $("map-since").textContent = "Height: how often others use it";

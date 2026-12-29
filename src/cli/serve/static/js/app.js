@@ -43,8 +43,8 @@ const review = createReview({
     if (id !== state.currentId) return;
     setMode("workspace");
   },
-  onMap: (source, data) => {
-    map.give(state.facts.get(state.currentId)?.project_root, source, data);
+  onMap: (source, data, steps) => {
+    map.give(state.facts.get(state.currentId)?.project_root, source, data, steps);
     setMode("map");
   },
   report: (error) => report(error),

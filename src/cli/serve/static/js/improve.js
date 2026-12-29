@@ -6,7 +6,7 @@ import { arrowLabel, arrowPlace } from "./folders.js";
 import { plainPath } from "./impact.js";
 import { canOpen, listRow, section } from "./inside.js";
 import { el, showHidden } from "./render.js";
-import { CHANGED, PICKED, REST, legend } from "./stage.js";
+import { CHANGED, PICKED, REST, choices, legend } from "./stage.js";
 
 const LISTED = 40;
 const NAMED = 6; // files with a name in the city
@@ -120,7 +120,7 @@ export function createImprove({ stage, get, ask, town, blockOf, openFile, openFo
     stage().fresh();
     $("map-back").hidden = false;
     $("map-back").textContent = "← City";
-    $("map-folders").hidden = $("map-improve").hidden = true;
+    choices(false);
     $("map-canvas").setAttribute("aria-label", "The code as a city: the files with something to improve light up. Arrow keys turn it, plus and minus zoom, Escape goes back.");
     $("map-ground").textContent = "Ground: lines";
     $("map-since").textContent = "Height: commits";

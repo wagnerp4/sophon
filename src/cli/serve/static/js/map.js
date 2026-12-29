@@ -8,7 +8,8 @@ import { createImprove } from "./improve.js";
 import { canOpen, createInside, listRow, section } from "./inside.js";
 import { el, showHidden } from "./render.js";
 import { counts, sourceMenu } from "./review.js";
-import { CHANGED, CHOSEN, PICKED, REST, USES, createStage, legend } from "./stage.js";
+import { CHANGED, CHOSEN, PICKED, REST, USES, choices, createStage, legend } from "./stage.js";
+import { createSteps } from "./steps.js";
 
 const LISTED = 40;
 const FAR = "#8a7440"; // uses those
@@ -72,12 +73,13 @@ export function createMap({ get, ask, open, report }) {
     opens: (file) => lit.has(file),
     pick: (file) => (lit.has(file) ? open(source, changed, lit.get(file)) : pick(file)),
   };
-  const home = () => (improve.isOpen() ? "← Improve" : "← City"); // what lies under the folders and files
+  const home = () => (improve.isOpen() ? "← Improve" : steps.isOpen() ? "← Steps" : "← City"); // what lies under the folders and files
   const isCovered = () => inside.isOpen() || folders.isOpen();
-  const stage = createStage({ scene: () => inside.scene() || folders.scene() || improve.scene() || (town.city ? town : null) });
+  const stage = createStage({ scene: () => inside.scene() || folders.scene() || improve.scene() || steps.scene() || (town.city ? town : null) });
   const inside = createInside({ stage: () => stage, get, ask, diffOf: diffFor, back: () => (folders.isOpen() ? "← Folders" : home()), current: () => source, closed: atHome, report });
   const folders = createFolders({ stage: () => stage, get, ask, openFile: (path, name) => inside.open(path, source, name), covered: () => inside.isOpen(), stopFile: () => inside.stop(), refresh: () => (inside.isOpen() ? inside.rename() : atHome()), report, current: () => source, home });
   const improve = createImprove({ stage: () => stage, get, ask, town, blockOf: (path) => place.get(path), openFile: (path, name) => inside.open(path, source, name), openFolders: (use) => folders.openUse(use), refresh: () => (isCovered() ? inside.rename() : atHome()), report });
+  const steps = createSteps({ stage: () => stage, get, ask, town, blockOf, openFile: (path, name) => inside.open(path, source, name), refresh: () => (isCovered() ? inside.rename() : atHome()), report });
   let since = "";
   let place = new Map(); // path from the top of the checkout -> file in the city
 
@@ -132,6 +134,7 @@ export function createMap({ get, ask, open, report }) {
     $("map-source").textContent = data ? showHidden(data.title) : "Show changes";
     seekUses();
     if (files) relight();
+    steps.again(changed?.files.length ? source : "");
     folders.again(source);
     inside.again(source);
   }
@@ -169,7 +172,9 @@ export function createMap({ get, ask, open, report }) {
     if (!files) return;
     if (folders.isOpen()) return folders.show();
     if (improve.isOpen()) return improve.show();
-    $("map-folders").hidden = $("map-improve").hidden = false;
+    if (steps.isOpen()) return steps.show();
+    choices(true);
+    $("map-steps").hidden = !changed?.files.length;
     $("map-canvas").setAttribute("aria-label", "The code as a city: every block is a file. Arrow keys turn it, plus and minus zoom.");
     $("map-ground").textContent = "Ground: lines";
     $("map-inside").textContent = "Look inside";
@@ -178,6 +183,11 @@ export function createMap({ get, ask, open, report }) {
     $("map-sum").textContent = !files.length ? "" : changed ? `${changesSummary(changed, lit)}${changed.files.length ? ` ${usesSummary(impact, changedPaths())}` : ""}` : mapSummary(files, cut);
     list();
     pick(picked);
+  }
+
+  // The file in the city for a path from the top of the checkout. A changed one can have another name here.
+  function blockOf(path) {
+    return place.get(path) || [...lit].find(([, at]) => changed.files[at].path === path)?.[0];
   }
 
   // What opens the diff of a file, by its path from the top of the checkout. null: it did not change.
@@ -197,6 +207,7 @@ export function createMap({ get, ask, open, report }) {
     files = town.city = picked = null;
     place = new Map();
     improve.close();
+    steps.close();
     folders.close();
     inside.close();
     $("map-sum").textContent = "";
@@ -208,7 +219,7 @@ export function createMap({ get, ask, open, report }) {
     $("map-note").textContent = text;
     $("map-note").hidden = !text;
     $("map-body").hidden = Boolean(text);
-    $("map-above").disabled = $("map-in").disabled = $("map-out").disabled = $("map-source").disabled = $("map-folders").disabled = $("map-improve").disabled = Boolean(text);
+    $("map-above").disabled = $("map-in").disabled = $("map-out").disabled = $("map-source").disabled = $("map-folders").disabled = $("map-improve").disabled = $("map-steps").disabled = Boolean(text);
   }
 
   function list() {
@@ -338,6 +349,7 @@ export function createMap({ get, ask, open, report }) {
   function enter(root) {
     if (root && project && root !== project) {
       asking += 1;
+      steps.forget();
       folders.close(); // else what is open is asked of the other project
       inside.close();
       light("", null);
@@ -352,13 +364,25 @@ export function createMap({ get, ask, open, report }) {
   function goBack() {
     if (inside.isBusy()) inside.close();
     else if (folders.isBusy()) folders.back();
-    else improve.close();
+    else if (improve.isBusy()) improve.close();
+    else steps.close();
     $("map-canvas").focus();
+  }
+
+  // The last click counts, so what is on its way does not open any more.
+  function goStepwise() {
+    for (const view of [inside, folders, improve]) view.stop();
+    steps.open(source);
   }
 
   return {
     start() {
       stage.start();
+      steps.start();
+      $("map-steps").addEventListener("click", () => {
+        goStepwise();
+        $("map-canvas").focus(); // this button hides
+      });
       $("map-source").addEventListener("click", () => {
         const none = { value: "", label: "No changes", detail: "Color shows the complexity.", current: !wanted };
         sourceMenu({ button: $("map-source"), title: "Which changes light up", current: wanted, first: [none], get, choose: readChanges, report });
@@ -376,11 +400,13 @@ export function createMap({ get, ask, open, report }) {
       $("map-improve").addEventListener("click", () => {
         inside.stop(); // the last click counts
         folders.stop();
+        steps.stop();
         improve.open();
         $("map-canvas").focus(); // this button hides
       });
       $("map-folders").addEventListener("click", () => {
         improve.stop();
+        steps.stop();
         folders.open(source);
         $("map-canvas").focus(); // this button hides
       });
@@ -406,20 +432,23 @@ export function createMap({ get, ask, open, report }) {
     },
     // Escape: goes back towards the city. False when that is what shows.
     leave() {
-      if (!inside.isBusy() && !folders.isBusy() && !improve.isBusy()) return false;
+      if (![inside, folders, improve, steps].some((view) => view.isBusy())) return false;
       goBack();
       return true;
     },
-    // Lights up changes that were read already, for the next time the view opens.
-    give(root, next, data) {
+    // Lights up changes that were read already, for the next time the view opens. stepwise: they
+    // open block by block.
+    give(root, next, data, stepwise = false) {
       enter(root);
       // The changed files are what was asked for.
       improve.close();
+      steps.close();
       if (folders.isBusy()) folders.close();
       if (inside.isBusy()) inside.close();
       asking += 1;
       given = true;
       light(next, data);
+      if (stepwise) goStepwise();
     },
     // Reads the code once for a project; Refresh reads it again. Local changes are read each time.
     show(root) {
