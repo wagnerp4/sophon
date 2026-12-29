@@ -104,6 +104,7 @@ def apply_prompt_hook(state: object, messages: list[dict[str, Any]]) -> str:
     verdict = engine.run_event("UserPromptSubmit", {"prompt": text})
     if verdict.blocked:
         messages.pop()
+        state.turn_dropped = True  # type: ignore[attr-defined]
         return verdict.reason
     contexts = [*engine.take_session_context(), *verdict.contexts]
     if contexts and isinstance(prompt, str):

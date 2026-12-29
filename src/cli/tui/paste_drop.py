@@ -240,7 +240,7 @@ def paths_still_in_text(text: str, paths: list[Path]) -> bool:
 
 
 _AT_TOKEN_RE = re.compile(r"(?<![\w/\\])@([^\s]+)")
-_SKIP_SCAN_DIRS = {
+SKIP_SCAN_DIRS = {
     ".git",
     ".venv",
     "venv",
@@ -255,17 +255,16 @@ _SKIP_SCAN_DIRS = {
 
 
 def mention_roots(extra: list[Path] | None = None) -> list[Path]:
+    """Where an @name is looked for, in this order. extra: the open project, which comes first."""
     from processing.text.retrieval.corpus.sources import read_vault_path_from_env
     from utils.device.env_bootstrap import sophon_project_root
 
     roots: list[Path] = []
     seen: set[str] = set()
-    candidates = [sophon_project_root(), Path.cwd()]
+    candidates = [*(extra or []), sophon_project_root(), Path.cwd()]
     vault = read_vault_path_from_env()
     if vault is not None:
         candidates.append(vault)
-    if extra:
-        candidates.extend(extra)
     for item in candidates:
         try:
             resolved = item.expanduser().resolve()
@@ -289,29 +288,37 @@ def resolve_mention_path(token: str, roots: list[Path]) -> Path | None:
     raw = (token or "").strip().strip("\"'")
     if not raw:
         return None
-    direct = Path(raw).expanduser()
+    direct = Path(raw)
     try:
-        if direct.is_file():
+        direct = direct.expanduser()  # fails for a user that does not exist, or a NUL in the name
+        # A relative name counts from the project, not from where Sophon was started.
+        if direct.is_absolute() and direct.is_file():
             return direct.resolve()
-    except OSError:
+    except (OSError, RuntimeError, ValueError):
         pass
+    name = Path(raw).name.lower()
     for root in roots:
-        candidate = (root / raw).expanduser()
+        candidate = root / raw
         try:
             if candidate.is_file():
                 return candidate.resolve()
         except OSError:
             continue
-    name = Path(raw).name.lower()
-    for root in roots:
-        try:
-            for dirpath, dirnames, filenames in os.walk(root):
-                dirnames[:] = [d for d in dirnames if d not in _SKIP_SCAN_DIRS]
-                for filename in filenames:
-                    if filename.lower() == name:
-                        return Path(dirpath) / filename
-        except OSError:
-            continue
+        # A bare name in a folder of the project comes before the same name in the next root.
+        if name == raw.lower() and (found := _file_named(name, root)):
+            return found
+    if name == raw.lower():
+        return None  # looked for everywhere
+    return next((found for root in roots if (found := _file_named(name, root))), None)
+
+
+def _file_named(name: str, root: Path) -> Path | None:
+    """The first file below root with this name, in any case."""
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_SCAN_DIRS]
+        for filename in filenames:
+            if filename.lower() == name:
+                return Path(dirpath) / filename
     return None
 
 
@@ -322,7 +329,7 @@ def suggest_at_completion(fragment: str, roots: list[Path], *, limit: int = 400)
     for root in roots:
         try:
             for dirpath, dirnames, filenames in os.walk(root):
-                dirnames[:] = [d for d in dirnames if d not in _SKIP_SCAN_DIRS]
+                dirnames[:] = [d for d in dirnames if d not in SKIP_SCAN_DIRS]
                 rel_dir = Path(dirpath).relative_to(root).as_posix()
                 for filename in filenames:
                     rel = filename if rel_dir in (".", "") else rel_dir + "/" + filename
