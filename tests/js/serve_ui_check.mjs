@@ -528,8 +528,10 @@ function run(records) {
   review.reveal(9);
   assert.deepEqual(seen, [1]);
   assert.equal(page["review-map"].disabled, false);
+  assert.equal(page["review-steps"].disabled, false);
   clicks["review-map"]();
-  assert.deepEqual(mapped, [["changes", given]]);
+  clicks["review-steps"]();
+  assert.deepEqual(mapped, [["changes", given, false], ["changes", given, true]]);
   review.show("/work/third"); // opened by its tab: local changes are read anew
   assert.equal(asked.length, before + 1);
 }

@@ -12,11 +12,16 @@ export const REST = "#4a505c"; // what is not lit; seen through, so that no towe
 const GROUND = ["#141922", "#1b212c", "#222a37"];
 const CLICK_PIXELS = 5; // a hand moves a little during a click
 
-const LEGENDS = ["map-by-color", "map-by-change", "map-by-part", "map-by-folder", "map-by-work"];
+const LEGENDS = ["map-by-color", "map-by-change", "map-by-part", "map-by-folder", "map-by-work", "map-by-step"];
 
 // Shows what the colors mean, for one of the views.
 export function legend(id) {
   for (const other of LEGENDS) document.getElementById(other).hidden = other !== id;
+}
+
+// Shows or hides the buttons that lead from the city to another view.
+export function choices(on) {
+  for (const id of ["map-folders", "map-improve", "map-steps"]) document.getElementById(id).hidden = !on;
 }
 
 // scene() gives what shows now, or null: { city, look, district (stands after a district's name), color(file), outlined(file), lit(file),
@@ -35,8 +40,11 @@ export function createStage({ scene }) {
     queued = true;
     requestAnimationFrame(() => {
       queued = false;
-      const now = scene();
-      if (now && $("map-canvas").clientWidth) paint(now);
+      const [now, canvas] = [scene(), $("map-canvas")];
+      if (!canvas.clientWidth) return;
+      if (now) return paint(now);
+      canvas.width = canvas.clientWidth; // wipes what was drawn of another project
+      shapes = [];
     });
   }
 

@@ -5,7 +5,7 @@
 import { colorOf, firstLook, plan } from "./city.js";
 import { drawArcs, plainPath } from "./impact.js";
 import { el, showHidden } from "./render.js";
-import { CHANGED, CHOSEN, PICKED, REST, USES, legend } from "./stage.js";
+import { CHANGED, CHOSEN, PICKED, REST, USES, choices, legend } from "./stage.js";
 
 const LISTED = 40; // in one part of the list
 const MISSED = "Some calls through objects are missed.";
@@ -177,11 +177,12 @@ export function createInside({ stage, get, ask, diffOf, back = () => "← City",
       $("map-by-part").hidden = $("map-diff").hidden = true;
       return;
     }
+    $("map-step").hidden = true;
     $("map-canvas").setAttribute("aria-label", "A file as a city: every block is a function. Arrow keys turn it, plus and minus zoom, Escape goes back.");
     const isLit = shown.scene.changed.size > 0;
     $("map-ground").textContent = "Ground: lines";
     $("map-since").textContent = "Height: places that use it";
-    $("map-folders").hidden = $("map-improve").hidden = true;
+    choices(false);
     legend(isLit ? "map-by-part" : "map-by-color");
   }
 
