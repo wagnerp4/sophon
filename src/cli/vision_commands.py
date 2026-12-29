@@ -32,7 +32,7 @@ def handle_vision(state: Any, arg: str, emit: Callable[[str], None]) -> None:
             emit("(this local model's chat template takes no images)")
     if setting == "auto" and not sent and state.backend_id in ("lmstudio", "ollama"):
         emit(
-            "(a local server does not say whether its model takes images: /vision on if it does)"
+            "(the server does not say that this model takes images: /vision on if it does)"
         )
 
 
@@ -59,6 +59,7 @@ def drop_failed_turn(state: Any, emit: Callable[[str], None]) -> None:
     if not messages or messages[-1].get("role") != "user":
         return
     images = message_images(messages.pop())
+    state.turn_dropped = True
     pending = getattr(state, "pending_images", None)
     if images and pending is not None:
         pending[:0] = [path for path in images if path not in pending]

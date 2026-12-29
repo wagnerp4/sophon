@@ -155,7 +155,8 @@ def vision_setting(raw: str) -> str:
 def vision_enabled(
     backend_id: str, *, hf_takes_images: bool = False, override: str = "auto"
 ) -> bool:
-    """auto: an in-process model by its type, hosted APIs yes, local servers no (they do not say)."""
+    """auto: an in-process model by its type, hosted APIs yes. A local server is asked before
+    this (cli.agent_runtime.vision_on); without an answer no."""
     override = vision_setting(override)
     if backend_id == "hf":
         # A text-only chat template cannot take image parts.
@@ -166,7 +167,8 @@ def vision_enabled(
 
 
 def image_keep() -> int:
-    """How many images go out with one call. Older ones are replaced by a note."""
+    """How many images go out with one call besides the last ones that the user sent, which all do.
+    Older ones are replaced by a note. 0 sends none."""
     raw = os.environ.get("SOPHON_IMAGE_KEEP", "").strip()
     return int(raw) if raw.isascii() and raw.isdigit() else 3
 
@@ -182,9 +184,14 @@ def _noted(message: dict, paths: list[str], reason: str) -> dict:
 
 
 def prepare(messages: list[dict], *, vision: bool, keep: int = 3) -> list[dict]:
-    """The messages for one call: no images for a model that takes none, else only the latest `keep`."""
+    """The messages for one call: no images for a model that takes none, else those of the last
+    user message that has some, and the latest `keep` of the others."""
     out: list[dict] = []
     left = max(0, keep)
+    # Not simply the last user message: the tool loop writes some of its own.
+    asked = next(
+        (m for m in reversed(messages) if m.get("role") == "user" and message_images(m)), None
+    )
     for message in reversed(messages):
         paths = message_images(message)
         if not paths:
@@ -194,12 +201,13 @@ def prepare(messages: list[dict], *, vision: bool, keep: int = 3) -> list[dict]:
         else:
             # The latest first, and only as many as are still wanted: older ones are not read.
             shown: list[str] = []
+            own = keep > 0 and message is asked
             for path in reversed(paths):
-                if len(shown) >= left:
+                if len(shown) >= left and not own:
                     break
                 if path not in shown and image_bytes(path) is not None:
                     shown.insert(0, path)
-            left -= len(shown)
+            left -= 0 if own else len(shown)
             dropped = [path for path in paths if path not in shown]
             item = (
                 _noted(message, dropped, "older or missing, no longer attached")

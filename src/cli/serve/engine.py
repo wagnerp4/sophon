@@ -11,7 +11,7 @@ from __future__ import annotations
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -19,6 +19,7 @@ from typing import Any
 
 from cli.approval_registry import ApprovalRegistry
 from cli.serve.app_settings import AppSettings
+from cli.serve.attachments import Attached
 from cli.serve.bus import EventBus
 from cli.serve.controls import (
     Choices,
@@ -79,6 +80,24 @@ def chat_engine_factory(
         return ChatSessionEngine(state, choices)
 
     return factory
+
+
+def _shown_files(files: Sequence[Attached]) -> dict[str, Any]:
+    keys = ("name", "size", "kind")
+    return {"files": [{key: file.shown()[key] for key in keys} for file in files]} if files else {}
+
+
+def _with_files(state: Any, text: str, files: Sequence[Attached]) -> str:
+    """The message with what is in its files. Images go along with it, for a model that takes them."""
+    from cli.tui.paste_drop import build_message_with_attachments
+
+    if not files:
+        return text
+    state.pending_images.extend(str(file.path) for file in files if file.kind == "image")
+    others = [file.path for file in files if file.kind != "image"]
+    if not others:
+        return text or "Please look at the attached image."
+    return build_message_with_attachments(text, others)
 
 
 class _NoteSink:
@@ -278,9 +297,9 @@ class ChatSessionEngine:
     def _root(self) -> Path:
         return Path(self._state.project_root)  # type: ignore[attr-defined]
 
-    def run_turn(self, text: str, shown: str = "") -> None:
+    def run_turn(self, text: str, shown: str = "", files: Sequence[Attached] = ()) -> None:
         """shown: what the chat shows for a message that Sophon wrote. No @name in such a message
-        attaches a file, because it can hold a stranger's text."""
+        attaches a file, because it can hold a stranger's text. files: what the user attached."""
         from cli.chat import prepare_user_message_text, run_chat_generation
         from cli.chat_events import events_of
         from cli.host.event_log import new_span_id
@@ -295,11 +314,16 @@ class ChatSessionEngine:
                 MESSAGE_EVENT,
                 span_id=new_span_id(),
                 parent_span_id=events.run_span,
-                data={"text": shown or text},
+                data={"text": shown or text, **_shown_files(files)},
             )
         content = text if shown else prepare_user_message_text(state, text)  # type: ignore[arg-type]
+        content = _with_files(state, content, files)
         state.messages.append(user_message(state, content))  # type: ignore[attr-defined]
+        state.turn_dropped = False  # type: ignore[attr-defined]
         run_chat_generation(state, keep_stop=True)  # type: ignore[arg-type]
+        lost = [file.path.name for file in files if file.kind != "image"]
+        if lost and state.turn_dropped:  # type: ignore[attr-defined]
+            state.io.emit(f"(no answer, so attach again what you still need: {', '.join(lost)})")  # type: ignore[attr-defined]
 
     def pending_edit(self) -> Any:
         from cli.code_assist import ensure_assist
@@ -345,6 +369,8 @@ class ChatSessionEngine:
         root = str(getattr(state, "project_root", "") or "")
         profile = ensure_harness(state).sandbox_profile  # for the model of now
         config = session_config(state)
+        from cli.agent_runtime import vision_on
+
         root_allowed, root_explicit = root_create_request(profile)
         energy = ensure_energy(state)
         return {
@@ -359,6 +385,7 @@ class ChatSessionEngine:
             "project_root": root,
             "branch": _git_branch(root),
             "rules": rules_state(state),
+            "images": vision_on(state),
             **tuning_facts(state, self._abilities),
         }
 

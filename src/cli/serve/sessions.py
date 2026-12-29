@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
 
 from cli.approval_registry import ApprovalRegistry
+from cli.serve.attachments import Attached, Attachments
 from cli.serve.bus import LATEST_TYPES, EventBus
 from cli.serve.saved_chats import (
     ChatFolder,
@@ -92,6 +93,7 @@ class Session:
     chat: SavedChat | None = None  # where it is saved, when chats are
     project_root: str = ""
     opened_at: str = field(default_factory=now)
+    files: Attachments = field(default_factory=Attachments, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _running: bool = False
 
@@ -100,9 +102,11 @@ class Session:
         with self._lock:
             return self._running
 
-    def submit(self, text: str, shown: str = "") -> int:
+    def submit(self, text: str, shown: str = "", files: list[str] | None = None) -> int:
         """Start a turn on its own thread. Returns the turn number; raises SessionBusy if one runs.
-        shown: what the chat shows for a message that Sophon wrote for the user."""
+        shown: what the chat shows for a message that Sophon wrote for the user. files: the ids of
+        attached ones; raises FileRefused when one is missing."""
+        self.files.check(files or [])
         with self._lock:
             if self._running:
                 raise SessionBusy(self.session_id)
@@ -111,18 +115,22 @@ class Session:
             self.turns += 1
             turn = self.turns
             if not self.named:
-                self.title = clean_title(shown or text) or self.title
+                self.title = clean_title(shown or text) or self._file_title(files) or self.title
                 self.named = True
             self.updated_at = now()
         self.save()
+        taken = self.files.take(files or [], self.chat.folder if self.chat else None)
         worker = threading.Thread(
             target=self._run_turn,
-            args=(text, shown),
+            args=(text, shown, taken),
             name=f"sophon-serve-{self.session_id}-turn-{turn}",
             daemon=True,
         )
         worker.start()
         return turn
+
+    def _file_title(self, files: list[str] | None) -> str:
+        return clean_title(self.files.name(files[0])) if files else ""
 
     def retire(self) -> None:
         """Take no more turns. Raises SessionBusy while one runs."""
@@ -189,9 +197,10 @@ class Session:
             "last_seq": self.bus.last_seq,
         }
 
-    def _run_turn(self, text: str, shown: str) -> None:
+    def _run_turn(self, text: str, shown: str, files: list[Attached]) -> None:
+        more = {name: value for name, value in (("shown", shown), ("files", files)) if value}
         try:
-            self.engine.run_turn(text, **({"shown": shown} if shown else {}))
+            self.engine.run_turn(text, **more)
         except Exception as exc:  # noqa: BLE001 - a turn runs on its own thread; the error is logged here
             print(
                 f"(serve: turn in {self.session_id} failed: {type(exc).__name__}: {exc})",
@@ -293,13 +302,15 @@ class SessionStore:
 
     def _make_room(self) -> None:
         """Close the session that was idle longest when the limit is reached. Only a saved or an
-        empty one: nothing is lost."""
+        empty one, and one with files that wait for a message last: those would be lost."""
         if self._ended:
             raise SessionLimit("Sophon is closing")
         sessions = self.all()
         if len(sessions) < self._max:
             return
-        for session in sorted(sessions, key=lambda s: max(s.updated_at, s.opened_at)):
+        for session in sorted(
+            sessions, key=lambda s: (s.files.any(), max(s.updated_at, s.opened_at))
+        ):
             if session.chat is None:
                 continue
             try:
@@ -315,6 +326,7 @@ class SessionStore:
             self._sessions.pop(session.session_id, None)
         session.bus.close()
         session.engine.close()
+        session.files.close()
 
     def get(self, session_id: str) -> Session | None:
         """An open session, or a saved one, which opens."""
@@ -407,3 +419,4 @@ class SessionStore:
             if session.running:
                 session.save(messages=True)  # the turn may not get to its end any more
             session.engine.close()
+            session.files.close()

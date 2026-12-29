@@ -14,13 +14,16 @@ from typing import Any, BinaryIO, Protocol
 from urllib.parse import unquote
 
 from cli.serve.app_settings import AppSettings
+from cli.serve.attachments import MAX_FILE_BYTES, FileGone, FileRefused
 from cli.serve.controls import ChangeRefused
 from cli.serve.saved_chats import MAX_TITLE_CHARS, clean_title
 from cli.serve.security import (
     TOKEN_HEADER,
     RequestRefused,
     check_json_post,
+    check_post,
     host_allowed,
+    read_body,
     read_json_body,
     token_matches,
 )
@@ -281,14 +284,22 @@ class ServeApp:
             if method != "POST":
                 raise RequestRefused(405, "method not allowed")
             check_json_post(headers, self.port)
-            text = _message_text(read_json_body(rfile, headers))
+            body = read_json_body(rfile, headers)
+            files = body.get("files", [])
+            if not isinstance(files, list) or not all(isinstance(i, str) for i in files):
+                raise RequestRefused(400, "files must be a list of ids")
+            text = _message_text(body, may_be_empty=bool(files))
             try:
-                turn = session.submit(text)
+                turn = session.submit(text, files=files)
+            except FileRefused as exc:
+                raise _refused(exc) from exc
             except SessionBusy as exc:
                 raise RequestRefused(
                     409, "a turn is already running in this session"
                 ) from exc
             return json_reply(202, {"turn": turn})
+        if action[:1] == ["files"]:
+            return self._files(method, session, action[1:], headers, rfile, query)
         if action in (["review"], ["pulls"]):
             return self._review(method, session, action[0], headers, rfile, query)
         if action == ["map"]:
@@ -342,6 +353,35 @@ class ServeApp:
             read_json_body(rfile, headers)
             return json_reply(200, {"running": session.interrupt()})
         raise RequestRefused(404, "no such route")
+
+    def _files(
+        self,
+        method: str,
+        session: Session,
+        action: list[str],
+        headers: Mapping[str, str],
+        rfile: BinaryIO,
+        query: Mapping[str, list[str]],
+    ) -> Reply:
+        """Keep a file for the next message, or drop one again: files, files/{id}/remove."""
+        if method != "POST":
+            raise RequestRefused(405, "method not allowed")
+        if len(action) == 2 and action[1] == "remove":
+            check_json_post(headers, self.port)
+            read_json_body(rfile, headers)
+            session.files.remove(action[0])
+            return json_reply(200, {"ok": True})
+        if action:
+            raise RequestRefused(404, "no such route")
+        check_post(headers, self.port, "application/octet-stream")
+        data = read_body(rfile, headers, cap=MAX_FILE_BYTES)
+        try:
+            file = session.files.add(query.get("name", [""])[0], data)
+        except FileRefused as exc:
+            raise _refused(exc) from exc
+        except OSError as exc:
+            raise RequestRefused(500, f"the file could not be kept: {exc.strerror}") from exc
+        return json_reply(201, file.shown())
 
     def _review(
         self,
@@ -434,8 +474,14 @@ class ServeApp:
         return json_reply(200, {"ok": True})
 
 
-def _message_text(body: dict[str, Any]) -> str:
+def _refused(exc: FileRefused) -> RequestRefused:
+    return RequestRefused(410 if isinstance(exc, FileGone) else 400, str(exc))
+
+
+def _message_text(body: dict[str, Any], *, may_be_empty: bool = False) -> str:
     text = body.get("text")
+    if may_be_empty and text in (None, ""):
+        return ""
     if not isinstance(text, str) or not text.strip():
         raise RequestRefused(400, "text must be a non-empty string")
     if len(text) > MAX_MESSAGE_CHARS:

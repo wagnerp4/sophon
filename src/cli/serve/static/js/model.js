@@ -59,10 +59,16 @@ export function applyRecord(view, record) {
   return applyMainRecord(view, record, data);
 }
 
+// A saved chat can be damaged, so only what is a file's name and size is taken.
+function fileList(files) {
+  const known = (Array.isArray(files) ? files : []).filter((file) => typeof file?.name === "string");
+  return known.map((file) => ({ name: file.name, kind: plainText(file.kind), size: Number(file.size) || 0 }));
+}
+
 function applyMainRecord(view, record, data) {
   switch (record.type) {
     case "message.user":
-      view.items.push({ kind: "user", id: record.seq, text: plainText(data.text) });
+      view.items.push({ kind: "user", id: record.seq, text: plainText(data.text), files: fileList(data.files) });
       return view;
     case "turn.start":
       view.running = true;

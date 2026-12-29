@@ -15,6 +15,7 @@ if str(_SRC) not in sys.path:
 
 from backend.hf import messages as hf_messages
 from cli import agent_runtime
+from processing.vision import images
 
 _CALL = {
     "id": "c1",
@@ -239,6 +240,35 @@ class ImageRoutingTests(unittest.TestCase):
         self.assertEqual(outcome.working[-1]["images"], [self.shot])
         self.assertEqual(seen[1][-1]["content"], "screenshot 1x1")
         self.assertEqual(state.tool_images, [])
+
+    def test_all_attached_images_stay_when_the_loop_writes_a_message(self) -> None:
+        """A reply that was cut off goes on after a user message of the loop's own."""
+        state = SimpleNamespace(
+            backend_id="anthropic", vision="", tool_images=[], quiet=True, tool_max_rounds=None
+        )
+        shots = []
+        for number in range(5):
+            path = Path(self.shot).with_name(f"many{number}.png")
+            path.write_bytes(Path(self.shot).read_bytes())
+            self.assertEqual(images.attach(path), "")
+            shots.append(str(path))
+        counts: list[int] = []
+
+        def complete(run_state: object, messages: list[dict], _tools: object) -> SimpleNamespace:
+            sent = agent_runtime.prepare_images(run_state, messages)
+            counts.append(sum(len(images.message_images(m)) for m in sent))
+            reason = "length" if len(counts) == 1 else "stop"
+            return SimpleNamespace(text="part", tool_calls=[], finish_reason=reason)
+
+        outcome = agent_runtime.run_tool_loop(
+            state,
+            [{"role": "user", "content": "compare", "images": shots}],
+            tools=[{}],
+            execute_tool=lambda *_: "",
+            complete_turn=complete,
+        )
+        self.assertEqual(counts, [5, 5])
+        self.assertEqual([m["role"] for m in outcome.working].count("user"), 2)
 
     def test_a_leftover_tool_image_does_not_join_the_next_result(self) -> None:
         state = SimpleNamespace(

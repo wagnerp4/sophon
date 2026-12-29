@@ -342,10 +342,20 @@ function safeItemNode(item, handlers) {
   }
 }
 
+function userNode(item) {
+  if (!item.files?.length) return el("div", "msg user", item.text);
+  const node = el("div", "msg user");
+  if (item.text) node.appendChild(el("div", "", item.text));
+  const list = el("ul", "sent-files");
+  for (const file of item.files) list.appendChild(el("li", "", showHidden(file.name)));
+  node.appendChild(list);
+  return node;
+}
+
 function itemNode(item, handlers) {
   switch (item.kind) {
     case "user":
-      return el("div", "msg user", item.text);
+      return userNode(item);
     case "assistant": {
       const node = el("div", "msg assistant");
       renderText(node, item.text);

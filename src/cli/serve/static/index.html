@@ -142,9 +142,15 @@
 
     <form class="composer" id="composer">
       <div class="composer-box">
+        <ul class="chips" id="chips" aria-label="Attached files" hidden></ul>
+        <span class="visually-hidden" id="chips-status" role="status"></span>
         <label class="visually-hidden" for="message">Message Sophon</label>
         <textarea id="message" rows="1" placeholder="Message Sophon" title="Enter sends, Shift+Enter starts a new line, Esc stops"></textarea>
         <div class="composer-row">
+          <button type="button" class="icon-button" id="attach" aria-label="Attach files" title="Attach files. You can also drop or paste them.">
+            <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
+          </button>
+          <input type="file" id="attach-input" multiple hidden>
           <button type="button" class="setting" id="model-chip" aria-haspopup="menu" aria-expanded="false" title="Choose the model">No model</button>
           <button type="button" class="setting" id="reasoning-chip" aria-haspopup="menu" aria-expanded="false" title="Choose how hard the model thinks" hidden></button>
           <button type="button" class="setting" id="context-chip" aria-haspopup="menu" aria-expanded="false" title="Choose how much of the chat the model can see at once" hidden></button>

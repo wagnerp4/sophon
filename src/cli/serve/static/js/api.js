@@ -23,10 +23,14 @@ export function takeTokenFromLink() {
   return token !== "";
 }
 
+// body: what to send as JSON, or a Blob, whose bytes go as they are.
 export async function api(method, path, body) {
   const headers = { [TOKEN_HEADER]: token };
   const init = { method, headers, cache: "no-store" };
-  if (body !== undefined) {
+  if (body instanceof Blob) {
+    headers["Content-Type"] = "application/octet-stream";
+    init.body = body;
+  } else if (body !== undefined) {
     headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(body);
   }

@@ -2,6 +2,7 @@
 // The page holds no rules and no settings of its own; every change is a request to the engine.
 
 import { ApiError, api, openEventStream, takeTokenFromLink } from "./api.js";
+import { createAttachments, listen } from "./attach.js";
 import { renderChatList } from "./chats.js";
 import { accessLabel, accessRows, askCloud, closeMenu, contextLabel, contextRows, contextUse, keyNote, modelRows, openMenu, openRules, projectRows, reasoningLabel, reasoningRows } from "./controls.js";
 import { renderDetails } from "./details.js";
@@ -77,6 +78,18 @@ const settings = createSettings({
   report: (text) => notice(text),
 });
 
+const attachments = createAttachments({
+  box: $("chips"),
+  chat: () => state.currentId,
+  send: (id, file) => api("POST", `/api/sessions/${encodeURIComponent(id)}/files?name=${encodeURIComponent(file.name)}`, file),
+  drop: (id, fileId) => api("POST", `/api/sessions/${encodeURIComponent(id)}/files/${encodeURIComponent(fileId)}/remove`, {}),
+  takes: () => state.mode !== "review",
+  seesImages: () => state.facts.get(state.currentId)?.images !== false,
+  report: (text) => notice(text),
+  tell: (text) => { $("chips-status").textContent = text; },
+  field: $("message"),
+});
+
 const handlers = {
   answer: (requestId, decision) => answerApproval(requestId, decision),
   continue: () => sendText("Continue from where you stopped."),
@@ -116,10 +129,13 @@ function start() {
     event.preventDefault();
     if (state.mode === "review") return review.ask();
     const text = message.value.trim();
-    if (!text) return;
+    const files = attachments.ready();
+    if (files === null) return notice("A file is still being added.");
+    if (!text && !files.length) return;
     if (state.mode === "map") setMode("workspace"); // the reply shows there
-    sendText(text);
+    sendText(text, files);
   });
+  listen({ page: document, zone: document.querySelector(".main"), input: $("attach-input"), button: $("attach"), field: message, add: addFiles, takes: () => state.mode !== "review" && !document.querySelector("dialog[open]") });
   message.addEventListener("input", fitMessage);
   message.addEventListener("keydown", (event) => {
     if (sends(event, state.send, ON_MAC)) {
@@ -202,6 +218,7 @@ async function changeChat(id, action, body) {
       if (id === state.currentId) closeStream();
       state.views.delete(id);
       state.facts.delete(id);
+      attachments.forget(id);
     }
     await loadSessions();
     if (action === "delete" && id === state.currentId) newChat();
@@ -272,15 +289,23 @@ async function refreshFacts(id) {
 
 // ---- Requests ----
 
-function sendText(text) {
-  if (!state.currentId) return;
+function addFiles(files) {
+  if (state.mode === "map") setMode("workspace");
+  $("message").focus();
+  attachments.add(files).catch(report);
+}
+
+function sendText(text, files = []) {
+  const id = state.currentId;
+  if (!id) return;
   if (text.startsWith("/")) {
     notice("Slash commands work in the terminal (sophon-cli chat), not here yet.");
     return;
   }
   $("notice").hidden = true;
-  api("POST", `/api/sessions/${encodeURIComponent(state.currentId)}/messages`, { text })
+  api("POST", `/api/sessions/${encodeURIComponent(id)}/messages`, files.length ? { text, files } : { text })
     .then(() => {
+      attachments.sent(id, files);
       if ($("message").value.trim() === text) $("message").value = "";
       fitMessage();
       $("message").focus();
@@ -290,6 +315,7 @@ function sendText(text) {
       if (error instanceof ApiError && error.status === 409) {
         notice("Sophon is still working on the last message. Stop it first, or wait for the reply.");
       } else {
+        if (error instanceof ApiError && error.status === 410) attachments.lost(id, files);
         report(error);
       }
     });
@@ -469,12 +495,15 @@ function renderAll() {
   const facts = state.facts.get(state.currentId);
   renderList();
   renderSettings(facts);
+  attachments.draw();
   if (!view) return;
   const terminal = state.mode === "terminal";
   const reviewing = state.mode === "review";
   const mapping = state.mode === "map";
   $("review").hidden = !reviewing;
   $("map").hidden = !mapping;
+  $("attach").hidden = reviewing;
+  attachments.draw(); // in a review they wait for a message in the chat
   $("message").placeholder = reviewing ? "What should the review look at in particular? (optional)" : "Message Sophon";
   const empty = view.items.length === 0 && !view.running;
   $("welcome").hidden = terminal || reviewing || mapping || !empty;
@@ -504,7 +533,7 @@ function renderStatus() {
 function chatTitle(session) {
   if (session?.turns > 0) return session.title;
   const first = session && state.views.get(session.id)?.items.find((item) => item.kind === "user");
-  return first ? first.text.replace(/\s+/g, " ").slice(0, TITLE_CHARS) : "New chat";
+  return first ? (first.text || first.files[0]?.name || "New chat").replace(/\s+/g, " ").slice(0, TITLE_CHARS) : "New chat";
 }
 
 function renderList() {

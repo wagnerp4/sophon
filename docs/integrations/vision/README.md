@@ -23,7 +23,7 @@ A tool's executor can leave the files its result shows on the session (`tool_ima
 | Local HF model | By model type: Gemma 4 yes, text-only models no | `/vision on` cannot force a text-only chat template |
 | Local HF model on the MLX engine | No | Text only for now. `SOPHON_HF_ENGINE=torch` to send images to that model |
 | Anthropic, OpenAI, Google | Yes | |
-| LM Studio, Ollama | No | The server does not say what its model takes. `/vision on` when it does |
+| LM Studio, Ollama | When the server says its model can see | Ollama says it with the capability `vision`, LM Studio with the type `vlm`. `/vision on` when the server does not say it |
 
 A model that takes no images gets a note in place of each one, `[image not shown: desk.png (this model does not take images)]`, so it knows an image was there. The note carries the file name only, not the folder.
 
@@ -32,7 +32,7 @@ A model that takes no images gets a note in place of each one, `[image not shown
 | Variable | Default | Does |
 | --- | --- | --- |
 | `SOPHON_VISION` | `auto` | `on`, `off` or `auto`. `/vision` overrides it for the session, `/vision auto` included. `1`, `true` and `yes` mean `on`; anything else means `off` |
-| `SOPHON_IMAGE_KEEP` | `3` | Images sent with one call. Older ones become a note |
+| `SOPHON_IMAGE_KEEP` | `3` | Images of tools and earlier messages sent with one call. Older ones become a note. The last ones that you sent are always kept, however many; `0` sends none at all |
 | `SOPHON_IMAGE_TOKENS` | `560` | Tokens per image for Gemma 4: 70, 140, 280, 560 or 1120 |
 
 ## How it is built

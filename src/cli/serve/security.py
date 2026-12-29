@@ -58,31 +58,28 @@ def origin_allowed(origin_header: str | None, port: int) -> bool:
 
 
 def check_json_post(headers: Mapping[str, str], port: int) -> None:
+    """Refuse a state-changing request that is not JSON from this server's own page."""
+    check_post(headers, port, "application/json")
+
+
+def check_post(headers: Mapping[str, str], port: int, wanted: str) -> None:
     """Refuse a state-changing request that does not carry this server's own origin and content type.
 
-    A cross-site form cannot set a JSON content type or the custom header, and a cross-site fetch
+    A cross-site form cannot set such a content type or the custom header, and a cross-site fetch
     cannot read the reply. Both checks therefore stop a page in another tab from posting here.
     """
     if not origin_allowed(headers.get("Origin"), port):
         raise RequestRefused(403, "origin not allowed")
     media = _media_type(headers.get("Content-Type"))
-    if media != "application/json":
-        raise RequestRefused(415, "content type must be application/json")
+    if media != wanted:
+        raise RequestRefused(415, f"content type must be {wanted}")
 
 
 def read_json_body(
     rfile: Any, headers: Mapping[str, str], *, cap: int = MAX_BODY_BYTES
 ) -> dict[str, Any]:
     """Read one JSON object from the request body. Refuses a missing, oversized or bad body."""
-    raw_length = headers.get("Content-Length")
-    if raw_length is None or not raw_length.isdigit():
-        raise RequestRefused(411, "Content-Length is required")
-    length = int(raw_length)
-    if length > cap:
-        raise RequestRefused(413, f"body is larger than {cap} bytes")
-    data = rfile.read(length) if length else b""
-    if len(data) != length:
-        raise RequestRefused(400, "body ended early")
+    data = read_body(rfile, headers, cap=cap)
     try:
         parsed = json.loads(data.decode("utf-8"))
     except (ValueError, RecursionError):  # also a number too long, or nested too deep
@@ -90,6 +87,21 @@ def read_json_body(
     if not isinstance(parsed, dict):
         raise RequestRefused(400, "body must be a JSON object")
     return parsed
+
+
+def read_body(rfile: Any, headers: Mapping[str, str], *, cap: int) -> bytes:
+    """Read the request body. Refuses a missing, oversized or short one."""
+    raw_length = headers.get("Content-Length")
+    if raw_length is None or not (raw_length.isascii() and raw_length.isdigit()):
+        raise RequestRefused(411, "Content-Length is required")
+    # Python refuses to read a number of thousands of digits.
+    if len(raw_length) > 20 or int(raw_length) > cap:
+        raise RequestRefused(413, f"body is larger than {cap} bytes")
+    length = int(raw_length)
+    data = rfile.read(length) if length else b""
+    if len(data) != length:
+        raise RequestRefused(400, "body ended early")
+    return data
 
 
 def _media_type(value: str | None) -> str:
