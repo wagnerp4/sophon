@@ -35,6 +35,9 @@ class UiScriptTests(unittest.TestCase):
     def test_the_settings_dialog(self) -> None:
         self._run("serve_settings_check.mjs")
 
+    def test_attached_files(self) -> None:
+        self._run("serve_attach_check.mjs")
+
 
 if __name__ == "__main__":
     unittest.main()

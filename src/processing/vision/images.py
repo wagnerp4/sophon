@@ -155,7 +155,8 @@ def vision_setting(raw: str) -> str:
 def vision_enabled(
     backend_id: str, *, hf_takes_images: bool = False, override: str = "auto"
 ) -> bool:
-    """auto: an in-process model by its type, hosted APIs yes, local servers no (they do not say)."""
+    """auto: an in-process model by its type, hosted APIs yes. A local server is asked before
+    this (cli.agent_runtime.vision_on); without an answer no."""
     override = vision_setting(override)
     if backend_id == "hf":
         # A text-only chat template cannot take image parts.

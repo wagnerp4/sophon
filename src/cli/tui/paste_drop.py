@@ -207,6 +207,9 @@ def build_message_with_attachments(
         if not _looks_like_text(path):
             sections.append(f"\n--- file: {path} (binary/unsupported, path only) ---")
             continue
+        if budget <= 0:  # still named, so that the model knows of it
+            sections.append(f"\n--- file: {path} (path only, no room left; editor_read reads it) ---")
+            continue
         try:
             body = path.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
@@ -218,10 +221,7 @@ def build_message_with_attachments(
             truncated = True
         note = " truncated" if truncated else ""
         sections.append(f"\n--- file: {path}{note} ---\n{body}\n--- end ---")
-        budget = max(0, budget - len(body))
-        if budget <= 0:
-            sections.append("\n(additional file contents omitted)")
-            break
+        budget -= len(body)
     return "\n".join(sections).strip()
 
 

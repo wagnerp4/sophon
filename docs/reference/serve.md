@@ -43,7 +43,7 @@ These hold for every request and are tested in `tests/test_serve_*.py`.
 - **Loopback only.** The socket binds `127.0.0.1`. Every request needs a `Host` of `127.0.0.1:<port>` or `localhost:<port>`, which stops DNS rebinding.
 - **Token.** A new 32-byte token is made at each start. The link carries it in the URL fragment, which a browser does not send to the server. The page sends it in the `X-Sophon-Token` header on every API request. Anyone who can read the terminal can read the link, so treat it like a password.
 - **Posts.** A state-changing request needs this server's `Origin` and a `Content-Type` of `application/json`. A form or a fetch from another site cannot pass. There are no CORS headers.
-- **Bodies.** A body is capped at 64 KiB and needs a `Content-Length`. Bad JSON is a 400, never a crash.
+- **Bodies.** A body is capped at 64 KiB, an attached file at 25 MB, and needs a `Content-Length`. Bad JSON is a 400, never a crash.
 - **Static files.** Only the files named in `cli/serve/static.py` are served. Nothing is read from a path the request names. The page itself needs no token, because it holds no data; every session, event and setting is behind the token.
 - **Content policy.** Every reply sends `Content-Security-Policy: default-src 'self'; script-src 'self'; ...` with no inline script and nothing from another origin. Model and tool text is shown as text, never as HTML.
 - **The engine decides.** The client never sends rule text, the definition of a sandbox, or a permission mode. It can choose a model, its context size and thinking level, a sandbox, trust in `AGENTS.md` and which tools are on, by a name from the list that the engine offers; anything else is refused and changes nothing. Approvals are answered by id; an unknown, expired or already-answered id changes nothing and is refused. A `persist` answer is accepted only when the engine offers it for that request, and a request too long to show in full can only be denied.
@@ -85,7 +85,9 @@ All paths are under `/api`. Replies are JSON unless noted. Every API request nee
 | `POST /api/sessions/{id}/rename` | `{"title": "..."}` | `200 {ok, title}` with the title as it was cleaned. |
 | `POST /api/sessions/{id}/delete` | `{}` | `200 {ok}`. `409` while a turn runs, `500` when something could not be removed; the chat then stays. |
 | `GET /api/sessions/{id}` | | `{id, title}` |
-| `POST /api/sessions/{id}/messages` | `{"text": "..."}`, 16 000 characters at most | `202 {"turn": n}`. `409` while a turn runs. `400` for an empty text or a slash command, which runs in the terminal only. |
+| `POST /api/sessions/{id}/messages` | `{"text": "...", "files": ["att_..."]}`, 16 000 characters and 10 files at most; `files` can be left out | `202 {"turn": n}`. `409` while a turn runs. `400` for a file that is not waiting, an empty text without files, or a slash command, which runs in the terminal only. |
+| `POST /api/sessions/{id}/files?name=...` | The bytes of one file, as `application/octet-stream` | `201 {"id", "name", "size", "kind", "readable"}`. The file waits for a message that names its id |
+| `POST /api/sessions/{id}/files/{file}/remove` | `{}` | `200`. Drops a file that waits |
 | `GET /api/sessions/{id}/events?after=N` | | Server-Sent Events, described below. `Last-Event-ID` is used when present. |
 | `GET /api/sessions/{id}/snapshot` | | `{session, facts, latest, last_seq}`: see below. |
 | `GET /api/sessions/{id}/options` | | `{models, context, reasoning, access, rules, ...}`: what can be chosen, what is chosen now, and the text of `AGENTS.md`. A model with `asks: true` runs in the cloud. |
@@ -135,6 +137,17 @@ The snapshot does not carry the sandbox rule text, the harness file contents, or
 ## Approvals in the browser
 
 When the engine would run a call that needs a person's answer, it emits `approval.request` with a `request_id`, the tool, a summary, the reason, the risk (`in-project-undoable` or `leaves-sandbox-or-irreversible`), and the persist rules when they are offered. A proposed edit asks as the tool `apply_edit`, with the diff as its summary. The browser answers with `POST /api/approval/{request_id}`. The `persist` choice is offered only where the engine offers it. Nothing is answered for the browser: if nobody answers within `--approval-timeout`, the engine records `approval.decision` with `decision: timeout` and the call is denied.
+
+## Attached files
+
+The **+** under the message box, dropping files on the chat, or pasting a picture adds files to the next message: 10 at most, 25 MB each. A message can also be files alone. Each chat keeps its own until you send them, and a chip shows what each one is.
+
+- **Text.** The model gets it with the message, as with a file named with `@`: 24 000 characters for all files together. It reads the rest of a longer file with its reading tool.
+- **Documents.** PDF, Word, Excel and PowerPoint: the model is told where the file is and opens it with its reading tool, part by part. "Read and edit files" must be on in the [settings](#settings). [What it reads of them](setup.md).
+- **Images.** png, jpg, gif and webp go to a model that can see. The page makes a picture over 3.5 MB smaller, and turns other formats into JPEG when the browser can open them. When the model cannot see, the chip says so and the model only learns that an image was there. [Who gets images](../integrations/vision/README.md#who-gets-images).
+- **Other files,** such as audio or archives: the model gets only the place of the file. The chip says so.
+
+Files wait in a temporary folder that only you can read, and it is removed when the chat or the app closes. When you send them they move to the `files` folder of the [saved chat](#saved-chats), and Delete removes them with it. After a chat is opened again, the model still has the text but not the images: attach an image again to ask more about it.
 
 ## Settings
 

@@ -189,6 +189,10 @@ function run(records) {
 // A record that arrives twice counts once.
 {
   const view = emptyView();
+  const files = [{ name: "a.md", size: 3, kind: "text" }, null, { size: 1 }, { name: "b", size: "x", kind: 5 }];
+  const sent = (data) => run([record("message.user", data)]).items[0].files;
+  assert.deepEqual(sent({ text: "", files }), [{ name: "a.md", kind: "text", size: 3 }, { name: "b", kind: "5", size: 0 }]);
+  assert.deepEqual([sent({ text: "hi" }), sent({ text: "hi", files: "x" })], [[], []]);
   const message = record("message.user", { text: "hi" });
   applyRecord(view, message);
   applyRecord(view, message);

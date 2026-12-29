@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import socket
 import sys
 import threading
 import unittest
@@ -21,6 +22,16 @@ from cli.serve.security import MAX_BODY_BYTES, TOKEN_HEADER, new_token
 from cli.serve.sessions import SessionStore
 
 TOKEN = new_token()
+
+
+class WaitingTests(unittest.TestCase):
+    def test_a_page_can_ask_for_all_its_files_at_once(self) -> None:
+        """Nobody answers yet, as when the server is busy for a moment."""
+        server = ServeHTTPServer(0)
+        self.addCleanup(server.server_close)
+        for _ in range(60):
+            waiting = socket.create_connection(("127.0.0.1", server.port), timeout=1)
+            self.addCleanup(waiting.close)
 
 
 class ServeHttpTests(unittest.TestCase):

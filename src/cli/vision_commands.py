@@ -32,7 +32,7 @@ def handle_vision(state: Any, arg: str, emit: Callable[[str], None]) -> None:
             emit("(this local model's chat template takes no images)")
     if setting == "auto" and not sent and state.backend_id in ("lmstudio", "ollama"):
         emit(
-            "(a local server does not say whether its model takes images: /vision on if it does)"
+            "(the server does not say that this model takes images: /vision on if it does)"
         )
 
 

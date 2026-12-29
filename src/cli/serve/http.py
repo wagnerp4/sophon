@@ -36,6 +36,9 @@ class ServeHTTPServer(ThreadingHTTPServer):
     """Listens on 127.0.0.1 only. app is set once the bound port is known."""
 
     daemon_threads = True
+    # The page asks for all its files at once. With the default of 5 waiting connections one was
+    # turned away now and then, and the page stayed dead.
+    request_queue_size = 128
     allow_reuse_address = False
 
     def __init__(self, requested_port: int) -> None:

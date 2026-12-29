@@ -81,6 +81,10 @@ def vision_on(state: object) -> bool:
 
         takes = model_takes_images(getattr(state, "model", None))
     override = vision_setting(str(getattr(state, "vision", "") or os.environ.get("SOPHON_VISION", "")))
+    if override == "auto" and backend_id in ("ollama", "lmstudio"):
+        from backend.image_input import server_takes_images
+
+        return server_takes_images(backend_id, str(getattr(state, "server_model", None) or ""))
     return vision_enabled(backend_id, hf_takes_images=takes, override=override)
 
 

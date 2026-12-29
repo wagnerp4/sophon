@@ -91,6 +91,10 @@ From the terminal: `sophon-cli app --project FOLDER`. As with every command, the
 
 Cmd+, (Ctrl+, on Windows and Linux) opens the settings: keys, which tools the model can use, and which key sends. See [serve](serve.md#settings).
 
+## Attached files
+
+Use the **+**, drop files on the window, or paste a picture. What the model gets of each: [serve](serve.md#attached-files).
+
 ## Saved chats
 
 The chats of a project are in the list again after a restart. A new window starts a new chat. Where they are kept and what Delete removes: [serve](serve.md#saved-chats).

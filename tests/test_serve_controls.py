@@ -74,6 +74,12 @@ class ControlsTests(unittest.TestCase):
         records = self.bus.read_after(0)[0]
         return [r["data"]["text"] for r in records if r["type"] == "chat.note"]
 
+    def test_the_page_learns_if_the_model_takes_images(self) -> None:
+        for takes in (True, False):
+            with mock.patch("backend.image_input.server_takes_images", return_value=takes) as ask:
+                self.assertIs(self.engine().facts()["images"], takes)
+            ask.assert_called_with("ollama", "small:1b")
+
     def test_context_and_thinking_are_chosen_and_kept(self) -> None:
         shown = {
             "model_info": {"x.context_length": 131_072},
