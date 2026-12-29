@@ -86,6 +86,7 @@ All paths are under `/api`. Replies are JSON unless noted. Every API request nee
 | `POST /api/sessions/{id}/delete` | `{}` | `200 {ok}`. `409` while a turn runs, `500` when something could not be removed; the chat then stays. |
 | `GET /api/sessions/{id}` | | `{id, title}` |
 | `POST /api/sessions/{id}/messages` | `{"text": "...", "files": ["att_..."]}`, 16 000 characters and 10 files at most; `files` can be left out | `202 {"turn": n}`. `409` while a turn runs. `410` for a file that does not wait any more. `400` for an empty text without files, or a slash command, which runs in the terminal only. |
+| `GET /api/sessions/{id}/names?part=...` | | `{"names": [...]}`: up to 8 files of the project for an @name |
 | `POST /api/sessions/{id}/files?name=...` | The bytes of one file, as `application/octet-stream` | `201 {"id", "name", "size", "kind", "readable"}`. The file waits for a message that names its id |
 | `POST /api/sessions/{id}/files/{file}/remove` | `{}` | `200`. Drops a file that waits |
 | `GET /api/sessions/{id}/events?after=N` | | Server-Sent Events, described below. `Last-Event-ID` is used when present. |
@@ -140,14 +141,20 @@ When the engine would run a call that needs a person's answer, it emits `approva
 
 ## Attached files
 
-The **+** under the message box, dropping files on the chat, or pasting a picture adds files to the next message: 10 at most, 25 MB each. A message can also be files alone. Each chat keeps its own until you send them, and a chip shows what each one is.
+The **+** under the message box, dropping files on the chat, or pasting a picture adds files to the next message: 10 at most, 25 MB each, and 200 MB for all that wait in one chat. A message can also be files alone. Each chat keeps its own until you send them, and a chip shows what each one is.
 
 - **Text** in UTF-8. The model gets it with the message, as with a file named with `@`: 24 000 characters for all files together. It reads the rest of a longer file with its reading tool.
 - **Documents.** PDF, Word, Excel and PowerPoint: the model is told where the file is and opens it with its reading tool, part by part. "Read and edit files" must be on in the [settings](#settings). [What it reads of them](setup.md).
-- **Images.** png, jpg, gif and webp go to a model that can see. The page makes a picture over 2 MB smaller, and turns other formats into JPEG when the browser can open them. When the model cannot see, the chip says so and the model only learns that an image was there. [Who gets images](../integrations/vision/README.md#who-gets-images).
+- **Images.** png, jpg, gif and webp go to a model that can see. The last ones you sent stay with it, for questions that follow. The page makes a picture over 2 MB smaller, and turns other formats into JPEG when the browser can open them. When the model cannot see, the chip says so and the model only learns that an image was there. [Who gets images](../integrations/vision/README.md#who-gets-images).
 - **Other files,** such as audio or archives: the model gets only the place of the file. The chip says so.
 
 Files wait in a temporary folder that only you can read, and it is removed when the chat or the app closes. A turn that ends without an answer takes its message with it: its images go with your next one, and the chat names the other files to attach again. When you send them they move to the `files` folder of the [saved chat](#saved-chats), and Delete removes them with it. After a chat is opened again, the model still has the text but not the images: attach an image again to ask more about it.
+
+## Files of the project
+
+Type `@` and a part of a name to get the project's files that match. The arrow keys choose, Enter or Tab takes one, Esc closes the list. The text of the file goes with the message, as with an attached text file. Files that git ignores are not suggested, but you can write out their names. A name with a space cannot be written this way: attach the file instead.
+
+A name is looked for in the open project first, then in Sophon's own folder, where Sophon was started, and in your vault.
 
 ## Settings
 
@@ -202,7 +209,7 @@ In the terminal: `sophon-cli map` prints the same numbers, and `sophon-cli revie
 
 A chat is saved from its first message on, by `serve` and by the app. It is in the list again after a restart and goes on where it stopped: the transcript shows, and the model remembers what it knew. The list holds the chats of the project you are in. Point at a chat to rename or delete it.
 
-- **Where.** One folder for each chat in `data/chats/` of the Sophon checkout (on WSL with a checkout on the Windows side, `~/.cache/sophon/chats/`). Nothing leaves the machine. Secrets are masked in these files. The memory of past chats (`data/memory/memory.db`) keeps your messages as you typed them, as it does for the terminal, so the model can still know a key from there.
+- **Where.** One folder for each chat in `data/chats/` of the Sophon checkout (on WSL with a checkout on the Windows side, `~/.cache/sophon/chats/`). Nothing leaves the machine. Secrets are masked in these files, except in the files you attached: those are kept as they are. The memory of past chats (`data/memory/memory.db`) keeps your messages as you typed them, as it does for the terminal, so the model can still know a key from there.
 - **Delete** removes the folder, the chat's [event logs](event-log.md) in the default log folder, and what the memory of past chats holds of it: turns, summaries, notes and sound clips. Facts that you promoted from it stay. Close the chat in the app before you delete it from the terminal. With `--memory-session` all chats share one memory, and that memory stays. `sophon-cli chats delete` looks in the default memory file, not in one named by `--memory-db`.
 - **After a crash** the transcript lacks at most the reply or command output that was in progress, and the turn shows as interrupted (`run.end` with status `closed`; an open approval gets a `deny` from source `closed`). The model remembers the turns that ended. When you quit in the middle of a turn, it also remembers your message.
 - **At most 8 chats are open at once.** The one that was not opened or used for the longest time closes when another one opens. It stays in the list.

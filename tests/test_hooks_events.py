@@ -104,6 +104,7 @@ class EventWiringTests(unittest.TestCase):
         reason = apply_prompt_hook(state, state.messages)
         self.assertEqual(reason, "prompt has a key")
         self.assertEqual(state.messages, [])
+        self.assertTrue(state.turn_dropped)
 
     def test_user_prompt_submit_context_goes_on_the_prompt_once(self) -> None:
         note = _script(

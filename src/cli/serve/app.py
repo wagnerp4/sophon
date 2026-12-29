@@ -302,6 +302,10 @@ class ServeApp:
             return self._files(method, session, action[1:], headers, rfile, query)
         if action in (["review"], ["pulls"]):
             return self._review(method, session, action[0], headers, rfile, query)
+        if action == ["names"]:
+            if method != "GET":
+                raise RequestRefused(405, "method not allowed")
+            return json_reply(200, {"names": session.engine.file_names(query.get("part", [""])[0])})
         if action == ["map"]:
             if method != "GET":
                 raise RequestRefused(405, "method not allowed")

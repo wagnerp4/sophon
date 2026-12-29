@@ -9,6 +9,7 @@ import { renderDetails } from "./details.js";
 import { applyRecord, emptyView, pendingApprovals, persistAllowed } from "./model.js";
 import { createReview } from "./review.js";
 import { createMap } from "./map.js";
+import { createMentions } from "./mentions.js";
 import { createSettings, sends } from "./settings.js";
 import { el, renderTerminal, renderTranscript, showQuestion, tickTimers } from "./render.js";
 
@@ -137,7 +138,14 @@ function start() {
   });
   listen({ page: document, zone: document.querySelector(".main"), input: $("attach-input"), button: $("attach"), field: message, add: addFiles, takes: () => state.mode !== "review" && !document.querySelector("dialog[open]") });
   message.addEventListener("input", fitMessage);
+  const mentions = createMentions({
+    field: message, box: $("mentions"), changed: fitMessage,
+    takes: () => Boolean(state.currentId) && state.mode !== "review",
+    find: async (part) => (await api("GET", `/api/sessions/${encodeURIComponent(state.currentId)}/names?part=${encodeURIComponent(part)}`)).names,
+    tell: (text) => { $("chips-status").textContent = text; },
+  });
   message.addEventListener("keydown", (event) => {
+    if (mentions.key(event)) return;
     if (sends(event, state.send, ON_MAC)) {
       event.preventDefault();
       $("composer").requestSubmit();
@@ -307,7 +315,7 @@ function sendText(text, files = []) {
     .then(() => {
       attachments.sent(id, files);
       if ($("message").value.trim() === text) $("message").value = "";
-      fitMessage();
+      $("message").dispatchEvent(new Event("input")); // for its height, and the @names start afresh
       $("message").focus();
       $("transcript").scrollTop = $("transcript").scrollHeight;
     })

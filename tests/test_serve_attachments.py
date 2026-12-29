@@ -367,15 +367,22 @@ class ModelTests(unittest.TestCase):
             pending_images=[],
             io=SimpleNamespace(emit=said.append),
         )
-        for drops, told in (
-            (False, []),
-            (True, ["(no answer, so attach again what you still need: n.md)"]),
+        note = "(no answer, so attach again what you still need: {})"
+        for ends, told in (
+            ("answered", []),
+            ("failed", [note.format("n.md")]),  # the image goes with the next message
+            ("blocked", [note.format("a.png, n.md")]),
         ):
+            said.clear()
+            state.pending_images.clear()
 
-            def run(state, _drops=drops, **_: object) -> None:
+            def run(state, _ends=ends, **_: object) -> None:
                 state.messages = [dict(m) for m in state.messages]  # as compaction does
-                if _drops:
+                if _ends == "failed":
                     drop_failed_turn(state, lambda _text: None)
+                if _ends == "blocked":  # as a hook does
+                    state.messages.pop()
+                    state.turn_dropped = True
 
             with (
                 mock.patch("cli.chat.run_chat_generation", side_effect=run),

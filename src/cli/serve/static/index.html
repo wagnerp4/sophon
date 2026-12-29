@@ -145,7 +145,8 @@
         <ul class="chips" id="chips" aria-label="Attached files" hidden></ul>
         <span class="visually-hidden" id="chips-status" role="status"></span>
         <label class="visually-hidden" for="message">Message Sophon</label>
-        <textarea id="message" rows="1" placeholder="Message Sophon" title="Enter sends, Shift+Enter starts a new line, Esc stops"></textarea>
+        <textarea id="message" rows="1" placeholder="Message Sophon" title="Enter sends, Shift+Enter starts a new line, Esc stops" aria-autocomplete="list" aria-controls="mentions"></textarea>
+        <ul class="menu mentions" id="mentions" role="listbox" aria-label="Files of the project" hidden></ul>
         <div class="composer-row">
           <button type="button" class="icon-button" id="attach" aria-label="Attach files" title="Attach files. You can also drop or paste them.">
             <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>

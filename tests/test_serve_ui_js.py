@@ -38,6 +38,9 @@ class UiScriptTests(unittest.TestCase):
     def test_attached_files(self) -> None:
         self._run("serve_attach_check.mjs")
 
+    def test_file_suggestions(self) -> None:
+        self._run("serve_mentions_check.mjs")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -30,6 +30,7 @@ from cli.serve.controls import (
     start_with,
     tuning_facts,
 )
+from cli.serve.file_names import FileNames
 from cli.serve.sessions import EngineFactory
 
 NOTE_EVENT = "chat.note"
@@ -170,6 +171,7 @@ class ChatSessionEngine:
         self._abilities: dict[str, Any] = {}
         self._change: Any = None  # the one shown last
         self._code: Any = None  # what was parsed of the project
+        self._file_names = FileNames()
 
     def begin_turn(self) -> None:
         self._state.turn_cancel.clear()  # type: ignore[attr-defined]
@@ -254,6 +256,10 @@ class ChatSessionEngine:
         finally:
             _ONE_MAP.release()
 
+    def file_names(self, part: str) -> list[str]:
+        """The project's files that an @name with this part can mean."""
+        return self._file_names.find(self._root(), part)
+
     def pulls(self) -> list[dict[str, Any]]:
         """The open pull requests of the project on GitHub. Raises DiffError."""
         from cli.host.event_log import redact_value
@@ -321,7 +327,8 @@ class ChatSessionEngine:
         state.messages.append(user_message(state, content))  # type: ignore[attr-defined]
         state.turn_dropped = False  # type: ignore[attr-defined]
         run_chat_generation(state, keep_stop=True)  # type: ignore[arg-type]
-        lost = [file.path.name for file in files if file.kind != "image"]
+        kept = state.pending_images if files else []  # type: ignore[attr-defined]
+        lost = [file.path.name for file in files if str(file.path) not in kept]
         if lost and state.turn_dropped:  # type: ignore[attr-defined]
             state.io.emit(f"(no answer, so attach again what you still need: {', '.join(lost)})")  # type: ignore[attr-defined]
 
