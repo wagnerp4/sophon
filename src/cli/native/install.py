@@ -20,6 +20,7 @@ from pathlib import Path
 
 APP_NAME = "Sophon"
 BUNDLE_ID = "dev.sophon.app"
+MICROPHONE_REASON = "Sophon writes down what you dictate. The recording stays on this computer."
 _MAX_PLIST_BYTES = 1_000_000
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 PNG_1024 = ASSETS_DIR / "sophon-1024.png"
@@ -88,6 +89,7 @@ def macos_info_plist(version: str) -> dict[str, object]:
         "CFBundleIconFile": APP_NAME,
         "CFBundlePackageType": "APPL",
         "NSHighResolutionCapable": True,
+        "NSMicrophoneUsageDescription": MICROPHONE_REASON,
     }
 
 

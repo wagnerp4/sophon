@@ -43,7 +43,7 @@ These hold for every request and are tested in `tests/test_serve_*.py`.
 - **Loopback only.** The socket binds `127.0.0.1`. Every request needs a `Host` of `127.0.0.1:<port>` or `localhost:<port>`, which stops DNS rebinding.
 - **Token.** A new 32-byte token is made at each start. The link carries it in the URL fragment, which a browser does not send to the server. The page sends it in the `X-Sophon-Token` header on every API request. Anyone who can read the terminal can read the link, so treat it like a password.
 - **Posts.** A state-changing request needs this server's `Origin` and a `Content-Type` of `application/json`. A form or a fetch from another site cannot pass. There are no CORS headers.
-- **Bodies.** A body is capped at 64 KiB, an attached file at 25 MB, and needs a `Content-Length`. Bad JSON is a 400, never a crash.
+- **Bodies.** A body is capped at 64 KiB, an attached file at 25 MB, a recording at 10 MB, and needs a `Content-Length`. Bad JSON is a 400, never a crash.
 - **Static files.** Only the files named in `cli/serve/static.py` are served. Nothing is read from a path the request names. The page itself needs no token, because it holds no data; every session, event and setting is behind the token.
 - **Content policy.** Every reply sends `Content-Security-Policy: default-src 'self'; script-src 'self'; ...` with no inline script and nothing from another origin. Model and tool text is shown as text, never as HTML.
 - **The engine decides.** The client never sends rule text, the definition of a sandbox, or a permission mode. It can choose a model, its context size and thinking level, a sandbox, trust in `AGENTS.md` and which tools are on, by a name from the list that the engine offers; anything else is refused and changes nothing. Approvals are answered by id; an unknown, expired or already-answered id changes nothing and is refused. A `persist` answer is accepted only when the engine offers it for that request, and a request too long to show in full can only be denied.
@@ -80,6 +80,9 @@ All paths are under `/api`. Replies are JSON unless noted. Every API request nee
 
 | Method and path | Body | Reply |
 | --- | --- | --- |
+| `GET /api/dictation` | | `{"state", "done", "size", "error"}`: if the speech model is `ready`, `missing` or `loading`, and how many bytes of it are here |
+| `POST /api/dictation` | `{"do": "download"}` or `{"do": "prepare"}` | The same. Fetches the model, or loads it into memory |
+| `POST /api/dictation/audio` | Sound as `application/octet-stream`: 16 bits, one channel, 16 000 samples in a second, 5 minutes at most | `{"text": "..."}`, empty when nobody spoke. `409` when the model is not here |
 | `GET /api/sessions` | | `{"sessions": [{id, title, running, asking, turns, updated_at, open}]}`, the last used first. `asking`: an approval waits for an answer. `open`: false for a saved chat that is closed; any other request for it opens it, or answers `409` when 8 chats are open and all of them work. |
 | `POST /api/sessions` | `{"title": "..."}` (optional, 80 characters at most) | `201 {id, title}`. `409` at the session limit (8), when none of the open ones can close: see [Saved chats](#saved-chats). |
 | `POST /api/sessions/{id}/rename` | `{"title": "..."}` | `200 {ok, title}` with the title as it was cleaned. |
@@ -149,6 +152,17 @@ The **+** under the message box, dropping files on the chat, or pasting a pictur
 - **Other files,** such as audio or archives: the model gets only the place of the file. The chip says so.
 
 Files wait in a temporary folder that only you can read, and it is removed when the chat or the app closes. A turn that ends without an answer takes its message with it: its images go with your next one, and the chat names the other files to attach again. When you send them they move to the `files` folder of the [saved chat](#saved-chats), and Delete removes them with it. After a chat is opened again, the model still has the text but not the images: attach an image again to ask more about it.
+
+## Dictate
+
+The microphone under the message box records until you click it again, 5 minutes at most. The words then stand where the caret is, for you to check and send. Esc throws the recording away. It finds out by itself which language you speak.
+
+- **The model** is [Whisper large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo). Sophon asks before it downloads it from Hugging Face, once, 1.6 GB. It takes about 3 GB of memory and leaves it 10 minutes after the last recording.
+- **Privacy.** It runs on this computer. A recording is only held in memory, never saved and never sent on.
+- **Limits.** When nobody speaks but it is not quiet, the model can make up a word. `SOPHON_SST_VAD_RMS` (default `0.012`) sets how loud a sound must be to count.
+- **On a Mac,** the system asks once if Sophon may use the microphone. An app that was installed before this version needs `sophon-cli app --install` again.
+
+The terminal has its own [press to talk](install.md#sst-press-to-talk).
 
 ## Files of the project
 

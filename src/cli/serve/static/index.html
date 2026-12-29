@@ -152,6 +152,10 @@
             <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
           </button>
           <input type="file" id="attach-input" multiple hidden>
+          <button type="button" class="icon-button mic" id="dictate" aria-label="Dictate" title="Dictate">
+            <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2a2 2 0 0 1 2 2v3.500a2 2 0 0 1-4 0V4a2 2 0 0 1 2-2ZM3.800 7.500a4.200 4.200 0 0 0 8.400 0M8 11.700V14"/></svg>
+          </button>
+          <span class="mic-time muted" id="dictate-time" hidden></span>
           <button type="button" class="setting" id="model-chip" aria-haspopup="menu" aria-expanded="false" title="Choose the model">No model</button>
           <button type="button" class="setting" id="reasoning-chip" aria-haspopup="menu" aria-expanded="false" title="Choose how hard the model thinks" hidden></button>
           <button type="button" class="setting" id="context-chip" aria-haspopup="menu" aria-expanded="false" title="Choose how much of the chat the model can see at once" hidden></button>
@@ -195,6 +199,7 @@
 
 <dialog class="rules" id="rules" aria-label="AGENTS.md"></dialog>
 <dialog class="rules settings" id="settings" aria-label="Settings"></dialog>
+<dialog class="rules" id="speech" aria-label="Dictate"></dialog>
 <dialog class="rules" id="cloud" aria-label="Use a cloud model"></dialog>
 
 <template id="icon-rename"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m3 13 .7-3L10.500 3.200l2.300 2.300L6 12.300Z"/></svg></template>

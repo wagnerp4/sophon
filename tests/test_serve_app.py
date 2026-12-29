@@ -72,6 +72,18 @@ class ServeAppTests(unittest.TestCase):
             self.call("GET", "/api/sessions", headers={"Host": f"127.0.0.1:{PORT}"})
         self.assertEqual(caught.exception.status, 401)
 
+    def test_dictation_is_behind_the_token_and_shared(self) -> None:
+        dictation = mock.Mock()
+        dictation.answer.return_value = {"state": "ready"}
+        self.app.dictation = dictation
+        with self.assertRaises(RequestRefused) as caught:
+            self.call("GET", "/api/dictation", headers={"Host": f"127.0.0.1:{PORT}"})
+        self.assertEqual((caught.exception.status, dictation.answer.called), (401, False))
+        self.assertEqual(json.loads(self.call("GET", "/api/dictation").body), {"state": "ready"})
+        self.assertEqual(dictation.answer.call_args.args[:2], ("GET", []))
+        other = ServeApp(token=TOKEN, port=PORT, store=self.store)
+        self.assertIs(other.dictation, ServeApp(token=TOKEN, port=PORT, store=self.store).dictation)
+
     def test_host_must_be_loopback(self) -> None:
         with self.assertRaises(RequestRefused) as caught:
             self.call("GET", "/", headers={"Host": "evil.example"})
