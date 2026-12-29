@@ -102,17 +102,19 @@ export function createMentions({ field, box, find, takes, changed, tell }) {
   function key(event) {
     if (box.hidden || event.isComposing || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return false;
     const place = now();
-    if (place?.part !== shownFor) {
+    if (event.key !== "Escape" && place?.part !== shownFor) {
       close(); // more was typed, or the caret moved, since the list was made
       look();
-      return false;
+      if (event.key !== "Tab") return false;
+      event.preventDefault(); // it was meant for the list, and must not leave the message box
+      return true;
     }
     if (event.key === "ArrowDown") mark((at + 1) % names.length);
     else if (event.key === "ArrowUp") mark((at + names.length - 1) % names.length);
     else if (event.key === "Enter" && names[at] === place.part) return close(), false; // it is written out: send
     else if (event.key === "Enter" || event.key === "Tab") choose(at);
     else if (event.key === "Escape") {
-      closedAt = place.start;
+      closedAt = place?.start ?? -1;
       close();
     } else return false;
     event.preventDefault();

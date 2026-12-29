@@ -129,6 +129,11 @@ class ResolveTests(_Case):
         }.items():
             self.assertEqual(resolve_mention_path(name, [self.root, other]), wanted)
 
+    def test_an_unknown_name_is_looked_for_once(self) -> None:
+        with mock.patch("cli.tui.paste_drop.os.walk", return_value=[]) as walk:
+            self.assertIsNone(resolve_mention_path("john", [self.root]))
+        self.assertEqual(walk.call_count, 1)
+
     def test_an_unknown_user_is_a_name_like_any_other(self) -> None:
         self.write("~nobody-here.md")
         self.assertIsNone(resolve_mention_path("~nobody-there", [self.root]))

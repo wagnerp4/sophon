@@ -154,7 +154,7 @@ Files wait in a temporary folder that only you can read, and it is removed when 
 
 Type `@` and a part of a name to get the project's files that match. The arrow keys choose, Enter or Tab takes one, Esc closes the list. The text of the file goes with the message, as with an attached text file. Files that git ignores are not suggested, but you can write out their names. A name with a space cannot be written this way: attach the file instead.
 
-A name is looked for in the open project first, and a name without a folder also in all its folders; then in Sophon's own folder, where Sophon was started, and in your vault.
+A name is looked for in the open project first, and a name without a folder also in all its folders; then in Sophon's own folder, where Sophon was started, and in your vault. When a name with a folder is found nowhere, a file of that name in another folder is taken.
 
 ## Settings
 

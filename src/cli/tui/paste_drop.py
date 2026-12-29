@@ -307,6 +307,8 @@ def resolve_mention_path(token: str, roots: list[Path]) -> Path | None:
         # A bare name in a folder of the project comes before the same name in the next root.
         if name == raw.lower() and (found := _file_named(name, root)):
             return found
+    if name == raw.lower():
+        return None  # looked for everywhere
     return next((found for root in roots if (found := _file_named(name, root))), None)
 
 

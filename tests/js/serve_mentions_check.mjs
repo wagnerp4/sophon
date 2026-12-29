@@ -56,6 +56,18 @@ await type("read @app");
 field.value = "read @app.md"; // typed on; no new answer yet
 field.setSelectionRange(12, 12);
 assert.deepEqual([press("Enter").taken, field.value, box.hidden], [false, "read @app.md", true], "an old list changes nothing");
+await type("@app");
+field.value = "@appl";
+field.setSelectionRange(5, 5);
+const tab = press("Tab");
+assert.deepEqual([tab.taken, tab.prevented, field.value], [true, 1, "@appl"], "Tab stays in the message box");
+await pause();
+field.value = "@apple";
+field.setSelectionRange(6, 6);
+const old = press("Escape");
+await pause();
+assert.deepEqual([old.taken, old.stopped, box.hidden], [true, 1, true], "Esc closes an old list and stops no reply");
+await type("");
 await type("@a1 and @b");
 field.setSelectionRange(3, 3); // with the arrow keys
 assert.deepEqual([press("Enter").taken, field.value], [false, "@a1 and @b"]);
