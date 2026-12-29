@@ -31,6 +31,7 @@ from integrations.git_diff import Diff
 
 MAX_STEPS = 2000
 _MAX_USERS = 20  # listed for one block
+_MAX_SPECIAL = 200  # methods like __init__ that each list all users of their class
 _MAX_SECONDS = 55.0  # then the rest is shown as whole files; others wait for up to 60
 _NOT_SPLIT = "Shown as a whole, because its functions could not be told apart."
 
@@ -118,7 +119,7 @@ def steps_of(root: Path, change: Change, code: Code | None = None) -> Steps:
     for found in blocks:
         for step in found.values():
             _tell_users(step, uses.get(id(step), {}))
-    found = Steps(unplaced=known.unplaced, cut=known.cut or change.shown["cut"] or late)
+    found = Steps(unplaced=known.unplaced, cut=known.cut or late)
     order = sorted(blocks, key=lambda some: (rank_of(next(iter(some.values())).path), min(map(_risk, some.values()))))  # fmt: skip
     found.steps = [step for some in order for step in sorted(some.values(), key=_risk)]
     found.cut |= len(found.steps) > MAX_STEPS
@@ -137,8 +138,8 @@ def _blocks(shown: Shown, sides: Sides | None, test: bool) -> dict[str, Step]:
     """The blocks of one file by name. There is always one."""
     if sides is None or test or shown["status"] == "deleted":
         return {REST: _whole(shown)}
-    before = parts_of("\n".join(sides.before)) if sides.before else {}
-    after = parts_of("\n".join(sides.after)) if sides.after else {}
+    before = _parts(sides.before)
+    after = _parts(sides.after)
     if not sides.fits or before is None or after is None or len(sides.starts) != len(shown["hunks"]):  # fmt: skip
         whole = _whole(shown)
         whole.note = " ".join(filter(None, [whole.note, _NOT_SPLIT]))
@@ -182,8 +183,15 @@ def _blocks(shown: Shown, sides: Sides | None, test: bool) -> dict[str, Step]:
         )
         if name == REST and shown["status"] != "added":
             change = "changed"
-        steps[name] = _count(Step(shown["path"], redact_text(name), part.kind, change, complexity=part.complexity, hunks=hunks))  # fmt: skip
+        steps[name] = _count(Step(shown["path"], redact_text(name), part.kind, change, complexity=part.complexity, note=shown["note"], hunks=hunks))  # fmt: skip
     return steps or {REST: _whole(shown)}
+
+
+def _parts(lines: list[str]) -> dict[str, Any] | None:
+    """Python ends a line at a single \\r too, a diff does not, and the numbers must be the same."""
+    return (
+        parts_of("\n".join(line.replace("\r", " ") for line in lines)) if lines else {}
+    )
 
 
 def _whole(shown: Shown) -> Step:
@@ -227,21 +235,33 @@ def _uses(
     by the old and the new path; after: by the path after the change."""
     uses: dict[int, dict[Symbol, Use]] = defaultdict(dict)
 
-    def add(step: Step, name: str, user: Symbol, sure: bool, gone: bool) -> None:
-        before = uses[id(step)].get(user)
-        if before is None or (gone, sure) > (before[4], before[3]):
-            uses[id(step)][user] = (*user, name, sure, gone)
+    links = known.links
+    assert links is not None
 
+    def add(symbol: Symbol, user: Symbol, sure: bool, gone: bool) -> None:
+        name, step = _step_of(symbol[1], files[symbol[0]])
+        path, who = user
+        if path in links.files and who in links.files[path].values:
+            who = REST  # what gives a value a name runs with the file, so that is one user
+        if not gone and path == symbol[0] and (step.kind == "file" or who == name):
+            return
+        before = uses[id(step)].get((path, who))
+        if before is None or (gone, sure) > (before[4], before[3]):
+            uses[id(step)][path, who] = (path, who, symbol[1], sure, gone)
+
+    # A file that is deleted and added again still has what it had.
+    gone_now = {
+        symbol
+        for symbol, gone in known.touched.items()
+        if gone and not links.has(symbol)
+    }
     for path, calls in known.uses.items():
         for who, symbol, sure in calls:
-            if known.touched[symbol] and (steps := files.get(symbol[0])):
-                add(_step_of(symbol[1], steps), symbol[1], (path, who), sure, True)
-    # What is still there has its users asked for, because those above leave out changed ones.
-    there = [
-        (symbol, files.get(symbol[0]))
-        for symbol, gone in known.touched.items()
-        if not gone
-    ]
+            if symbol in gone_now and symbol[0] in files:
+                add(symbol, (path, who), sure, True)
+    # What is still there has its users asked for, because those above leave out changed ones, and
+    # code that only moved.
+    there = dict.fromkeys(symbol for symbol in known.touched if symbol not in gone_now)
     # Whoever uses a method runs what its class says too.
     tested = {
         (path, at)
@@ -252,26 +272,34 @@ def _uses(
         for name, step in blocks.items():
             if step.kind not in ("function", "class") or step.change == "removed":
                 continue
-            if known.reached is not None:
-                step.tested = (path, name) in tested
-            if step.change == "new":
-                there.append(((path, name), [blocks]))
-    told: dict[Symbol, int] = {}
-    for symbol, steps in there:
-        if steps and known.links is not None:
-            step = _step_of(symbol[1], steps)
-            for user, sure in known.links.users_of(symbol, told).items():
-                add(step, symbol[1], user, sure, False)
+            there[path, name] = None
+            if (path, name) in tested:
+                step.tested = True
+            elif known.reached is not None and not set(known.unplaced) - {path}:
+                step.tested = (
+                    False  # else a test could lead through what was not followed
+                )
+    special = 0
+    for symbol in there:
+        if symbol[0] not in files:
+            continue
+        if "." in symbol[1] and symbol[1].endswith("__"):
+            special += 1
+            if special > _MAX_SPECIAL:
+                known.cut = True
+                continue
+        for user, sure in links.users_of(symbol).items():
+            add(symbol, user, sure, False)
     return uses
 
 
-def _step_of(name: str, files: list[dict[str, Step]]) -> Step:
+def _step_of(name: str, files: list[dict[str, Step]]) -> tuple[str, Step]:
     """Where to tell of the users of a name. A constant belongs to what is outside functions."""
     for wanted in (name, name.split(".")[0], REST):
         for blocks in files:
             if wanted in blocks:
-                return blocks[wanted]
-    return next(iter(files[0].values()))
+                return wanted, blocks[wanted]
+    return next(iter(files[0].items()))
 
 
 def _tell_users(step: Step, uses: dict[Symbol, Use]) -> None:
