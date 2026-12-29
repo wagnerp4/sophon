@@ -6,6 +6,7 @@ parser that loads it at the start, and replaced in one step.
 
 from __future__ import annotations
 
+import errno
 import io
 import os
 import re
@@ -79,8 +80,11 @@ def _entries(text: str) -> list[tuple[str, str, str]]:
 
 def _text() -> str:
     """The key file, or "" when there is none."""
+    path = key_file()
+    if path.exists() and not path.is_file():  # reading a pipe would wait for ever
+        raise OSError(errno.EINVAL, f"{path} is not a normal file")
     try:
-        with key_file().open(encoding="utf-8-sig", newline="") as file:
+        with path.open(encoding="utf-8-sig", newline="") as file:
             return file.read()
     except FileNotFoundError:
         return ""
@@ -92,9 +96,11 @@ def _held(kind: KeyKind) -> list[str]:
 
 def _would_be_shared(path: Path) -> bool:
     """If git would take the file along. A key must not end up in a commit."""
+    path = path.resolve()  # where the key goes when it is a link
+    folder = next(above for above in path.parents if above.is_dir())
     try:
         done = subprocess.run(
-            ["git", "-C", str(path.parent), "check-ignore", "-q", "--", path.name],
+            ["git", "-C", str(folder), "check-ignore", "-q", "--", str(path)],
             capture_output=True,
             timeout=5,
             check=False,

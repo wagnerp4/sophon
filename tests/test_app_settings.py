@@ -109,6 +109,10 @@ class AppSettingsTests(_Fixture):
         self.path.unlink()
         os.mkfifo(self.path)
         AppSettings(self.path).start(self.project)
+        self.env.parent.mkdir()
+        os.mkfifo(self.env)
+        with self.assertRaises(ChangeRefused):
+            self.settings.change("key", "openai", KEY)
         self.assertEqual(self.settings.data()["send"], "enter")
         self.assertNotIn("SOPHON_SHELL_TOOLS", os.environ)
 
@@ -304,6 +308,17 @@ class AppSettingsTests(_Fixture):
             self.settings.change("key", "openai", KEY)
         self.assertIn("commit", str(refused.exception))
         self.assertFalse(self.env.exists())
+        repo, deep = self.env.parent, self.env.parent / "new" / "deeper" / ".env"
+        link = self.root / "link.env"
+        targets = [deep]
+        if os.name != "nt":
+            link.symlink_to(repo / "real.env")
+            targets.append(link)
+        for path in targets:
+            held = mock.patch("utils.device.env_bootstrap.DOTENV_LOAD_PATH", path)
+            with held, self.assertRaises(ChangeRefused):
+                self.settings.change("key", "openai", KEY)
+        self.assertEqual([p.name for p in repo.iterdir()], [".git"])
         (self.env.parent / ".gitignore").write_text(".env\n", encoding="utf-8")
         self.settings.change("key", "openai", KEY)
         self.assertTrue(self.env.exists())

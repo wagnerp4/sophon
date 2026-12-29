@@ -382,11 +382,11 @@ async function changeSetting(id, kind, body) {
 
 function onKey(event) {
   const command = ON_MAC ? event.metaKey : event.ctrlKey;
+  const letter = event.key.toLowerCase();
   if ($("settings").open) {
     if (command && letter === ",") event.preventDefault(); // a browser has settings of its own
     return; // its keys are its own; Esc closes it and must not stop the turn
   }
-  const letter = event.key.toLowerCase();
   if (command && !event.altKey && !event.shiftKey) {
     if (letter === ",") {
       event.preventDefault();

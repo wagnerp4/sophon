@@ -153,9 +153,11 @@ export function createSettings({ dialog, onMac, load, save, changed, report }) {
     about: () => [row("Sophon", `Version ${data.version}`, el("span")), row("Settings", data.settings_file, el("span"))],
   };
 
-  function draw(focus = document.activeElement?.id) {
+  function draw(focus) {
+    const held = document.activeElement?.id;
     const scrolled = dialog.querySelector(".set-body")?.scrollTop || 0;
     const nav = el("nav", "set-nav");
+    nav.setAttribute("aria-label", "Sections");
     for (const [id, name] of SECTIONS) {
       const tab = button(`set-tab-${id}`, "", name, () => {
         section = id;
@@ -173,7 +175,9 @@ export function createSettings({ dialog, onMac, load, save, changed, report }) {
     head.append(el("h2", "", "Settings"), button("set-close", "btn", "Close", () => dialog.close()));
     dialog.replaceChildren(head, nav, body);
     body.scrollTop = scrolled;
-    if (focus) document.getElementById(focus)?.focus();
+    // The control named is not there when the user went to another section meanwhile.
+    const control = document.getElementById(focus) || (held && document.getElementById(held));
+    if (focus !== null) control?.focus();
   }
 
   return {

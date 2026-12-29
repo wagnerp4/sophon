@@ -141,7 +141,7 @@ When the engine would run a call that needs a person's answer, it emits `approva
 **Settings** at the bottom left, or Cmd+, (Ctrl+, on Windows and Linux). They count for every chat of the app, also the open ones.
 
 - **General.** Whether Enter sends a message, or Cmd+Enter (Ctrl+Enter) does and Enter starts a new line.
-- **Keys.** Add, replace or remove the keys for GitHub, Hugging Face, OpenAI, Anthropic, Gemini and Obsidian. A key goes into the `.env` file that the page names, the same one `/key` in the terminal writes. The page never gets a key back. GitHub and Hugging Face are asked whether a key is valid. A key that they refuse changes nothing; when they do not answer, the key is saved. No key is saved in a file that git does not ignore. A key that was set where Sophon was started is shown by the name of its variable and cannot be removed here.
+- **Keys.** Add, replace or remove the keys for GitHub, Hugging Face, OpenAI, Anthropic, Gemini and Obsidian. A key goes into the `.env` file that the page names, as with `/key` in the terminal. The page never gets a key back. GitHub and Hugging Face are asked whether a key is valid. A key that they refuse changes nothing; when they do not answer, the key is saved. No key is saved in a file that git does not ignore. A key that was set where Sophon was started is shown by the name of its variable and cannot be removed here.
 - **Tools.** Which groups of tools the model can use, and what a group still needs. Commands are off until you switch them on here or with `SOPHON_SHELL_TOOLS=1`. A switch takes effect at the next tool call. It does not change what needs your permission.
 - **About.** The version and where the settings are kept.
 
