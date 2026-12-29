@@ -7,6 +7,7 @@ import random
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 from collections import Counter
@@ -263,10 +264,43 @@ class StepsTests(unittest.TestCase):
         self.assertFalse(any(step.breaks for step in found.steps))
         self.assertEqual({step.path for step in found.steps}, {"pkg/lib.py"})
 
+    def test_a_new_file_that_takes_the_name_of_a_moved_one_has_its_own_users(
+        self,
+    ) -> None:
+        self.git("mv", "pkg/lib.py", "pkg/core.py")
+        self.edit("pkg/core.py", ("return helper(path)", "return helper(1)"))
+        self.write("pkg/lib.py", "def load(path):\n    return 2\n")  # not added to git
+        steps = {(step.path, step.name): step for step in self.look().steps}
+        self.assertEqual({use[1:3] for use in steps["pkg/lib.py", "load"].used_by}, {("main", "load"), ("other", "load"), ("test_load", "load")})  # fmt: skip
+        # What the old file does not have any more is told where that file went.
+        self.assertEqual({use[1:] for use in steps["pkg/core.py", "load"].used_by}, {("Store.get", "load", True, False), ("main", "Store", True, True), ("other", "Gone", True, True)})  # fmt: skip
+
+    def test_users_of_a_constant_when_the_file_was_only_taken_out_of_git(self) -> None:
+        self.edit("pkg/app.py", ("Gone, ", "LIMIT, Gone, "), ("return load(2)", "return LIMIT, load(2)"))  # fmt: skip
+        self.git("add", "-A")
+        self.git("commit", "-qm", "y")
+        self.git("rm", "-q", "--cached", "pkg/lib.py")
+        steps = {(step.change, step.name): step for step in self.look().steps}
+        self.assertEqual(steps["removed", ""].users, 0)
+        self.assertIn("other", {use[1] for use in steps["new", ""].used_by})
+
+    def test_a_class_with_many_users_and_methods_does_not_take_long(self) -> None:
+        self.write("pkg/big.py", "class Box:\n" + "".join(f"    def __m{at}__(self): pass\n" for at in range(300)))  # fmt: skip
+        self.write("pkg/users.py", "from big import Box\n" + "".join(f"def f{at}(): Box()\n" for at in range(6000)))  # fmt: skip
+        self.git("add", "pkg/users.py")
+        self.git("commit", "-qm", "y")
+        start = time.monotonic()
+        found = self.look()
+        self.assertLess(time.monotonic() - start, 15)
+        self.assertTrue(found.cut)
+        self.assertEqual({step.users for step in found.steps if step.kind == "function"}, {0, 6000})  # fmt: skip
+
     def test_a_single_carriage_return_does_not_shift_the_lines(self) -> None:
         self.write("pkg/lib.py", "# a" + "\r# b" * 9 + "\n" + _LIB.replace("return helper(path)", "return helper(1)"))  # fmt: skip
         steps = {step.name: step for step in self.look().steps}
         self.assertEqual((steps["load"].added, steps["load"].removed, steps[""].added), (1, 1, 1))  # fmt: skip
+        # Python counts more lines than the diff does, but the other functions did not change.
+        self.assertEqual({use[2] for use in steps[""].used_by} - {"LIMIT"}, set())
 
     def test_a_block_that_uses_what_it_removes_breaks(self) -> None:
         self.write("pkg/two.py", "ONE = 1\nTWO = ONE\n")
@@ -341,7 +375,9 @@ class StepsTests(unittest.TestCase):
         found = steps_of(self.root, change)
         self.assertEqual([step.users for step in found.steps], [1, 0])
         with unittest.mock.patch.object(code_steps, "_MAX_SPECIAL", 0):
-            self.write("pkg/box.py", "class Box:\n    def __init__(self): pass\n")
+            self.write(
+                "pkg/box.py", "class Box:\n    def __init__(self): pass\n\n\nBox()\n"
+            )
             self.assertTrue(self.look().cut)
         self.assertNotIn(secret, json.dumps(as_data(found, change)))
         self.assertNotIn(secret, "\n".join(as_lines(found, True)))

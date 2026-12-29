@@ -31,7 +31,9 @@ from integrations.git_diff import Diff
 
 MAX_STEPS = 2000
 _MAX_USERS = 20  # listed for one block
-_MAX_SPECIAL = 200  # methods like __init__ that each list all users of their class
+_MAX_SPECIAL = (
+    500_000  # users in all, for methods like __init__ that list those of their class
+)
 _MAX_SECONDS = 55.0  # then the rest is shown as whole files; others wait for up to 60
 _NOT_SPLIT = "Shown as a whole, because its functions could not be told apart."
 
@@ -87,6 +89,21 @@ class Steps:
     cut: bool = False  # there is more than was read or is listed
 
 
+_NONE = Step("", "", "", "")
+
+
+@dataclass
+class _Files:
+    """The blocks by the path of their file, before and after the change."""
+
+    was: dict[str, list[dict[str, Step]]] = field(
+        default_factory=lambda: defaultdict(list)
+    )
+    now: dict[str, list[dict[str, Step]]] = field(
+        default_factory=lambda: defaultdict(list)
+    )
+
+
 def take(review: Review) -> Change:
     """Masks the secrets of a review, and keeps what is needed to follow its code."""
     places = [at for at, file in enumerate(review.diff.files) if is_python(file)]
@@ -104,18 +121,18 @@ def steps_of(root: Path, change: Change, code: Code | None = None) -> Steps:
         for place, file in zip(change.places, change.python.files, strict=True)
     }
     blocks: list[dict[str, Step]] = []
-    files: dict[str, list[dict[str, Step]]] = defaultdict(list)
-    after: list[tuple[str, dict[str, Step]]] = []
+    files = _Files()
+    late = False
     for place, shown in enumerate(change.shown["files"]):
         file = own.get(place)
         late = late or time.monotonic() > end
         sides = known.sides.get((file.path, file.status)) if file and not late else None
         blocks.append(_blocks(shown, sides, is_test(file.path) if file else False))
-        if file:
-            after.append((file.path, blocks[-1]))
-            for path in {file.path, file.old_path or file.path}:
-                files[path].append(blocks[-1])
-    uses = _uses(known, files, after)
+        if file and file.status != "added":
+            files.was[file.old_path or file.path].append(blocks[-1])
+        if file and file.status != "deleted":
+            files.now[file.path].append(blocks[-1])
+    uses = _uses(known, files)
     for found in blocks:
         for step in found.values():
             _tell_users(step, uses.get(id(step), {}))
@@ -226,20 +243,18 @@ def _owners(parts: dict[str, Any], count: int) -> list[str]:
     return owners
 
 
-def _uses(
-    known: Impact,
-    files: dict[str, list[dict[str, Step]]],
-    after: list[tuple[str, dict[str, Step]]],
-) -> dict[int, dict[Symbol, Use]]:
-    """Who uses each block, by the id of the block. What is removed counts most. files: the blocks
-    by the old and the new path; after: by the path after the change."""
+def _uses(known: Impact, files: _Files) -> dict[int, dict[Symbol, Use]]:
+    """Who uses each block, by the id of the block. What is removed counts most."""
     uses: dict[int, dict[Symbol, Use]] = defaultdict(dict)
-
     links = known.links
     assert links is not None
 
     def add(symbol: Symbol, user: Symbol, sure: bool, gone: bool) -> None:
-        name, step = _step_of(symbol[1], files[symbol[0]])
+        # A file can move while another one takes its old name.
+        some = files.was.get(symbol[0]) if gone else files.now.get(symbol[0])
+        name, step = _step_of(
+            symbol[1], some or files.now.get(symbol[0]) or files.was[symbol[0]]
+        )
         path, who = user
         if path in links.files and who in links.files[path].values:
             who = REST  # what gives a value a name runs with the file, so that is one user
@@ -257,19 +272,31 @@ def _uses(
     }
     for path, calls in known.uses.items():
         for who, symbol, sure in calls:
-            if symbol in gone_now and symbol[0] in files:
+            if symbol in gone_now and (
+                symbol[0] in files.was or symbol[0] in files.now
+            ):
                 add(symbol, (path, who), sure, True)
     # What is still there has its users asked for, because those above leave out changed ones, and
-    # code that only moved.
-    there = dict.fromkeys(symbol for symbol in known.touched if symbol not in gone_now)
+    # code that only moved. A function without a block did not change, whatever its text says.
+    there = {
+        (path, name): None
+        for path, name in known.touched
+        if (path, name) not in gone_now and path in files.now
+        if any(
+            name in some or some.get(REST, _NONE).kind == "file"
+            for some in files.now[path]
+        )
+        or name in links.files[path].values
+        or not links.has((path, name))
+    }
     # Whoever uses a method runs what its class says too.
     tested = {
         (path, at)
         for path, name in known.reached or ()
         for at in (name, name.split(".")[0])
     }
-    for path, blocks in after:
-        for name, step in blocks.items():
+    for path, some in files.now.items():
+        for name, step in [item for blocks in some for item in blocks.items()]:
             if step.kind not in ("function", "class") or step.change == "removed":
                 continue
             there[path, name] = None
@@ -281,10 +308,12 @@ def _uses(
                 )
     special = 0
     for symbol in there:
-        if symbol[0] not in files:
-            continue
+        if links.late():
+            known.cut = True
+            break
         if "." in symbol[1] and symbol[1].endswith("__"):
-            special += 1
+            owner = symbol[0], symbol[1].split(".")[0]
+            special += len(links.users.get(owner, ()))
             if special > _MAX_SPECIAL:
                 known.cut = True
                 continue
