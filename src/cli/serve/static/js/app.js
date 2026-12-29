@@ -9,6 +9,7 @@ import { createDictation } from "./dictate.js";
 import { renderDetails } from "./details.js";
 import { applyRecord, emptyView, pendingApprovals, persistAllowed } from "./model.js";
 import { createReview } from "./review.js";
+import { createReader } from "./speak.js";
 import { createMap } from "./map.js";
 import { createMentions } from "./mentions.js";
 import { createSettings, sends } from "./settings.js";
@@ -92,12 +93,16 @@ const attachments = createAttachments({
   field: $("message"),
 });
 
+const reader = createReader({ report: (text) => notice(text) });
+addEventListener("pagehide", () => reader.stop()); // else the browser reads on without a page
+
 const dictation = createDictation({
   button: $("dictate"), time: $("dictate-time"), dialog: $("speech"), field: $("message"),
   ask: (path, body) => api(body === undefined ? "GET" : "POST", `/api/dictation${path}`, body),
   changed: () => $("message").dispatchEvent(new Event("input")),
   report: (text) => notice(text),
   tell: (text) => {
+    reader.stop(); // the microphone would hear it
     $("notice").hidden = true; // what was wrong with the last recording
     $("chips-status").textContent = text;
   },
@@ -106,6 +111,7 @@ const dictation = createDictation({
 const handlers = {
   answer: (requestId, decision) => answerApproval(requestId, decision),
   continue: () => sendText("Continue from where you stopped."),
+  readButton: reader.button,
 };
 
 const chatActions = {
@@ -260,6 +266,7 @@ async function select(id) {
   closeStream();
   closeMenu();
   const selection = state.selection;
+  reader.stop();
   state.currentId = id;
   if (!state.views.has(id)) state.views.set(id, Object.assign(emptyView(), { id }));
   renderAll();
@@ -452,7 +459,7 @@ function onKey(event) {
   if (event.key === "Escape") {
     if (event.repeat) return; // held down since it closed a dialog
     // Wherever the focus is: Safari's engine gives none to a button that is clicked.
-    if (dictation.drop()) {
+    if (dictation.drop() || reader.stop()) {
       event.preventDefault();
     } else if (state.mode === "map" && event.target !== $("message") && map.leave()) {
       event.preventDefault(); // it must not also stop the running turn

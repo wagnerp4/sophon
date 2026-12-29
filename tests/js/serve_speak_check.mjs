@@ -1,0 +1,134 @@
+// Checks reading a reply aloud: what is read, the language and voice, stopping, a second reply.
+import assert from "node:assert/strict";
+import { fakePage, settle } from "./fake_page.mjs";
+
+fakePage();
+const { createReader, languageOf, pickVoice, pieces } = await import("../../src/cli/serve/static/js/speak.js");
+const { renderTranscript } = await import("../../src/cli/serve/static/js/render.js");
+
+// Signs are not read, code is left out.
+assert.deepEqual(pieces("# Trees\n\nThey are **tall** and `old`, see [this](https://a.example/x).\n\n```py\nprint(1)\n```\n\n- one\n- two\n\n| a | b |\n|---|---|\n| 1 |  |\n\n---\n"),
+  ["Trees", "They are tall and old, see this.", "one", "two", "a, b", "1"]);
+assert.deepEqual(pieces("Look at https://www.example.org/a/b?c=1 now 🎉 ok_then"), ["Look at example.org now ok then"]);
+assert.deepEqual(pieces("```\nx\n```"), []);
+assert.deepEqual(pieces("🎉\n\n..."), []);
+assert.deepEqual(pieces("Das ist z. B. gut. Ja."), ["Das ist z. B. gut. Ja."], "no pause at an abbreviation");
+for (const text of ["word ".repeat(200), "x".repeat(1000), "a, ".repeat(400), "Satz eins ist hier. ".repeat(60)]) {
+  const made = pieces(text);
+  assert.ok(made.every((part) => part.length > 0 && part.length <= 220), "Chrome goes silent in long pieces");
+  assert.equal(made.join("").replace(/\s/g, ""), text.replace(/\s/g, ""), "nothing is lost");
+}
+
+assert.equal(languageOf("Der Baum ist hoch und die Blätter sind grün.", "en-US"), "de");
+assert.equal(languageOf("The tree is tall and the leaves are green.", "de-DE"), "en");
+assert.equal(languageOf("Python 3.12", "de-DE"), "de");
+assert.equal(languageOf("Bonjour", "fr"), "fr");
+
+const voice = (name, lang, more = {}) => ({ name, lang, voiceURI: name, localService: true, default: false, ...more });
+const samantha = voice("Samantha", "en-US", { default: true });
+const anna = voice("Anna", "de-DE");
+const all = [voice("Google Deutsch", "de-DE", { localService: false }), voice("Albert", "en-US"), voice("Daniel", "en-GB"), voice("Eddy (German (Germany))", "de-DE"), samantha, anna];
+assert.equal(pickVoice(all, "de"), anna);
+assert.equal(pickVoice(all, "en"), samantha);
+assert.equal(pickVoice(all, "en", "en-GB").name, "Daniel");
+assert.equal(pickVoice([all[0]], "de"), null, "a voice on the internet is never used");
+const better = voice("Anna", "de_DE", { voiceURI: "com.apple.voice.premium.de-DE.Anna" });
+assert.equal(pickVoice([anna, better], "de"), better);
+assert.equal(pickVoice([voice("Zarvox", "en-US")], "en").name, "Zarvox", "better than none");
+
+globalThis.SpeechSynthesisUtterance = class {
+  constructor(text) { this.text = text; this.on = {}; }
+  addEventListener(type, run) { this.on[type] = run; }
+};
+const spoken = [];
+let list = all;
+let stops = 0;
+const speech = { getVoices: () => list, speak: (piece) => spoken.push(piece), cancel() { stops += 1; }, addEventListener(type, run) { this.came = run; } };
+const told = [];
+const reader = createReader({ report: (text) => told.push(text), speech, language: "en-US" });
+const press = async (node) => { node["on click"](); await settle(); };
+
+assert.equal(reader.stop(), false, "Esc has another meaning then");
+const first = reader.button("Der erste Satz ist da.\n\nDas ist der zweite.", 1);
+assert.equal(first.textContent, "Read aloud");
+await press(first);
+assert.equal(first.textContent, "Stop reading");
+assert.deepEqual(spoken.map((piece) => [piece.voice.name, piece.lang, piece.text]), [["Anna", "de-DE", "Der erste Satz ist da."], ["Anna", "de-DE", "Das ist der zweite."]]);
+
+spoken[0].on.end?.();
+assert.equal(first.textContent, "Stop reading", "a sentence is not the whole reply");
+
+// Another reply takes its place; what the first one still says changes nothing.
+const second = reader.button("The second one is this.", 2);
+await press(second);
+assert.equal(spoken.length, 2, "not right after the stop");
+await new Promise((resolve) => setTimeout(resolve, 200));
+assert.equal(spoken.length, 3);
+assert.deepEqual([first.textContent, second.textContent, stops], ["Read aloud", "Stop reading", 1]);
+spoken[1].on.end();
+spoken[0].on.error();
+assert.deepEqual([second.textContent, told.length], ["Stop reading", 0]);
+
+// The reply is drawn again while it is read.
+const again = reader.button("The second one is this.", 2);
+assert.equal(again.textContent, "Stop reading");
+spoken[2].on.end();
+assert.equal(again.textContent, "Read aloud");
+await press(again);
+await press(again);
+assert.deepEqual([again.textContent, spoken.length, stops], ["Read aloud", 4, 3], "a second click stops");
+
+await press(again);
+spoken.at(-1).on.error();
+assert.deepEqual([again.textContent, told.pop()], ["Read aloud", "Reading aloud did not work."]);
+
+const reading = reader.read("One is here.\n\nTwo is here.", 3);
+await settle();
+spoken.at(-1).on.end();
+assert.equal(await reading, true);
+const cut = reader.read("One is here.", 4);
+await settle();
+assert.equal(reader.stop(), true);
+spoken.at(-1).on.error();
+assert.equal(await cut, false);
+
+let count = spoken.length;
+assert.equal(await reader.read("```\ncode\n```", 5), false);
+assert.match(told.pop(), /only code/);
+list = [samantha];
+assert.equal(await reader.read("Der Baum ist hoch und grün.", 6), false);
+assert.match(told.pop(), /no voice for German/);
+assert.equal(reader.stop(), false);
+
+// Chrome lists its voices late. Stopped meanwhile, nothing is read.
+list = [];
+const late = reader.read("The tree is tall.", 7);
+await settle();
+list = all;
+speech.came();
+await settle();
+assert.equal(spoken.length, (count += 1));
+reader.stop();
+spoken.at(-1).on.error();
+await late;
+list = [];
+const never = reader.read("The tree is tall.", 8);
+reader.stop();
+list = all;
+speech.came();
+assert.deepEqual([await never, spoken.length], [false, count]);
+assert.equal(createReader({ report() {}, speech: null }).button, null, "no button where nothing can speak");
+
+// The button stands below a finished reply, and only where something can speak.
+const plain = document.createElement;
+document.createElement = (tag) => Object.assign(plain(tag), { dataset: {} });
+document.createTextNode = (text) => Object.assign(plain("#text"), { text });
+const container = Object.assign(document.createElement("div"), { insertBefore(item) { this.children.push(item); }, scrollHeight: 0, scrollTop: 0 });
+const view = { id: "c", items: [{ kind: "assistant", id: 1, text: "Yes." }, { kind: "end", id: 2, status: "completed" }] };
+const drawn = (handlers) => {
+  container.children = [];
+  renderTranscript(container, view, handlers);
+  return container.children[1].children.map((item) => item.textContent);
+};
+assert.deepEqual(drawn({ readButton: reader.button }), ["Copy", "Read aloud"]);
+assert.deepEqual(drawn({ readButton: null }), ["Copy"]);

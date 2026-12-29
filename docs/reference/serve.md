@@ -164,6 +164,15 @@ The microphone under the message box records until you click it again, 5 minutes
 
 The terminal has its own [press to talk](install.md#sst-press-to-talk).
 
+## Read aloud
+
+**Read aloud** below a finished reply reads it with a voice of this computer. Click again, press Esc, start to dictate, or open another chat to stop.
+
+- **Code is left out,** and so are the signs of the formatting. A long link is only named by its site.
+- **German and English** are told apart by their words. Any other text is read in the language of the browser.
+- **Privacy.** Voices that work over the internet, such as Chrome's Google voices, are never used.
+- **Better voices** on a Mac: System Settings, Accessibility, Spoken Content (or Read & Speak), System voice. Sophon takes a premium or enhanced voice by itself once it is there.
+
 ## Files of the project
 
 Type `@` and a part of a name to get the project's files that match. The arrow keys choose, Enter or Tab takes one, Esc closes the list. The text of the file goes with the message, as with an attached text file. Files that git ignores are not suggested, but you can write out their names. A name with a space cannot be written this way: attach the file instead.
