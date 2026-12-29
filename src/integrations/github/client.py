@@ -23,8 +23,8 @@ def github_tools_enabled() -> bool:
     return raw not in ("0", "false", "no", "off")
 
 
-def github_request(method: str, path: str, body: dict[str, Any] | None = None) -> tuple[int, Any, str]:
-    token = github_token()
+def github_request(method: str, path: str, body: dict[str, Any] | None = None, *, token: str = "") -> tuple[int, Any, str]:
+    token = token or github_token()
     if not token:
         return 0, None, "error: set SOPHON_GITHUB_TOKEN (or GH_TOKEN) in .env"
     data = None if body is None else json.dumps(body).encode("utf-8")

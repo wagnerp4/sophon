@@ -257,6 +257,26 @@ body.native { overscroll-behavior: none; cursor: default; }
 .rules-files .path { color: var(--muted); font-size: 12px; }
 .rules .actions { display: flex; justify-content: flex-end; gap: 8px; }
 
+.settings[open] { display: grid; grid-template: auto minmax(0, 1fr) / 120px minmax(0, 1fr); gap: 14px 20px; width: min(760px, calc(100vw - 48px)); height: min(620px, calc(100vh - 48px)); }
+.set-head { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; }
+.set-nav { display: flex; flex-direction: column; gap: 2px; }
+.set-nav button { padding: 6px 10px; border: 0; border-radius: 7px; background: none; color: var(--soft); text-align: left; }
+.set-nav button:is(:hover, [aria-current="true"]) { background: var(--hover); color: var(--text); }
+.set-body { overflow-y: auto; padding-right: 6px; }
+.set-body > .why { padding-bottom: 8px; overflow-wrap: anywhere; }
+.set-row { display: flex; align-items: center; gap: 16px; padding: 10px 0; border-top: 1px solid var(--line); }
+.set-words { flex: 1; min-width: 0; font-size: 13px; }
+.set-words strong { font-weight: 600; }
+.set-words p { overflow-wrap: anywhere; font-size: 12px; }
+.set-words .said { color: var(--blue-text); }
+.set-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; font-size: 12px; }
+.set-actions a { color: var(--blue-text); }
+.set-key { width: 180px; padding: 5px 8px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--side); color: var(--text); font: inherit; }
+.switch { position: relative; flex: none; width: 34px; height: 20px; padding: 0; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--side); }
+.switch::after { content: ""; position: absolute; left: 3px; top: 3px; width: 12px; height: 12px; border-radius: 50%; background: var(--muted); }
+.switch[aria-checked="true"] { border-color: var(--blue); background: var(--blue); }
+.switch[aria-checked="true"]::after { left: 17px; background: #fff; }
+
 body.native :is(.sidebar, .topbar, .details h2, button, .setting) { -webkit-user-select: none; user-select: none; }
 body.mac .sidebar { padding-top: 42px; }
 body.mac .topbar { padding-top: 28px; }

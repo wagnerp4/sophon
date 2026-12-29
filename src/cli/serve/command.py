@@ -59,6 +59,7 @@ def run_serve(
 ) -> int:
     """Run the server until Ctrl-C. Returns the exit code."""
     from cli.serve.app import ServeApp
+    from cli.serve.app_settings import AppSettings, preferences_path
     from cli.serve.controls import Choices
     from cli.serve.engine import chat_engine_factory
     from cli.serve.http import ServeHTTPServer
@@ -67,14 +68,15 @@ def run_serve(
     from cli.terminal import parse_chat_argv
 
     params = parse_chat_argv(chat_argv)
+    settings = AppSettings(preferences_path())
     token = new_token()
     server = ServeHTTPServer(port)
     store = SessionStore(
-        chat_engine_factory(params, Choices(settings_path())),
+        chat_engine_factory(params, Choices(settings_path()), settings),
         approval_timeout_s=approval_timeout_s,
         chats=default_chat_folder(params.memory_db),
     )
-    server.app = ServeApp(token=token, port=server.port, store=store)
+    server.app = ServeApp(token=token, port=server.port, store=store, settings=settings)
     # The token rides in the fragment: a browser never sends it to the server as part of the URL.
     url = f"http://127.0.0.1:{server.port}/#token={token}"
     print(f"sophon serve is running on 127.0.0.1:{server.port}.", flush=True)

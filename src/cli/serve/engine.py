@@ -18,10 +18,12 @@ from pathlib import Path
 from typing import Any
 
 from cli.approval_registry import ApprovalRegistry
+from cli.serve.app_settings import AppSettings
 from cli.serve.bus import EventBus
 from cli.serve.controls import (
     Choices,
     change,
+    command_folders,
     options,
     rules_state,
     start_with,
@@ -34,12 +36,14 @@ _ONE_MAP = threading.Lock()  # reading a large project keeps a processor busy fo
 MESSAGE_EVENT = "message.user"
 
 
-def chat_engine_factory(params: object, choices: Choices | None = None) -> EngineFactory:
+def chat_engine_factory(
+    params: object, choices: Choices | None = None, settings: AppSettings | None = None
+) -> EngineFactory:
     """A factory that builds a chat session from params (a ChatCliParams) for each new session.
 
     The session works in the project of the process's current folder, read when it is created: the
     double-click app changes there once the user has picked a folder. choices: what the user picks
-    in one chat, for the ones that start later."""
+    in one chat, for the ones that start later. settings: those of the app, for all of them."""
     choices = choices or Choices()
     named = getattr(params, "model", None)
     if named or getattr(params, "preset", None):
@@ -67,6 +71,8 @@ def chat_engine_factory(params: object, choices: Choices | None = None) -> Engin
         notes = _NoteSink()
         state.io = serve_io(notes)
         notes.state = state
+        if settings is not None:
+            settings.start(*command_folders(state))
         note = start_with(state, choices, named)
         if note:
             notes(note)

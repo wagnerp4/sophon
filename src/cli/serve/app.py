@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Any, BinaryIO, Protocol
 from urllib.parse import unquote
 
+from cli.serve.app_settings import AppSettings
 from cli.serve.controls import ChangeRefused
 from cli.serve.saved_chats import MAX_TITLE_CHARS, clean_title
 from cli.serve.security import (
@@ -79,6 +80,7 @@ class ServeApp:
         store: SessionStore,
         on_quit: Callable[[], None] | None = None,
         projects: Projects | None = None,
+        settings: AppSettings | None = None,
     ) -> None:
         self.token = token
         self.port = port
@@ -86,6 +88,7 @@ class ServeApp:
         # Set only by the native window (sophon-cli app): plain serve has no quit route.
         self.on_quit = on_quit
         self.projects = projects
+        self.settings = settings
 
     def handle(
         self,
@@ -118,6 +121,8 @@ class ServeApp:
             return self._quit(method, headers, rfile, self.on_quit)
         if parts == ["app", "project"] and self.projects is not None:
             return self._project(method, headers, rfile, self.projects)
+        if parts == ["settings"] and self.settings is not None:
+            return self._settings(method, headers, rfile, self.settings)
         raise RequestRefused(404, "no such route")
 
     def _quit(
@@ -166,6 +171,25 @@ class ServeApp:
                 409, "a chat is still working; stop it first"
             ) from exc
         return json_reply(200, {"opening": opening})
+
+    def _settings(
+        self, method: str, headers: Mapping[str, str], rfile: BinaryIO, settings: AppSettings
+    ) -> Reply:
+        """The settings of the app, or a change to one of them. A key goes in and never out."""
+        said = ""
+        if method == "POST":
+            check_json_post(headers, self.port)
+            body = read_json_body(rfile, headers)
+            kind, name = body.get("kind"), body.get("name", "")
+            if not isinstance(kind, str) or not isinstance(name, str) or "value" not in body:
+                raise RequestRefused(400, "kind, name and value are needed")
+            try:
+                said = settings.change(kind, name, body["value"])
+            except ChangeRefused as exc:
+                raise RequestRefused(400, str(exc)) from exc
+        elif method != "GET":
+            raise RequestRefused(405, "method not allowed")
+        return json_reply(200, {**settings.data(), "said": said})
 
     def _static(self, method: str, path: str) -> Reply:
         if method != "GET":

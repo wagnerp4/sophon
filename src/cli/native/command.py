@@ -195,6 +195,7 @@ def _run(
     from cli.native.shell import ShellMissing, load_webview, set_windows_app_id
     from cli.native.state import native_state_dir
     from cli.native.switch import enter_project
+    from cli.serve.app_settings import AppSettings, preferences_path
     from cli.serve.controls import Choices
     from cli.serve.engine import chat_engine_factory
     from cli.serve.saved_chats import settings_path
@@ -210,10 +211,12 @@ def _run(
         return 1
     set_windows_app_id()
     params = parse_chat_argv(chat_argv)
-    factory = chat_engine_factory(params, Choices(settings_path()))
+    settings = AppSettings(preferences_path())
+    factory = chat_engine_factory(params, Choices(settings_path()), settings)
     context = _Context(
         webview=webview,
         factory=factory,
+        settings=settings,
         state_dir=state_dir,
         approval_timeout_s=approval_timeout_s,
         debug=debug,
@@ -255,6 +258,7 @@ class _Context:
         *,
         webview: Any,
         factory: Any,
+        settings: Any,
         state_dir: Path,
         approval_timeout_s: float,
         debug: bool,
@@ -265,6 +269,7 @@ class _Context:
         self.memory_db = memory_db
         self.webview = webview
         self.factory = factory
+        self.settings = settings
         self.state_dir = state_dir
         self.approval_timeout_s = approval_timeout_s
         self.debug = debug
@@ -298,6 +303,7 @@ def _run_in_project(context: _Context, project: Path) -> int | Path:
                 on_quit=closer.request_close,
                 chats=default_chat_folder(context.memory_db),
                 projects=switch,
+                settings=context.settings,
             )
             try:
                 run_window(
@@ -362,6 +368,7 @@ def _ask_for_project(context: _Context) -> int | Path:
             on_quit=closer.request_close,
             chats=default_chat_folder(context.memory_db),
             projects=switch,
+            settings=context.settings,
         )
         try:
 

@@ -452,6 +452,20 @@ class ControlsTests(unittest.TestCase):
             engine.change("model", {"name": "ollama:foo"})
         switch.assert_not_called()
 
+    def test_kept_tools_count_unless_commands_can_write_their_file(self) -> None:
+        from cli.serve.app_settings import AppSettings, preferences_path
+
+        AppSettings(preferences_path()).change("tool", "shell", True)
+        for workspace, on in ((self.project, True), (self.root, False)):
+            os.environ.pop("SOPHON_SHELL_TOOLS")
+            params = parse_chat_argv(["--model", "small:1b"])
+            factory = chat_engine_factory(params, None, AppSettings(preferences_path()))
+            with mock.patch("harness.gate.Harness.workspace_path", return_value=workspace):
+                engine = factory(EventBus(), ApprovalRegistry(1.0))
+            self.addCleanup(engine.close)
+            self.assertEqual("SOPHON_SHELL_TOOLS" in os.environ, on)
+            os.environ["SOPHON_SHELL_TOOLS"] = ""
+
     def test_a_workspace_that_cannot_be_does_not_stop_a_chat(self) -> None:
         path = self.root / "settings.json"
         path.write_text('{"model": "ollama:big:26b"}', encoding="utf-8")
