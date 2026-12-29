@@ -21,6 +21,7 @@ import click
 from cli.change_impact import (
     Code,
     Impact,
+    Sides,
     is_test,
     lay_over,
     lines_of,
@@ -104,7 +105,7 @@ def look_inside(root: Path, path: str, diff: Diff | None = None, code: Code | No
         if (
             sides is not None
             and not here
-            and not (sides[2] and (file.hunks or file.status == "added"))
+            and not (sides.fits and (file.hunks or file.status == "added"))
         ):
             if file.hunks:
                 raise DiffError("this file is not here, so only a part of it is known")
@@ -113,11 +114,11 @@ def look_inside(root: Path, path: str, diff: Diff | None = None, code: Code | No
             raise DiffError("this file is empty, too large or not text")
     else:
         text = texts.get(path)
-        sides = None if text is None else (lines_of(text), lines_of(text), True)
+        sides = None if text is None else Sides(lines_of(text), lines_of(text), True, {})
     if sides is None:
         reason = "too long to look inside" if path in texts else "empty, not in this project, or it cannot be read"  # fmt: skip
         raise DiffError(f"this file is {reason}")
-    before, after, fits = sides
+    before, after, fits, _ = sides
     text = "\n".join(after)
     after_parts, own = parts_of(text), scan(text)
     if after_parts is None or own is None:

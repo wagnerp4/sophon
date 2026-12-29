@@ -280,6 +280,11 @@ class ServeApp:
                 raise RequestRefused(405, "method not allowed")
             source = query.get("source", [""])[0]
             return self._map(lambda: session.engine.impact(source))
+        if action == ["steps"]:
+            if method != "GET":
+                raise RequestRefused(405, "method not allowed")
+            source = query.get("source", [""])[0]
+            return self._map(lambda: session.engine.steps(source))
         if action == ["inside"]:
             if method != "GET":
                 raise RequestRefused(405, "method not allowed")

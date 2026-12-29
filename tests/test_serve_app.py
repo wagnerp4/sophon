@@ -151,6 +151,13 @@ class ServeAppTests(unittest.TestCase):
         with self.assertRaises(RequestRefused) as caught:
             self.call("POST", folders, body={})
         self.assertEqual(caught.exception.status, 405)
+        self.engines[0].steps = lambda source: {"of": source}
+        steps = path.replace("/map", "/steps")
+        found = self.call("GET", steps, query={"source": ["branch"]})
+        self.assertEqual(json.loads(found.body), {"of": "branch"})
+        with self.assertRaises(RequestRefused) as caught:
+            self.call("POST", steps, body={})
+        self.assertEqual(caught.exception.status, 405)
         self.engines[0].improve = lambda: {"functions": []}
         improve = path.replace("/map", "/improve")
         self.assertEqual(json.loads(self.call("GET", improve).body), {"functions": []})

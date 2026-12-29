@@ -18,6 +18,7 @@ sophon-cli chats list|rename|delete             # the saved chats of this projec
 sophon-cli map [FOLDER] [--svg FILE]            # where the code is large, complex and busy, see code-map.md
 sophon-cli map [FOLDER] --folders               # which folders use which, and what goes against the others
 sophon-cli map [FOLDER] --improve               # what is hard to change: functions, files, uses between folders
+sophon-cli review [changes|branch|pr N] --steps  # a change block by block, what can break most first
 sophon-cli run                                  # one task without a person, see headless-run.md
 sophon-cli deploy-windows                       # WSL checkout -> Windows deploy tree + Terminal profile
 sophon-cli finetune --preset llama2_7b_chat --dataset gsm8k_instructions

@@ -16,7 +16,7 @@ from collections.abc import Collection
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from cli.code_links import Links, Symbol
 from cli.code_scan import MAX_PARSED_CHARS, FileCode, Span, scan
@@ -32,6 +32,16 @@ _QUOTED = re.compile(r"""(?<=['"])\w+(?=['"])""")
 _TEST = re.compile(r"(^|[/_.-])(tests?|specs?)([/_.-]|$)", re.IGNORECASE)
 
 
+class Sides(NamedTuple):
+    """The lines of a file before and after the change."""
+
+    before: list[str]
+    after: list[str]
+    fits: bool  # if every part of the change was found in the file here
+    # Where each hunk that was found starts in the two, from 0 on.
+    starts: dict[int, tuple[int, int]]
+
+
 @dataclass
 class Impact:
     """touched: symbol -> if the change removes it. uses: file -> (who, what, is it sure)."""
@@ -42,6 +52,11 @@ class Impact:
     untested: list[Symbol] = field(default_factory=list)  # no test leads to them
     unplaced: list[str] = field(default_factory=list)  # the code here differs too much
     cut: bool = False  # there is more than was read or is listed
+    # What was put together on the way: (path, status) of a changed file -> its lines, who uses
+    # what after the change, and all that tests lead to (None: not all code was read).
+    sides: dict[tuple[str, str], Sides] = field(default_factory=dict)
+    links: Links | None = None
+    reached: set[Symbol] | None = None
 
 
 class Code:
@@ -150,7 +165,7 @@ def impact(root: Path, diff: Diff, code: Code | None = None) -> Impact:
     modules |= {"/".join(path.split("/")[:at]) for path in files for at in range(1, path.count("/") + 1)}  # fmt: skip
     gone_from = [change.gone(modules) for change in changes]
     gone = set().union(*gone_from)
-    links = Links(files, gone, end)
+    links = found.links = Links(files, gone, end)
     importers = links.importers_of(gone)
     found.touched = _touched(changes, gone_from, links, {*links.users, *importers})
     # What the change itself writes is in the diff already, unless it uses what is gone.
@@ -190,7 +205,12 @@ def impact(root: Path, diff: Diff, code: Code | None = None) -> Impact:
     found.cut = found.cut or links.cut or len(uses) > MAX_USING_FILES
     # Else a test could be in what is missing.
     if not found.cut and not any(map(is_test_file, found.unplaced)):
-        found.untested = _untested(found, files, links)
+        found.reached = reached_by_tests(files, links)
+        found.untested = [
+            symbol
+            for symbol, gone in found.touched.items()
+            if not (gone or symbol in found.reached or is_test(symbol[0]))
+        ]
     return found
 
 
@@ -213,15 +233,6 @@ def lay_over(
     return changes
 
 
-def _untested(found: Impact, files: dict[str, FileCode], links: Links) -> list[Symbol]:
-    tested = reached_by_tests(files, links)
-    return [
-        symbol
-        for symbol, gone in found.touched.items()
-        if not (gone or symbol in tested or is_test(symbol[0]))
-    ]
-
-
 def reached_by_tests(files: dict[str, FileCode], links: Links) -> set[Symbol]:
     return links.reached_from(
         (path, who)
@@ -234,11 +245,11 @@ def reached_by_tests(files: dict[str, FileCode], links: Links) -> set[Symbol]:
 def python_part(diff: Diff) -> Diff:
     """A copy of what impact() needs, because masking the secrets of a diff changes it."""
     return Diff(
-        [copy.deepcopy(file) for file in diff.files if _is_python(file)], diff.cut
+        [copy.deepcopy(file) for file in diff.files if is_python(file)], diff.cut
     )
 
 
-def _is_python(file: FileDiff) -> bool:
+def is_python(file: FileDiff) -> bool:
     return any(name.lower().endswith(".py") for name in (file.path, file.old_path))
 
 
@@ -254,13 +265,14 @@ def is_test_file(path: str) -> bool:
 
 def _lay_over(file: FileDiff, files: dict[str, FileCode], texts: dict[str, str | None], found: Impact) -> _Change | None:  # fmt: skip
     """Puts one file as it is after the change into files, and tells it from the one before."""
-    if not _is_python(file):
+    if not is_python(file):
         return None
     old = _old_name(file)
     if (sides := sides_of(file, texts)) is None:
         found.unplaced.append(file.path)
         return None
-    before, after, fits = sides
+    found.sides[file.path, file.status] = sides
+    before, after, fits, _ = sides
     was, now = scan("\n".join(before)), scan("\n".join(after))
     if not fits or was is None or now is None:
         found.unplaced.append(file.path)
@@ -277,11 +289,8 @@ def _old_name(file: FileDiff) -> str:
     return file.old_path if file.status == "renamed" else file.path
 
 
-def sides_of(
-    file: FileDiff, texts: dict[str, str | None]
-) -> tuple[list[str], list[str], bool] | None:
-    """The lines of a file before and after the change, and if the change fits the file here.
-    None: the file is too long."""
+def sides_of(file: FileDiff, texts: dict[str, str | None]) -> Sides | None:
+    """The lines of a file before and after the change. None: the file is too long."""
     old = _old_name(file)
     here = file.path if file.path in texts else old
     lines: list[str] | None = None
@@ -289,12 +298,13 @@ def sides_of(
         if (text := texts[here]) is None:
             return None
         lines = lines_of(text)
-    before, after, fits = _both(file, lines)
+    sides = _both(file, lines)
     if file.status == "added":
         # The file here can be another one, which the change moves away.
-        shown = _both(file, None)[1]
-        return [], lines if lines and fits else shown, True
-    return before, [] if file.status == "deleted" else after, fits
+        if lines and sides.fits:
+            return sides._replace(before=[], after=lines)
+        return _both(file, None)._replace(before=[], fits=True)
+    return sides._replace(after=[]) if file.status == "deleted" else sides
 
 
 def lines_of(text: str) -> list[str]:
@@ -383,30 +393,39 @@ def _texts(code: FileCode, lines: list[str]) -> dict[str, tuple[str, ...]]:
     }
 
 
-def _both(file: FileDiff, lines: list[str] | None) -> tuple[list[str], list[str], bool]:
-    """The lines before and after the change, and if every part of it was found in the file."""
+def _both(file: FileDiff, lines: list[str] | None) -> Sides:
+    """The file put together as it was and as it will be."""
     hunks = _without_mark(file.hunks)
     if lines is None:  # it is not here, so there is only what the change shows
         whole = [line for hunk in hunks for line in hunk.lines]
+        starts, passed = {}, [0, 0]
+        for number, hunk in enumerate(hunks):
+            starts[number] = (passed[0], passed[1])
+            for line in hunk.lines:
+                if line.kind in "-+":
+                    passed[line.kind == "+"] += 1
         sides = [[line.text for line in whole if line.kind == kind] for kind in "-+"]
         # An empty file counts as not here. The change then shows all of the other side.
         all_shown = not all(sides) and len(whole) == len(sides[0] + sides[1])
-        return sides[0], sides[1], all_shown
+        return Sides(sides[0], sides[1], all_shown, starts)
     spots: dict[str, list[int]] = defaultdict(list)
     for at, text in enumerate(lines):
         spots[text].append(at)
-    placed = [(_place(hunk, lines, spots), hunk) for hunk in hunks]
+    placed = [(_place(hunk, lines, spots), number) for number, hunk in enumerate(hunks)]
     fits = all(place is not None for place, _ in placed)
-    before, after, done = [], [], 0
-    for place, hunk in sorted(((place, hunk) for place, hunk in placed if place), key=lambda item: item[0]):  # fmt: skip
-        at, count = place
+    before, after, done, starts = [], [], 0, {}
+    for place, number in sorted(((place, number) for place, number in placed if place), key=lambda item: item[0]):  # fmt: skip
+        (at, count), hunk = place, hunks[number]
         if at < done:
             fits = False
             continue
-        before += lines[done:at] + [line.text for line in hunk.lines if line.kind != "+"]  # fmt: skip
-        after += lines[done:at] + [line.text for line in hunk.lines if line.kind != "-"]
+        before += lines[done:at]
+        after += lines[done:at]
+        starts[number] = (len(before), len(after))
+        before += [line.text for line in hunk.lines if line.kind != "+"]
+        after += [line.text for line in hunk.lines if line.kind != "-"]
         done = at + count
-    return before + lines[done:], after + lines[done:], fits
+    return Sides(before + lines[done:], after + lines[done:], fits, starts)
 
 
 def _without_mark(hunks: list[Hunk]) -> list[Hunk]:

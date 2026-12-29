@@ -1,0 +1,320 @@
+"""A change block by block: what is in each block, and which one comes first."""
+
+from __future__ import annotations
+
+import json
+import random
+import subprocess
+import sys
+import tempfile
+import unittest
+import unittest.mock
+from collections import Counter
+from pathlib import Path
+
+from click.testing import CliRunner
+
+_SRC = Path(__file__).resolve().parents[1] / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+from cli import code_steps
+from cli.code_steps import Change, Step, Steps, as_data, as_lines, steps_of, take
+from cli.review import Review, read, review_command
+from cli.serve.engine import ChatSessionEngine
+from integrations.git_diff import Diff, FileDiff, Hunk, Line, parse_diff
+
+_LIB = '''"""Reads things."""
+
+LIMIT = 3
+
+
+def load(path):
+    if path and LIMIT:
+        return path
+    return helper(path)
+
+
+def helper(path):
+    return path
+
+
+def old(path):
+    return path
+
+
+class Store:
+    size = LIMIT
+
+    def get(self):
+        return load("a")
+
+
+class Gone:
+    def one(self):
+        return 1
+'''
+_APP = """from lib import Gone, Store, load, old
+
+
+def main():
+    Store().get()
+    return load(old(1))
+
+
+def other():
+    return load(2), Gone()
+"""
+
+
+class StepsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        self.git("init", "-q", "-b", "main")
+        self.write("pkg/lib.py", _LIB)
+        self.write("pkg/app.py", _APP)
+        self.write("tests/test_lib.py", "from pkg.lib import load\n\n\ndef test_load():\n    load(1)\n")  # fmt: skip
+        self.git("add", "-A")
+        self.git("commit", "-qm", "x")
+
+    def git(self, *args: str) -> str:
+        done = subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+            cwd=self.root,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        return done.stdout
+
+    def write(self, name: str, text: str) -> None:
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def edit(self, name: str, *pairs: tuple[str, str]) -> None:
+        text = (self.root / name).read_text(encoding="utf-8")
+        for old, new in pairs:
+            self.assertIn(old, text)
+            text = text.replace(old, new)
+        self.write(name, text)
+
+    def look(self) -> Steps:
+        return steps_of(self.root, take(read(self.root, "changes")))
+
+    def of(self, diff: Diff) -> tuple[Steps, Change]:
+        change = take(Review("changes", "x", "", diff))
+        return steps_of(self.root, change), change
+
+    def test_a_block_for_each_function_with_only_its_own_lines(self) -> None:
+        self.edit("pkg/lib.py", ("LIMIT = 3", "LIMIT = 4"), ("return helper(path)", "return helper(path, 1)"), ("def helper(path):\n    return path", "def helper(path, by):\n    return path"))  # fmt: skip
+        found = self.look()
+        self.assertEqual([(step.name, step.kind, step.change, step.line, step.added, step.removed) for step in found.steps], [
+            ("load", "function", "changed", 9, 1, 1),
+            ("", "rest", "changed", 3, 1, 1),
+            ("helper", "function", "changed", 12, 1, 1),
+        ])  # fmt: skip
+        load = found.steps[0]
+        self.assertEqual([[line[0] + line[3] for line in hunk["lines"]] for hunk in load.hunks], [
+            [" def load(path):", "     if path and LIMIT:", "         return path", "-    return helper(path)", "+    return helper(path, 1)"],
+        ])  # fmt: skip
+        self.assertEqual((load.users, load.tests, load.tested), (3, 1, True))
+        self.assertEqual(load.used_by[0], ("pkg/app.py", "main", "load", True, False))
+        self.assertEqual(
+            (found.steps[1].users, found.steps[1].tested, found.steps[2].users),
+            (2, None, 1),
+        )
+        self.assertEqual((found.unplaced, found.cut), ([], False))
+
+    def test_what_is_removed_and_still_used_comes_first(self) -> None:
+        self.edit("pkg/lib.py", ("def old(path):\n    return path\n", ""), ("class Gone:\n    def one(self):\n        return 1\n", ""), ("return helper(path)", "return helper(1)"))  # fmt: skip
+        steps = self.look().steps
+        self.assertEqual([(step.name, step.kind, step.change, step.breaks) for step in steps], [
+            ("old", "function", "removed", True),
+            ("Gone", "class", "removed", True),
+            ("load", "function", "changed", False),
+        ])  # fmt: skip
+        self.assertEqual((steps[1].removed, steps[1].tested), (3, None))
+        text = "\n".join(as_lines(self.look()))
+        self.assertIn("   1. old: removed, line 16, +0 -2, 1 user\n      pkg/app.py: main uses old, which is removed", text)  # fmt: skip
+
+    def test_new_functions_say_who_uses_them_and_if_a_test_does(self) -> None:
+        self.write("pkg/new.py", "import lib\n\n\ndef used():\n    return lib.helper(1)\n\n\ndef alone():\n    return used()\n\n\nclass Box:\n    def put(self):\n        return used()\n")  # fmt: skip
+        self.write("tests/test_new.py", "from pkg.new import Box\n\n\ndef test_box():\n    Box().put()\n")  # fmt: skip
+        steps = self.look().steps
+        self.assertEqual([(step.path, step.name, step.kind, step.change, step.users, step.tests, step.tested) for step in steps], [
+            ("pkg/new.py", "used", "function", "new", 2, 0, True),
+            ("pkg/new.py", "", "rest", "new", 0, 0, None),
+            ("pkg/new.py", "alone", "function", "new", 0, 0, False),
+            ("pkg/new.py", "Box", "class", "new", 0, 1, True),
+            ("pkg/new.py", "Box.put", "function", "new", 0, 1, True),
+            ("tests/test_new.py", "", "file", "new", 0, 0, None),
+        ])  # fmt: skip
+
+    def test_code_then_tests_then_documents(self) -> None:
+        self.write("README.md", "hello\n")
+        self.write("web.js", "go();\n")
+        self.edit("tests/test_lib.py", ("load(1)", "load(2)"))
+        self.edit("pkg/app.py", ("load(2)", "load(3)"))
+        self.assertEqual([(step.path, step.kind, step.change) for step in self.look().steps], [
+            ("pkg/app.py", "function", "changed"),
+            ("web.js", "file", "new"),
+            ("tests/test_lib.py", "file", "changed"),
+            ("README.md", "file", "new"),
+        ])  # fmt: skip
+
+    def test_the_blocks_of_a_file_stay_together(self) -> None:
+        self.edit("pkg/lib.py", ("return helper(path)", "return helper(1)"), ("LIMIT = 3", "LIMIT = 1"))  # fmt: skip
+        self.edit("pkg/app.py", ("return load(2)", "return load(4)"))
+        self.assertEqual([step.path for step in self.look().steps], ["pkg/lib.py", "pkg/lib.py", "pkg/app.py"])  # fmt: skip
+
+    def test_files_that_are_deleted_moved_empty_or_only_have_new_empty_lines(
+        self,
+    ) -> None:
+        self.write("pkg/empty.py", "")
+        self.git("mv", "pkg/lib.py", "pkg/moved.py")
+        self.edit("pkg/app.py", ("\n\n\ndef other", "\n\n\n\ndef other"))
+        (self.root / "tests/test_lib.py").unlink()
+        self.git("add", "-A")
+        steps = {step.path: step for step in self.look().steps}
+        self.assertEqual({path: (step.kind, step.change, step.added, step.removed) for path, step in steps.items()}, {
+            "pkg/empty.py": ("file", "new", 0, 0),
+            "pkg/moved.py": ("file", "changed", 0, 0),
+            "pkg/app.py": ("file", "changed", 1, 0),
+            "tests/test_lib.py": ("file", "removed", 0, 5),
+        })  # fmt: skip
+        # Those that still import it from the old place are named there.
+        self.assertTrue(steps["pkg/moved.py"].breaks)
+        self.assertEqual(
+            {use[0] for use in steps["pkg/moved.py"].used_by}, {"pkg/app.py"}
+        )
+
+    def test_a_file_that_differs_too_much_is_shown_as_a_whole(self) -> None:
+        self.edit("pkg/lib.py", ("return helper(path)", "return helper(1)"))
+        diff = self.git("diff")
+        self.git("checkout", "-q", ".")
+        found, _ = self.of(parse_diff(diff))
+        self.assertEqual([step.name for step in found.steps], ["load"])
+        self.edit("pkg/lib.py", ("    ", "        "))
+        found, _ = self.of(parse_diff(diff))
+        self.assertEqual(
+            [(step.name, step.kind) for step in found.steps], [("", "file")]
+        )
+        self.assertIn("Shown as a whole", found.steps[0].note)
+        self.assertEqual(found.unplaced, ["pkg/lib.py"])
+        self.write("pkg/lib.py", "def (")
+        self.assertIn("Shown as a whole", next(step for step in self.look().steps if step.path == "pkg/lib.py").note)  # fmt: skip
+
+    def test_a_change_that_is_not_checked_out_and_stands_at_other_lines(self) -> None:
+        self.edit("pkg/lib.py", ("return helper(path)", "return helper(1)"))
+        diff = self.git("diff")
+        self.git("checkout", "-q", ".")
+        self.write("pkg/lib.py", "import os\n" * 30 + _LIB)
+        found, _ = self.of(parse_diff(diff))
+        # The numbers are those of the change, as in the Review view.
+        self.assertEqual([(step.name, step.line, step.added, step.removed) for step in found.steps], [("load", 9, 1, 1)])  # fmt: skip
+
+    def test_the_time_can_run_out(self) -> None:
+        self.edit("pkg/lib.py", ("return helper(path)", "return helper(1)"))
+        with unittest.mock.patch.object(code_steps, "_MAX_SECONDS", -1.0):
+            found = self.look()
+        self.assertEqual(
+            [(step.kind, step.added) for step in found.steps], [("file", 1)]
+        )
+        self.assertTrue(found.cut)
+
+    def test_many_blocks_are_cut(self) -> None:
+        self.write("pkg/many.py", "".join(f"def f{at}(): pass\n" for at in range(9)))
+        with unittest.mock.patch.object(code_steps, "MAX_STEPS", 4):
+            found = self.look()
+        self.assertEqual((len(found.steps), found.cut), (4, True))
+        self.assertIn("there is more than was read", as_lines(found)[-1])
+
+    def test_secrets_are_masked_in_what_is_shown(self) -> None:
+        secret = "ghp_" + "a1B2" * 9
+        self.write("pkg/new.py", f"def {secret}():\n    return '{secret}'\n\n\ndef two():\n    return {secret}()\n")  # fmt: skip
+        change = take(read(self.root, "changes"))
+        found = steps_of(self.root, change)
+        self.assertEqual([step.users for step in found.steps], [1, 0])
+        self.assertNotIn(secret, json.dumps(as_data(found, change)))
+        self.assertNotIn(secret, "\n".join(as_lines(found, True)))
+
+    def test_the_engine_uses_the_change_that_the_page_shows(self) -> None:
+        engine = ChatSessionEngine(unittest.mock.Mock(project_root=str(self.root)))
+        self.edit("pkg/lib.py", ("return helper(path)", "return helper(1)"))
+        shown = engine.review("changes")
+        self.edit("pkg/app.py", ("load(2)", "load(3)"))
+        data = json.loads(json.dumps(engine.steps("changes")))
+        self.assertEqual([step["path"] for step in data["steps"]], [file["path"] for file in shown["files"]])  # fmt: skip
+        self.assertEqual((data["source"], data["title"], data["cut"]), ("changes", "Uncommitted changes", False))  # fmt: skip
+        self.assertEqual(data["steps"][0]["used_by"][0], ["pkg/app.py", "main", "load", True, False])  # fmt: skip
+        engine.review("branch")
+        self.assertEqual(len(engine.steps("changes")["steps"]), 2)
+
+    def test_the_command(self) -> None:
+        self.edit("pkg/lib.py", ("return helper(path)", "return helper(1)"))
+        with unittest.mock.patch("cli.host.open_project.project_root_for", return_value=self.root):  # fmt: skip
+            short = CliRunner().invoke(review_command, ["--steps"])
+            long = CliRunner().invoke(review_command, ["--steps", "--patch"])
+        self.assertEqual((short.exit_code, long.exit_code), (0, 0))
+        self.assertIn("1 block to look at, what can break most first:\n\npkg/lib.py\n   1. load: changed, line 9, +1 -1, 3 users\n", short.output)  # fmt: skip
+        self.assertNotIn("helper(1)", short.output)
+        self.assertEqual(long.output.count("+    return helper(1)"), 1)
+
+    def test_every_changed_line_stands_in_one_block(self) -> None:
+        pick = random.Random(5)
+        words = ["def f(a):", "def g():", "class C:", "    def m(self):", "        return self.m()", "import os", "    pass", "x = f(1)", "@d", "", "\t", "if 1:", "    x: int = 3", "# note", "'''", "é = 1", "a\rb = 1", "\x0c"]  # fmt: skip
+        split = 0
+        for turn in range(120):
+            old, new = ("\n".join(pick.choices(words, k=pick.randrange(25))) for _ in range(2))  # fmt: skip
+            if (
+                turn % 4
+            ):  # pieces that can be parsed, in another order and some of them other ones
+                pieces = [f"def f{at}(a):\n    return a\n\n" for at in range(4)] + ["class C:\n    x = 1\n\n    def m(self):\n        pass\n\n    @d\n    def n(self): pass\n", "import os\n", "# note\n", "\n\n", "if x:\n    def g(): pass\nelse:\n    y = 1\n", "z = 1; w = 2\n"]  # fmt: skip
+                old = "".join(pick.choices(pieces, k=pick.randrange(1, 9)))
+                new = "".join(pick.choices(pieces, k=pick.randrange(1, 9)))
+                new = new.replace(*pick.choice([("return a", "return 2"), ("x = 1", "x = 3"), ("\n\n", "\n\n\n"), ("    pass", "    os.go()")]))  # fmt: skip
+            self.write("pkg/lib.py", old)
+            self.git("add", "-A")
+            self.write("pkg/lib.py", new)
+            diff = parse_diff(self.git("diff", f"-U{pick.randrange(5)}"))
+            found, change = self.of(diff)
+            split += any(step.kind != "file" for step in found.steps)
+            wanted = Counter(tuple(line) for file in change.shown["files"] for hunk in file["hunks"] for line in hunk["lines"] if line[0] != " " and line[3].strip())  # fmt: skip
+            got = Counter(tuple(line) for step in found.steps for hunk in step.hunks for line in hunk["lines"] if line[0] != " " and line[3].strip())  # fmt: skip
+            self.assertEqual(got, wanted)
+        self.assertGreater(split, 60)
+
+    def test_random_changes_never_raise(self) -> None:
+        pick = random.Random(3)
+        words = ["def f(a):", "class C:", "    def m(self):", "        return self.m()", "from . import x", "    pass", "@d", "", "'''", "\x00", "x = 1"]  # fmt: skip
+        files = [
+            "pkg/lib.py",
+            "use.py",
+            "é.py",
+            "../x.py",
+            "",
+            "a/b.py",
+            "/dev/null",
+            "a.js",
+        ]
+        for _ in range(150):
+            made = []
+            for _ in range(pick.randrange(5)):
+                lines = [Line(pick.choice(" +-"), pick.choice(words), pick.choice([None, 0, 1, 5, 10**9]), pick.choice([None, 0, 2, 3, 10**9])) for _ in range(pick.randrange(8))]  # fmt: skip
+                made.append(FileDiff(pick.choice(files), pick.choice(["changed", "added", "deleted", "renamed", "?"]), pick.choice(files), "", [Hunk("", lines[:3]), Hunk("", lines[3:])]))  # fmt: skip
+            found, change = self.of(Diff(made))
+            as_data(found, change), as_lines(found, True)
+            self.assertGreaterEqual(len(found.steps), len(made))
+
+    def test_the_words_for_one_block(self) -> None:
+        step = Step("a.py", "C", "class", "changed", 3, 1, 2, tested=False)
+        self.assertIn("   1. C (class): changed, line 3, +1 -2, no test leads to it", as_lines(Steps([step], ["b.py"])))  # fmt: skip
+        self.assertIn("  b.py", as_lines(Steps([step], ["b.py"])))
+
+
+if __name__ == "__main__":
+    unittest.main()
