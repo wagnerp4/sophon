@@ -50,7 +50,8 @@ export function whyNot(error) {
 
 // ask(path, body) talks to the server, field is the message box, changed() is told when its text did.
 export function createDictation({ button, time, dialog, field, ask, changed, report, tell, sound = plainSound }) {
-  let state = "idle"; // idle, asking, recording, writing
+  let state = "idle"; // idle, asking, recording, writing, failed
+  let unwritten = null; // a recording that could not be written down, for a second try
   let recorder = null;
   let started = 0;
   let ticks = 0;
@@ -61,9 +62,9 @@ export function createDictation({ button, time, dialog, field, ask, changed, rep
     button.classList.toggle("recording", state === "recording");
     button.classList.toggle("busy", state === "writing");
     button.disabled = state === "asking" || state === "writing";
-    const words = { idle: "Dictate", asking: "Dictate", recording: "Stop and write it down", writing: "Writing down" }[state];
+    const words = { idle: "Dictate", asking: "Dictate", recording: "Stop and write it down", writing: "Writing down", failed: "Try the same recording again" }[state];
     button.setAttribute("aria-label", words);
-    button.title = state === "recording" ? `${words}. Esc throws the recording away.` : words;
+    button.title = state === "recording" || state === "failed" ? `${words}. Esc throws the recording away.` : words;
     time.hidden = state !== "recording" && state !== "writing";
     time.textContent = state === "writing" ? "Writing down" : clock(0);
   }
@@ -120,20 +121,28 @@ export function createDictation({ button, time, dialog, field, ask, changed, rep
   }
 
   async function write(recording) {
+    const second = unwritten !== null;
+    unwritten = null;
+    let next = "idle";
     show("writing");
     try {
       const { text } = await ask("/audio", await sound(recording));
       if (text) {
-        const next = insertAt(field.value, field.selectionStart, field.selectionEnd, text);
-        field.value = next.text;
-        field.setSelectionRange(next.caret, next.caret);
+        const put = insertAt(field.value, field.selectionStart, field.selectionEnd, text);
+        field.value = put.text;
+        field.setSelectionRange(put.caret, put.caret);
         changed();
         tell("Written down");
       } else report("Nothing was heard. Check the microphone and speak closer to it.");
     } catch (error) {
-      report(whyNot(error));
+      if (second) report(whyNot(error));
+      else {
+        next = "failed";
+        unwritten = recording;
+        report(`${whyNot(error)} Click the microphone to try the same recording again. Esc throws it away.`);
+      }
     }
-    show("idle");
+    show(next);
     field.focus();
   }
 
@@ -177,12 +186,14 @@ export function createDictation({ button, time, dialog, field, ask, changed, rep
       return;
     }
     if (dialog.open || model.state === "loading") draw(model);
+    else if (model.error) report(model.error);
     if (model.state !== "loading") return;
     poll = setTimeout(() => ask("").then(follow, () => follow(model)), POLL_MS);
   }
 
   async function press() {
     if (state === "recording") return stop();
+    if (state === "failed") return write(unwritten);
     if (state !== "idle") return;
     let model;
     show("asking");
@@ -200,8 +211,14 @@ export function createDictation({ button, time, dialog, field, ask, changed, rep
     if (model.state === "loading") follow(model);
   }
 
-  // Esc while recording: true when it was for the recording.
+  // Esc while recording, or after it could not be written down: true when it was for the recording.
   function drop() {
+    if (state === "failed") {
+      unwritten = null;
+      show("idle");
+      tell("Recording thrown away");
+      return true;
+    }
     if (state !== "recording") return false;
     if (recorder.state !== "inactive") recorder.drop();
     tell("Recording thrown away");

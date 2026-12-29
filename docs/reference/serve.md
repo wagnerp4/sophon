@@ -159,7 +159,7 @@ The microphone under the message box records until you click it again, 5 minutes
 
 - **The model** is [Whisper large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo). Sophon asks before it downloads it from Hugging Face, once, 1.6 GB. It takes about 3 GB of memory and leaves it 10 minutes after the last recording.
 - **Privacy.** It runs on this computer. A recording is only held in memory, never saved and never sent on.
-- **Limits.** When nobody speaks but it is not quiet, the model can make up a word. `SOPHON_SST_VAD_RMS` (default `0.012`) sets how loud a sound must be to count.
+- **Limits.** Speak one language in a recording: after a change of language, words are translated or left out. When nobody speaks but it is not quiet, the model can make up a word. `SOPHON_SST_VAD_RMS` (default `0.012`) sets how loud a sound must be to count.
 - **On a Mac,** the system asks once if Sophon may use the microphone. An app that was installed before this version needs `sophon-cli app --install` again.
 
 The terminal has its own [press to talk](install.md#sst-press-to-talk).

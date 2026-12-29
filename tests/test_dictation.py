@@ -53,10 +53,12 @@ def _tone(seconds: float = 1.0, loud: float = 0.2) -> bytes:
 class _Case(unittest.TestCase):
     def setUp(self) -> None:
         self.folder: Path | None = Path("/model")
+        self.free = 10**12
         for name, value in (
             ("model_folder", lambda: self.folder),
             ("downloaded_bytes", lambda: 7),
             ("download_model", self.fetch),
+            ("free_bytes", lambda: self.free),
         ):
             patch = mock.patch.object(whisper, name, value)
             patch.start()
@@ -215,10 +217,8 @@ class ModelTests(_Case):
         self.assertEqual((said["state"], said["error"]), ("ready", ""))
 
     def test_a_full_disk(self) -> None:
-        with mock.patch.object(
-            dictation.shutil, "disk_usage", return_value=SimpleNamespace(free=10**9)
-        ):
-            self.dictation.download()
+        self.free = 10**9
+        self.dictation.download()
         self.assertEqual(self.fetches, 0)
         self.assertIn("3.6 GB", self.ask()["error"])
 
@@ -231,13 +231,29 @@ class FolderTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as folder,
             mock.patch("huggingface_hub.snapshot_download", return_value=folder) as get,
         ):
-            self.assertIsNone(whisper.model_folder())
-            (Path(folder) / "model.safetensors").write_bytes(b"x")
+            for name in whisper.FILES:
+                self.assertIsNone(whisper.model_folder(), f"without {name}")
+                with self.assertRaises(OSError):
+                    whisper.download_model()
+                (Path(folder) / name).write_bytes(b"x")
+            whisper.download_model()
             self.assertEqual(whisper.model_folder(), Path(folder))
             self.assertTrue(get.call_args.kwargs["local_files_only"])
             self.assertEqual(get.call_args.kwargs["revision"], whisper.REVISION)
             get.side_effect = LocalEntryNotFoundError("none")
             self.assertIsNone(whisper.model_folder())
+
+    def test_the_free_space_is_that_of_the_model_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            usage = mock.patch.object(
+                whisper.shutil, "disk_usage", return_value=SimpleNamespace(free=9)
+            )
+            there = mock.patch(
+                "huggingface_hub.constants.HF_HUB_CACHE", f"{folder}/not/yet"
+            )
+            with there, usage as asked:
+                self.assertEqual(whisper.free_bytes(), 9)
+            asked.assert_called_once_with(Path(folder))
 
     def test_how_much_is_here(self) -> None:
         with (

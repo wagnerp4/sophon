@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import threading
 from pathlib import Path
 
@@ -11,7 +12,19 @@ from processing.audio.speech.types import SttResult
 
 MODEL = "openai/whisper-large-v3-turbo"
 REVISION = "41f01f3fe87f28c78e2fbf8b568835947dd65ed9"
-FILES = ("*.json", "merges.txt", "model.safetensors")
+FILES = (
+    "added_tokens.json",
+    "config.json",
+    "generation_config.json",
+    "merges.txt",
+    "model.safetensors",
+    "normalizer.json",
+    "preprocessor_config.json",
+    "special_tokens_map.json",
+    "tokenizer.json",
+    "tokenizer_config.json",
+    "vocab.json",
+)
 DOWNLOAD_BYTES = 1_622_000_000
 RATE = 16_000
 _WINDOW_S = 30  # what the model hears at once
@@ -23,20 +36,38 @@ def model_folder() -> Path | None:
     from huggingface_hub.errors import LocalEntryNotFoundError
 
     try:
-        folder = snapshot_download(
-            MODEL, revision=REVISION, allow_patterns=list(FILES), local_files_only=True
+        folder = Path(
+            snapshot_download(
+                MODEL,
+                revision=REVISION,
+                allow_patterns=list(FILES),
+                local_files_only=True,
+            )
         )
     except (LocalEntryNotFoundError, OSError, ValueError):
         return None
-    # A download that was stopped leaves the small files.
-    return Path(folder) if (Path(folder) / "model.safetensors").is_file() else None
+    # The hub does not look: a download that was stopped, or failed at one file, leaves the others.
+    return folder if all((folder / name).is_file() for name in FILES) else None
 
 
 def download_model() -> None:
-    """Get the model from Hugging Face, or the rest of it. Raises what the hub raises."""
+    """Get the model from Hugging Face, or the rest of it. Raises when it is not all here then."""
     from huggingface_hub import snapshot_download
 
     snapshot_download(MODEL, revision=REVISION, allow_patterns=list(FILES))
+    # Without a connection the hub is content with what is here.
+    if model_folder() is None:
+        raise OSError("the speech model is not complete")
+
+
+def free_bytes() -> int:
+    """The free space where the model goes."""
+    from huggingface_hub.constants import HF_HUB_CACHE
+
+    folder = Path(HF_HUB_CACHE).absolute()
+    while not folder.exists() and folder != folder.parent:
+        folder = folder.parent
+    return shutil.disk_usage(folder).free
 
 
 def downloaded_bytes() -> int:

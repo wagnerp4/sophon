@@ -67,7 +67,31 @@ assert.match(told.at(-1), /Nothing was heard/);
 answer = async () => { throw new Error("the recording could not be written down"); };
 await press();
 await press();
-assert.deepEqual([told.at(-1), is()], ["the recording could not be written down", "Dictate"]);
+assert.match(told.at(-1), /^the recording could not be written down Click the microphone/);
+assert.equal(is(), "Try the same recording again");
+const sent = asked.length;
+answer = async () => ({ text: "at last" });
+await press();
+assert.deepEqual([field.value, is(), asked.length], ["Say hello there at last", "Dictate", sent + 1], "nothing is recorded again");
+answer = async () => { throw new Error("broken"); };
+await press();
+await press();
+await press();
+assert.deepEqual([told.at(-1), is()], ["broken", "Dictate"], "a second failure does not hold the button");
+await press();
+await press();
+assert.equal(dictation.drop(), true);
+assert.deepEqual([is(), dictation.drop()], ["Dictate", false]);
+
+// A forgotten recording ends by itself, and is written down.
+answer = async () => ({ text: "long" });
+const now = Date.now;
+await press();
+Date.now = () => now() + 300_000;
+await new Promise((resolve) => setTimeout(resolve, 300));
+await rest();
+Date.now = now;
+assert.deepEqual([field.value, is()], ["Say hello there at last long", "Dictate"]);
 
 let reply;
 answer = () => new Promise((resolve) => { reply = resolve; });
@@ -96,6 +120,15 @@ globalThis.MediaRecorder = Recorder;
 delete navigatorNow.mediaDevices;
 await press();
 assert.match(told.at(-1), /no access to a microphone/);
+
+// A download in the background that fails says so.
+model = { ...model, state: "loading", done: 1 };
+await press();
+dialog.close();
+model = { ...model, state: "missing", error: "it broke off" };
+await new Promise((resolve) => setTimeout(resolve, 1100));
+assert.deepEqual([dialog.open, told.at(-1)], [false, "it broke off"]);
+model = { ...model, error: "" };
 
 // The first time: a question, then the download.
 model = { ...model, state: "missing" };

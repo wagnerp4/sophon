@@ -5,12 +5,10 @@ A recording is only ever in memory. The model is downloaded when the user says s
 
 from __future__ import annotations
 
-import shutil
 import sys
 import threading
 from collections.abc import Mapping
 from functools import cache
-from pathlib import Path
 from typing import Any, BinaryIO
 
 from cli.serve.security import (
@@ -70,7 +68,7 @@ class Dictation:
             needed = (
                 whisper.DOWNLOAD_BYTES - whisper.downloaded_bytes() + _SPARE_DISK_BYTES
             )
-            if shutil.disk_usage(Path.home()).free < needed:
+            if whisper.free_bytes() < needed:
                 self._failed = (
                     f"There is not enough free space. It needs {needed / 1e9:.1f} GB."
                 )
