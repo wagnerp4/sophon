@@ -14,7 +14,7 @@ const NAMED = 6; // users with a name in the city
 
 const count = (value, word) => `${value.toLocaleString("en")} ${word}${value === 1 ? "" : "s"}`;
 // A path can be deleted and added in one change, as a link that becomes a file.
-const idOf = (step) => JSON.stringify([step.path, step.kind, step.name || (step.kind === "file" && step.change)]);
+const idOf = (step) => JSON.stringify([step.path, step.kind, step.name || (step.kind === "file" && step.change === "removed")]);
 // What was looked at: other lines at the same place are another block.
 const contentOf = (step) => JSON.stringify([idOf(step), step.change, step.note, step.hunks.map((hunk) => hunk.lines.map((line) => line[0] + line[3]))]);
 
@@ -85,16 +85,11 @@ export function createSteps({ stage, get, ask, town, blockOf, openFile, stopFile
   const isSeen = (step) => seen.has(contentOf(step));
   const noteKey = (step) => JSON.stringify([data.source, idOf(step)]);
   const noteOf = (step) => notes.get(noteKey(step))?.text || "";
-  // In the order of the list, then those whose block is no longer in the change.
-  function noted() {
-    const here = data.steps.filter((step) => !step.isLeft && noteOf(step));
-    const keys = new Set(here.map(noteKey));
-    const left = [...notes].filter(([key, note]) => note.source === data.source && !keys.has(key));
-    return [...here.map((step) => [step, noteOf(step)]), ...left.map(([, note]) => [note.step, note.text, false])];
-  }
+  const noted = () => data.steps.filter(noteOf).map((step) => [step, noteOf(step), !step.isLeft]);
+  const isOpenYet = (step) => !step.isLeft && !isSeen(step);
   const unseenFrom = (start) => {
     const order = data.steps.map((_, place) => (place + start) % data.steps.length);
-    return order.find((place) => !isSeen(data.steps[place])) ?? data.steps.length;
+    return order.find((place) => isOpenYet(data.steps[place])) ?? data.steps.length;
   };
 
   async function open(source) {
@@ -117,12 +112,17 @@ export function createSteps({ stage, get, ask, town, blockOf, openFile, stopFile
     const isFirst = !data;
     const before = now();
     data = found;
-    let same = before ? data.steps.findIndex((step) => idOf(step) === idOf(before)) : -1;
-    if (before && same < 0 && document.activeElement === $("step-note")) {
-      // Whoever writes a note goes on with it, though the block is gone.
-      same = Math.min(at, data.steps.length);
-      data.steps.splice(same, 0, { ...before, isLeft: true });
+    // A block with a note stays in the list when it is gone from the change, and so does the one
+    // whose note is being written.
+    const known = new Set(data.steps.map(idOf));
+    const kept = [...notes.values()].filter((note) => note.source === source).map((note) => note.step);
+    if (before && document.activeElement === $("step-note")) kept.push(before);
+    for (const step of kept) {
+      if (known.has(idOf(step))) continue;
+      known.add(idOf(step));
+      data.steps.push({ ...step, isLeft: true });
     }
+    const same = before ? data.steps.findIndex((step) => idOf(step) === idOf(before)) : -1;
     at = same >= 0 ? same : unseenFrom(0);
     refresh();
     if (isFirst && document.activeElement === $("map-canvas") && !$("map-step").hidden) $("step-next").focus();
@@ -132,6 +132,7 @@ export function createSteps({ stage, get, ask, town, blockOf, openFile, stopFile
   function onMap() {
     const files = new Map();
     for (const step of data?.steps || []) {
+      if (step.isLeft) continue;
       const file = blockOf(step.path);
       if (file) files.set(file, [...(files.get(file) || []), step]);
     }
@@ -202,8 +203,12 @@ export function createSteps({ stage, get, ask, town, blockOf, openFile, stopFile
 
   function list() {
     const files = new Map();
-    data.steps.forEach((step, place) => files.set(step.path, [...(files.get(step.path) || []), rowOf(step, place)]));
-    const rows = [...files].flatMap(([path, some]) => section(showHidden(path), some));
+    const left = [];
+    data.steps.forEach((step, place) => {
+      if (step.isLeft) left.push(rowOf(step, place));
+      else files.set(step.path, [...(files.get(step.path) || []), rowOf(step, place)]);
+    });
+    const rows = [...[...files].flatMap(([path, some]) => section(showHidden(path), some)), ...section("Your notes on what is gone", left)];
     return [...(rows.length ? rows : [el("li", "muted", "Nothing changed here.")]), ...stepsNotes(data).map((text) => el("li", "muted", text))];
   }
 
@@ -217,12 +222,16 @@ export function createSteps({ stage, get, ask, town, blockOf, openFile, stopFile
     return row;
   }
 
+  function sum() {
+    const listed = data.steps.filter((step) => !step.isLeft);
+    $("map-sum").textContent = `${listed.filter(isSeen).length.toLocaleString("en")} of ${count(listed.length, "block")} seen.${data.cut || data.unplaced.length ? " Not everything was followed." : ""}`;
+  }
+
   // The block that shows, and what was seen so far.
   function panel() {
     const [step, many] = [now(), noted().length];
     marked = onMap();
-    const listed = data.steps.filter((one) => !one.isLeft);
-    $("map-sum").textContent = `${listed.filter(isSeen).length.toLocaleString("en")} of ${count(listed.length, "block")} seen.${data.cut || data.unplaced.length ? " Not everything was followed." : ""}`;
+    sum();
     for (const row of $("map-files").children) {
       if (!row.step) continue;
       row.firstChild.setAttribute("aria-pressed", String(row.step === step));
@@ -241,9 +250,10 @@ export function createSteps({ stage, get, ask, town, blockOf, openFile, stopFile
       drawn = shows;
     }
     $("step-diff").hidden = !step?.hunks.length;
-    $("step-note").hidden = $("step-next").hidden = $("step-ask").hidden = !step;
+    $("step-note").hidden = $("step-next").hidden = !step;
+    $("step-ask").hidden = !step || Boolean(step.isLeft);
     if (step && $("step-note").value !== noteOf(step)) $("step-note").value = noteOf(step);
-    $("step-inside").hidden = !step || step.change === "removed" || !canOpen(step.path);
+    $("step-inside").hidden = !step || step.isLeft || step.change === "removed" || !canOpen(step.path);
     $("step-back").disabled = at <= 0;
     hand(many);
     stage().draw();
@@ -297,6 +307,7 @@ export function createSteps({ stage, get, ask, town, blockOf, openFile, stopFile
     if (!step) return;
     const text = $("step-note").value;
     stopFile(); // it would hide the field
+    sum();
     if (text.trim()) notes.set(noteKey(step), { source: data.source, step, text });
     else notes.delete(noteKey(step));
     hand(noted().length);

@@ -200,6 +200,9 @@ await answer("review", change);
 await answer("steps", answerOf([block("src/far/z.py", "new"), ...all()]));
 assert.deepEqual([at(), page["step-note"].value], ["5. The whole file", "typed"]);
 await refresh(answerOf([gone, c]));
+assert.equal(at(), "3. The whole file", "it has a note");
+type("");
+await refresh(answerOf([gone, c]));
 assert.equal(at(), "That was all", "the block is gone and the others are seen");
 await refresh(answerOf(all()));
 assert.equal(at(), "That was all", "the old lines were seen as well");
@@ -337,20 +340,57 @@ page["step-note"].focus();
 type("important");
 assert.match(rowOf("run").textContent, /✎/, "at once");
 await refresh(answerOf([gone, c, doc]));
-assert.deepEqual([at(), page["step-note"].value, document.activeElement === page["step-note"]], ["2. run", "important", true]);
+assert.deepEqual([at(), page["step-note"].value, document.activeElement === page["step-note"]], ["4. run", "important", true]);
 assert.match(text("step-facts"), /No longer in the change/);
 assert.match(text("map-sum"), / of 3 blocks/);
 type("important words");
 assert.equal(text("step-hand"), "Hand over 1 note");
 page["map-canvas"].focus();
 await refresh(answerOf([gone, c, doc]));
-assert.notEqual(at(), "2. run");
+assert.deepEqual([at(), page["step-ask"].hidden, page["step-inside"].hidden], ["4. run", true, true]);
+assert.ok(items().some((item) => item.textContent === "Your notes on what is gone (1)"));
+assert.match(text("map-sum"), / of 3 blocks/);
+while (!page["step-next"].hidden) {
+  click("step-next");
+  assert.notEqual(at(), "4. run");
+}
+assert.equal(at(), "That was all", "what is gone need not be looked at");
 assert.equal(text("step-hand"), "Hand over 1 note");
 click("step-hand");
 assert.match(question, /- run in src\/app\/a\.py, line 4 \(no longer in the change\): important words\n/);
 await refresh(answerOf(all()));
 rowOf("run").firstChild["on click"]();
 assert.equal(page["step-note"].value, "important words");
+
+// One that was never seen is skipped too, and its file is not open for it. An empty field keeps its block.
+const unseen = block("src/far/z.py", "far");
+await refresh(answerOf([gone, unseen]));
+rowOf("far").firstChild["on click"]();
+page["step-note"].focus();
+await refresh(answerOf([gone]));
+assert.equal(at(), "3. far", "after the note that was there before");
+type("f");
+await refresh(answerOf([gone]));
+click("step-back");
+click("step-next");
+assert.equal(at(), "That was all");
+assert.throws(() => assert.match(clickOn("far/z.py"), /block/));
+rowOf("far").firstChild["on click"]();
+type("");
+
+// It can be emptied there, and then it goes. A new file that was committed is still the same block.
+await refresh(answerOf([gone, c, doc]));
+rowOf("run").firstChild["on click"]();
+type("");
+assert.equal(page["step-hand"].hidden, true);
+await refresh(answerOf([gone, c, doc]));
+assert.equal(rowOf("run"), undefined);
+rowOf("The whole file").firstChild["on click"]();
+type("typo");
+await refresh(answerOf([{ ...doc, change: "changed" }]));
+assert.deepEqual([page["step-note"].value, items().filter((item) => item.step).length], ["typo", 1]);
+type("");
+await refresh(answerOf(all()));
 
 // Going on, or writing, drops a file that is on its way. The list moves only when a block is chosen.
 let moved = 0;
@@ -360,6 +400,7 @@ for (const act of [() => rowOf("x").firstChild["on click"](), () => type("more")
   click("step-inside");
   assert.equal(document.activeElement, canvas, "the panel hides, so the focus moves");
   act();
+  assert.match(text("map-sum"), /blocks seen/);
   await answer("inside", inside);
   isSteps();
 }
@@ -462,11 +503,13 @@ assert.ok(["step ← City", "part ← Steps", "part ← City", "folder ← City"
 
 // Documents alone have no city, but blocks. Without any answer there is nothing to go through.
 map.show("/work/docs");
+canvas.width = 1;
 await answer("map", { ...city, files: [] });
 assert.match(text("map-note"), /no code files/);
 map.give("/work/docs", "branch", change, true);
 await answer("steps", answerOf([doc]));
 assert.deepEqual([page["map-body"].hidden, page["map-step"].hidden], [false, false]);
+assert.equal(canvas.width, 900, "nothing of the other project's city stays");
 map.leave();
 assert.deepEqual([page["map-body"].hidden, page["map-step"].hidden], [true, true]);
 map.show("/work/other");

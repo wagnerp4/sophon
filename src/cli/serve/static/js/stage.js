@@ -40,8 +40,11 @@ export function createStage({ scene }) {
     queued = true;
     requestAnimationFrame(() => {
       queued = false;
-      const now = scene();
-      if (now && $("map-canvas").clientWidth) paint(now);
+      const [now, canvas] = [scene(), $("map-canvas")];
+      if (!canvas.clientWidth) return;
+      if (now) return paint(now);
+      canvas.width = canvas.clientWidth; // wipes what was drawn of another project
+      shapes = [];
     });
   }
 
