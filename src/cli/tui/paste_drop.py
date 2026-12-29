@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import codecs
 import os
 import re
 import shlex
@@ -158,7 +159,8 @@ def describe_dropped_paths(paths: list[Path]) -> str:
     return f"dropped {len(paths)} {label}: " + ", ".join(bits)
 
 
-def _looks_like_text(path: Path) -> bool:
+def looks_like_text(path: Path) -> bool:
+    """If the model gets the text of this file: by its ending, or by its first bytes."""
     if path.suffix.lower() in _TEXT_SUFFIXES:
         return True
     try:
@@ -168,7 +170,8 @@ def _looks_like_text(path: Path) -> bool:
     if b"\x00" in sample:
         return False
     try:
-        sample.decode("utf-8")
+        # A character that is cut off at the end is no fault.
+        codecs.getincrementaldecoder("utf-8")().decode(sample)
         return True
     except UnicodeDecodeError:
         return False
@@ -204,7 +207,7 @@ def build_message_with_attachments(
         if what := not_text(path):
             sections.append(f"\n--- file: {path} ({what}, path only) ---")
             continue
-        if not _looks_like_text(path):
+        if not looks_like_text(path):
             sections.append(f"\n--- file: {path} (binary/unsupported, path only) ---")
             continue
         if budget <= 0:  # still named, so that the model knows of it

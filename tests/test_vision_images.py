@@ -125,7 +125,13 @@ class ImageMessageTests(unittest.TestCase):
         out = images.prepare(history, vision=True, keep=3)
         self.assertEqual(
             [images.message_images(m) for m in out],
-            [[self.shots[1]], [self.shots[2]], [], [self.shots[3]]],
+            [self.shots[:2], [self.shots[2]], [], [self.shots[3]]],
+        )
+        later = [*history, {"role": "user", "content": "thanks"}]
+        out = images.prepare(later, vision=True, keep=3)
+        self.assertEqual(
+            [images.message_images(m) for m in out],
+            [[self.shots[1]], [self.shots[2]], [], [self.shots[3]], []],
         )
         self.assertIn(
             "[image not shown: shot0.png (older or missing", out[0]["content"]
@@ -134,6 +140,17 @@ class ImageMessageTests(unittest.TestCase):
         self.assertEqual(out[3]["content"], "latest")
         none = images.prepare(history, vision=True, keep=0)
         self.assertEqual([images.message_images(m) for m in none], [[], [], [], []])
+
+    def test_all_images_of_the_latest_message_go_out(self) -> None:
+        asked = {"role": "user", "content": "which?", "images": self.shots}
+        tool = {"role": "tool", "content": "x", "images": self.shots[:1]}
+        out = images.prepare([tool, asked, tool, tool], vision=True, keep=1)
+        self.assertEqual(
+            [images.message_images(m) for m in out],
+            [[], self.shots, [], self.shots[:1]],
+        )
+        out = images.prepare([tool, asked, tool], vision=True, keep=2)
+        self.assertEqual(images.message_images(out[0]), self.shots[:1])
 
     def test_only_what_was_attached_is_sent(self) -> None:
         secret = self.folder / "secret.txt"
@@ -189,6 +206,7 @@ class ImageMessageTests(unittest.TestCase):
             self.assertIsNotNone(images.image_bytes(self.shots[0]))
         self.assertTrue(flags and all(flag & binary for flag in flags))
         history = [{"role": "user", "content": "x", "images": self.shots}]
+        history.append({"role": "user", "content": "next"})
         with mock.patch.object(images, "image_bytes", wraps=images.image_bytes) as read:
             out = images.prepare(history, vision=True, keep=1)
         self.assertEqual(images.message_images(out[0]), self.shots[-1:])

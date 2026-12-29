@@ -5,7 +5,7 @@ import { el, showHidden } from "./render.js";
 
 export const MAX_BYTES = 25 * 1024 * 1024;
 const MAX_FILES = 10;
-const MAX_IMAGE_BYTES = 3_500_000; // what every provider takes, with some room
+const MAX_IMAGE_BYTES = 2_000_000; // ten of them still fit into one request to a provider
 const MAX_IMAGE_SIDE = 2400;
 const SENT_AS_THEY_ARE = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
@@ -27,7 +27,11 @@ export function chipNote(file, seesImages) {
 // Makes a picture small enough to send. One that the browser cannot open stays as it is.
 export async function fitImage(file, draw = redraw) {
   if (!file.type.startsWith("image/") || file.type === "image/svg+xml") return file;
-  if (SENT_AS_THEY_ARE.includes(file.type) && file.size <= MAX_IMAGE_BYTES) return file;
+  if (SENT_AS_THEY_ARE.includes(file.type) && file.size <= MAX_IMAGE_BYTES) {
+    if (/\.(png|jpe?g|gif|webp)$/i.test(file.name)) return file;
+    const ending = file.type.slice(6).replace("jpeg", "jpg"); // as with a .jfif: Sophon goes by the name
+    return new File([file], `${file.name.replace(/\.[^.]*$/, "") || "image"}.${ending}`, { type: file.type });
+  }
   try {
     const blob = await draw(file);
     if (!blob) return file;
@@ -53,22 +57,29 @@ async function redraw(file) {
 
 // chat() is the id of the open chat, send(chat, file) keeps a file there and answers what it is,
 // drop(chat, id) forgets it, seesImages() asks about the model of now, takes() if this view sends
-// files, report(text) tells the user.
-export function createAttachments({ box, chat, send, drop, seesImages, takes, report }) {
+// files, report(text) tells the user, tell(text) a screen reader. field has the keyboard afterwards.
+export function createAttachments({ box, chat, send, drop, seesImages, takes, report, tell, field }) {
   const chats = new Map();
   const mine = (id = chat()) => chats.get(id) || [];
+  let drawn = [];
 
   function draw() {
     box.hidden = !takes() || mine().length === 0;
-    box.replaceChildren(...mine().map((file) => {
-      const [note, bad] = chipNote(file, seesImages());
+    const now = mine().map((file) => [file, file.name, ...chipNote(file, seesImages())]);
+    // The page draws often while a reply comes in. A chip that was pressed or has the keyboard stays.
+    if (now.length === drawn.length && now.every((chip, i) => chip.every((part, k) => part === drawn[i][k]))) return;
+    drawn = now;
+    box.replaceChildren(...now.map(([file, , note, bad]) => {
       const chip = el("li", "chip");
       const words = el("div", "chip-words");
       words.append(el("span", "chip-name", showHidden(file.name)), el("span", bad ? "chip-note bad" : "chip-note", note));
       const gone = el("button", "chip-gone", "×");
       gone.type = "button";
       gone.setAttribute("aria-label", `Remove ${showHidden(file.name)}`);
-      gone.addEventListener("click", () => remove(file));
+      gone.addEventListener("click", () => {
+        remove(file);
+        field.focus();
+      });
       chip.append(words, gone);
       return chip;
     }));
@@ -108,6 +119,7 @@ export function createAttachments({ box, chat, send, drop, seesImages, takes, re
     }
     entry.file = null;
     draw();
+    if (chat() === id && mine(id).includes(entry)) tell(`${entry.name}: ${chipNote(entry, seesImages())[0]}`);
   }
 
   return {
@@ -120,31 +132,39 @@ export function createAttachments({ box, chat, send, drop, seesImages, takes, re
       chats.set(id, mine(id).filter((file) => file.state !== "failed" && !ids.includes(file.id)));
       draw();
     },
+    // The server has them no more, as after a restart.
+    lost(id, ids) {
+      for (const file of mine(id)) {
+        if (ids.includes(file.id)) Object.assign(file, { id: "", state: "failed", error: "Not here any more. Attach it again." });
+      }
+      draw();
+    },
     forget: (id) => chats.delete(id),
   };
 }
 
-// Wires the ways in. zone takes what is dropped; input is the page's hidden file field.
-export function listen({ zone, input, button, field, add, takes }) {
+// Wires the ways in. A file can be dropped anywhere on the page, else the browser opens it. zone shows
+// where it goes; input is the page's hidden file field.
+export function listen({ page, zone, input, button, field, add, takes }) {
   let inside = 0;
   const has = (event) => [...(event.dataTransfer?.types || [])].includes("Files");
   const mark = (on) => zone.classList.toggle("dropping", on);
-  zone.addEventListener("dragenter", (event) => {
+  page.addEventListener("dragenter", (event) => {
     if (!has(event)) return;
     inside += 1;
     mark(takes());
   });
-  zone.addEventListener("dragleave", (event) => {
+  page.addEventListener("dragleave", (event) => {
     if (!has(event)) return;
     inside = Math.max(0, inside - 1);
     if (inside === 0) mark(false);
   });
-  zone.addEventListener("dragover", (event) => {
+  page.addEventListener("dragover", (event) => {
     if (!has(event)) return;
     event.preventDefault(); // else the browser leaves the page and opens the file
     event.dataTransfer.dropEffect = takes() ? "copy" : "none";
   });
-  zone.addEventListener("drop", (event) => {
+  page.addEventListener("drop", (event) => {
     if (!has(event)) return;
     event.preventDefault();
     inside = 0;

@@ -85,7 +85,7 @@ All paths are under `/api`. Replies are JSON unless noted. Every API request nee
 | `POST /api/sessions/{id}/rename` | `{"title": "..."}` | `200 {ok, title}` with the title as it was cleaned. |
 | `POST /api/sessions/{id}/delete` | `{}` | `200 {ok}`. `409` while a turn runs, `500` when something could not be removed; the chat then stays. |
 | `GET /api/sessions/{id}` | | `{id, title}` |
-| `POST /api/sessions/{id}/messages` | `{"text": "...", "files": ["att_..."]}`, 16 000 characters and 10 files at most; `files` can be left out | `202 {"turn": n}`. `409` while a turn runs. `400` for a file that is not waiting, an empty text without files, or a slash command, which runs in the terminal only. |
+| `POST /api/sessions/{id}/messages` | `{"text": "...", "files": ["att_..."]}`, 16 000 characters and 10 files at most; `files` can be left out | `202 {"turn": n}`. `409` while a turn runs. `410` for a file that does not wait any more. `400` for an empty text without files, or a slash command, which runs in the terminal only. |
 | `POST /api/sessions/{id}/files?name=...` | The bytes of one file, as `application/octet-stream` | `201 {"id", "name", "size", "kind", "readable"}`. The file waits for a message that names its id |
 | `POST /api/sessions/{id}/files/{file}/remove` | `{}` | `200`. Drops a file that waits |
 | `GET /api/sessions/{id}/events?after=N` | | Server-Sent Events, described below. `Last-Event-ID` is used when present. |
@@ -142,12 +142,12 @@ When the engine would run a call that needs a person's answer, it emits `approva
 
 The **+** under the message box, dropping files on the chat, or pasting a picture adds files to the next message: 10 at most, 25 MB each. A message can also be files alone. Each chat keeps its own until you send them, and a chip shows what each one is.
 
-- **Text.** The model gets it with the message, as with a file named with `@`: 24 000 characters for all files together. It reads the rest of a longer file with its reading tool.
+- **Text** in UTF-8. The model gets it with the message, as with a file named with `@`: 24 000 characters for all files together. It reads the rest of a longer file with its reading tool.
 - **Documents.** PDF, Word, Excel and PowerPoint: the model is told where the file is and opens it with its reading tool, part by part. "Read and edit files" must be on in the [settings](#settings). [What it reads of them](setup.md).
-- **Images.** png, jpg, gif and webp go to a model that can see. The page makes a picture over 3.5 MB smaller, and turns other formats into JPEG when the browser can open them. When the model cannot see, the chip says so and the model only learns that an image was there. [Who gets images](../integrations/vision/README.md#who-gets-images).
+- **Images.** png, jpg, gif and webp go to a model that can see. The page makes a picture over 2 MB smaller, and turns other formats into JPEG when the browser can open them. When the model cannot see, the chip says so and the model only learns that an image was there. [Who gets images](../integrations/vision/README.md#who-gets-images).
 - **Other files,** such as audio or archives: the model gets only the place of the file. The chip says so.
 
-Files wait in a temporary folder that only you can read, and it is removed when the chat or the app closes. When you send them they move to the `files` folder of the [saved chat](#saved-chats), and Delete removes them with it. After a chat is opened again, the model still has the text but not the images: attach an image again to ask more about it.
+Files wait in a temporary folder that only you can read, and it is removed when the chat or the app closes. A turn that ends without an answer takes its message with it: its images go with your next one, and the chat names the other files to attach again. When you send them they move to the `files` folder of the [saved chat](#saved-chats), and Delete removes them with it. After a chat is opened again, the model still has the text but not the images: attach an image again to ask more about it.
 
 ## Settings
 

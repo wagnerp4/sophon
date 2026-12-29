@@ -167,7 +167,8 @@ def vision_enabled(
 
 
 def image_keep() -> int:
-    """How many images go out with one call. Older ones are replaced by a note."""
+    """How many images go out with one call besides those of the user's latest message, which all do.
+    Older ones are replaced by a note. 0 sends none."""
     raw = os.environ.get("SOPHON_IMAGE_KEEP", "").strip()
     return int(raw) if raw.isascii() and raw.isdigit() else 3
 
@@ -183,9 +184,11 @@ def _noted(message: dict, paths: list[str], reason: str) -> dict:
 
 
 def prepare(messages: list[dict], *, vision: bool, keep: int = 3) -> list[dict]:
-    """The messages for one call: no images for a model that takes none, else only the latest `keep`."""
+    """The messages for one call: no images for a model that takes none, else those of the user's
+    latest message and the latest `keep` of the others."""
     out: list[dict] = []
     left = max(0, keep)
+    asked = next((m for m in reversed(messages) if m.get("role") == "user"), None)
     for message in reversed(messages):
         paths = message_images(message)
         if not paths:
@@ -195,12 +198,13 @@ def prepare(messages: list[dict], *, vision: bool, keep: int = 3) -> list[dict]:
         else:
             # The latest first, and only as many as are still wanted: older ones are not read.
             shown: list[str] = []
+            own = keep > 0 and message is asked
             for path in reversed(paths):
-                if len(shown) >= left:
+                if len(shown) >= left and not own:
                     break
                 if path not in shown and image_bytes(path) is not None:
                     shown.insert(0, path)
-            left -= len(shown)
+            left -= 0 if own else len(shown)
             dropped = [path for path in paths if path not in shown]
             item = (
                 _noted(message, dropped, "older or missing, no longer attached")

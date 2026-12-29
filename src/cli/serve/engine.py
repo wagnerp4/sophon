@@ -318,8 +318,12 @@ class ChatSessionEngine:
             )
         content = text if shown else prepare_user_message_text(state, text)  # type: ignore[arg-type]
         content = _with_files(state, content, files)
-        state.messages.append(user_message(state, content))  # type: ignore[attr-defined]
+        message = user_message(state, content)
+        state.messages.append(message)  # type: ignore[attr-defined]
         run_chat_generation(state, keep_stop=True)  # type: ignore[arg-type]
+        lost = [file.path.name for file in files if file.kind != "image"]
+        if lost and not any(kept is message for kept in state.messages):  # type: ignore[attr-defined]
+            state.io.emit(f"(no answer, so attach again what you still need: {', '.join(lost)})")  # type: ignore[attr-defined]
 
     def pending_edit(self) -> Any:
         from cli.code_assist import ensure_assist

@@ -39,16 +39,16 @@ def _ask(backend: str, model: str) -> bool:
         can = shown.get("capabilities") if isinstance(shown, dict) else None
         return isinstance(can, list) and "vision" in can
     if backend == "lmstudio":
-        from backend.lmstudio.backend import lmstudio_base_url
+        from backend.lmstudio.backend import lmstudio_api_key, lmstudio_base_url
 
         url = lmstudio_base_url().rstrip("/").removesuffix("/v1") + "/api/v0/models"
-        with urllib.request.urlopen(url, timeout=_TIMEOUT_S) as reply:
+        key = lmstudio_api_key()
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}"} if key else {})  # fmt: skip
+        with urllib.request.urlopen(request, timeout=_TIMEOUT_S) as reply:
             listed = json.loads(reply.read(_MAX_BYTES))
         rows = listed.get("data") if isinstance(listed, dict) else None
-        return any(
-            isinstance(row, dict)
-            and row.get("id") == model
-            and row.get("type") == "vlm"
-            for row in (rows if isinstance(rows, list) else [])
-        )
+        for row in rows if isinstance(rows, list) else []:
+            if isinstance(row, dict) and row.get("id") == model:
+                return row.get("type") == "vlm"
+        raise ValueError("the server does not list this model")
     return False

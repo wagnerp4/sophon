@@ -110,6 +110,12 @@ class BodyTests(unittest.TestCase):
             self._read(b'{"a": 1}', length="50")
         self.assertEqual(caught.exception.status, 400)
 
+    def test_an_odd_length_is_refused_and_not_an_error(self) -> None:
+        for length, status in (("²", 411), ("9" * 5000, 413), ("0" * 5000, 413)):
+            with self.assertRaises(RequestRefused) as caught:
+                read_json_body(io.BytesIO(b"{}"), {"Content-Length": length})
+            self.assertEqual(caught.exception.status, status)
+
     def test_a_non_numeric_length_is_411(self) -> None:
         with self.assertRaises(RequestRefused) as caught:
             read_json_body(io.BytesIO(b"{}"), {"Content-Length": "-1"})

@@ -14,7 +14,7 @@ from typing import Any, BinaryIO, Protocol
 from urllib.parse import unquote
 
 from cli.serve.app_settings import AppSettings
-from cli.serve.attachments import MAX_FILE_BYTES, FileRefused
+from cli.serve.attachments import MAX_FILE_BYTES, FileGone, FileRefused
 from cli.serve.controls import ChangeRefused
 from cli.serve.saved_chats import MAX_TITLE_CHARS, clean_title
 from cli.serve.security import (
@@ -292,7 +292,7 @@ class ServeApp:
             try:
                 turn = session.submit(text, files=files)
             except FileRefused as exc:
-                raise RequestRefused(400, str(exc)) from exc
+                raise _refused(exc) from exc
             except SessionBusy as exc:
                 raise RequestRefused(
                     409, "a turn is already running in this session"
@@ -378,7 +378,7 @@ class ServeApp:
         try:
             file = session.files.add(query.get("name", [""])[0], data)
         except FileRefused as exc:
-            raise RequestRefused(400, str(exc)) from exc
+            raise _refused(exc) from exc
         except OSError as exc:
             raise RequestRefused(500, f"the file could not be kept: {exc.strerror}") from exc
         return json_reply(201, file.shown())
@@ -472,6 +472,10 @@ class ServeApp:
                 404, "no pending approval takes that answer; nothing changed"
             )
         return json_reply(200, {"ok": True})
+
+
+def _refused(exc: FileRefused) -> RequestRefused:
+    return RequestRefused(410 if isinstance(exc, FileGone) else 400, str(exc))
 
 
 def _message_text(body: dict[str, Any], *, may_be_empty: bool = False) -> str:

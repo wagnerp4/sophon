@@ -28,6 +28,10 @@ class FileRefused(Exception):
     """The file cannot be attached; the text says why."""
 
 
+class FileGone(FileRefused):
+    """The file does not wait here any more, for example because its chat was closed since."""
+
+
 @dataclass(frozen=True)
 class Attached:
     id: str
@@ -63,6 +67,7 @@ def clean_name(name: str) -> str:
 
 def _kind(path: Path) -> tuple[str, bool]:
     from cli.file_kinds import document_kind, not_text
+    from cli.tui.paste_drop import looks_like_text
     from processing.vision.images import attach
 
     if not attach(path):
@@ -71,6 +76,8 @@ def _kind(path: Path) -> tuple[str, bool]:
         return kind, True
     if what := not_text(path):
         return what, False
+    if not looks_like_text(path):
+        return "text that is not UTF-8", False
     return "text", True
 
 
@@ -81,6 +88,7 @@ class Attachments:
         self._lock = threading.Lock()
         self._folder: Path | None = None
         self._waiting: dict[str, Attached] = {}
+        self._closed = False
 
     def add(self, name: str, data: bytes) -> Attached:
         """Keep a file until its message is sent. Raises FileRefused and OSError."""
@@ -91,6 +99,8 @@ class Attachments:
                 f"a file can have {MAX_FILE_BYTES // 1024 // 1024} MB at most"
             )
         with self._lock:
+            if self._closed:  # while the file was on its way
+                raise FileGone("the chat was closed; attach the file again")
             if (
                 sum(file.size for file in self._waiting.values()) + len(data)
                 > _MAX_WAITING_BYTES
@@ -117,6 +127,11 @@ class Attachments:
         if file is not None:
             shutil.rmtree(file.path.parent, ignore_errors=True)
 
+    def any(self) -> bool:
+        """If a file waits."""
+        with self._lock:
+            return bool(self._waiting)
+
     def name(self, file_id: str) -> str:
         with self._lock:
             file = self._waiting.get(file_id)
@@ -128,7 +143,7 @@ class Attachments:
             if len(ids) > MAX_FILES:
                 raise FileRefused(f"a message can take {MAX_FILES} files at most")
             if len(set(ids)) != len(ids) or any(i not in self._waiting for i in ids):
-                raise FileRefused("a file is not here any more; attach it again")
+                raise FileGone("a file is not here any more; attach it again")
 
     def take(self, ids: list[str], chat: Path | None) -> list[Attached]:
         """The files for a message, moved to the folder of the saved chat when there is one."""
@@ -140,6 +155,7 @@ class Attachments:
 
     def close(self) -> None:
         with self._lock:
+            self._closed = True
             folder, self._folder = self._folder, None
             self._waiting.clear()
         if folder is not None:

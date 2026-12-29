@@ -86,6 +86,8 @@ const attachments = createAttachments({
   takes: () => state.mode !== "review",
   seesImages: () => state.facts.get(state.currentId)?.images !== false,
   report: (text) => notice(text),
+  tell: (text) => { $("chips-status").textContent = text; },
+  field: $("message"),
 });
 
 const handlers = {
@@ -133,7 +135,7 @@ function start() {
     if (state.mode === "map") setMode("workspace"); // the reply shows there
     sendText(text, files);
   });
-  listen({ zone: document.querySelector(".main"), input: $("attach-input"), button: $("attach"), field: message, add: addFiles, takes: () => state.mode !== "review" });
+  listen({ page: document, zone: document.querySelector(".main"), input: $("attach-input"), button: $("attach"), field: message, add: addFiles, takes: () => state.mode !== "review" && !document.querySelector("dialog[open]") });
   message.addEventListener("input", fitMessage);
   message.addEventListener("keydown", (event) => {
     if (sends(event, state.send, ON_MAC)) {
@@ -313,6 +315,7 @@ function sendText(text, files = []) {
       if (error instanceof ApiError && error.status === 409) {
         notice("Sophon is still working on the last message. Stop it first, or wait for the reply.");
       } else {
+        if (error instanceof ApiError && error.status === 410) attachments.lost(id, files);
         report(error);
       }
     });

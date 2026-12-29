@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -22,7 +23,7 @@ from backend import image_input
 from cli import agent_runtime
 from cli.serve import attachments, engine
 from cli.serve.app import ServeApp
-from cli.serve.attachments import Attachments, FileRefused, clean_name
+from cli.serve.attachments import Attachments, FileGone, FileRefused, clean_name
 from cli.serve.saved_chats import ChatFolder
 from cli.serve.security import TOKEN_HEADER, RequestRefused
 from cli.serve.sessions import SessionStore
@@ -74,6 +75,25 @@ class KeepingTests(unittest.TestCase):
                 self.assertEqual(shown["kind"], kind)
         self.assertNotEqual(self.files.add("fake.png", b"not a picture").kind, "image")
         self.assertFalse(self.files.add("a.zip", b"PK\x03\x04\0\0\0").readable)
+
+    def test_the_chip_and_the_message_agree(self) -> None:
+        """Also when the look at the first bytes ends within a character."""
+        long, latin = "a" + "ä" * 3000, "größer".encode("latin-1")
+        for name, data, readable in (
+            ("x.tex", long.encode(), True),
+            ("y.tex", latin, False),
+            ("z.txt", latin, True),
+        ):
+            file = self.files.add(name, data)
+            self.assertIs(file.readable, readable, name)
+            said = engine._with_files(SimpleNamespace(pending_images=[]), "", [file])
+            self.assertIs("path only" not in said, readable, name)
+
+    def test_a_file_that_comes_after_the_chat_closed(self) -> None:
+        self.files.close()
+        with self.assertRaises(FileGone):
+            self.files.add("a", b"1")
+        self.assertIsNone(self.files._folder)
 
     def test_limits(self) -> None:
         with self.assertRaises(FileRefused):
@@ -185,7 +205,7 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(self.got, [("", ["one.txt", "two.txt"])])
         self.assertEqual(self.session.title, "one.txt")
         said = self.refused(
-            400, f"{self.at}/messages", json.dumps({"files": ids}).encode()
+            410, f"{self.at}/messages", json.dumps({"files": ids}).encode()
         )
         self.assertIn("attach it again", said)
 
@@ -220,7 +240,7 @@ class RouteTests(unittest.TestCase):
             self.post(f"{self.at}/files/{file['id']}/remove", b"{}"), {"ok": True}
         )
         self.refused(
-            400,
+            410,
             f"{self.at}/messages",
             json.dumps({"text": "a", "files": [file["id"]]}).encode(),
         )
@@ -258,6 +278,24 @@ class RouteTests(unittest.TestCase):
             store.delete(session.session_id)
             self.assertFalse(session.chat.folder.exists())
             self.assertFalse(waits.path.exists())
+
+    def test_a_chat_with_waiting_files_makes_room_last(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            chats = ChatFolder(
+                Path(folder) / "chats", lambda: "/work", logs=Path(folder)
+            )
+            store = SessionStore(
+                type(self.session.engine),
+                approval_timeout_s=0.3,
+                chats=chats,
+                max_sessions=2,
+            )
+            self.addCleanup(store.close)
+            oldest, other = store.create(), store.create()
+            oldest.files.add("a.md", b"hi")
+            store.create()
+            self.assertIn(oldest, store.all())
+            self.assertNotIn(other, store.all())
 
     def test_closing_the_app_removes_waiting_files(self) -> None:
         self.add()
@@ -317,6 +355,32 @@ class ModelTests(unittest.TestCase):
         told = events.log.emit.call_args.kwargs["data"]
         self.assertEqual([file["name"] for file in told["files"]], ["a.png", "n.md"])
 
+    def test_a_turn_without_an_answer_says_what_to_attach_again(self) -> None:
+        files = [self.files.add("a.png", PNG), self.files.add("n.md", b"x")]
+        said: list[str] = []
+        state = SimpleNamespace(
+            project_root="/",
+            messages=[],
+            auto_attach=True,
+            pending_images=[],
+            io=SimpleNamespace(emit=said.append),
+        )
+        for drops, told in (
+            (False, []),
+            (True, ["(no answer, so attach again what you still need: n.md)"]),
+        ):
+            run = (
+                (lambda state, **_: state.messages.pop())
+                if drops
+                else (lambda state, **_: None)
+            )
+            with (
+                mock.patch("cli.chat.run_chat_generation", side_effect=run),
+                mock.patch("cli.chat_events.events_of", return_value=None),
+            ):
+                engine.ChatSessionEngine(state).run_turn("look", files=files)
+            self.assertEqual(said, told)
+
     def test_the_transcript_names_them_without_a_path(self) -> None:
         note = self.files.add("n.md", b"x")
         self.assertEqual(
@@ -365,15 +429,34 @@ class ServerAsksTests(unittest.TestCase):
         for body, model, takes in (
             (rows, "see", True),
             (rows, "read", False),
-            (rows, "other", False),
-            ([], "see", False),
-            ({"data": 3}, "see", False),
         ):
             image_input._SAID.clear()
             answer = io.BytesIO(json.dumps(body).encode())
             with mock.patch("urllib.request.urlopen", return_value=answer) as ask:
                 self.assertIs(image_input.server_takes_images("lmstudio", model), takes)
-                self.assertTrue(ask.call_args.args[0].endswith(":1234/api/v0/models"))
+                self.assertTrue(
+                    ask.call_args.args[0].full_url.endswith(":1234/api/v0/models")
+                )
+
+    def test_lm_studio_gets_its_key_and_is_asked_again_for_a_model_it_does_not_list(
+        self,
+    ) -> None:
+        for body in ({"data": [{"id": "x", "type": "vlm"}]}, [], {"data": 3}):
+            with (
+                mock.patch.dict(os.environ, {"SOPHON_LM_STUDIO_API_KEY": "made-up"}),
+                mock.patch(
+                    "urllib.request.urlopen",
+                    side_effect=lambda *_, _body=body, **__: io.BytesIO(
+                        json.dumps(_body).encode()
+                    ),
+                ) as ask,
+            ):
+                self.assertFalse(image_input.server_takes_images("lmstudio", "m"))
+                self.assertFalse(image_input.server_takes_images("lmstudio", "m"))
+            self.assertEqual(ask.call_count, 2)
+            self.assertEqual(
+                ask.call_args.args[0].get_header("Authorization"), "Bearer made-up"
+            )
 
     def test_auto_asks_and_a_setting_wins(self) -> None:
         state = SimpleNamespace(

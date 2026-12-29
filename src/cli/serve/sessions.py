@@ -302,13 +302,15 @@ class SessionStore:
 
     def _make_room(self) -> None:
         """Close the session that was idle longest when the limit is reached. Only a saved or an
-        empty one: nothing is lost."""
+        empty one, and one with files that wait for a message last: those would be lost."""
         if self._ended:
             raise SessionLimit("Sophon is closing")
         sessions = self.all()
         if len(sessions) < self._max:
             return
-        for session in sorted(sessions, key=lambda s: max(s.updated_at, s.opened_at)):
+        for session in sorted(
+            sessions, key=lambda s: (s.files.any(), max(s.updated_at, s.opened_at))
+        ):
             if session.chat is None:
                 continue
             try:

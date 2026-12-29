@@ -92,11 +92,12 @@ def read_json_body(
 def read_body(rfile: Any, headers: Mapping[str, str], *, cap: int) -> bytes:
     """Read the request body. Refuses a missing, oversized or short one."""
     raw_length = headers.get("Content-Length")
-    if raw_length is None or not raw_length.isdigit():
+    if raw_length is None or not (raw_length.isascii() and raw_length.isdigit()):
         raise RequestRefused(411, "Content-Length is required")
-    length = int(raw_length)
-    if length > cap:
+    # Python refuses to read a number of thousands of digits.
+    if len(raw_length) > 20 or int(raw_length) > cap:
         raise RequestRefused(413, f"body is larger than {cap} bytes")
+    length = int(raw_length)
     data = rfile.read(length) if length else b""
     if len(data) != length:
         raise RequestRefused(400, "body ended early")
