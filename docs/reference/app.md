@@ -91,6 +91,10 @@ From the terminal: `sophon-cli app --project FOLDER`. As with every command, the
 
 Cmd+, (Ctrl+, on Windows and Linux) opens the settings: keys, which tools the model can use, and which key sends. See [serve](serve.md#settings).
 
+## Dictate
+
+The microphone under the message box writes down what you say, on this computer: [serve](serve.md#dictate). On a Mac, run `sophon-cli app --install` again if the app was installed before this was added.
+
 ## Attached files
 
 Use the **+**, drop files on the window, or paste a picture. What the model gets of each: [serve](serve.md#attached-files).

@@ -211,6 +211,11 @@ details[open] > .tool-head .chevron { transform: rotate(90deg); }
 .mention:is(:hover, [aria-selected="true"]) { background: var(--hover); }
 .mention-name { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mention-folder { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
+.mic.recording { background: #d64545; color: #fff; }
+.mic.busy .icon { opacity: .5; }
+.mic-time { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rules progress { width: 100%; }
+.rules .bad { color: var(--amber); }
 .sent-files { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .sent-files li { max-width: 100%; padding: 2px 8px; border: 1px solid var(--line-strong); border-radius: 7px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sent-files:first-child { margin-top: 0; }

@@ -272,6 +272,7 @@ class WindowEventTests(unittest.TestCase):
         bundle = NSBundle.mainBundle()
         info = bundle.localizedInfoDictionary() or bundle.infoDictionary()
         self.assertEqual(info["CFBundleName"], "Sophon")
+        self.assertIn("dictate", bundle.infoDictionary()["NSMicrophoneUsageDescription"])
 
     def test_the_app_page_loads_and_nothing_else_happens(self) -> None:
         window = self._open()

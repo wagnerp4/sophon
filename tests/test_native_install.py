@@ -65,6 +65,7 @@ class LauncherScriptTests(unittest.TestCase):
         self.assertEqual(plist["CFBundleIdentifier"], "dev.sophon.app")
         self.assertTrue(plist["NSHighResolutionCapable"])
         self.assertNotIn("LSUIElement", plist)
+        self.assertIn("dictate", plist["NSMicrophoneUsageDescription"])
         self.assertEqual(plistlib.loads(plistlib.dumps(plist)), plist)
 
 

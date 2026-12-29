@@ -16,6 +16,7 @@ from urllib.parse import unquote
 from cli.serve.app_settings import AppSettings
 from cli.serve.attachments import MAX_FILE_BYTES, FileGone, FileRefused
 from cli.serve.controls import ChangeRefused
+from cli.serve.dictation import Dictation, shared_dictation
 from cli.serve.saved_chats import MAX_TITLE_CHARS, clean_title
 from cli.serve.security import (
     TOKEN_HEADER,
@@ -84,6 +85,7 @@ class ServeApp:
         on_quit: Callable[[], None] | None = None,
         projects: Projects | None = None,
         settings: AppSettings | None = None,
+        dictation: Dictation | None = None,
     ) -> None:
         self.token = token
         self.port = port
@@ -92,6 +94,7 @@ class ServeApp:
         self.on_quit = on_quit
         self.projects = projects
         self.settings = settings
+        self.dictation = dictation or shared_dictation()
 
     def handle(
         self,
@@ -126,6 +129,8 @@ class ServeApp:
             return self._project(method, headers, rfile, self.projects)
         if parts == ["settings"] and self.settings is not None:
             return self._settings(method, headers, rfile, self.settings)
+        if parts[:1] == ["dictation"]:
+            return json_reply(200, self.dictation.answer(method, parts[1:], headers, rfile, self.port))
         raise RequestRefused(404, "no such route")
 
     def _quit(

@@ -5,6 +5,7 @@ import { ApiError, api, openEventStream, takeTokenFromLink } from "./api.js";
 import { createAttachments, listen } from "./attach.js";
 import { renderChatList } from "./chats.js";
 import { accessLabel, accessRows, askCloud, closeMenu, contextLabel, contextRows, contextUse, keyNote, modelRows, openMenu, openRules, projectRows, reasoningLabel, reasoningRows } from "./controls.js";
+import { createDictation } from "./dictate.js";
 import { renderDetails } from "./details.js";
 import { applyRecord, emptyView, pendingApprovals, persistAllowed } from "./model.js";
 import { createReview } from "./review.js";
@@ -89,6 +90,17 @@ const attachments = createAttachments({
   report: (text) => notice(text),
   tell: (text) => { $("chips-status").textContent = text; },
   field: $("message"),
+});
+
+const dictation = createDictation({
+  button: $("dictate"), time: $("dictate-time"), dialog: $("speech"), field: $("message"),
+  ask: (path, body) => api(body === undefined ? "GET" : "POST", `/api/dictation${path}`, body),
+  changed: () => $("message").dispatchEvent(new Event("input")),
+  report: (text) => notice(text),
+  tell: (text) => {
+    $("notice").hidden = true; // what was wrong with the last recording
+    $("chips-status").textContent = text;
+  },
 });
 
 const handlers = {
@@ -435,12 +447,14 @@ function onKey(event) {
     }
     return;
   }
-  if ($("rules").open || $("cloud").open) return; // Esc closes the dialog; it must not also stop the turn
+  if ($("rules").open || $("cloud").open || $("speech").open) return; // Esc closes the dialog; it must not also stop the turn
   const view = currentView();
   if (event.key === "Escape") {
     if (event.repeat) return; // held down since it closed a dialog
     // Wherever the focus is: Safari's engine gives none to a button that is clicked.
-    if (state.mode === "map" && event.target !== $("message") && map.leave()) {
+    if (dictation.drop()) {
+      event.preventDefault();
+    } else if (state.mode === "map" && event.target !== $("message") && map.leave()) {
       event.preventDefault(); // it must not also stop the running turn
     } else if (isRunning(view)) {
       event.preventDefault();

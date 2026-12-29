@@ -12,7 +12,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-from cli.native.install import PNG_MACOS_1024
+from cli.native.install import MICROPHONE_REASON, PNG_MACOS_1024
 from cli.native.links import LinkAction, decide_link
 from cli.native.state import MIN_SIZE, WindowGeometry, save_geometry
 
@@ -58,6 +58,10 @@ def name_macos_app() -> None:
     info = bundle.localizedInfoDictionary() or bundle.infoDictionary()
     if info is not None:
         info["CFBundleName"] = WINDOW_TITLE
+    # Without a reason in the main bundle the page is not offered a microphone at all.
+    reasons = bundle.infoDictionary()
+    if reasons is not None:
+        reasons["NSMicrophoneUsageDescription"] = MICROPHONE_REASON
 
 
 class WindowCloser:
