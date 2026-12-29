@@ -127,11 +127,11 @@ class ImageMessageTests(unittest.TestCase):
             [images.message_images(m) for m in out],
             [self.shots[:2], [self.shots[2]], [], [self.shots[3]]],
         )
-        later = [*history, {"role": "user", "content": "thanks"}]
+        later = [*history, {"role": "user", "content": "x", "images": self.shots[3:]}]
         out = images.prepare(later, vision=True, keep=3)
         self.assertEqual(
             [images.message_images(m) for m in out],
-            [[self.shots[1]], [self.shots[2]], [], [self.shots[3]], []],
+            [[self.shots[1]], [self.shots[2]], [], [self.shots[3]], self.shots[3:]],
         )
         self.assertIn(
             "[image not shown: shot0.png (older or missing", out[0]["content"]
@@ -149,6 +149,9 @@ class ImageMessageTests(unittest.TestCase):
             [images.message_images(m) for m in out],
             [[], self.shots, [], self.shots[:1]],
         )
+        nudge = {"role": "user", "content": "go on"}  # as the tool loop writes them
+        out = images.prepare([asked, tool, nudge], vision=True, keep=1)
+        self.assertEqual(images.message_images(out[0]), self.shots)
         out = images.prepare([tool, asked, tool], vision=True, keep=2)
         self.assertEqual(images.message_images(out[0]), self.shots[:1])
 
@@ -206,11 +209,12 @@ class ImageMessageTests(unittest.TestCase):
             self.assertIsNotNone(images.image_bytes(self.shots[0]))
         self.assertTrue(flags and all(flag & binary for flag in flags))
         history = [{"role": "user", "content": "x", "images": self.shots}]
-        history.append({"role": "user", "content": "next"})
+        history.append({"role": "tool", "content": "", "images": self.shots[:1]})
+        history.append({"role": "user", "content": "", "images": self.shots[:1]})
         with mock.patch.object(images, "image_bytes", wraps=images.image_bytes) as read:
             out = images.prepare(history, vision=True, keep=1)
-        self.assertEqual(images.message_images(out[0]), self.shots[-1:])
-        self.assertEqual(read.call_count, 1)  # older images are not read at all
+        self.assertEqual([len(images.message_images(m)) for m in out], [0, 1, 1])
+        self.assertEqual(read.call_count, 2)  # older images are not read at all
 
     def test_fewer_images_than_keep_all_go_out(self) -> None:
         for keep in range(2, 6):

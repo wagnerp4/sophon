@@ -135,7 +135,9 @@ export function createAttachments({ box, chat, send, drop, seesImages, takes, re
     // The server has them no more, as after a restart.
     lost(id, ids) {
       for (const file of mine(id)) {
-        if (ids.includes(file.id)) Object.assign(file, { id: "", state: "failed", error: "Not here any more. Attach it again." });
+        if (!ids.includes(file.id)) continue;
+        drop(id, file.id).catch(() => {}); // perhaps only one of them is gone
+        Object.assign(file, { id: "", state: "failed", error: "Not here any more. Attach it again." });
       }
       draw();
     },

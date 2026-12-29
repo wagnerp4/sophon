@@ -170,8 +170,8 @@ def looks_like_text(path: Path) -> bool:
     if b"\x00" in sample:
         return False
     try:
-        # A character that is cut off at the end is no fault.
-        codecs.getincrementaldecoder("utf-8")().decode(sample)
+        # A character that is cut off where the sample ends is no fault.
+        codecs.getincrementaldecoder("utf-8")().decode(sample, final=len(sample) < 2048)
         return True
     except UnicodeDecodeError:
         return False

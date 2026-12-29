@@ -167,7 +167,7 @@ def vision_enabled(
 
 
 def image_keep() -> int:
-    """How many images go out with one call besides those of the user's latest message, which all do.
+    """How many images go out with one call besides the last ones that the user sent, which all do.
     Older ones are replaced by a note. 0 sends none."""
     raw = os.environ.get("SOPHON_IMAGE_KEEP", "").strip()
     return int(raw) if raw.isascii() and raw.isdigit() else 3
@@ -184,11 +184,14 @@ def _noted(message: dict, paths: list[str], reason: str) -> dict:
 
 
 def prepare(messages: list[dict], *, vision: bool, keep: int = 3) -> list[dict]:
-    """The messages for one call: no images for a model that takes none, else those of the user's
-    latest message and the latest `keep` of the others."""
+    """The messages for one call: no images for a model that takes none, else those of the last
+    user message that has some, and the latest `keep` of the others."""
     out: list[dict] = []
     left = max(0, keep)
-    asked = next((m for m in reversed(messages) if m.get("role") == "user"), None)
+    # Not simply the last user message: the tool loop writes some of its own.
+    asked = next(
+        (m for m in reversed(messages) if m.get("role") == "user" and message_images(m)), None
+    )
     for message in reversed(messages):
         paths = message_images(message)
         if not paths:

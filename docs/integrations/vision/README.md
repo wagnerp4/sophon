@@ -32,7 +32,7 @@ A model that takes no images gets a note in place of each one, `[image not shown
 | Variable | Default | Does |
 | --- | --- | --- |
 | `SOPHON_VISION` | `auto` | `on`, `off` or `auto`. `/vision` overrides it for the session, `/vision auto` included. `1`, `true` and `yes` mean `on`; anything else means `off` |
-| `SOPHON_IMAGE_KEEP` | `3` | Images of tools and earlier messages sent with one call. Older ones become a note. Those of your latest message are always sent; `0` sends none at all |
+| `SOPHON_IMAGE_KEEP` | `3` | Images of tools and earlier messages sent with one call. Older ones become a note. The last ones that you sent are always kept, however many; `0` sends none at all |
 | `SOPHON_IMAGE_TOKENS` | `560` | Tokens per image for Gemma 4: 70, 140, 280, 560 or 1120 |
 
 ## How it is built

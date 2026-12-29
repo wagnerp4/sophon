@@ -27,6 +27,7 @@ from cli.serve.attachments import Attachments, FileGone, FileRefused, clean_name
 from cli.serve.saved_chats import ChatFolder
 from cli.serve.security import TOKEN_HEADER, RequestRefused
 from cli.serve.sessions import SessionStore
+from cli.vision_commands import drop_failed_turn
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 40
 PORT = 8123
@@ -82,6 +83,7 @@ class KeepingTests(unittest.TestCase):
         for name, data, readable in (
             ("x.tex", long.encode(), True),
             ("y.tex", latin, False),
+            ("short.tex", "café".encode("latin-1"), False),
             ("z.txt", latin, True),
         ):
             file = self.files.add(name, data)
@@ -369,11 +371,12 @@ class ModelTests(unittest.TestCase):
             (False, []),
             (True, ["(no answer, so attach again what you still need: n.md)"]),
         ):
-            run = (
-                (lambda state, **_: state.messages.pop())
-                if drops
-                else (lambda state, **_: None)
-            )
+
+            def run(state, _drops=drops, **_: object) -> None:
+                state.messages = [dict(m) for m in state.messages]  # as compaction does
+                if _drops:
+                    drop_failed_turn(state, lambda _text: None)
+
             with (
                 mock.patch("cli.chat.run_chat_generation", side_effect=run),
                 mock.patch("cli.chat_events.events_of", return_value=None),

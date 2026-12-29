@@ -59,6 +59,7 @@ def drop_failed_turn(state: Any, emit: Callable[[str], None]) -> None:
     if not messages or messages[-1].get("role") != "user":
         return
     images = message_images(messages.pop())
+    state.turn_dropped = True
     pending = getattr(state, "pending_images", None)
     if images and pending is not None:
         pending[:0] = [path for path in images if path not in pending]

@@ -93,7 +93,7 @@ send = async (id, item) => ({ id: item.name, name: item.name, size: 1, kind: "te
 await files.add(Array.from({ length: 12 }, (_, i) => file(`n${i}`)));
 assert.deepEqual([files.ready().length, told], [10, ["A message can take 10 files."]]);
 files.lost("one", ["n3"]);
-assert.deepEqual([files.ready().length, notes()[3]], [9, "Not here any more. Attach it again."]);
+assert.deepEqual([files.ready().length, notes()[3], calls.at(-1)], [9, "Not here any more. Attach it again.", ["drop", "one", "n3"]]);
 files.forget("one");
 assert.deepEqual(files.ready(), []);
 chat = null;
