@@ -261,7 +261,7 @@ body.native { overscroll-behavior: none; cursor: default; }
 .set-head { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; }
 .set-nav { display: flex; flex-direction: column; gap: 2px; }
 .set-nav button { padding: 6px 10px; border: 0; border-radius: 7px; background: none; color: var(--soft); text-align: left; }
-.set-nav button:is(:hover, [aria-selected="true"]) { background: var(--hover); color: var(--text); }
+.set-nav button:is(:hover, [aria-current="true"]) { background: var(--hover); color: var(--text); }
 .set-body { overflow-y: auto; padding-right: 6px; }
 .set-body > .why { padding-bottom: 8px; overflow-wrap: anywhere; }
 .set-row { display: flex; align-items: center; gap: 16px; padding: 10px 0; border-top: 1px solid var(--line); }

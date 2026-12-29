@@ -74,6 +74,7 @@ const settings = createSettings({
   load: () => api("GET", "/api/settings"),
   save: (kind, name, value) => api("POST", "/api/settings", { kind, name, value }),
   changed: applySettings,
+  report: (text) => notice(text),
 });
 
 const handlers = {
@@ -166,6 +167,7 @@ function start() {
 
 function applySettings(data) {
   state.send = data.send;
+  $("send").title = `Send (${data.send === "command" ? (ON_MAC ? "⌘Enter" : "Ctrl+Enter") : "Enter"})`;
   $("message").title = `${data.send === "command" ? `${ON_MAC ? "⌘Enter" : "Ctrl+Enter"} sends, Enter` : "Enter sends, Shift+Enter"} starts a new line, Esc stops`;
 }
 
@@ -380,7 +382,10 @@ async function changeSetting(id, kind, body) {
 
 function onKey(event) {
   const command = ON_MAC ? event.metaKey : event.ctrlKey;
-  if ($("settings").open) return; // its keys are its own; Esc closes it and must not stop the turn
+  if ($("settings").open) {
+    if (command && letter === ",") event.preventDefault(); // a browser has settings of its own
+    return; // its keys are its own; Esc closes it and must not stop the turn
+  }
   const letter = event.key.toLowerCase();
   if (command && !event.altKey && !event.shiftKey) {
     if (letter === ",") {
@@ -399,6 +404,7 @@ function onKey(event) {
   if ($("rules").open || $("cloud").open) return; // Esc closes the dialog; it must not also stop the turn
   const view = currentView();
   if (event.key === "Escape") {
+    if (event.repeat) return; // held down since it closed a dialog
     // Wherever the focus is: Safari's engine gives none to a button that is clicked.
     if (state.mode === "map" && event.target !== $("message") && map.leave()) {
       event.preventDefault(); // it must not also stop the running turn

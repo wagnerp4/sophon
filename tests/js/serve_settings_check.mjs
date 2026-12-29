@@ -29,12 +29,14 @@ const base = {
 };
 const sent = [];
 const seen = [];
+const told = [];
 let answer = async () => base;
 const settings = createSettings({
   dialog, onMac: true,
   load: async () => base,
   save: (...change) => { sent.push(change); return answer(); },
   changed: (data) => seen.push(data.send),
+  report: (text) => told.push(text),
 });
 const at = (id) => document.getElementById(id);
 const click = async (id) => { at(id)["on click"](); await settle(); };
@@ -94,4 +96,29 @@ at("set-drop-openai")["on click"]();
 assert.equal(sent.length, 1);
 finish();
 await settle();
+
+// While a key is checked nothing else can be changed, and a late answer is shown where it belongs.
+answer = async () => base;
+await click("set-tab-keys");
+await click("set-key-openai");
+let refuse;
+answer = () => new Promise((_, reject) => { refuse = () => reject(new Error("not accepted")); });
+await submit("sk-2");
+assert.match(dialog.textContent, /Checking and saving/);
+assert.equal(at("set-value-openai"), null);
+await click("set-tab-tools");
+assert.equal(at("set-tool-shell").disabled, true);
+refuse();
+await settle();
+assert.match(dialog.textContent, /not accepted/);
+assert.equal(document.activeElement.id, "set-value-openai");
+assert.equal(told.length, 0);
+await submit("sk-3");
+dialog.close();
+refuse();
+await settle();
+assert.deepEqual(told, ["not accepted"], "a closed dialog does not swallow it");
+await settings.open();
+await click("set-tab-tools");
+assert.equal(at("set-tool-shell").disabled, false);
 console.log("settings checks passed");

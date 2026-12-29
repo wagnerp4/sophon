@@ -365,9 +365,9 @@ def start_with(state: Any, choices: Choices, named: str | None = None) -> str:
     that the command line asks for. Never raises ChangeRefused; returns what the user must know."""
     from harness import ensure_harness
 
-    harness = ensure_harness(state)
+    ensure_harness(state)
     state.tuning = dict(choices.tuning)
-    model = choices.model_for(Path(state.project_root), _workspace(harness))
+    model = choices.model_for(*command_folders(state))
     wanted = named if model is None and state.backend_id in LOCAL_BACKENDS else None
     if wanted:
         prefixed = wanted.startswith(tuple(f"{backend}:" for backend in LOCAL_BACKENDS))
@@ -402,11 +402,15 @@ def _start_access(state: Any, choices: Choices) -> str:
     return f"The sandbox {choices.access} is gone, so commands can {does}."
 
 
-def _workspace(harness: Any) -> Path | None:
+def command_folders(state: Any) -> tuple[Path | None, ...]:
+    """Where commands can write. None: the project names a folder that cannot be."""
+    from harness import ensure_harness
+
     try:
-        return harness.workspace_path()
+        workspace = ensure_harness(state).workspace_path()
     except (OSError, RuntimeError, ValueError):
-        return None  # the project names a folder that cannot be
+        workspace = None
+    return Path(state.project_root), workspace
 
 
 def _kept(note: str, keep: Callable[[], None]) -> str:

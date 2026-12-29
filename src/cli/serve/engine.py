@@ -23,6 +23,7 @@ from cli.serve.bus import EventBus
 from cli.serve.controls import (
     Choices,
     change,
+    command_folders,
     options,
     rules_state,
     start_with,
@@ -56,12 +57,9 @@ def chat_engine_factory(
         # The listener is attached inside the block, so the session's events reach the bus
         # whether or not SOPHON_EVENT_LOG writes a file.
         # The memory keeps a chat's turns under the chat's id, so deleting the chat finds them.
-        project = project_root_for(Path.cwd())
-        if settings is not None:
-            settings.start(project)
         opened = replace(  # type: ignore[type-var]
             params,
-            project_root=project,
+            project_root=project_root_for(Path.cwd()),
             memory_session=params.memory_session or bus.chat_id or None,  # type: ignore[attr-defined]
         )
         with event_listeners(bus.publish):
@@ -73,6 +71,8 @@ def chat_engine_factory(
         notes = _NoteSink()
         state.io = serve_io(notes)
         notes.state = state
+        if settings is not None:
+            settings.start(*command_folders(state))
         note = start_with(state, choices, named)
         if note:
             notes(note)

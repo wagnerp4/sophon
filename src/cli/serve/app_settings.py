@@ -2,28 +2,25 @@
 
 They count for every chat of the app. The page sends the name of a setting from the list here and
 its new value; it never gets a key back, only whether there is one. Tools that are switched on or off
-are kept in a file and win over what .env says. Keys go to the .env that Sophon reads.
+are kept in a file and win over what .env says.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import re
-import subprocess
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
+from cli.serve.app_keys import check_key, key_file, key_rows, remove_key, save_key
 from cli.serve.controls import ChangeRefused
 
 SEND_KEYS = ("enter", "command")
 _MAX_FILE_CHARS = 50_000
-_MAX_KEY_CHARS = 1000
-_OFF = frozenset({"", "0", "false", "no", "off"})
+_OFF = frozenset({"0", "false", "no", "off"})
 
 
 def preferences_path() -> Path:
@@ -43,8 +40,8 @@ class ToolGroup:
     needs: Callable[[], str] = lambda: ""
 
     def is_on(self) -> bool:
-        raw = os.environ.get(self.setting)
-        return self.default() if raw is None else raw.strip().lower() not in _OFF
+        raw = os.environ.get(self.setting, "").strip().lower()
+        return raw not in _OFF if raw else self.default()
 
 
 def _no() -> bool:
@@ -101,146 +98,6 @@ GROUPS = (
 )  # fmt: skip
 
 
-@dataclass(frozen=True)
-class KeyKind:
-    """A key that can be saved. names: every variable that can hold it, the one to save first."""
-
-    id: str
-    name: str
-    names: tuple[str, ...]
-    page: str = ""  # where the user gets one
-
-
-def key_kinds() -> tuple[KeyKind, ...]:
-    from backend.providers import provider_spec
-    from cli.key_prompt import KEY_PROMPTS
-
-    also = {
-        "github": ("GH_TOKEN", "GITHUB_TOKEN"),
-        "huggingface": ("HUGGING_FACE_HUB_TOKEN",),
-    }
-    kinds = []
-    for key_id, prompt in KEY_PROMPTS.items():
-        spec = provider_spec(key_id)
-        names = spec.env_keys if spec is not None else also.get(key_id, ())
-        page = re.search(r"https://\S+", " ".join(prompt.steps))
-        kinds.append(
-            KeyKind(
-                key_id,
-                prompt.title,
-                tuple(dict.fromkeys((prompt.env_key, *names))),
-                page.group() if page else "",
-            )
-        )
-    obsidian = ("SOPHON_OBSIDIAN_API_KEY", "OBSIDIAN_API_KEY", "OBSIDIAN_API_TOKEN")
-    return (*kinds, KeyKind("obsidian", "Obsidian", obsidian))
-
-
-def key_file() -> Path:
-    from utils.device import env_bootstrap
-
-    return (
-        env_bootstrap.DOTENV_LOAD_PATH or env_bootstrap.sophon_project_root() / ".env"
-    )
-
-
-def _in_file(names: tuple[str, ...]) -> set[str]:
-    from utils.device.env_bootstrap import parse_dotenv_assignments
-
-    try:
-        found = parse_dotenv_assignments(key_file().read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        return set()
-    return {name for name in names if found.get(name, "").strip("\"' ")}
-
-
-def _held(kind: KeyKind) -> list[str]:
-    return [name for name in kind.names if os.environ.get(name, "").strip()]
-
-
-def _would_be_shared(path: Path) -> bool:
-    """If git would take the file along. A key must not end up in a commit."""
-    try:
-        done = subprocess.run(
-            ["git", "-C", str(path.parent), "check-ignore", "-q", "--", path.name],
-            capture_output=True,
-            timeout=5,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return any((above / ".git").exists() for above in path.parents)
-    return done.returncode == 1  # 0: ignored, 128: not in a checkout
-
-
-def save_key(key_id: str, value: str) -> str:
-    """Keep a key in the .env that Sophon reads. Returns what to tell the user, never the key."""
-    from cli.key_prompt import normalize_secret, take_pending_secret
-    from utils.device.env_bootstrap import upsert_dotenv_key
-
-    kind = _kind(key_id)
-    value = normalize_secret(value)
-    if not 12 <= len(value) <= _MAX_KEY_CHARS or not (value.isascii() and value.isprintable()) or " " in value:  # fmt: skip
-        raise ChangeRefused("that does not look like a key; paste only the key")
-    path = key_file()
-    if _would_be_shared(path):
-        raise ChangeRefused(
-            f"git would take {path} along; add .env to .gitignore first"
-        )
-    name = kind.names[0]
-    before = path.read_bytes() if path.is_file() else None
-    held = os.environ.get(name)
-    if before is None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-    if key_id == "obsidian":
-        upsert_dotenv_key(name, value, path)
-        return "Saved."
-    asking = SimpleNamespace(pending_secret_key=key_id)
-    said = take_pending_secret(asking, value) or ""
-    if not asking.pending_secret_key:
-        return said
-    # GitHub is asked after the key is saved, so a refused one is in the file already.
-    if before is None:
-        path.unlink(missing_ok=True)
-    else:
-        path.write_bytes(before)
-    if held is not None:
-        os.environ[name] = held
-    raise ChangeRefused(
-        f"{kind.name} did not accept that key, or did not answer; nothing was changed"
-    )
-
-
-def remove_key(key_id: str) -> str:
-    """Take a key out of .env and out of this run."""
-    kind = _kind(key_id)
-    names = _in_file(kind.names)
-    outside = [name for name in _held(kind) if name not in names]
-    if not names:
-        raise ChangeRefused(f"{kind.name} has no key in {key_file()}")
-    path = key_file()
-    lines = path.read_text(encoding="utf-8-sig").splitlines(keepends=True)
-    kept = [line for line in lines if _assigned(line) not in names]
-    path.write_text("".join(kept), encoding="utf-8")
-    for name in names:
-        os.environ.pop(name, None)
-    if outside:
-        return f"Removed. {outside[0]} still holds one: it was set where Sophon was started."
-    return "Removed."
-
-
-def _assigned(line: str) -> str:
-    name = line.strip().partition("=")[0].strip()
-    return name[7:].strip() if name.lower().startswith("export ") else name
-
-
-def _kind(key_id: str) -> KeyKind:
-    for kind in key_kinds():
-        if kind.id == key_id:
-            return kind
-    raise ChangeRefused("no such key")
-
-
 class AppSettings:
     """What the user set in the app, kept in a file. One for each run of the app."""
 
@@ -252,9 +109,15 @@ class AppSettings:
     def _read(self) -> dict[str, Any]:
         """The kept settings that make sense. The file may be damaged; that never raises."""
         try:
+            if not self._path.is_file():  # reading a pipe would wait for ever
+                raise FileNotFoundError(self._path)
             with self._path.open(encoding="utf-8") as file:
                 value = json.loads(file.read(_MAX_FILE_CHARS))
-        except (OSError, ValueError, RecursionError):
+        except (
+            OSError,
+            RuntimeError,
+            ValueError,
+        ):  # Runtime: too deep, or a ring of links
             return {"tools": {}, "send": SEND_KEYS[0]}
         value = value if isinstance(value, dict) else {}
         tools, send = value.get("tools"), value.get("send")
@@ -267,19 +130,28 @@ class AppSettings:
             "send": send if send in SEND_KEYS else SEND_KEYS[0],
         }
 
-    def start(self, project: Path) -> None:
-        """Switch the tools as they are kept, once, before the first chat. A file that commands in
-        the project could write switches nothing on."""
+    def start(self, *writable: Path | None) -> None:
+        """Switch the tools as they are kept, once, before the first message. A file in one of these
+        folders, where commands can write, switches nothing on. None: such a folder is not known."""
         with self._lock:
             if self._started:
                 return
             self._started = True
-            reachable = self._path.resolve().is_relative_to(project.resolve())
+            reachable = self._is_in(writable)
             kept = self._read()["tools"]
             for group in GROUPS:
                 on = kept.get(group.id)
                 if on is False or (on and not reachable):
                     os.environ[group.setting] = "1" if on else "0"
+
+    def _is_in(self, folders: tuple[Path | None, ...]) -> bool:
+        try:
+            path = self._path.resolve()
+            return any(
+                at is None or path.is_relative_to(at.resolve()) for at in folders
+            )
+        except (OSError, RuntimeError):
+            return True
 
     def data(self) -> dict[str, Any]:
         """Everything the settings page shows. No key is in it."""
@@ -298,7 +170,7 @@ class AppSettings:
                 }
                 for group in GROUPS
             ],
-            "keys": [_key_row(kind) for kind in key_kinds()],
+            "keys": key_rows(),
             "key_file": str(key_file()),
             "settings_file": str(self._path),
             "version": sophon_version_string(),
@@ -307,6 +179,8 @@ class AppSettings:
     def change(self, kind: str, name: str, value: object) -> str:
         """Make one change. Raises ChangeRefused; returns what to tell the user, or ""."""
         try:
+            if kind == "key" and isinstance(value, str):
+                value = check_key(name, value)  # not under the lock: it can take long
             with self._lock:
                 if kind == "tool":
                     return self._switch(name, value)
@@ -316,7 +190,8 @@ class AppSettings:
                 if kind == "key" and value is None:
                     return remove_key(name)
                 if kind == "key" and isinstance(value, str):
-                    return save_key(name, value)
+                    save_key(name, value)  # its row says "Saved"
+                    return ""
         except (OSError, UnicodeError) as exc:
             why = getattr(exc, "strerror", None) or "the file is not UTF-8 text"
             raise ChangeRefused(f"the setting could not be saved: {why}") from exc
@@ -336,16 +211,3 @@ class AppSettings:
         beside = self._path.with_name(f".{self._path.name}.{os.getpid()}.tmp")
         beside.write_text(json.dumps({**self._read(), **changed}), encoding="utf-8")
         os.replace(beside, self._path)
-
-
-def _key_row(kind: KeyKind) -> dict[str, Any]:
-    held = _held(kind)
-    in_file = _in_file(kind.names)
-    return {
-        "id": kind.id,
-        "name": kind.name,
-        "page": kind.page,
-        "saved": bool(held),
-        "removable": bool(in_file),
-        "outside": next((name for name in held if name not in in_file), ""),
-    }

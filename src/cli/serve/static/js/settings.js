@@ -16,26 +16,35 @@ export function sends(event, choice, onMac) {
   return choice !== "command" || (onMac ? event.metaKey : event.ctrlKey);
 }
 
-// load() and save(kind, name, value) answer with all settings. changed(settings) runs after each.
-export function createSettings({ dialog, onMac, load, save, changed }) {
+// load() and save(kind, name, value) answer with all settings. changed(settings) runs after each,
+// and report(text) when a change fails after the dialog was closed.
+export function createSettings({ dialog, onMac, load, save, changed, report }) {
   let data = null;
   let section = SECTIONS[0][0];
   let said = { text: "", bad: false, at: "" };
   let entering = ""; // the key whose field is open
+  let checking = ""; // the key that is being checked and saved
   let busy = false;
 
   function button(id, className, label, onClick) {
     const node = el("button", className, label);
     node.type = "button";
     node.id = id;
+    node.disabled = Boolean(checking) && !id.startsWith("set-tab-") && id !== "set-close";
     node.addEventListener("click", onClick);
     return node;
   }
 
-  // Shows the answer. The focus stays where it was, or goes to the control named next.
-  async function change(kind, name, value, next) {
+  // Shows the answer. The focus goes to the control named next, or to the one named back when the
+  // change failed: Safari's engine gives none to a button that is clicked.
+  async function change(kind, name, value, next, back = next) {
     if (busy) return;
     busy = true;
+    if (kind === "key" && value) {
+      checking = name;
+      said = { text: "", bad: false, at: "" };
+      draw(null);
+    }
     try {
       const answer = await save(kind, name, value);
       data = answer;
@@ -44,10 +53,13 @@ export function createSettings({ dialog, onMac, load, save, changed }) {
       changed(data);
     } catch (error) {
       said = { text: error.message || "The setting could not be saved.", bad: true, at: name };
+      if (checking) [section, entering] = ["keys", name]; // the user may be somewhere else by now
     } finally {
       busy = false;
+      checking = "";
     }
-    draw(said.bad ? undefined : next);
+    if (said.bad && !dialog.open) report(said.text);
+    draw(said.bad ? back : next);
   }
 
   function row(name, about, control, id = "") {
@@ -77,11 +89,12 @@ export function createSettings({ dialog, onMac, load, save, changed }) {
     const command = onMac ? "⌘Enter" : "Ctrl+Enter";
     const on = data.send === "command";
     const about = `Enter then starts a new line. Off: Enter sends, and Shift+Enter starts a new line.`;
-    return [row(`Send with ${command}`, about, onOff(`Send with ${command}`, "set-send", on, () => change("send", "send", on ? "enter" : "command")), "send")];
+    return [row(`Send with ${command}`, about, onOff(`Send with ${command}`, "set-send", on, () => change("send", "send", on ? "enter" : "command", "set-send")), "send")];
   }
 
   function keyRow(key) {
     const actions = el("div", "set-actions");
+    if (checking === key.id) return row(key.name, "Checking and saving the key.", actions, key.id);
     if (entering === key.id) return row(key.name, "Paste the key. It is saved on this computer and not shown again.", keyForm(key), key.id);
     actions.append(button(`set-key-${key.id}`, "btn", key.saved ? "Replace" : "Add key", () => {
       entering = key.id;
@@ -105,7 +118,7 @@ export function createSettings({ dialog, onMac, load, save, changed }) {
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       const value = field.value.trim();
-      if (value) change("key", key.id, value, `set-key-${key.id}`);
+      if (value) change("key", key.id, value, `set-key-${key.id}`, `set-value-${key.id}`);
     });
     form.append(field, keep, button(`set-stop-${key.id}`, "btn", "Cancel", () => {
       entering = "";
@@ -124,7 +137,7 @@ export function createSettings({ dialog, onMac, load, save, changed }) {
 
   function toolRow(tool) {
     const about = tool.on && tool.needs ? `${tool.about} ${tool.needs}` : tool.about;
-    return row(tool.name, about, onOff(tool.name, `set-tool-${tool.id}`, tool.on, () => change("tool", tool.id, !tool.on)), tool.id);
+    return row(tool.name, about, onOff(tool.name, `set-tool-${tool.id}`, tool.on, () => change("tool", tool.id, !tool.on, `set-tool-${tool.id}`)), tool.id);
   }
 
   const bodies = {
@@ -142,9 +155,7 @@ export function createSettings({ dialog, onMac, load, save, changed }) {
 
   function draw(focus = document.activeElement?.id) {
     const scrolled = dialog.querySelector(".set-body")?.scrollTop || 0;
-    const nav = el("div", "set-nav");
-    nav.setAttribute("role", "tablist");
-    nav.setAttribute("aria-label", "Settings");
+    const nav = el("nav", "set-nav");
     for (const [id, name] of SECTIONS) {
       const tab = button(`set-tab-${id}`, "", name, () => {
         section = id;
@@ -153,8 +164,7 @@ export function createSettings({ dialog, onMac, load, save, changed }) {
         draw(`set-tab-${id}`);
         dialog.querySelector(".set-body").scrollTop = 0;
       });
-      tab.setAttribute("role", "tab");
-      tab.setAttribute("aria-selected", String(section === id));
+      tab.setAttribute("aria-current", String(section === id));
       nav.append(tab);
     }
     const body = el("div", "set-body");
