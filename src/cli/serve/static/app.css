@@ -211,6 +211,7 @@ details[open] > .tool-head .chevron { transform: rotate(90deg); }
 .mention:is(:hover, [aria-selected="true"]) { background: var(--hover); }
 .mention-name { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mention-folder { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
+.mic.failed { color: var(--red); }
 .mic.recording { background: #d64545; color: #fff; }
 .mic.busy .icon { opacity: .5; }
 .mic-time { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }

@@ -49,7 +49,7 @@ export function whyNot(error) {
 }
 
 // ask(path, body) talks to the server, field is the message box, changed() is told when its text did.
-export function createDictation({ button, time, dialog, field, ask, changed, report, tell, sound = plainSound }) {
+export function createDictation({ button, time, dialog, field, ask, starting = () => {}, changed, report, tell, sound = plainSound }) {
   let state = "idle"; // idle, asking, recording, writing, failed
   let unwritten = null; // a recording that could not be written down, for a second try
   let recorder = null;
@@ -61,12 +61,13 @@ export function createDictation({ button, time, dialog, field, ask, changed, rep
     state = next;
     button.classList.toggle("recording", state === "recording");
     button.classList.toggle("busy", state === "writing");
+    button.classList.toggle("failed", state === "failed");
     button.disabled = state === "asking" || state === "writing";
     const words = { idle: "Dictate", asking: "Dictate", recording: "Stop and write it down", writing: "Writing down", failed: "Try the same recording again" }[state];
     button.setAttribute("aria-label", words);
     button.title = state === "recording" || state === "failed" ? `${words}. Esc throws the recording away.` : words;
-    time.hidden = state !== "recording" && state !== "writing";
-    time.textContent = state === "writing" ? "Writing down" : clock(0);
+    time.hidden = state === "idle" || state === "asking";
+    time.textContent = { writing: "Writing down", failed: "Try again" }[state] || clock(0);
   }
 
   function finish(stream) {
@@ -80,6 +81,7 @@ export function createDictation({ button, time, dialog, field, ask, changed, rep
       return;
     }
     show("asking");
+    starting();
     let stream = null;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
@@ -135,11 +137,11 @@ export function createDictation({ button, time, dialog, field, ask, changed, rep
         tell("Written down");
       } else report("Nothing was heard. Check the microphone and speak closer to it.");
     } catch (error) {
-      if (second) report(whyNot(error));
+      if (second) report(`${whyNot(error).replace(/[^.!?]$/, "$&.")} The recording is gone.`);
       else {
         next = "failed";
         unwritten = recording;
-        report(`${whyNot(error)} Click the microphone to try the same recording again. Esc throws it away.`);
+        report(`${whyNot(error).replace(/[^.!?]$/, "$&.")} Click the microphone to try the same recording again. Esc throws it away.`);
       }
     }
     show(next);
@@ -227,5 +229,5 @@ export function createDictation({ button, time, dialog, field, ask, changed, rep
 
   show("idle");
   button.addEventListener("click", press);
-  return { press, drop };
+  return { press, drop, recording: () => state === "recording" };
 }

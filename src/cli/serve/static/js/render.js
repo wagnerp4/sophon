@@ -319,6 +319,7 @@ function endNode(item, handlers, text) {
   if (item.status === "completed") {
     const foot = el("div", "turn-foot");
     if (text) foot.appendChild(copyButton(() => text));
+    if (text && handlers.readButton) foot.appendChild(handlers.readButton(text, item.id));
     if (item.elapsed) foot.appendChild(el("span", "", formatSeconds(item.elapsed * 1000)));
     return foot;
   }

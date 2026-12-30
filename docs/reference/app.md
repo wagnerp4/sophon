@@ -95,6 +95,10 @@ Cmd+, (Ctrl+, on Windows and Linux) opens the settings: keys, which tools the mo
 
 The microphone under the message box writes down what you say, on this computer: [serve](serve.md#dictate). On a Mac, run `sophon-cli app --install` again if the app was installed before this was added.
 
+## Read aloud
+
+**Read aloud** below a reply reads it with a voice of this computer: [serve](serve.md#read-aloud).
+
 ## Attached files
 
 Use the **+**, drop files on the window, or paste a picture. What the model gets of each: [serve](serve.md#attached-files).
