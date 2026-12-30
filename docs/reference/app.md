@@ -99,6 +99,10 @@ The microphone under the message box writes down what you say, on this computer:
 
 **Read aloud** below a reply reads it with a voice of this computer: [serve](serve.md#read-aloud).
 
+## Talk
+
+The button with the sound wave starts a conversation by voice: [serve](serve.md#talk).
+
 ## Attached files
 
 Use the **+**, drop files on the window, or paste a picture. What the model gets of each: [serve](serve.md#attached-files).

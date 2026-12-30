@@ -55,6 +55,22 @@ assert.deepEqual([field.value, is(), time.hidden, closed, changes, button.disabl
 assert.deepEqual(asked.at(-1), ["/audio", "sound of 3"]);
 
 assert.deepEqual([starts, dictation.recording()], [1, false]);
+{
+  const allowed = allow;
+  let permit = null;
+  allow = () => new Promise((resolve) => { permit = resolve; });
+  button["on click"]();
+  await rest();
+  assert.equal(dictation.recording(), true, "also while the browser asks for the microphone");
+  assert.equal(dictation.drop(), true);
+  assert.equal(is(), "Dictate");
+  const lights = closed;
+  permit(await allowed());
+  await rest();
+  assert.deepEqual([is(), closed, dictation.recording()], ["Dictate", lights + 1, false], "allowed too late: no recording");
+  allow = allowed;
+  closed = 1;
+}
 const before = asked.length;
 await press();
 assert.equal(dictation.drop(), true);

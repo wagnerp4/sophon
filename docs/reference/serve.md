@@ -173,6 +173,17 @@ The terminal has its own [press to talk](install.md#sst-press-to-talk).
 - **Privacy.** Voices that work over the internet, such as Chrome's Google voices, are never used.
 - **Better voices** on a Mac: System Settings, Accessibility, Spoken Content (or Read & Speak), System voice. Sophon takes a premium or enhanced voice by itself once it is there.
 
+## Talk
+
+The button with the sound wave starts a conversation. Sophon listens, sends what you said once you pause for about a second and a half, reads the reply aloud, and listens again. It uses the model of [Dictate](#dictate) and the voices of [Read aloud](#read-aloud).
+
+- **Questions are answered on the screen.** When Sophon asks whether it may run a command or change a file, the button's line says **Answer on the screen**. Saying "yes" does nothing.
+- **It does not hear itself.** The microphone is off while Sophon works and reads.
+- **Esc** stops the reading, and Sophon listens again. Otherwise Esc, or the button, ends the conversation; a reply that is under way goes on, and a second Esc stops it.
+- **It ends by itself** when nobody speaks for 2 minutes, when no reply comes or it fails, and when you open another chat. What could not be sent is put into the message box.
+- **Attached files** go with the next thing you say.
+- **Your words are sent as they were understood,** without a look at them first. Use Dictate where each word matters.
+
 ## Files of the project
 
 Type `@` and a part of a name to get the project's files that match. The arrow keys choose, Enter or Tab takes one, Esc closes the list. The text of the file goes with the message, as with an attached text file. Files that git ignores are not suggested, but you can write out their names. A name with a space cannot be written this way: attach the file instead.
