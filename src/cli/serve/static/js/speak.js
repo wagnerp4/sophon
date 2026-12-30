@@ -9,27 +9,32 @@ const PAUSE_MS = 150; // right after a stop, Safari's engine sometimes swallows 
 const VOICES_MS = 1500; // Chrome lists its voices only after the first question
 // Words that are common in one of the two and are no words of the neighbours: "is" and "in" are Dutch too.
 const COMMON = {
-  de: "der das und ist nicht ein eine ich wir sie mit für auf von dem auch wie kann wird sind im oder wenn nur noch hier ja nein bitte",
+  de: "das und ist nicht eine ich wir sie mit für auf von dem auch kann wird sind im oder wenn nur noch nein bitte",
   en: "the and not you they it with that this also how can are if only here have your what there from yes please done",
 };
+// These the neighbours have too, so they count only for somebody who reads German or English.
+const SHARED = { de: "der die den ein es zu in ja hier wie was fertig", en: "is a an in of to for on we i was" };
 const NAMES = { de: "German", en: "English" };
 // Jokes and robots among the Mac's voices.
 const ODD = /^(albert|bad news|bahh|bells|boing|bubbles|cellos|deranged|fred|good news|hysterical|jester|junior|kathy|organ|princess|ralph|superstar|trinoids|whisper|wobble|zarvox)\b|eloquence|^(eddy|flo|grandma|grandpa|reed|rocko|sandy|shelley)\b/i;
 
 function plain(text) {
-  const inner = (piece) => (["bold", "italic"].includes(piece.type) && piece.text !== text ? plain(piece.text) : piece.text);
+  const inner = (piece) => {
+    if (piece.type === "code") return piece.text; // 2**10 is no formatting
+    return ["bold", "italic"].includes(piece.type) && piece.text !== text ? plain(piece.text) : piece.text.replace(/\*\*|~~|`/g, "");
+  };
   return parseInline(text).map(inner).join("");
 }
 
 function siteOf(url) {
-  const end = /[.,;:!?'"*_]*$/.exec(url)[0]; // belongs to the sentence
-  return url.slice(0, url.length - end.length).replace(/^https?:\/\/(?:www\.)?/, "").split(/[/?#]/)[0] + end;
+  let end = url.length;
+  while (`.,;:!?'"*_`.includes(url[end - 1])) end -= 1; // the rest belongs to the sentence
+  return url.slice(0, end).replace(/^https?:\/\/(?:www\.)?/, "").split(/[/?#]/)[0] + url.slice(end);
 }
 
 function said(text) {
   return plain(text)
     .replace(/https?:\/\/[^\s<>()（）。，、；：！？]+/g, siteOf)
-    .replace(/\*\*|~~|`/g, "")
     .replace(/(?<=[\p{L}\p{N}])_+(?=[\p{L}\p{N}])/gu, " ")
     .replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\u200D\uFE0F]/gu, " ")
     .replace(/\s+/g, " ")
@@ -71,12 +76,14 @@ function cut(text) {
 // "de" or "en" by the words that are in every text, else what the computer is set to.
 export function languageOf(text, fallback = "en") {
   const words = text.toLowerCase().match(/\p{L}+/gu) || [];
+  const home = fallback.toLowerCase().split("-")[0];
+  const near = home in SHARED;
   const count = (code) => {
-    const common = new Set(COMMON[code].split(" "));
+    const common = new Set(`${COMMON[code]} ${near ? SHARED[code] : ""}`.split(" "));
     return words.filter((word) => common.has(word)).length;
   };
-  const [de, en] = [count("de") + (text.includes("ß") ? 1 : 0), count("en")];
-  if (de === en) return fallback.toLowerCase().split("-")[0];
+  const [de, en] = [count("de") + ((near ? /[äöüß]/i : /ß/).test(text) ? 1 : 0), count("en")];
+  if (de === en) return home;
   return de > en ? "de" : "en";
 }
 

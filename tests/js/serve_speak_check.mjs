@@ -12,6 +12,7 @@ assert.deepEqual(pieces("# Trees\n\nThey are **tall** and `old`, see [this](http
 assert.deepEqual(pieces("Look at https://www.example.org/a/b?c=1 now 🎉 ok_then"), ["Look at example.org now ok then"]);
 assert.deepEqual(pieces("See https://a.org/b. Then https://c.org/x, too."), ["See a.org. Then c.org, too."]);
 assert.deepEqual(pieces("请看https://a.cn/x。然后重启。"), ["请看a.cn。然后重启。"]);
+assert.deepEqual(pieces("`2**10` is **not** 210."), ["2**10 is not 210."]);
 assert.deepEqual(pieces("If x < 5, use C# or 3 * 4 = 12."), ["If x < 5, use C# or 3 * 4 = 12."]);
 assert.deepEqual(pieces("**[this](https://a.example/x)** 👍🏽 🇩🇪 👩‍💻"), ["this"]);
 assert.deepEqual(pieces("> Quoted.\n>\n> ```py\n> secret()\n> ```"), ["Quoted."]);
@@ -27,8 +28,12 @@ for (const text of ["word ".repeat(200), "x".repeat(1000), "a, ".repeat(400), "S
 
 assert.equal(languageOf("Der Baum ist hoch und die Blätter sind grün.", "en-US"), "de");
 assert.equal(languageOf("The tree is tall and the leaves are green.", "de-DE"), "en");
+for (const home of ["en-US", "de-DE"]) {
+  for (const text of ["Fertig. Der Test läuft.", "Es ist hier.", "Ja, die Datei liegt im Ordner src."]) assert.equal(languageOf(text, home), "de", text);
+  for (const text of ["It is in src.", "This is a test.", "Paris is a city in France."]) assert.equal(languageOf(text, home), "en", text);
+}
 assert.equal(languageOf("Python 3.12", "de-DE"), "de");
-for (const [text, code] of [["On a trouvé un bon restaurant", "fr"], ["Voy a la casa, es de mi padre", "es"], ["Dit is een test in het huis", "nl"]]) assert.equal(languageOf(text, code), code);
+for (const [text, code] of [["On a trouvé un bon restaurant", "fr"], ["Voy a la casa, es de mi padre", "es"], ["Dit is een test in het huis", "nl"], ["Wie is er hier? Ja, ik ben er.", "nl"], ["Der er en hund i huset", "da"]]) assert.equal(languageOf(text, code), code);
 
 const voice = (name, lang, more = {}) => ({ name, lang, voiceURI: name, localService: true, default: false, ...more });
 const samantha = voice("Samantha", "en-US", { default: true });

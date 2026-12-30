@@ -234,5 +234,5 @@ export function createDictation({ button, time, dialog, field, ask, starting = (
 
   show("idle");
   button.addEventListener("click", press);
-  return { press, drop, ready, recording: () => state === "recording" };
+  return { press, drop, ready, recording: () => state === "recording" || state === "asking" };
 }
