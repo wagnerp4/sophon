@@ -155,7 +155,7 @@ Files wait in a temporary folder that only you can read, and it is removed when 
 
 ## Dictate
 
-The microphone under the message box records until you click it again, 5 minutes at most. The words then stand where the caret is, for you to check and send. Esc throws the recording away. It finds out by itself which language you speak.
+The microphone under the message box records until you click it again, 5 minutes at most. The words then stand where the caret is, for you to check and send. Esc throws the recording away while it runs. If it could not be written down, the button says **Try again** and sends the same recording once more. It finds out by itself which language you speak.
 
 - **The model** is [Whisper large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo). Sophon asks before it downloads it from Hugging Face, once, 1.6 GB. It takes about 3 GB of memory and leaves it 10 minutes after the last recording.
 - **Privacy.** It runs on this computer. A recording is only held in memory, never saved and never sent on.
