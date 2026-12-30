@@ -180,7 +180,8 @@ The button with the sound wave starts a conversation. Sophon listens, sends what
 - **Questions are answered on the screen.** When Sophon asks whether it may run a command or change a file, the button's line says **Answer on the screen**. Saying "yes" does nothing.
 - **It does not hear itself.** The microphone is off while Sophon works and reads.
 - **Esc** stops the reading, and Sophon listens again. Otherwise Esc, or the button, ends the conversation; a reply that is under way goes on, and a second Esc stops it.
-- **It ends by itself** when nobody speaks for 2 minutes, when something fails, and when you open another chat.
+- **It ends by itself** when nobody speaks for 2 minutes, when no reply comes or it fails, and when you open another chat. What could not be sent is put into the message box.
+- **Attached files** go with the next thing you say.
 - **Your words are sent as they were understood,** without a look at them first. Use Dictate where each word matters.
 
 ## Files of the project

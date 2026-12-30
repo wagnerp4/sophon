@@ -41,6 +41,12 @@ export async function plainSound(recording) {
   return toPcm((await mixer.startRendering()).getChannelData(0));
 }
 
+export const NO_MICROPHONE = "This window has no access to a microphone. Open Sophon in a browser with sophon-cli serve, or install the app again with sophon-cli app --install.";
+
+export function hasMicrophone() {
+  return Boolean(navigator.mediaDevices?.getUserMedia) && typeof MediaRecorder !== "undefined";
+}
+
 export function whyNot(error) {
   if (error?.name === "NotAllowedError") return "Sophon may not use the microphone. Allow it in the browser, or on a Mac under System Settings, Privacy & Security, Microphone.";
   if (error?.name === "NotFoundError") return "No microphone was found.";
@@ -53,6 +59,7 @@ export function createDictation({ button, time, dialog, field, ask, starting = (
   let state = "idle"; // idle, asking, recording, writing, failed
   let unwritten = null; // a recording that could not be written down, for a second try
   let recorder = null;
+  let attempt = 0;
   let started = 0;
   let ticks = 0;
   let poll = 0;
@@ -76,32 +83,32 @@ export function createDictation({ button, time, dialog, field, ask, starting = (
   }
 
   async function record() {
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      report("This window has no access to a microphone. Open Sophon in a browser with sophon-cli serve, or install the app again with sophon-cli app --install.");
-      return;
-    }
+    if (!hasMicrophone()) return report(NO_MICROPHONE);
+    const mine = (attempt += 1);
     show("asking");
     starting();
     let stream = null;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
-      const mine = new MediaRecorder(stream);
+      if (mine !== attempt) return finish(stream); // thrown away before the browser's question was answered
+      const made = new MediaRecorder(stream);
       const parts = [];
       let kept = true;
-      mine.addEventListener("dataavailable", (event) => parts.push(event.data));
-      mine.addEventListener("stop", () => {
+      made.addEventListener("dataavailable", (event) => parts.push(event.data));
+      made.addEventListener("stop", () => {
         finish(stream);
-        if (kept) write(new Blob(parts, { type: mine.mimeType }));
+        if (kept) write(new Blob(parts, { type: made.mimeType }));
         else show("idle");
       });
-      mine.drop = () => {
+      made.drop = () => {
         kept = false;
-        mine.stop();
+        made.stop();
       };
-      recorder = mine;
-      mine.start();
+      recorder = made;
+      made.start();
     } catch (error) {
       finish(stream);
+      if (mine !== attempt) return;
       show("idle");
       report(whyNot(error));
       return;
@@ -207,6 +214,7 @@ export function createDictation({ button, time, dialog, field, ask, starting = (
     if (state === "recording") return stop();
     if (state === "failed") return write(unwritten);
     if (state !== "idle") return;
+    const mine = (attempt += 1);
     let here = false;
     show("asking");
     try {
@@ -214,13 +222,15 @@ export function createDictation({ button, time, dialog, field, ask, starting = (
     } catch (error) {
       report(whyNot(error));
     }
+    if (mine !== attempt) return;
     show("idle");
     if (here) await record();
   }
 
   // Esc while recording, or after it could not be written down: true when it was for the recording.
   function drop() {
-    if (state === "failed") {
+    if (state === "failed" || state === "asking") {
+      attempt += 1;
       unwritten = null;
       show("idle");
       tell("Recording thrown away");

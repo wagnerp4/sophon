@@ -62,10 +62,12 @@ assert.deepEqual([starts, dictation.recording()], [1, false]);
   button["on click"]();
   await rest();
   assert.equal(dictation.recording(), true, "also while the browser asks for the microphone");
+  assert.equal(dictation.drop(), true);
+  assert.equal(is(), "Dictate");
+  const lights = closed;
   permit(await allowed());
   await rest();
-  dictation.drop();
-  await rest();
+  assert.deepEqual([is(), closed, dictation.recording()], ["Dictate", lights + 1, false], "allowed too late: no recording");
   allow = allowed;
   closed = 1;
 }

@@ -49,6 +49,15 @@ export function emptyView() {
   };
 }
 
+// What the last message led to: { status, answer, id }. Not every turn has an end of its own: one
+// without tools has only its answer, and one that could not start has nothing ("none").
+export function turnResult(view) {
+  const items = view.items.slice(view.items.findLastIndex((item) => item.kind === "user") + 1);
+  const end = items.findLast((item) => item.kind === "end");
+  const said = items.findLast((item) => item.kind === "assistant");
+  return { status: end?.status || (said ? "completed" : "none"), answer: said?.text || "", id: (end || said)?.id };
+}
+
 export function applyRecord(view, record) {
   if (typeof record.seq === "number") {
     if (record.seq <= view.seq) return view; // a stream that reconnected may repeat records

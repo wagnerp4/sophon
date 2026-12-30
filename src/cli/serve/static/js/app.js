@@ -14,7 +14,7 @@ import { createTalk } from "./talk.js";
 import { createMap } from "./map.js";
 import { createMentions } from "./mentions.js";
 import { createSettings, sends } from "./settings.js";
-import { el, renderTerminal, renderTranscript, showQuestion, tickTimers, visibleItems } from "./render.js";
+import { el, renderTerminal, renderTranscript, showQuestion, tickTimers } from "./render.js";
 
 const $ = (id) => document.getElementById(id);
 const REFRESH_LIST_MS = 5000;
@@ -127,10 +127,16 @@ const talk = createTalk({
     return here;
   },
   write: async (recording) => (await api("POST", "/api/dictation/audio", recording)).text,
-  send: (text) => sendText(text),
+  send: async (text) => {
+    const files = attachments.ready();
+    if (files === null) notice("A file is still being added.");
+    const sent = files !== null && await sendText(text, files);
+    if (!sent && !$("message").value) $("message").value = text; // what was said is not lost
+    return sent;
+  },
   read: (item) => reader.read(item.answer, item.id),
   stopReading: () => reader.stop(),
-  running: () => isRunning(currentView()),
+  running: () => currentView()?.running === true,
   report: (text) => notice(text),
   tell: (text) => { $("chips-status").textContent = text; },
 });
@@ -245,6 +251,7 @@ function applySettings(data) {
 async function loadSessions() {
   const data = await api("GET", "/api/sessions");
   state.sessions = data.sessions;
+  talk.polled(state.sessions.some((session) => session.id === state.currentId && session.running));
   renderList();
   renderStatus();
 }
@@ -322,6 +329,7 @@ function onFrame(id, frame) {
     return;
   }
   const record = frame.data;
+  const before = view.seq;
   applyRecord(view, record);
   if (record.type === "approval.request") state.focusRequest = String(record.data.request_id);
   if (record.type === "turn.end") {
@@ -331,17 +339,7 @@ function onFrame(id, frame) {
   }
   if (id !== state.currentId) return;
   scheduleRender();
-  tellTalk(view, record.type);
-}
-
-function tellTalk(view, type) {
-  if (isRunning(view)) {
-    talk.began();
-    talk.asks(pendingApprovals(view).length > 0);
-  } else if (type === "turn.end") {
-    const end = visibleItems(view).findLast((item) => item.kind === "end");
-    talk.over(end?.status, end);
-  }
+  if (view.seq !== before) talk.follow(view, record.type); // not one that a new connection repeats
 }
 
 async function refreshFacts(id) {

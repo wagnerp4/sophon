@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { fakePage, settle } from "./fake_page.mjs";
 
 const { node } = fakePage();
+const { emptyView } = await import("../../src/cli/serve/static/js/model.js");
 const { createEar, createTalk, openMicrophone } = await import("../../src/cli/serve/static/js/talk.js");
 
 // ---- The ear: steps of 50 ms ----
@@ -58,26 +59,51 @@ const talk = createTalk({
   sound: async (recording) => `sound of ${recording}`,
   open: async (given) => { if (fail) throw fail; events = given; return microphone; },
 });
+// The chat, as app.js hands it over.
+const items = [{ kind: "user", id: 1 }, { kind: "assistant", id: 2, text: "Old." }, { kind: "end", id: 3, status: "completed" }];
+const view = { ...emptyView(), items };
+const say = (...more) => items.push({ kind: "user", id: items.length + 1 }, ...more.map((item, i) => ({ id: items.length + 2 + i, ...item })));
+const began = () => {
+  view.running = true;
+  talk.follow(view, "turn.start");
+};
+const asks = (open) => {
+  view.approvalById = new Map(open ? [["q", { state: "pending" }]] : []);
+  view.items = [...items, ...view.approvalById.values()].map((item) => (item.state ? { kind: "approval", ...item } : item));
+  talk.follow(view, "approval.request");
+  view.items = items;
+};
+const over = async (status, text) => {
+  say(...(text ? [{ kind: "assistant", text }] : []), ...(status ? [{ kind: "end", status }] : []));
+  view.running = false;
+  talk.follow(view, "turn.end");
+  await rest();
+};
 const rest = async () => { for (let i = 0; i < 8; i += 1) await settle(); };
 const press = async () => { button["on click"](); await rest(); };
 const took = () => log.splice(0);
 
 assert.equal(talk.escape(), false, "Esc has another meaning then");
-talk.began();
-await talk.over("completed", { answer: "x" });
+began();
+await over("completed", "x");
 assert.deepEqual([took(), label.hidden, button.attributes["aria-pressed"]], [[], true, "false"]);
 
+began();
+asks(true);
+assert.equal(label.hidden, true, "a question does not start a conversation");
+asks(false);
+view.running = false;
 await press();
 assert.deepEqual([took(), label.textContent, label.hidden, button.classList.on.has("on"), button.title], [["listen"], "Listening", false, true, "End the conversation"]);
 events.heard("one");
 await rest();
 assert.deepEqual([took(), label.textContent], [["write sound of one", "send hello"], "Sophon works"]);
-talk.began();
-talk.asks(true);
+began();
+asks(true);
 assert.equal(label.textContent, "Answer on the screen");
-talk.asks(false);
+asks(false);
 assert.equal(label.textContent, "Sophon works");
-talk.over("completed", { answer: "Hi." });
+await over("completed", "Hi.");
 await rest();
 assert.deepEqual([took(), label.textContent], [["read Hi."], "Reading aloud"], "it does not hear itself");
 endReading(true);
@@ -89,17 +115,17 @@ words = "";
 events.heard("two");
 await rest();
 assert.deepEqual(took(), ["write sound of two", "listen"]);
-talk.began();
+began();
 assert.deepEqual([took(), label.textContent], [["rest"], "Sophon works"]);
-await talk.over("interrupted", { answer: "half" });
+await over("cancelled", "half");
 assert.deepEqual(took(), ["listen"]);
-talk.began();
-await talk.over("completed", { answer: "" });
+began();
+await over("completed", "");
 assert.deepEqual(took(), ["rest", "listen"]);
 
 // Esc stops the reading first, then the conversation.
-talk.began();
-talk.over("completed", { answer: "Long." });
+began();
+await over("completed", "Long.");
 assert.equal(talk.escape(), true);
 await rest();
 assert.deepEqual([took(), label.textContent], [["rest", "read Long.", "quiet", "listen"], "Listening"]);
@@ -108,8 +134,8 @@ assert.deepEqual([took(), label.hidden], [["close"], true]);
 
 // The button ends it too, also while it is read. What comes late is not sent.
 await press();
-talk.began();
-talk.over("completed", { answer: "Long." });
+began();
+await over("completed", "Long.");
 await press();
 assert.deepEqual([took(), label.hidden], [["listen", "rest", "read Long.", "close", "quiet"], true]);
 words = "late";
@@ -118,11 +144,55 @@ events.heard("three");
 await press();
 assert.deepEqual([took(), label.hidden], [["listen", "close", "write sound of three"], true]);
 
+// Words that come after the end are not written down at all, nor after a typed message.
+await press();
+talk.end();
+events.heard("too late");
+await rest();
+await press();
+began();
+events.heard("too late");
+await rest();
+assert.deepEqual(took(), ["listen", "close", "listen", "rest"]);
+
+// Only what belongs to this message is read.
+await over("", "Without tools.");
+assert.deepEqual(took(), ["read Without tools."]);
+endReading(true);
+await rest();
+began();
+await over("truncated", "The first half");
+endReading(true);
+await rest();
+assert.deepEqual(took(), ["listen", "rest", "read The first half", "listen"]);
+began();
+await over("", "");
+assert.deepEqual([took(), label.hidden], [["rest", "close"], true], "no old answer when the turn had none");
+
+// No turn follows, because a hook blocked the message.
+await press();
+talk.polled(false);
+talk.polled(false);
+assert.equal(label.textContent, "Listening");
+began();
+talk.polled(false);
+talk.polled(true);
+talk.polled(false);
+assert.equal(label.textContent, "Sophon works");
+asks(true);
+talk.polled(false);
+asks(true);
+assert.equal(label.textContent, "Answer on the screen");
+asks(false);
+talk.polled(false);
+talk.polled(false);
+assert.deepEqual([took().at(-1), label.hidden], ["! The conversation ended because no reply came.", true]);
+
 // Whatever goes wrong switches the microphone off.
 for (const [go, said] of [
   [async () => { sent = false; events.heard("four"); }, ["write sound of four", "send late", "close"]],
   [async () => { words = new Error("broken"); events.heard("five"); }, ["write sound of five", "close", "! broken"]],
-  [async () => { talk.began(); await talk.over("error", { answer: "" }); }, ["rest", "close"]],
+  [async () => { began(); await over("error", ""); }, ["rest", "close"]],
   [async () => events.nobody(), ["close", "! The conversation ended because nobody spoke for 2 minutes."]],
   [async () => events.lost(), ["close", "! The microphone is gone."]],
 ]) {
@@ -152,12 +222,18 @@ talk.end();
 // ---- The microphone, with a made-up browser ----
 const track = { enabled: true, stops: 0, stop() { this.stops += 1; } };
 Object.defineProperty(globalThis, "navigator", { value: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [track] }) } }, configurable: true });
-let loudness = 0;
 let closed = 0;
+let meter = null;
+let modules = [];
 globalThis.AudioContext = class {
-  createAnalyser() { return { fftSize: 4, getFloatTimeDomainData: (samples) => samples.fill(loudness) }; }
+  audioWorklet = { addModule: async (path) => modules.push(path) };
+  destination = "speaker";
   createMediaStreamSource() { return { connect() {} }; }
   close() { closed += 1; }
+};
+globalThis.AudioWorkletNode = class {
+  constructor(context, name) { this.name = name; this.port = {}; meter = this; }
+  connect(to) { this.to = to; }
 };
 let recorders = 0;
 globalThis.MediaRecorder = class {
@@ -166,29 +242,25 @@ globalThis.MediaRecorder = class {
   start() { this.state = "recording"; }
   stop() { if (this.state === "inactive") throw new Error("InvalidStateError"); this.state = "inactive"; queueMicrotask(() => { this.on.dataavailable({ data: this.name }); this.on.stop(); }); }
 };
-let step = null;
-const realNow = Date.now;
-let now = 1000;
-Date.now = () => now;
-globalThis.setInterval = (run) => { step = run; return 1; };
-globalThis.clearInterval = () => { step = null; };
 const got = [];
 let nobody = 0;
 const real = await openMicrophone({ heard: async (blob) => got.push(await blob.text()), nobody: () => { nobody += 1; }, lost() {} });
+assert.deepEqual([modules, meter.name, meter.to], [["/js/loudness.js"], "loudness", "speaker"]);
 const pass = async (level, seconds) => {
-  for (let i = 0; i < seconds * 20 && step; i += 1) {
-    loudness = typeof level === "function" ? level(i) : level;
-    now += 50;
-    step();
-  }
+  for (let i = 0; i < seconds * 20 && track.enabled; i += 1) meter.port.onmessage({ data: [typeof level === "function" ? level(i) : level, 50] });
   await rest();
 };
+meter.port.onmessage({ data: [0.5, 50] });
+assert.equal(recorders, 0, "nothing before it listens");
 real.listen();
 await pass(0.001, 16);
 assert.equal(recorders, 2, "silence is not kept");
 await pass(talking, 20);
 await pass(0.001, 2);
-assert.deepEqual([got, recorders, track.enabled, step], [["r2"], 2, false, null], "one recording, and the microphone is quiet");
+assert.deepEqual([got, recorders, track.enabled], [["r2"], 2, false], "one recording, and the microphone is quiet");
+for (let i = 0; i < 100; i += 1) meter.port.onmessage({ data: [i < 60 ? talking(i) : 0, 50] });
+await rest();
+assert.deepEqual([got.length, recorders], [1, 2], "deaf while Sophon works and reads");
 real.listen();
 assert.equal(track.enabled, true);
 await pass(talking, 0.1);
@@ -201,4 +273,22 @@ real.listen();
 lastRecorder.state = "inactive"; // the microphone was unplugged
 real.close();
 assert.deepEqual([track.stops, closed, nobody], [1, 1, 0]);
-Date.now = realNow;
+
+// What fails after the permission was given still switches the microphone off.
+globalThis.AudioWorkletNode = class { constructor() { throw new Error("no sound thread"); } };
+await assert.rejects(openMicrophone({}), /no sound thread/);
+assert.deepEqual([track.stops, closed], [2, 2]);
+delete navigator.mediaDevices.getUserMedia;
+await assert.rejects(openMicrophone({}), /no access to a microphone/);
+
+// ---- The loudness, as the sound thread measures it ----
+let Meter = null;
+const said = [];
+globalThis.sampleRate = 48000;
+globalThis.AudioWorkletProcessor = class { port = { postMessage: (data) => said.push(data) }; };
+globalThis.registerProcessor = (name, made) => { Meter = made; };
+await import("../../src/cli/serve/static/js/loudness.js");
+const processor = new Meter();
+for (let i = 0; i < 38; i += 1) assert.equal(processor.process([[new Float32Array(128).fill(i < 19 ? 0.5 : -0.5)]]), true);
+for (let i = 0; i < 19; i += 1) processor.process([[]]);
+assert.deepEqual(said.map(([level, ms]) => [level, Math.round(ms)]), [[0.5, 51], [0.5, 51], [0, 51]]);

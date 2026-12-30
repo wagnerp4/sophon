@@ -1,14 +1,14 @@
 // A conversation: listens, sends when the user has finished speaking, reads the reply aloud, and
 // listens again. What Sophon asks is only ever answered on the screen, never by voice.
 
-import { plainSound, whyNot } from "./dictate.js";
+import { NO_MICROPHONE, hasMicrophone, plainSound, whyNot } from "./dictate.js";
+import { pendingApprovals, turnResult } from "./model.js";
 
-const STEP_MS = 50;
 const PAUSE_MS = 1400; // so long a silence ends what the user says
 const SPEECH_MS = 300; // less sound than this was a cough or a door
 const FRESH_MS = 15_000; // a recording without speech is started again after this
 const NOBODY_MS = 120_000; // the microphone does not stay on for an empty room
-const LONGEST_MS = 295_000; // the server takes 5 minutes
+const LONGEST_MS = 280_000; // the server takes 5 minutes, and up to FRESH_MS came before the speech
 const QUIET = 0.012;
 const ROOM_MS = 3000; // speech has a gap in every such time, a fan has none
 const LOUDEST_LIMIT = 0.08;
@@ -58,40 +58,30 @@ export function createEar() {
   return { hear, again };
 }
 
-function loudnessOf(analyser, samples) {
-  analyser.getFloatTimeDomainData(samples);
-  let sum = 0;
-  for (const value of samples) sum += value * value;
-  return Math.sqrt(sum / samples.length);
-}
-
 // The microphone of one conversation. heard(recording) gets what was said, nobody() ends it.
 export async function openMicrophone({ heard, nobody, lost }) {
+  if (!hasMicrophone()) throw new Error(NO_MICROPHONE);
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
-  const context = new AudioContext();
-  const analyser = context.createAnalyser();
-  const samples = new Float32Array(analyser.fftSize);
-  context.createMediaStreamSource(stream).connect(analyser);
   const ear = createEar();
+  let context = null;
   let recorder = null;
-  let timer = 0;
-  let began = 0;
-  let last = 0;
+  let on = false;
+  let kept = 0; // milliseconds in the recorder
 
   function fresh() {
     recorder?.drop();
     const mine = new MediaRecorder(stream);
     const parts = [];
-    let kept = false;
+    let wanted = false;
     mine.addEventListener("dataavailable", (event) => parts.push(event.data));
-    mine.addEventListener("stop", () => kept && heard(new Blob(parts, { type: mine.mimeType })));
+    mine.addEventListener("stop", () => wanted && heard(new Blob(parts, { type: mine.mimeType })));
     mine.drop = () => mine.state !== "inactive" && mine.stop();
     mine.keep = () => {
-      kept = true;
+      wanted = true;
       mine.drop();
     };
     recorder = mine;
-    began = Date.now();
+    kept = 0;
     mine.start();
   }
 
@@ -101,26 +91,25 @@ export async function openMicrophone({ heard, nobody, lost }) {
     context.resume?.();
     ear.again();
     fresh();
-    last = Date.now();
-    timer = setInterval(step, STEP_MS);
+    on = true;
   }
 
-  function step() {
-    const now = Date.now();
-    const heardNow = ear.hear(loudnessOf(analyser, samples), now - last);
-    last = now;
+  function step(loudness, ms) {
+    if (!on) return;
+    kept += ms;
+    const heardNow = ear.hear(loudness, ms);
     if (heardNow === "done") {
       const done = recorder;
       recorder = null;
       rest();
       done.keep();
     } else if (heardNow === "nobody") nobody();
-    else if (heardNow === "noise" || (heardNow === "quiet" && now - began > FRESH_MS)) fresh();
+    else if (heardNow === "noise" || (heardNow === "quiet" && kept > FRESH_MS)) fresh();
   }
 
   // Hears nothing until listen, above all not Sophon's own voice.
   function rest() {
-    clearInterval(timer);
+    on = false;
     recorder?.drop();
     recorder = null;
     for (const track of stream.getTracks()) track.enabled = false;
@@ -129,13 +118,26 @@ export async function openMicrophone({ heard, nobody, lost }) {
   function close() {
     rest();
     for (const track of stream.getTracks()) track.stop(); // the light goes off
-    context.close();
+    context?.close();
   }
 
+  try {
+    context = new AudioContext();
+    await context.audioWorklet.addModule("/js/loudness.js");
+    const meter = new AudioWorkletNode(context, "loudness");
+    meter.port.onmessage = ({ data }) => step(...data);
+    context.createMediaStreamSource(stream).connect(meter);
+    meter.connect(context.destination); // it gives no sound, but only what is connected runs
+  } catch (error) {
+    close();
+    throw error;
+  }
   for (const track of stream.getTracks()) track.addEventListener?.("ended", lost); // unplugged
   return { listen, rest, close };
 }
 
+const FAILED = new Set(["error", "overflow", "malformed-call", "closed", "none"]);
+const POLLS = 2; // so often the server must say that nothing runs, with seconds between
 const WORDS = { opening: "Opening the microphone", listening: "Listening", writing: "Writing down", working: "Sophon works", asking: "Answer on the screen", reading: "Reading aloud" };
 
 // ready() asks for the speech model, write(sound) gives the words, send(text) says if it was sent,
@@ -143,10 +145,12 @@ const WORDS = { opening: "Opening the microphone", listening: "Listening", writi
 export function createTalk({ button, label, ready, write, send, read, stopReading, running, report, tell, sound = plainSound, open = openMicrophone }) {
   let state = "off";
   let microphone = null;
+  let idle = 0;
   let run = 0; // what an ended conversation still brings is ignored
 
   function show(next) {
     state = next;
+    idle = 0;
     const on = state !== "off";
     button.classList.toggle("on", on);
     button.setAttribute("aria-pressed", String(on));
@@ -177,6 +181,7 @@ export function createTalk({ button, label, ready, write, send, read, stopReadin
   }
 
   async function heard(recording) {
+    if (state !== "listening") return; // it ended, or a typed message came first
     const mine = run;
     show("writing");
     try {
@@ -221,14 +226,29 @@ export function createTalk({ button, label, ready, write, send, read, stopReadin
     else if (!open && state === "asking") show("working");
   }
 
-  async function over(status, item) {
+  async function over(item) {
     if (state !== "working" && state !== "asking") return;
-    if (status !== "completed" && status !== "interrupted") return end(); // the chat says what went wrong
-    if (status === "interrupted" || !item.answer) return listen();
+    if (FAILED.has(item.status)) return end(); // the chat says what went wrong
+    if (item.status === "cancelled" || !item.answer) return listen();
     const mine = run;
     show("reading");
     await read(item);
     if (mine === run) listen();
+  }
+
+  // One new event of the chat, after it was put into the view.
+  function follow(view, type) {
+    if (view.running) {
+      began();
+      asks(pendingApprovals(view).length > 0);
+    } else if (type === "turn.end") over(turnResult(view));
+  }
+
+  // What the server says every few seconds. A message that a hook blocked gets no turn at all.
+  function polled(busy) {
+    if (state !== "working") return;
+    idle = busy ? 0 : idle + 1;
+    if (idle >= POLLS) end("The conversation ended because no reply came.");
   }
 
   // Esc: stops the reading, else ends the conversation. True when it was for the conversation.
@@ -242,5 +262,5 @@ export function createTalk({ button, label, ready, write, send, read, stopReadin
 
   show("off");
   button.addEventListener("click", press);
-  return { press, end, began, asks, over, escape };
+  return { press, end, follow, polled, escape };
 }
