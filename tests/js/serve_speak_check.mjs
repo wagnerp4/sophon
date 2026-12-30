@@ -135,7 +135,8 @@ reader.stop();
 list = all;
 speech.came();
 assert.deepEqual([await never, spoken.length], [false, count]);
-assert.equal(createReader({ report() {}, speech: null }).button, null, "no button where nothing can speak");
+const mute = createReader({ report: (text) => told.push(text), speech: null });
+assert.deepEqual([mute.button, mute.stop(), await mute.read("Hi there.", 1), told.pop()], [null, false, false, "This browser cannot read aloud."]);
 
 // The button stands below a finished reply, and only where something can speak.
 const plain = document.createElement;

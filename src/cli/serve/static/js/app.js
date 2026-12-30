@@ -131,7 +131,10 @@ const talk = createTalk({
     const files = attachments.ready();
     if (files === null) notice("A file is still being added.");
     const sent = files !== null && await sendText(text, files);
-    if (!sent && !$("message").value) $("message").value = text; // what was said is not lost
+    if (!sent) { // what was said is not lost
+      $("message").value = [$("message").value.trimEnd(), text].filter(Boolean).join(" ");
+      fitMessage();
+    }
     return sent;
   },
   read: (item) => reader.read(item.answer, item.id),
@@ -392,6 +395,7 @@ function sendText(text, files = []) {
 function interrupt() {
   if (!state.currentId) return;
   $("run-status").textContent = "Stopping";
+  talk.stopped();
   api("POST", `/api/sessions/${encodeURIComponent(state.currentId)}/interrupt`, {}).catch(report);
   $("message").focus();
 }

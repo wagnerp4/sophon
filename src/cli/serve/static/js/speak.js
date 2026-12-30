@@ -147,6 +147,10 @@ export function createReader({ report, allowed = () => true, speech = globalThis
 
   // Resolves true once all of it was read, false when it was stopped or could not be read.
   async function read(text, key, node = null) {
+    if (!speech) {
+      report("This browser cannot read aloud.");
+      return false;
+    }
     const stopped = stop();
     const parts = pieces(text);
     if (parts.length === 0) {

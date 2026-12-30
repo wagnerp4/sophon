@@ -31,6 +31,12 @@ assert.deepEqual(listenTo([talking, 296]).slice(0, 2), ["speaking", "done"], "ne
 assert.deepEqual(listenTo([0.02, 30]), ["quiet"], "a fan");
 assert.deepEqual(listenTo([0.002, 5], [0.05, 30]).slice(-1), ["quiet"], "a fan that is switched on");
 assert.deepEqual(listenTo([0.02, 30], [(i) => (i % 8 === 7 ? 0.022 : 0.12), 2], [0.02, 3]).slice(-2), ["done", "quiet"], "a loud room is not speech");
+{
+  const ear = createEar();
+  let ms = 0;
+  for (let i = 0; ear.hear(talking(i), 50) !== "done"; i += 1) ms += 50;
+  assert.ok(ms + 15_000 < 300_000, "with the silence before it, it is what the server takes");
+}
 const word = listenTo([0.002, 1], [(i) => (i % 5 === 4 ? 0.005 : 0.05), 60], [0.002, 2]);
 assert.deepEqual(word, ["quiet", "speaking", "done", "quiet"], "a long talk stays one");
 
@@ -169,23 +175,37 @@ began();
 await over("", "");
 assert.deepEqual([took(), label.hidden], [["rest", "close"], true], "no old answer when the turn had none");
 
+// Stopped without a word about it: it listens again. The next turn is not a stopped one.
+await press();
+began();
+talk.stopped();
+await over("", "Half of");
+began();
+await over("", "Whole.");
+assert.deepEqual(took(), ["listen", "rest", "listen", "rest", "read Whole."]);
+talk.stopped();
+endReading(true);
+await rest();
+talk.end();
+took();
+
 // No turn follows, because a hook blocked the message.
 await press();
-talk.polled(false);
-talk.polled(false);
+for (let i = 0; i < 5; i += 1) talk.polled(false);
 assert.equal(label.textContent, "Listening");
 began();
 talk.polled(false);
 talk.polled(true);
 talk.polled(false);
-assert.equal(label.textContent, "Sophon works");
+talk.polled(false);
+talk.polled(false);
+assert.equal(label.textContent, "Sophon works", "the connection may be coming back");
 asks(true);
 talk.polled(false);
 asks(true);
 assert.equal(label.textContent, "Answer on the screen");
 asks(false);
-talk.polled(false);
-talk.polled(false);
+for (let i = 0; i < 4; i += 1) talk.polled(false);
 assert.deepEqual([took().at(-1), label.hidden], ["! The conversation ended because no reply came.", true]);
 
 // Whatever goes wrong switches the microphone off.
@@ -194,7 +214,7 @@ for (const [go, said] of [
   [async () => { words = new Error("broken"); events.heard("five"); }, ["write sound of five", "close", "! broken"]],
   [async () => { began(); await over("error", ""); }, ["rest", "close"]],
   [async () => events.nobody(), ["close", "! The conversation ended because nobody spoke for 2 minutes."]],
-  [async () => events.lost(), ["close", "! The microphone is gone."]],
+  [async () => events.lost(), ["close", "! The microphone stopped."]],
 ]) {
   await press();
   took();
@@ -230,6 +250,7 @@ globalThis.AudioContext = class {
   destination = "speaker";
   createMediaStreamSource() { return { connect() {} }; }
   close() { closed += 1; }
+  resume() { resumed += 1; }
 };
 globalThis.AudioWorkletNode = class {
   constructor(context, name) { this.name = name; this.port = {}; meter = this; }
@@ -244,7 +265,12 @@ globalThis.MediaRecorder = class {
 };
 const got = [];
 let nobody = 0;
-const real = await openMicrophone({ heard: async (blob) => got.push(await blob.text()), nobody: () => { nobody += 1; }, lost() {} });
+let gone = 0;
+let resumed = 0;
+let watch = null;
+globalThis.setInterval = (run) => { watch = run; return 1; };
+globalThis.clearInterval = () => { watch = null; };
+const real = await openMicrophone({ heard: async (blob) => got.push(await blob.text()), nobody: () => { nobody += 1; }, lost: () => { gone += 1; } });
 assert.deepEqual([modules, meter.name, meter.to], [["/js/loudness.js"], "loudness", "speaker"]);
 const pass = async (level, seconds) => {
   for (let i = 0; i < seconds * 20 && track.enabled; i += 1) meter.port.onmessage({ data: [typeof level === "function" ? level(i) : level, 50] });
@@ -270,8 +296,20 @@ real.rest();
 await rest();
 assert.equal(got.length, 1);
 real.listen();
+resumed = 0;
+for (let i = 0; i < 5; i += 1) {
+  watch();
+  meter.port.onmessage({ data: [0, 50] });
+}
+watch();
+assert.deepEqual([resumed, gone], [0, 0]);
+watch();
+assert.deepEqual([resumed, gone], [1, 0], "the sound thread is woken");
+watch();
+assert.deepEqual([resumed, gone], [1, 1], "a microphone that nobody listens to goes off");
 lastRecorder.state = "inactive"; // the microphone was unplugged
 real.close();
+assert.equal(watch, null);
 assert.deepEqual([track.stops, closed, nobody], [1, 1, 0]);
 
 // What fails after the permission was given still switches the microphone off.

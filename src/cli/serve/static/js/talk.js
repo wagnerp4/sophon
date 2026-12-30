@@ -8,6 +8,7 @@ const PAUSE_MS = 1400; // so long a silence ends what the user says
 const SPEECH_MS = 300; // less sound than this was a cough or a door
 const FRESH_MS = 15_000; // a recording without speech is started again after this
 const NOBODY_MS = 120_000; // the microphone does not stay on for an empty room
+const DEAF_MS = 5000; // the sound thread speaks 20 times a second, unless the system stopped it
 const LONGEST_MS = 280_000; // the server takes 5 minutes, and up to FRESH_MS came before the speech
 const QUIET = 0.012;
 const ROOM_MS = 3000; // speech has a gap in every such time, a fan has none
@@ -67,6 +68,8 @@ export async function openMicrophone({ heard, nobody, lost }) {
   let recorder = null;
   let on = false;
   let kept = 0; // milliseconds in the recorder
+  let watch = 0;
+  let missed = 0;
 
   function fresh() {
     recorder?.drop();
@@ -92,10 +95,17 @@ export async function openMicrophone({ heard, nobody, lost }) {
     ear.again();
     fresh();
     on = true;
+    missed = 0;
+    watch = setInterval(() => {
+      missed += 1; // step() sets it back
+      if (missed === 2) context.resume?.();
+      else if (missed > 2) lost(); // else the microphone stays on, and nothing ends it
+    }, DEAF_MS);
   }
 
   function step(loudness, ms) {
     if (!on) return;
+    missed = 0;
     kept += ms;
     const heardNow = ear.hear(loudness, ms);
     if (heardNow === "done") {
@@ -110,6 +120,7 @@ export async function openMicrophone({ heard, nobody, lost }) {
   // Hears nothing until listen, above all not Sophon's own voice.
   function rest() {
     on = false;
+    clearInterval(watch);
     recorder?.drop();
     recorder = null;
     for (const track of stream.getTracks()) track.enabled = false;
@@ -137,7 +148,7 @@ export async function openMicrophone({ heard, nobody, lost }) {
 }
 
 const FAILED = new Set(["error", "overflow", "malformed-call", "closed", "none"]);
-const POLLS = 2; // so often the server must say that nothing runs, with seconds between
+const POLLS = 4; // so often the server must say that nothing runs, 5 seconds apart: a lost connection comes back sooner
 const WORDS = { opening: "Opening the microphone", listening: "Listening", writing: "Writing down", working: "Sophon works", asking: "Answer on the screen", reading: "Reading aloud" };
 
 // ready() asks for the speech model, write(sound) gives the words, send(text) says if it was sent,
@@ -146,11 +157,13 @@ export function createTalk({ button, label, ready, write, send, read, stopReadin
   let state = "off";
   let microphone = null;
   let idle = 0;
+  let stopping = false; // the user stopped the reply
   let run = 0; // what an ended conversation still brings is ignored
 
   function show(next) {
     state = next;
     idle = 0;
+    stopping = false;
     const on = state !== "off";
     button.classList.toggle("on", on);
     button.setAttribute("aria-pressed", String(on));
@@ -205,7 +218,7 @@ export function createTalk({ button, label, ready, write, send, read, stopReadin
         if (mine === run) end();
         return;
       }
-      const opened = await open({ heard, nobody: () => end("The conversation ended because nobody spoke for 2 minutes."), lost: () => end("The microphone is gone.") });
+      const opened = await open({ heard, nobody: () => end("The conversation ended because nobody spoke for 2 minutes."), lost: () => end("The microphone stopped.") });
       if (mine !== run) return opened.close();
       microphone = opened;
       listen();
@@ -228,6 +241,7 @@ export function createTalk({ button, label, ready, write, send, read, stopReadin
 
   async function over(item) {
     if (state !== "working" && state !== "asking") return;
+    if (stopping) return listen(); // a turn without tools does not say that it was stopped
     if (FAILED.has(item.status)) return end(); // the chat says what went wrong
     if (item.status === "cancelled" || !item.answer) return listen();
     const mine = run;
@@ -251,6 +265,10 @@ export function createTalk({ button, label, ready, write, send, read, stopReadin
     if (idle >= POLLS) end("The conversation ended because no reply came.");
   }
 
+  function stopped() {
+    stopping = state === "working" || state === "asking";
+  }
+
   // Esc: stops the reading, else ends the conversation. True when it was for the conversation.
   function escape() {
     if (state === "reading") {
@@ -262,5 +280,5 @@ export function createTalk({ button, label, ready, write, send, read, stopReadin
 
   show("off");
   button.addEventListener("click", press);
-  return { press, end, follow, polled, escape };
+  return { press, end, follow, polled, stopped, escape };
 }
