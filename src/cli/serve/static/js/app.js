@@ -10,10 +10,11 @@ import { renderDetails } from "./details.js";
 import { applyRecord, emptyView, pendingApprovals, persistAllowed } from "./model.js";
 import { createReview } from "./review.js";
 import { createReader } from "./speak.js";
+import { createTalk } from "./talk.js";
 import { createMap } from "./map.js";
 import { createMentions } from "./mentions.js";
 import { createSettings, sends } from "./settings.js";
-import { el, renderTerminal, renderTranscript, showQuestion, tickTimers } from "./render.js";
+import { el, renderTerminal, renderTranscript, showQuestion, tickTimers, visibleItems } from "./render.js";
 
 const $ = (id) => document.getElementById(id);
 const REFRESH_LIST_MS = 5000;
@@ -97,6 +98,7 @@ const reader = createReader({
   report: (text) => notice(text),
   allowed: () => {
     if (dictation.recording()) notice("Finish the recording first: the microphone would hear the voice.");
+    talk.end(); // its microphone would hear it too
     return !dictation.recording();
   },
 });
@@ -112,6 +114,25 @@ const dictation = createDictation({
     $("notice").hidden = true; // what was wrong with the last recording
     $("chips-status").textContent = text;
   },
+});
+
+$("dictate").addEventListener("click", () => talk.end());
+const talk = createTalk({
+  button: $("talk"), label: $("talk-state"),
+  ready: async () => {
+    dictation.drop();
+    reader.stop();
+    const here = await dictation.ready();
+    if (here) api("POST", "/api/dictation", { do: "prepare" }).catch(() => {}); // else it loads after the first sentence
+    return here;
+  },
+  write: async (recording) => (await api("POST", "/api/dictation/audio", recording)).text,
+  send: (text) => sendText(text),
+  read: (item) => reader.read(item.answer, item.id),
+  stopReading: () => reader.stop(),
+  running: () => isRunning(currentView()),
+  report: (text) => notice(text),
+  tell: (text) => { $("chips-status").textContent = text; },
 });
 
 const handlers = {
@@ -272,6 +293,7 @@ async function select(id) {
   closeStream();
   closeMenu();
   const selection = state.selection;
+  talk.end();
   reader.stop();
   state.currentId = id;
   if (!state.views.has(id)) state.views.set(id, Object.assign(emptyView(), { id }));
@@ -307,7 +329,19 @@ function onFrame(id, frame) {
     refreshFacts(id);
     loadSessions().catch(report);
   }
-  if (id === state.currentId) scheduleRender();
+  if (id !== state.currentId) return;
+  scheduleRender();
+  tellTalk(view, record.type);
+}
+
+function tellTalk(view, type) {
+  if (isRunning(view)) {
+    talk.began();
+    talk.asks(pendingApprovals(view).length > 0);
+  } else if (type === "turn.end") {
+    const end = visibleItems(view).findLast((item) => item.kind === "end");
+    talk.over(end?.status, end);
+  }
 }
 
 async function refreshFacts(id) {
@@ -328,21 +362,23 @@ function addFiles(files) {
   attachments.add(files).catch(report);
 }
 
+// Resolves true once the server took the message.
 function sendText(text, files = []) {
   const id = state.currentId;
-  if (!id) return;
+  if (!id) return Promise.resolve(false);
   if (text.startsWith("/")) {
     notice("Slash commands work in the terminal (sophon-cli chat), not here yet.");
-    return;
+    return Promise.resolve(false);
   }
   $("notice").hidden = true;
-  api("POST", `/api/sessions/${encodeURIComponent(id)}/messages`, files.length ? { text, files } : { text })
+  return api("POST", `/api/sessions/${encodeURIComponent(id)}/messages`, files.length ? { text, files } : { text })
     .then(() => {
       attachments.sent(id, files);
       if ($("message").value.trim() === text) $("message").value = "";
       $("message").dispatchEvent(new Event("input")); // for its height, and the @names start afresh
       $("message").focus();
       $("transcript").scrollTop = $("transcript").scrollHeight;
+      return true;
     })
     .catch((error) => {
       if (error instanceof ApiError && error.status === 409) {
@@ -351,6 +387,7 @@ function sendText(text, files = []) {
         if (error instanceof ApiError && error.status === 410) attachments.lost(id, files);
         report(error);
       }
+      return false;
     });
 }
 
@@ -465,7 +502,7 @@ function onKey(event) {
   if (event.key === "Escape") {
     if (event.repeat) return; // held down since it closed a dialog
     // Wherever the focus is: Safari's engine gives none to a button that is clicked.
-    if (reader.stop() || dictation.drop()) {
+    if (reader.stop() || dictation.drop() || talk.escape()) {
       event.preventDefault();
     } else if (state.mode === "map" && event.target !== $("message") && map.leave()) {
       event.preventDefault(); // it must not also stop the running turn

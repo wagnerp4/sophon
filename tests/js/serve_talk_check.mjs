@@ -1,0 +1,204 @@
+// Checks the conversation: when speech begins and ends, and the round of listening, sending,
+// waiting and reading.
+import assert from "node:assert/strict";
+import { fakePage, settle } from "./fake_page.mjs";
+
+const { node } = fakePage();
+const { createEar, createTalk, openMicrophone } = await import("../../src/cli/serve/static/js/talk.js");
+
+// ---- The ear: steps of 50 ms ----
+const talking = (i) => (i % 8 === 7 ? 0.004 : 0.1); // words have gaps, a fan has none
+function listenTo(...parts) {
+  const ear = createEar();
+  const said = [];
+  for (const [loudness, seconds] of parts) {
+    for (let i = 0; i < seconds * 20; i += 1) {
+      const word = ear.hear(typeof loudness === "function" ? loudness(i) : loudness, 50);
+      if (said.at(-1) !== word) said.push(word);
+    }
+  }
+  return said;
+}
+assert.deepEqual(listenTo([0.002, 1], [talking, 2], [0.002, 3]), ["quiet", "speaking", "done", "quiet"]);
+assert.deepEqual(listenTo([0.002, 1], [talking, 1], [0.002, 1], [talking, 1], [0.002, 1]), ["quiet", "speaking"], "a breath does not end it");
+assert.deepEqual(listenTo([0.002, 1], [0.2, 0.1], [0.002, 2]), ["quiet", "speaking", "noise", "quiet"], "a door");
+assert.deepEqual(listenTo([0.002, 119]), ["quiet"]);
+assert.deepEqual(listenTo([0.002, 120]), ["quiet", "nobody"]);
+assert.deepEqual(listenTo([(i) => (i % 200 === 0 ? 0.2 : 0.002), 125]).at(-1), "nobody", "a clicking room is empty too");
+assert.equal(listenTo([0.002, 100], [talking, 2], [0.002, 100]).includes("nobody"), false, "the two minutes start again");
+assert.deepEqual(listenTo([talking, 296]).slice(0, 2), ["speaking", "done"], "never longer than the server takes");
+assert.deepEqual(listenTo([0.02, 30]), ["quiet"], "a fan");
+assert.deepEqual(listenTo([0.002, 5], [0.05, 30]).slice(-1), ["quiet"], "a fan that is switched on");
+assert.deepEqual(listenTo([0.02, 30], [(i) => (i % 8 === 7 ? 0.022 : 0.12), 2], [0.02, 3]).slice(-2), ["done", "quiet"], "a loud room is not speech");
+const word = listenTo([0.002, 1], [(i) => (i % 5 === 4 ? 0.005 : 0.05), 60], [0.002, 2]);
+assert.deepEqual(word, ["quiet", "speaking", "done", "quiet"], "a long talk stays one");
+
+// ---- The conversation ----
+const button = Object.assign(node("button"), { classList: { on: new Set(), toggle(name, on) { on ? this.on.add(name) : this.on.delete(name); } } });
+const label = node("span");
+const log = [];
+let isReady = true;
+let running = false;
+let words = "hello";
+let sent = true;
+let events = null;
+let endReading = null;
+let fail = null;
+const microphone = { listen: () => log.push("listen"), rest: () => log.push("rest"), close: () => log.push("close") };
+const talk = createTalk({
+  button, label,
+  ready: async () => isReady,
+  write: async (sound) => { log.push(`write ${sound}`); if (words instanceof Error) throw words; return words; },
+  send: async (text) => { log.push(`send ${text}`); return sent; },
+  read: (item) => new Promise((resolve) => { log.push(`read ${item.answer}`); endReading = resolve; }),
+  stopReading: () => { log.push("quiet"); endReading?.(false); },
+  running: () => running,
+  report: (text) => log.push(`! ${text}`),
+  tell: () => {},
+  sound: async (recording) => `sound of ${recording}`,
+  open: async (given) => { if (fail) throw fail; events = given; return microphone; },
+});
+const rest = async () => { for (let i = 0; i < 8; i += 1) await settle(); };
+const press = async () => { button["on click"](); await rest(); };
+const took = () => log.splice(0);
+
+assert.equal(talk.escape(), false, "Esc has another meaning then");
+talk.began();
+await talk.over("completed", { answer: "x" });
+assert.deepEqual([took(), label.hidden, button.attributes["aria-pressed"]], [[], true, "false"]);
+
+await press();
+assert.deepEqual([took(), label.textContent, label.hidden, button.classList.on.has("on"), button.title], [["listen"], "Listening", false, true, "End the conversation"]);
+events.heard("one");
+await rest();
+assert.deepEqual([took(), label.textContent], [["write sound of one", "send hello"], "Sophon works"]);
+talk.began();
+talk.asks(true);
+assert.equal(label.textContent, "Answer on the screen");
+talk.asks(false);
+assert.equal(label.textContent, "Sophon works");
+talk.over("completed", { answer: "Hi." });
+await rest();
+assert.deepEqual([took(), label.textContent], [["read Hi."], "Reading aloud"], "it does not hear itself");
+endReading(true);
+await rest();
+assert.deepEqual([took(), label.textContent], [["listen"], "Listening"]);
+
+// Nothing was understood, a typed message, a stopped turn, an empty reply: it listens again.
+words = "";
+events.heard("two");
+await rest();
+assert.deepEqual(took(), ["write sound of two", "listen"]);
+talk.began();
+assert.deepEqual([took(), label.textContent], [["rest"], "Sophon works"]);
+await talk.over("interrupted", { answer: "half" });
+assert.deepEqual(took(), ["listen"]);
+talk.began();
+await talk.over("completed", { answer: "" });
+assert.deepEqual(took(), ["rest", "listen"]);
+
+// Esc stops the reading first, then the conversation.
+talk.began();
+talk.over("completed", { answer: "Long." });
+assert.equal(talk.escape(), true);
+await rest();
+assert.deepEqual([took(), label.textContent], [["rest", "read Long.", "quiet", "listen"], "Listening"]);
+assert.equal(talk.escape(), true);
+assert.deepEqual([took(), label.hidden], [["close"], true]);
+
+// The button ends it too, also while it is read. What comes late is not sent.
+await press();
+talk.began();
+talk.over("completed", { answer: "Long." });
+await press();
+assert.deepEqual([took(), label.hidden], [["listen", "rest", "read Long.", "close", "quiet"], true]);
+words = "late";
+await press();
+events.heard("three");
+await press();
+assert.deepEqual([took(), label.hidden], [["listen", "close", "write sound of three"], true]);
+
+// Whatever goes wrong switches the microphone off.
+for (const [go, said] of [
+  [async () => { sent = false; events.heard("four"); }, ["write sound of four", "send late", "close"]],
+  [async () => { words = new Error("broken"); events.heard("five"); }, ["write sound of five", "close", "! broken"]],
+  [async () => { talk.began(); await talk.over("error", { answer: "" }); }, ["rest", "close"]],
+  [async () => events.nobody(), ["close", "! The conversation ended because nobody spoke for 2 minutes."]],
+  [async () => events.lost(), ["close", "! The microphone is gone."]],
+]) {
+  await press();
+  took();
+  await go();
+  await rest();
+  assert.deepEqual([took(), label.hidden], [said, true]);
+}
+fail = Object.assign(new Error("no"), { name: "NotAllowedError" });
+await press();
+assert.match(took()[0], /may not use the microphone/);
+fail = null;
+isReady = false;
+await press();
+assert.deepEqual([took(), label.hidden], [[], true], "the download comes first");
+isReady = true;
+button["on click"]();
+button["on click"]();
+await rest();
+assert.deepEqual([took(), label.hidden], [["close"], true], "ended before the microphone was open");
+running = true;
+await press();
+assert.deepEqual([took(), label.textContent], [[], "Sophon works"], "a running reply comes first");
+talk.end();
+
+// ---- The microphone, with a made-up browser ----
+const track = { enabled: true, stops: 0, stop() { this.stops += 1; } };
+Object.defineProperty(globalThis, "navigator", { value: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [track] }) } }, configurable: true });
+let loudness = 0;
+let closed = 0;
+globalThis.AudioContext = class {
+  createAnalyser() { return { fftSize: 4, getFloatTimeDomainData: (samples) => samples.fill(loudness) }; }
+  createMediaStreamSource() { return { connect() {} }; }
+  close() { closed += 1; }
+};
+let recorders = 0;
+globalThis.MediaRecorder = class {
+  constructor() { globalThis.lastRecorder = this; recorders += 1; this.name = `r${recorders}`; this.state = "inactive"; this.on = {}; }
+  addEventListener(type, run) { this.on[type] = run; }
+  start() { this.state = "recording"; }
+  stop() { if (this.state === "inactive") throw new Error("InvalidStateError"); this.state = "inactive"; queueMicrotask(() => { this.on.dataavailable({ data: this.name }); this.on.stop(); }); }
+};
+let step = null;
+const realNow = Date.now;
+let now = 1000;
+Date.now = () => now;
+globalThis.setInterval = (run) => { step = run; return 1; };
+globalThis.clearInterval = () => { step = null; };
+const got = [];
+let nobody = 0;
+const real = await openMicrophone({ heard: async (blob) => got.push(await blob.text()), nobody: () => { nobody += 1; }, lost() {} });
+const pass = async (level, seconds) => {
+  for (let i = 0; i < seconds * 20 && step; i += 1) {
+    loudness = typeof level === "function" ? level(i) : level;
+    now += 50;
+    step();
+  }
+  await rest();
+};
+real.listen();
+await pass(0.001, 16);
+assert.equal(recorders, 2, "silence is not kept");
+await pass(talking, 20);
+await pass(0.001, 2);
+assert.deepEqual([got, recorders, track.enabled, step], [["r2"], 2, false, null], "one recording, and the microphone is quiet");
+real.listen();
+assert.equal(track.enabled, true);
+await pass(talking, 0.1);
+await pass(0.001, 2);
+assert.deepEqual([got.length, recorders], [1, 4], "a door is thrown away");
+real.rest();
+await rest();
+assert.equal(got.length, 1);
+real.listen();
+lastRecorder.state = "inactive"; // the microphone was unplugged
+real.close();
+assert.deepEqual([track.stops, closed, nobody], [1, 1, 0]);
+Date.now = realNow;

@@ -193,24 +193,29 @@ export function createDictation({ button, time, dialog, field, ask, starting = (
     poll = setTimeout(() => ask("").then(follow, () => follow(model)), POLL_MS);
   }
 
+  // True when the speech model is here; else the dialog asks for the download.
+  async function ready() {
+    const model = await ask("");
+    if (model.state === "ready") return true;
+    draw(model);
+    dialog.showModal();
+    if (model.state === "loading") follow(model);
+    return false;
+  }
+
   async function press() {
     if (state === "recording") return stop();
     if (state === "failed") return write(unwritten);
     if (state !== "idle") return;
-    let model;
+    let here = false;
     show("asking");
     try {
-      model = await ask("");
+      here = await ready();
     } catch (error) {
       report(whyNot(error));
-      return;
-    } finally {
-      show("idle");
     }
-    if (model.state === "ready") return record();
-    draw(model);
-    dialog.showModal();
-    if (model.state === "loading") follow(model);
+    show("idle");
+    if (here) await record();
   }
 
   // Esc while recording, or after it could not be written down: true when it was for the recording.
@@ -229,5 +234,5 @@ export function createDictation({ button, time, dialog, field, ask, starting = (
 
   show("idle");
   button.addEventListener("click", press);
-  return { press, drop, recording: () => state === "recording" };
+  return { press, drop, ready, recording: () => state === "recording" };
 }
