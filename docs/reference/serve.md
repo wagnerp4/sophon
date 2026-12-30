@@ -169,7 +169,7 @@ The terminal has its own [press to talk](install.md#sst-press-to-talk).
 **Read aloud** below a finished reply reads it with a voice of this computer. Click again, press Esc, start to dictate, or open another chat to stop.
 
 - **Code is left out,** and so are the signs of the formatting. A long link is only named by its site.
-- **German and English** are told apart by their words. Any other text is read in the language of the browser.
+- **German and English** are told apart by their words. Any other text is read in the language that the browser is set to.
 - **Privacy.** Voices that work over the internet, such as Chrome's Google voices, are never used.
 - **Better voices** on a Mac: System Settings, Accessibility, Spoken Content (or Read & Speak), System voice. Sophon takes a premium or enhanced voice by itself once it is there.
 

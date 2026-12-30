@@ -35,8 +35,9 @@ let answer = async () => ({ text: "hello there" });
 const asked = [];
 const told = [];
 let changes = 0;
+let starts = 0;
 const ask = async (path, body) => { asked.push([path, body]); return path ? answer() : { ...model }; };
-const dictation = createDictation({ button, time, dialog, field, ask, changed: () => { changes += 1; }, report: (text) => told.push(text), tell: () => {}, sound: async (blob) => `sound of ${blob.size}` });
+const dictation = createDictation({ button, time, dialog, field, ask, starting: () => { starts += 1; }, changed: () => { changes += 1; }, report: (text) => told.push(text), tell: () => {}, sound: async (blob) => `sound of ${blob.size}` });
 const rest = async () => { for (let i = 0; i < 6; i += 1) await settle(); };
 const press = async () => { button["on click"](); await rest(); };
 const is = () => button.attributes["aria-label"];
@@ -53,6 +54,7 @@ await press();
 assert.deepEqual([field.value, is(), time.hidden, closed, changes, button.disabled], ["Say hello there", "Dictate", true, 1, 1, false]);
 assert.deepEqual(asked.at(-1), ["/audio", "sound of 3"]);
 
+assert.deepEqual([starts, dictation.recording()], [1, false]);
 const before = asked.length;
 await press();
 assert.equal(dictation.drop(), true);

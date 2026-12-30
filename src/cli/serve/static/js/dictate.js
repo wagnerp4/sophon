@@ -49,7 +49,7 @@ export function whyNot(error) {
 }
 
 // ask(path, body) talks to the server, field is the message box, changed() is told when its text did.
-export function createDictation({ button, time, dialog, field, ask, changed, report, tell, sound = plainSound }) {
+export function createDictation({ button, time, dialog, field, ask, starting = () => {}, changed, report, tell, sound = plainSound }) {
   let state = "idle"; // idle, asking, recording, writing, failed
   let unwritten = null; // a recording that could not be written down, for a second try
   let recorder = null;
@@ -81,6 +81,7 @@ export function createDictation({ button, time, dialog, field, ask, changed, rep
       return;
     }
     show("asking");
+    starting();
     let stream = null;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
@@ -228,5 +229,5 @@ export function createDictation({ button, time, dialog, field, ask, changed, rep
 
   show("idle");
   button.addEventListener("click", press);
-  return { press, drop };
+  return { press, drop, recording: () => state === "recording" };
 }

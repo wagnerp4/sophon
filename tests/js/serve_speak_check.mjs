@@ -10,6 +10,12 @@ const { renderTranscript } = await import("../../src/cli/serve/static/js/render.
 assert.deepEqual(pieces("# Trees\n\nThey are **tall** and `old`, see [this](https://a.example/x).\n\n```py\nprint(1)\n```\n\n- one\n- two\n\n| a | b |\n|---|---|\n| 1 |  |\n\n---\n"),
   ["Trees", "They are tall and old, see this.", "one", "two", "a, b", "1"]);
 assert.deepEqual(pieces("Look at https://www.example.org/a/b?c=1 now 🎉 ok_then"), ["Look at example.org now ok then"]);
+assert.deepEqual(pieces("See https://a.org/b. Then https://c.org/x, too."), ["See a.org. Then c.org, too."]);
+assert.deepEqual(pieces("请看https://a.cn/x。然后重启。"), ["请看a.cn。然后重启。"]);
+assert.deepEqual(pieces("If x < 5, use C# or 3 * 4 = 12."), ["If x < 5, use C# or 3 * 4 = 12."]);
+assert.deepEqual(pieces("**[this](https://a.example/x)** 👍🏽 🇩🇪 👩‍💻"), ["this"]);
+assert.deepEqual(pieces("> Quoted.\n>\n> ```py\n> secret()\n> ```"), ["Quoted."]);
+assert.equal(pieces(`${">".repeat(20_000)} deep`).length > 0, true);
 assert.deepEqual(pieces("```\nx\n```"), []);
 assert.deepEqual(pieces("🎉\n\n..."), []);
 assert.deepEqual(pieces("Das ist z. B. gut. Ja."), ["Das ist z. B. gut. Ja."], "no pause at an abbreviation");
@@ -22,7 +28,7 @@ for (const text of ["word ".repeat(200), "x".repeat(1000), "a, ".repeat(400), "S
 assert.equal(languageOf("Der Baum ist hoch und die Blätter sind grün.", "en-US"), "de");
 assert.equal(languageOf("The tree is tall and the leaves are green.", "de-DE"), "en");
 assert.equal(languageOf("Python 3.12", "de-DE"), "de");
-assert.equal(languageOf("Bonjour", "fr"), "fr");
+for (const [text, code] of [["On a trouvé un bon restaurant", "fr"], ["Voy a la casa, es de mi padre", "es"], ["Dit is een test in het huis", "nl"]]) assert.equal(languageOf(text, code), code);
 
 const voice = (name, lang, more = {}) => ({ name, lang, voiceURI: name, localService: true, default: false, ...more });
 const samantha = voice("Samantha", "en-US", { default: true });
@@ -43,9 +49,10 @@ globalThis.SpeechSynthesisUtterance = class {
 const spoken = [];
 let list = all;
 let stops = 0;
-const speech = { getVoices: () => list, speak: (piece) => spoken.push(piece), cancel() { stops += 1; }, addEventListener(type, run) { this.came = run; } };
+let may = true;
+const speech = { getVoices: () => list, speak: (piece) => spoken.push(piece), cancel() { stops += 1; spoken.at(-1)?.on.error(); /* as Safari's engine does */ }, addEventListener(type, run) { this.came = run; } };
 const told = [];
-const reader = createReader({ report: (text) => told.push(text), speech, language: "en-US" });
+const reader = createReader({ report: (text) => told.push(text), allowed: () => may, speech, language: "en-US" });
 const press = async (node) => { node["on click"](); await settle(); };
 
 assert.equal(reader.stop(), false, "Esc has another meaning then");
@@ -81,6 +88,12 @@ assert.deepEqual([again.textContent, spoken.length, stops], ["Read aloud", 4, 3]
 await press(again);
 spoken.at(-1).on.error();
 assert.deepEqual([again.textContent, told.pop()], ["Read aloud", "Reading aloud did not work."]);
+
+may = false;
+const before = spoken.length;
+await press(again);
+assert.deepEqual([again.textContent, spoken.length], ["Read aloud", before], "not while the microphone is on");
+may = true;
 
 const reading = reader.read("One is here.\n\nTwo is here.", 3);
 await settle();

@@ -93,16 +93,22 @@ const attachments = createAttachments({
   field: $("message"),
 });
 
-const reader = createReader({ report: (text) => notice(text) });
+const reader = createReader({
+  report: (text) => notice(text),
+  allowed: () => {
+    if (dictation.recording()) notice("Finish the recording first: the microphone would hear the voice.");
+    return !dictation.recording();
+  },
+});
 addEventListener("pagehide", () => reader.stop()); // else the browser reads on without a page
 
 const dictation = createDictation({
   button: $("dictate"), time: $("dictate-time"), dialog: $("speech"), field: $("message"),
   ask: (path, body) => api(body === undefined ? "GET" : "POST", `/api/dictation${path}`, body),
+  starting: () => reader.stop(), // the microphone would hear it
   changed: () => $("message").dispatchEvent(new Event("input")),
   report: (text) => notice(text),
   tell: (text) => {
-    reader.stop(); // the microphone would hear it
     $("notice").hidden = true; // what was wrong with the last recording
     $("chips-status").textContent = text;
   },
@@ -459,7 +465,7 @@ function onKey(event) {
   if (event.key === "Escape") {
     if (event.repeat) return; // held down since it closed a dialog
     // Wherever the focus is: Safari's engine gives none to a button that is clicked.
-    if (dictation.drop() || reader.stop()) {
+    if (reader.stop() || dictation.drop()) {
       event.preventDefault();
     } else if (state.mode === "map" && event.target !== $("message") && map.leave()) {
       event.preventDefault(); // it must not also stop the running turn

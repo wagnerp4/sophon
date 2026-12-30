@@ -7,34 +7,47 @@ import { el } from "./render.js";
 const MAX_PIECE = 220; // Chrome goes silent in the middle of long pieces
 const PAUSE_MS = 150; // right after a stop, Safari's engine sometimes swallows the next piece
 const VOICES_MS = 1500; // Chrome lists its voices only after the first question
+// Words that are common in one of the two and are no words of the neighbours: "is" and "in" are Dutch too.
 const COMMON = {
-  de: "der die das und ist nicht ein eine ich du wir sie es mit für auf von zu den dem auch wie kann wird sind im oder wenn nur noch hier",
-  en: "the and is not a an i you we they it with for on of to that this also how can will are in or if only here be have",
+  de: "der das und ist nicht ein eine ich wir sie mit für auf von dem auch wie kann wird sind im oder wenn nur noch hier ja nein bitte",
+  en: "the and not you they it with that this also how can are if only here have your what there from yes please done",
 };
 const NAMES = { de: "German", en: "English" };
 // Jokes and robots among the Mac's voices.
 const ODD = /^(albert|bad news|bahh|bells|boing|bubbles|cellos|deranged|fred|good news|hysterical|jester|junior|kathy|organ|princess|ralph|superstar|trinoids|whisper|wobble|zarvox)\b|eloquence|^(eddy|flo|grandma|grandpa|reed|rocko|sandy|shelley)\b/i;
 
+function plain(text) {
+  const inner = (piece) => (["bold", "italic"].includes(piece.type) && piece.text !== text ? plain(piece.text) : piece.text);
+  return parseInline(text).map(inner).join("");
+}
+
+function siteOf(url) {
+  const end = /[.,;:!?'"*_]*$/.exec(url)[0]; // belongs to the sentence
+  return url.slice(0, url.length - end.length).replace(/^https?:\/\/(?:www\.)?/, "").split(/[/?#]/)[0] + end;
+}
+
 function said(text) {
-  return parseInline(text)
-    .map((piece) => piece.text)
-    .join("")
-    .replace(/https?:\/\/(?:www\.)?([^\s/?#)]+)\S*/g, "$1")
-    .replace(/[*_~`#|<>]+/g, " ")
-    .replace(/\p{Extended_Pictographic}\uFE0F?/gu, " ")
+  return plain(text)
+    .replace(/https?:\/\/[^\s<>()（）。，、；：！？]+/g, siteOf)
+    .replace(/\*\*|~~|`/g, "")
+    .replace(/(?<=[\p{L}\p{N}])_+(?=[\p{L}\p{N}])/gu, " ")
+    .replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\u200D\uFE0F]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
 
+function textsOf(text, depth = 0) {
+  return parseBlocks(text).flatMap((block) => {
+    if (block.type === "list") return block.items.map((item) => item.text);
+    if (block.type === "table") return [block.head, ...block.rows].map((row) => row.filter(Boolean).join(", "));
+    if (block.type === "quote" && depth < 5) return textsOf(block.text, depth + 1);
+    return ["paragraph", "quote", "heading"].includes(block.type) ? [block.text] : [];
+  });
+}
+
 // What is read of a reply, in pieces: sentences, list items, rows. Code is left out.
 export function pieces(text) {
-  const parts = [];
-  for (const block of parseBlocks(text)) {
-    if (block.type === "list") parts.push(...block.items.map((item) => item.text));
-    else if (block.type === "table") parts.push(...[block.head, ...block.rows].map((row) => row.filter(Boolean).join(", ")));
-    else if (block.type === "paragraph" || block.type === "quote" || block.type === "heading") parts.push(block.text);
-  }
-  return parts.flatMap((part) => cut(said(part))).filter((part) => /[\p{L}\p{N}]/u.test(part));
+  return textsOf(text).flatMap((part) => cut(said(part))).filter((part) => /[\p{L}\p{N}]/u.test(part));
 }
 
 function cut(text) {
@@ -62,7 +75,7 @@ export function languageOf(text, fallback = "en") {
     const common = new Set(COMMON[code].split(" "));
     return words.filter((word) => common.has(word)).length;
   };
-  const [de, en] = [count("de") + (/[äöüß]/i.test(text) ? 1 : 0), count("en")];
+  const [de, en] = [count("de") + (text.includes("ß") ? 1 : 0), count("en")];
   if (de === en) return fallback.toLowerCase().split("-")[0];
   return de > en ? "de" : "en";
 }
@@ -88,10 +101,11 @@ function tag(voice) {
 }
 
 // One reader for the page: a second reply takes the place of the first.
-export function createReader({ report, speech = globalThis.speechSynthesis, language = navigator.language || "en" }) {
+export function createReader({ report, allowed = () => true, speech = globalThis.speechSynthesis, language = navigator.language || "en" }) {
   let run = 0; // answers of an older one are ignored
   let reading = null; // the key of the reply that is read
   let shown = null; // its button
+  let settle = null; // answers the read() that is under way
   let kept = []; // Safari's engine forgets a piece nobody holds, and then never says that it ended
 
   function draw(node, on) {
@@ -103,6 +117,8 @@ export function createReader({ report, speech = globalThis.speechSynthesis, lang
     run += 1;
     reading = null;
     kept = [];
+    settle?.(false); // Safari's engine reports the stop before cancel() returns, others later or never
+    settle = null;
     speech.cancel();
     if (shown) draw(shown, false);
     shown = null;
@@ -144,14 +160,15 @@ export function createReader({ report, speech = globalThis.speechSynthesis, lang
       return false;
     }
     return new Promise((resolve) => {
+      settle = resolve;
       kept = parts.map((part, i) => {
         const piece = new SpeechSynthesisUtterance(part);
         piece.voice = voice;
         piece.lang = voice.lang;
         const over = (done) => {
-          if (mine !== run) return resolve(false);
-          stop();
+          if (mine !== run) return;
           resolve(done);
+          stop();
         };
         if (i === parts.length - 1) piece.addEventListener("end", () => over(true));
         piece.addEventListener("error", () => {
@@ -172,7 +189,7 @@ export function createReader({ report, speech = globalThis.speechSynthesis, lang
     if (reading === key) shown = node;
     node.addEventListener("click", () => {
       if (reading === key) stop();
-      else read(text, key, node);
+      else if (allowed()) read(text, key, node);
     });
     return node;
   }
