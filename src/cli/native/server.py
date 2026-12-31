@@ -60,6 +60,7 @@ def start_server(
     *,
     approval_timeout_s: float,
     on_quit: Callable[[], None],
+    on_attention: Callable[[int, bool], None] | None = None,
     chats: ChatFolder | None = None,
     projects: ProjectSwitch | None = None,
     settings: AppSettings | None = None,
@@ -73,6 +74,7 @@ def start_server(
         port=server.port,
         store=store,
         on_quit=on_quit,
+        on_attention=on_attention,
         projects=projects,
         settings=settings,
     )

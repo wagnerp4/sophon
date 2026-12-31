@@ -15,6 +15,7 @@ import { createTalk } from "./talk.js";
 import { createMap } from "./map.js";
 import { createMentions } from "./mentions.js";
 import { createSettings, sends } from "./settings.js";
+import { createTeller, permission } from "./tell.js";
 import { el, renderTerminal, renderTranscript, showQuestion, tickTimers } from "./render.js";
 
 const $ = (id) => document.getElementById(id);
@@ -23,6 +24,8 @@ const RENDER_BATCH_MS = 16;
 const TITLE_CHARS = 80;
 const STRAY_KEY_MS = 600;
 const ON_MAC = /Mac/.test(navigator.platform);
+// The native window (sophon-cli app) loads the same page with ?shell=app.
+const IN_APP = new URLSearchParams(location.search).get("shell") === "app";
 
 const state = {
   sessions: [],
@@ -38,6 +41,7 @@ const state = {
   cardFocusedAt: 0,
   send: "enter", // or "command"
   posting: new Set(), // chats whose message is on its way to the server
+  tell: true, // when a reply is ready and another window is in front
   rulesLater: new Set(), // projects whose AGENTS.md question was put off in this window
 };
 
@@ -82,7 +86,15 @@ const settings = createSettings({
   save: (kind, name, value) => api("POST", "/api/settings", { kind, name, value }),
   changed: applySettings,
   report: (text) => notice(text),
+  inApp: IN_APP,
 });
+
+const teller = createTeller({
+  away: () => state.tell && !document.hasFocus(),
+  holds: (id) => queue.waits(id), // the next message goes by itself
+  show: showNews,
+});
+addEventListener("focus", () => teller.back());
 
 const attachments = createAttachments({
   box: $("chips"),
@@ -206,8 +218,7 @@ function start() {
     $("send").disabled = true;
     return;
   }
-  // The native window (sophon-cli app) loads the same page with ?shell=app.
-  if (new URLSearchParams(location.search).get("shell") === "app") {
+  if (IN_APP) {
     document.body.classList.add("native");
     document.body.classList.toggle("mac", ON_MAC);
     $("project-card").disabled = false; // a browser page stays in the project that serve started in
@@ -287,8 +298,20 @@ function start() {
 
 function applySettings(data) {
   state.send = data.send;
+  state.tell = data.tell;
   $("send").title = `Send (${data.send === "command" ? (ON_MAC ? "⌘Enter" : "Ctrl+Enter") : "Enter"})`;
   $("message").title = `${data.send === "command" ? `${ON_MAC ? "⌘Enter" : "Ctrl+Enter"} sends, Enter` : "Enter sends, Shift+Enter"} starts a new line, Esc stops`;
+}
+
+// The app's window has the system do it: its icon asks for attention. A browser shows a message
+// when the user allowed that, and the title of the page says it in any case.
+function showNews(count, text) {
+  document.title = count ? `(${count}) Sophon` : "Sophon";
+  if (IN_APP) api("POST", "/api/app/attention", { count, news: Boolean(text) }).catch(() => {}); // only a hint
+  else if (text && permission() === "granted") {
+    const message = new Notification("Sophon", { body: text, tag: "sophon" });
+    message.addEventListener("click", () => { focus(); message.close(); });
+  }
 }
 
 // ---- Chats ----
@@ -296,6 +319,7 @@ function applySettings(data) {
 async function loadSessions() {
   const data = await api("GET", "/api/sessions");
   state.sessions = data.sessions;
+  teller.seen(state.sessions);
   queue.all().forEach((id) => queue.next(id));
   talk.polled(state.sessions.some((session) => session.id === state.currentId && session.running));
   renderList();
@@ -378,7 +402,10 @@ function onFrame(id, frame) {
   const record = frame.data;
   const before = view.seq;
   applyRecord(view, record);
-  if (record.type === "approval.request") state.focusRequest = String(record.data.request_id);
+  if (record.type === "approval.request") {
+    state.focusRequest = String(record.data.request_id);
+    if (!document.hasFocus()) loadSessions().catch(() => {}); // or the user hears of it late; the list is read again soon
+  }
   if (record.type === "turn.end") {
     if (id === state.currentId) $("notice").hidden = true;
     const session = state.sessions.find((entry) => entry.id === id);

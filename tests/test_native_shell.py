@@ -313,6 +313,29 @@ class QuitAndMissingShellTests(unittest.TestCase):
         closer.request_close()
         self.assertTrue(window.destroyed)
 
+    def test_the_icon_asks_for_attention(self) -> None:
+        closer = shell.WindowCloser()
+        closer.ask_for_attention(1, True)  # no window yet
+        closer.window = FakeWindow("Sophon")
+        macos = mock.Mock()
+        with (
+            mock.patch.object(shell.sys, "platform", "darwin"),
+            mock.patch.object(shell, "_macos", return_value=macos),
+        ):
+            closer.ask_for_attention(2, True)
+            closer.ask_for_attention(0, False)
+        self.assertEqual(
+            macos.show_at_dock.call_args_list, [mock.call(2, True), mock.call(0, False)]
+        )
+        with (
+            mock.patch.object(shell.sys, "platform", "linux"),
+            mock.patch.object(shell.subprocess, "run", side_effect=FileNotFoundError) as run,
+        ):
+            closer.ask_for_attention(0, False)
+            run.assert_not_called()
+            closer.ask_for_attention(1, True)
+            run.assert_called_once()
+
     def test_a_missing_webview_names_the_install_command(self) -> None:
         with (
             mock.patch.object(shell, "name_macos_app"),

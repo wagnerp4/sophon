@@ -37,12 +37,14 @@ def _headers(**extra: str) -> dict[str, str]:
 class QuitRouteTests(unittest.TestCase):
     def setUp(self) -> None:
         self.quits: list[int] = []
+        self.shown: list[tuple[int, bool]] = []
         self.store = SessionStore(ScriptedEngine, approval_timeout_s=5.0)
         self.app = ServeApp(
             token=TOKEN,
             port=PORT,
             store=self.store,
             on_quit=lambda: self.quits.append(1),
+            on_attention=lambda *what: self.shown.append(what),
         )
 
     def tearDown(self) -> None:
@@ -57,6 +59,26 @@ class QuitRouteTests(unittest.TestCase):
         reply = self._post()
         self.assertEqual(reply.status, 200)
         self.assertEqual(self.quits, [1])
+
+    def attention(self, body: bytes, **more: str) -> int:
+        headers = _headers(**{"Content-Length": str(len(body)), **more})
+        try:
+            return self.app.handle(
+                "POST", "/api/app/attention", {}, headers, io.BytesIO(body)
+            ).status
+        except RequestRefused as refused:
+            return refused.status
+
+    def test_the_page_can_ask_for_attention(self) -> None:
+        self.assertEqual(self.attention(b'{"count": 2, "news": true}'), 200)
+        self.assertEqual(self.shown, [(2, True)])
+        for wrong in ("{}", '{"count": -1, "news": true}', '{"count": true, "news": true}', '{"count": 1000, "news": true}', '{"count": "1", "news": true}', '{"count": 1, "news": 1}'):  # fmt: skip
+            self.assertEqual(self.attention(wrong.encode()), 400, wrong)
+        good = b'{"count": 1, "news": true}'
+        self.assertEqual(self.attention(good, Origin="https://evil.example"), 403)
+        self.app.on_attention = None  # a browser
+        self.assertEqual(self.attention(good), 404)
+        self.assertEqual(self.shown, [(2, True)])
 
     def test_without_the_token_nothing_happens(self) -> None:
         with self.assertRaises(RequestRefused) as refused:

@@ -69,6 +69,11 @@ class AppSettingsTests(_Fixture):
         self.assertEqual(
             self.settings.data()["send"], "command", "one change keeps the others"
         )
+        self.assertTrue(self.settings.data()["tell"], "on until the user says no")
+        self.settings.change("tell", "tell", False)
+        self.assertFalse(AppSettings(self.path).data()["tell"])
+        with self.assertRaises(ChangeRefused):
+            self.settings.change("tell", "tell", "no")
         self.assertTrue(shell_tools_enabled())
         self.assertTrue(self.tool("shell")["on"])
         os.environ["SOPHON_SHELL_TOOLS"] = "0"  # what .env says at the next start

@@ -138,7 +138,7 @@ class AppSettings:
             RuntimeError,
             ValueError,
         ):  # Runtime: too deep, or a ring of links
-            return {"tools": {}, "send": SEND_KEYS[0]}
+            return {"tools": {}, "send": SEND_KEYS[0], "tell": True}
         value = value if isinstance(value, dict) else {}
         tools, send = value.get("tools"), value.get("send")
         tools = tools if isinstance(tools, dict) else {}
@@ -148,6 +148,7 @@ class AppSettings:
                 k: v for k, v in tools.items() if k in known and isinstance(v, bool)
             },
             "send": send if send in SEND_KEYS else SEND_KEYS[0],
+            "tell": value.get("tell") is not False,
         }
 
     def start(self, *writable: Path | None) -> None:
@@ -180,6 +181,7 @@ class AppSettings:
         kept, instructions = self._read(), kept_instructions()
         return {
             "send": kept["send"],
+            "tell": kept["tell"],
             "tools": [
                 {
                     "id": group.id,
@@ -210,6 +212,9 @@ class AppSettings:
                     return self._switch(name, value)
                 if kind == "send" and value in SEND_KEYS:
                     self._keep(send=value)
+                    return ""
+                if kind == "tell" and isinstance(value, bool):
+                    self._keep(tell=value)
                     return ""
                 if kind == "instructions" and isinstance(value, dict):
                     return _keep_instructions(value)

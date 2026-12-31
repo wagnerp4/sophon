@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import subprocess
 import sys
 import threading
 import webbrowser
@@ -65,7 +66,7 @@ def name_macos_app() -> None:
 
 
 class WindowCloser:
-    """Closes the app window on request from the page. Set once the window exists."""
+    """Does what the page asks of the app window. Set once the window exists."""
 
     def __init__(self) -> None:
         self.window: Any = None
@@ -74,6 +75,47 @@ class WindowCloser:
         """Ask the window to close (Ctrl+Q off macOS). Safe to call from the server thread."""
         if self.window is not None:
             self.window.destroy()
+
+    def ask_for_attention(self, count: int, news: bool) -> None:
+        """Show at the app's icon that count chats want the user; news: one more than before.
+        Safe to call from the server thread. It is a hint, so a system without it is no error."""
+        if self.window is None:
+            return
+        if sys.platform == "darwin":
+            _macos().show_at_dock(count, news)
+        elif news and sys.platform == "win32":
+            _flash(self.window)
+        elif news:
+            _send_message()
+
+
+def _flash(window: Any) -> None:
+    """Flash the taskbar entry until the window comes to the front."""
+    import ctypes
+    from ctypes import wintypes
+
+    class FlashInfo(ctypes.Structure):
+        _fields_ = (
+            ("cbSize", wintypes.UINT),
+            ("hwnd", wintypes.HWND),
+            ("dwFlags", wintypes.DWORD),
+            ("uCount", wintypes.UINT),
+            ("dwTimeout", wintypes.DWORD),
+        )
+
+    until_in_front = 0x3 | 0xC  # FLASHW_ALL and FLASHW_TIMERNOFG
+    handle = window.native.Handle.ToInt64()
+    info = FlashInfo(ctypes.sizeof(FlashInfo), handle, until_in_front, 0, 0)
+    ctypes.windll.user32.FlashWindowEx(ctypes.byref(info))
+
+
+def _send_message() -> None:
+    """A message of the Linux desktop, where its usual tool is installed."""
+    argv = ["notify-send", "--app-name=Sophon", "Sophon", "A chat is ready or needs your answer."]
+    try:
+        subprocess.run(argv, timeout=5, check=False, capture_output=True)
+    except (OSError, subprocess.SubprocessError):
+        log.info("notify-send does not work here, so no message was shown")
 
 
 WINDOWS_APP_ID = "dev.sophon.app"
