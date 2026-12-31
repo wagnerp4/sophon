@@ -26,11 +26,7 @@ class FileNames:
     def find(self, root: Path, part: str) -> list[str]:
         """The best names, seen from root, written as an @name takes them. Never raises."""
         part = part[:_MAX_QUERY_CHARS].replace("\\", "/").lower()
-        with self._lock:
-            if self._root != root or time.monotonic() - self._read_at > _KEEP_SECONDS:
-                self._names = [name for name in _listed(root) if _can_be_typed(name)]
-                self._root, self._read_at = root, time.monotonic()
-            names = self._names
+        names = [name for name in self._all(root) if _can_be_typed(name)]
         ranked = sorted(
             (rank, len(name), name)
             for name in names
@@ -43,6 +39,21 @@ class FileNames:
                 if len(found) == MAX_SUGGESTIONS:
                     break
         return found
+
+    def ending(self, root: Path, end: str) -> list[str]:
+        """The files whose path ends with these parts, such as "serve/app.py". Never raises."""
+        return [name for name in _ends_with(self._all(root), end) if _is_there(root, name)]
+
+    def _all(self, root: Path) -> list[str]:
+        with self._lock:
+            if self._root != root or time.monotonic() - self._read_at > _KEEP_SECONDS:
+                self._names = _listed(root)
+                self._root, self._read_at = root, time.monotonic()
+            return self._names
+
+
+def _ends_with(names: list[str], end: str) -> list[str]:
+    return [name for name in names if name == end or name.endswith(f"/{end}")]
 
 
 def _rank(name: str, part: str) -> int | None:

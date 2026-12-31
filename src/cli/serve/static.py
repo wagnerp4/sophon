@@ -24,6 +24,7 @@ _ASSETS: dict[str, tuple[str, str]] = {
     "/js/controls.js": ("js/controls.js", _JS),
     "/js/details.js": ("js/details.js", _JS),
     "/js/edit.js": ("js/edit.js", _JS),
+    "/js/file.js": ("js/file.js", _JS),
     "/js/find.js": ("js/find.js", _JS),
     "/js/impact.js": ("js/impact.js", _JS),
     "/js/folders.js": ("js/folders.js", _JS),

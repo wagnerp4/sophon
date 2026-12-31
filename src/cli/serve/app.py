@@ -8,6 +8,7 @@ list the engine offered; rule text, sandbox definitions and permission modes nev
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, BinaryIO, Protocol
@@ -17,6 +18,7 @@ from cli.serve.app_settings import AppSettings
 from cli.serve.attachments import MAX_FILE_BYTES, FileGone, FileRefused
 from cli.serve.controls import ChangeRefused
 from cli.serve.dictation import Dictation, shared_dictation
+from cli.serve.file_view import NoView
 from cli.serve.last_message import CannotRepeat
 from cli.serve.saved_chats import MAX_TITLE_CHARS, clean_title
 from cli.serve.security import (
@@ -355,6 +357,16 @@ class ServeApp:
             if method != "GET":
                 raise RequestRefused(405, "method not allowed")
             return json_reply(200, {"names": session.engine.file_names(query.get("part", [""])[0])})
+        if action == ["file"]:
+            if method != "GET":
+                raise RequestRefused(405, "method not allowed")
+            part = query.get("part", ["1"])[0]
+            if not re.fullmatch(r"[1-9][0-9]{0,8}", part):
+                raise RequestRefused(400, "part must be a number from 1 on")
+            try:
+                return json_reply(200, session.engine.view_file(query.get("path", [""])[0], int(part)))
+            except NoView as exc:
+                raise RequestRefused(400, str(exc)) from exc
         if action == ["map"]:
             if method != "GET":
                 raise RequestRefused(405, "method not allowed")

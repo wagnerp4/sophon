@@ -2,7 +2,7 @@
 
 import { shortTokens } from "./controls.js";
 import { plainText } from "./model.js";
-import { el } from "./render.js";
+import { el, fileButton } from "./render.js";
 
 export function renderDetails(view, facts) {
   renderContext(document.getElementById("context"), view.context, view.filled);
@@ -32,7 +32,13 @@ function renderContext(box, context, filled) {
 
 function renderChanges(list, files) {
   const paths = [...files.keys()];
-  list.replaceChildren(...(paths.length ? paths.map((path) => el("li", "", path)) : [el("li", "muted", "None yet.")]));
+  list.replaceChildren(...(paths.length ? paths.map(fileRow) : [el("li", "muted", "None yet.")]));
+}
+
+function fileRow(path) {
+  const row = el("li");
+  row.appendChild(fileButton(path, "file-name", { path }));
+  return row;
 }
 
 // completion.check carries counts, not a list: how many checks ran, and how the gate ended.

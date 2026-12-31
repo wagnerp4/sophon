@@ -9,6 +9,7 @@ import { accessLabel, accessRows, askCloud, closeMenu, contextLabel, contextRows
 import { createDictation } from "./dictate.js";
 import { renderDetails } from "./details.js";
 import { createEditor } from "./edit.js";
+import { createFileView } from "./file.js";
 import { createFind } from "./find.js";
 import { applyRecord, emptyView, pendingApprovals, persistAllowed } from "./model.js";
 import { createReview } from "./review.js";
@@ -213,6 +214,18 @@ const editor = createEditor({
   tell: (text) => { $("chips-status").textContent = text; },
 });
 
+const fileView = createFileView({
+  dialog: $("file"),
+  get: (path, part) => api("GET", `/api/sessions/${encodeURIComponent(state.currentId)}/file?path=${encodeURIComponent(path)}&part=${part}`),
+  mention: (path) => {
+    const message = $("message");
+    message.value = `${message.value}${/\S$/.test(message.value) ? " " : ""}${/\s/.test(path) ? `"${path}"` : `@${path}`} `; // an @name ends at a space
+    setMode("workspace");
+    message.dispatchEvent(new Event("input"));
+  },
+  report: (error) => report(error),
+});
+
 const commands = createCommands({
   own: [
     { name: "new", about: "Start a new chat", run: () => newChat() },
@@ -345,6 +358,12 @@ function start() {
   review.start();
   map.start();
   document.addEventListener("keydown", onKey);
+  document.addEventListener("click", (event) => {
+    const name = event.target.closest?.("[data-file]");
+    if (!name) return;
+    event.preventDefault(); // in the head of a tool's result it must not also open that
+    fileView.open(name.dataset.file, Number(name.dataset.line) || 0);
+  });
   loadSessions()
     .then(() => {
       // A reload goes on with the chat it left. A new window starts a new chat; the others are in the list.
@@ -673,7 +692,7 @@ function onKey(event) {
     }
     return;
   }
-  if ($("rules").open || $("cloud").open || $("speech").open) return; // Esc closes the dialog; it must not also stop the turn
+  if ($("rules").open || $("file").open || $("cloud").open || $("speech").open) return; // Esc closes the dialog; it must not also stop the turn
   const view = currentView();
   if (event.key === "Escape") {
     if (event.repeat) return; // held down since it closed a dialog
