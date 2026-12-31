@@ -6,7 +6,7 @@ import re
 import shlex
 from pathlib import Path
 
-from cli.file_kinds import document_kind, not_text
+from cli.file_kinds import SOURCE_KINDS, document_kind, not_text
 
 _TEXT_SUFFIXES = {
     ".c",
@@ -183,6 +183,8 @@ def build_message_with_attachments(
     *,
     max_chars: int = _MAX_ATTACH_CHARS,
 ) -> str:
+    from cli.code_assist import editor_tools_enabled
+
     remaining = [path for path in paths if path.exists()]
     if not remaining:
         return user_text
@@ -201,7 +203,9 @@ def build_message_with_attachments(
         if not path.is_file():
             sections.append(f"\n--- path: {path} (missing) ---")
             continue
-        if kind := document_kind(path):
+        kind = document_kind(path)
+        # Without the tool that reads them, the source of these is better than nothing.
+        if kind and (kind not in SOURCE_KINDS or editor_tools_enabled()):
             sections.append(f"\n--- file: {path} ({kind}, path only; editor_read reads its text) ---")
             continue
         if what := not_text(path):

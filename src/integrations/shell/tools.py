@@ -178,6 +178,8 @@ def _not_text(result: str, path: str) -> str:
     if result.startswith("%PDF-"):
         return f"a PDF, not text. {reader}"
     if result.startswith("PK\x03\x04"):
+        if path.lower().endswith(".epub"):
+            return f"an e-book, not text. {reader}"
         office = path.lower().endswith((".docx", ".xlsx", ".pptx", ".docm", ".xlsm", ".pptm"))
         return f"an Office file, not text. {reader}" if office else "a ZIP archive, not text"
     return "binary, not text" if "\0" in result[:8192] else ""
