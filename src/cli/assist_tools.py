@@ -17,7 +17,9 @@ from cli.code_assist import (
     unified_diff_text,
 )
 from cli.file_kinds import document_kind, not_text, read_document
+from cli.pdf_text import MAX_CHARS, page_number
 from cli.session_io import active_io
+from cli.text_parts import text_part
 
 EDITOR_READ = "editor_read"
 EDITOR_PROPOSE = "editor_propose_edit"
@@ -31,7 +33,7 @@ EDITOR_READ_TOOL: dict[str, Any] = {
         "name": EDITOR_READ,
         "description": (
             "Read a text file, a PDF, or a Word, Excel or PowerPoint file (.docx, .xlsx, .pptx). "
-            "Documents come back as their text, in parts when they are long. "
+            "Documents come back as their text. A long file comes in parts: ask for the next with page. "
             "A text file is read as the editor sees it: the open buffer when that "
             "file is open, then any pending proposal, then disk. Empty path reads the open file."
         ),
@@ -44,7 +46,7 @@ EDITOR_READ_TOOL: dict[str, Any] = {
                 },
                 "page": {
                     "type": "integer",
-                    "description": "For a long document: the page or part to start at. Default 1.",
+                    "description": "For a long file: the page or part to start at. Default 1.",
                 },
             },
             "additionalProperties": False,
@@ -231,12 +233,18 @@ def _execute_read(state: object, arguments: dict[str, Any]) -> str:
         if what := not_text(path):
             return f"error: {path} is {what}, so it cannot be read as text"
         text = current_file_text(state, path)
+        number = page_number(arguments.get("page"))
+        part = text_part(text, number, MAX_CHARS)
     except (OSError, ValueError) as exc:
         return f"error: {exc}"
     pending = ensure_assist(state).pending_edit(path)
-    origin = "pending proposal" if pending is not None else "editor/disk"
-    header = f"{path} ({origin}, {len(text)} chars)"
-    return truncate_text(header + "\n" + text)
+    about = f"{'pending proposal' if pending is not None else 'editor/disk'}, {len(text)} chars"
+    if number == 1 and not part.more:
+        return truncate_text(f"{path} ({about})\n{text}")
+    lines = f"lines {part.first_line} to {part.last_line} of {part.lines}"
+    after = f"(more follows: call editor_read again with page={number + 1})" if part.more else ""
+    body = part.text if part.text.endswith("\n") or not after else f"{part.text}\n"
+    return truncate_text(f"{path} ({about}, part {number}, {lines})\n{body}{after}")
 
 
 def _execute_propose(state: object, arguments: dict[str, Any]) -> str:

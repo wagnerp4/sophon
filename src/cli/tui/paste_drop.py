@@ -222,7 +222,7 @@ def build_message_with_attachments(
         if len(body) > budget:
             body = body[:budget]
             truncated = True
-        note = " truncated" if truncated else ""
+        note = " (truncated; editor_read reads the rest)" if truncated else ""
         sections.append(f"\n--- file: {path}{note} ---\n{body}\n--- end ---")
         budget -= len(body)
     return "\n".join(sections).strip()
