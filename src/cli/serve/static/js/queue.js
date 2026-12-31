@@ -72,7 +72,8 @@ export function createQueue({ box, chat, isBusy, post, stop, edit, leave, report
   function now(id) {
     const entry = waiting.get(id);
     if (!entry || entry.sending) return;
-    if (isBusy(id)) stop(id);
+    if (isBusy(id)) stop(id); // which says that the message is kept
+    tell("Your message is sent now.");
     [entry.held, entry.tries] = [false, 0];
     leave();
     draw();

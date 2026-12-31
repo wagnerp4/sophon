@@ -224,6 +224,7 @@ function start() {
     const files = attachments.ready();
     if (files === null) return notice("A file is still being added.");
     if (!text && !files.length) return;
+    if (state.posting.has(state.currentId)) return; // Enter was pressed twice
     if (state.mode === "map") setMode("workspace"); // the reply shows there
     if (isRunning(currentView()) || queue.waits(state.currentId)) sendLater(text, files);
     else sendText(text, files, sendLater);
@@ -439,7 +440,7 @@ function sendLater(text, files) {
 function sendText(text, files = [], busy = null) {
   const id = state.currentId;
   if (!id || isCommand(text)) return Promise.resolve(false);
-  if (state.posting.has(id)) return Promise.resolve(false); // Enter was pressed twice
+  if (state.posting.has(id)) return Promise.resolve(false);
   $("notice").hidden = true;
   state.posting.add(id);
   return postMessage(id, text, files)

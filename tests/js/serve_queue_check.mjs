@@ -119,7 +119,7 @@ busy.add("two");
 queue.add("two", "b", []);
 assert.equal(words()[0], "Next message", "more text means that it should go");
 press("Send now");
-assert.deepEqual([said.splice(0), sent, words()[0]], [["stop two"], [], "Next message"]);
+assert.deepEqual([said.splice(0), sent, words()[0], told.at(-1)], [["stop two"], [], "Next message", "Your message is sent now."]);
 busy.delete("two");
 await queue.next("two");
 assert.deepEqual(sent.splice(0), [["two", "a\n\nb", []]]);
