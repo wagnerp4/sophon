@@ -55,6 +55,7 @@ Some local models put a tool call in the reply text instead of the server's `too
 | VM sandbox | `shell_exec` inside a disposable QEMU Ubuntu VM | `/sandbox vm` or a `backend: vm` profile, `/vm status\|up\|down\|reset\|exec` |
 | Harness | Plan / chat / agent modes, allow/ask/deny rules | `/mode`, `/permissions`, `.sophon/harness.yaml` |
 | Agent rules | `AGENTS.md` compiled from an Obsidian rules vault (repo layer, then across-repo layer); `CLAUDE.md` imports it | `sophon-cli rules sync\|check\|list`, vault path `SOPHON_AGENT_VAULT` (default `~/Linux-PC/Agents`) |
+| Your own instructions | A text of yours that goes with every message in every chat (`~/.sophon/instructions.md`), in the terminal and in the app's settings | `/instructions`, `SOPHON_INSTRUCTIONS` |
 | Repo rules in chat | The current repo's `AGENTS.md` (and nested ones for the open editor file) is injected into each chat turn, capped by size, only after you trust the repo (`~/.sophon/trusted-rules.txt`; separate per OS user, so WSL ≠ Windows) | `/rules`, `/rules trust`, `/rules show`, `/rules off`, `SOPHON_RULES`, `SOPHON_RULES_CHARS` |
 
 Slash commands work in the terminal chat. The integrations have their own pages: [Obsidian](../integrations/obsidian/README.md), [Zotero](../integrations/zotero/README.md), [search](../integrations/search/README.md), [MCP](../integrations/mcp/README.md), [GitHub](../integrations/github/README.md).

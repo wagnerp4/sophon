@@ -24,6 +24,7 @@ def _conversation_text(state: _SessionState) -> str:
 def section_texts(state: _SessionState) -> dict[str, str]:
     """Text of each prompt section, as the next turn would send it (retrieval: last turn)."""
     from cli import chat
+    from cli.own_instructions import instructions_block
     from cli.rules_commands import build_rules_block
     from processing.text.context.builder import (
         render_memory_block,
@@ -42,6 +43,7 @@ def section_texts(state: _SessionState) -> dict[str, str]:
             part for part in (state.system_text, tool_hint) if part
         ),
         "tool schemas": json.dumps(tools, ensure_ascii=False) if tools else "",
+        "instructions": instructions_block(state) or "",
         "rules": build_rules_block(state) or "",
         "memory pack": render_memory_pack(memory_pack)
         or render_memory_block(memory_turns)

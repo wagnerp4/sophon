@@ -124,6 +124,7 @@ def build_messages_for_model(
     memory_pack: "MemoryPack | None" = None,
     skills_block: str | None = None,
     system_text: str | None = None,
+    instructions_block: str | None = None,
     rules_block: str | None = None,
     turn_context: str | None = None,
     stable_prefix: bool | None = None,
@@ -135,8 +136,9 @@ def build_messages_for_model(
     Compose the message list passed to generate_response for this turn only.
 
     The returned list is a fresh copy of base_messages. With the stable prefix (default), the
-    system text, rules and skills catalog come first, then the conversation, and every block that
-    changes per turn (memory, retrieval, turn_context) is placed in front of the last user message.
+    system text, the user's instructions, rules and skills catalog come first, then the
+    conversation, and every block that changes per turn (memory, retrieval, turn_context) is placed
+    in front of the last user message.
     The prefix then stays byte-identical across turns, so the runtime can reuse its KV cache.
     With stable_prefix=False (SOPHON_STABLE_PREFIX=0) those blocks are system messages between the
     rules and the conversation, as before.
@@ -147,6 +149,9 @@ def build_messages_for_model(
     injected: list[str] = []
     if system_text is not None and str(system_text).strip():
         out.append({"role": "system", "content": str(system_text).strip()})
+    if instructions_block:
+        out.append({"role": "system", "content": instructions_block})
+        injected.append("instructions")
     if rules_block and str(rules_block).strip():
         # sophon-004: repo AGENTS.md right after the system prompt; it changes rarely,
         # so a stable position helps prefix caching.

@@ -142,6 +142,21 @@ SOPHON_QUOTES_SYMBOLS=AAPL,MSFT,NVDA,GOOGL,AMZN,META,SPY,QQQ,IWM
 
 Restart the TUI after `.env` changes. From WSL, copy `.env` with `sophon-cli deploy-windows --skip-venv`, then `.\scripts\start-sophon-chat.ps1` on Windows. No need to reinstall autostart.
 
+### Your own instructions
+
+Text that Sophon should follow in every chat, such as "Answer in German" or "I use Python 3.12":
+
+```text
+/instructions set Answer in German, and keep it short.
+/instructions            show them, and where they are kept
+/instructions off        not in this chat (on: again)
+/instructions clear      remove them
+```
+
+They are kept in `~/.sophon/instructions.md`, a plain text file that you can also edit yourself, and in the app under **Settings**, **Instructions**. Up to 8,000 characters go with each message, before a project's `AGENTS.md`. `/tokens` shows what they cost. Subagents do not get them. A cloud model gets them as it gets your messages. `SOPHON_INSTRUCTIONS=0` switches them off for a run. A file that is not UTF-8 text or is a link is not used, and of a longer one only the start; `/instructions` and the settings say so and then leave the file alone.
+
+Because every later chat follows this file, the model may not change it. The editor tools refuse it, and what a command does to it is undone when the command ends, but not what a program does that keeps running after its command. Only change the file in an editor, or in a second Sophon, while no command runs: that would be undone too. When your home folder is the open project, the instructions are not used, and the chat says so.
+
 ### Troubleshooting: Windows Terminal 0x8007010b
 
 `error 2147942667 (0x8007010b)` / `Could not access starting directory` means the **sophon** profile `startingDirectory` no longer exists (the Windows leftover tree was removed). Recreate it from the WSL checkout:

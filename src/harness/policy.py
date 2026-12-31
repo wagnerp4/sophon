@@ -234,12 +234,18 @@ def project_policy_paths(project_root: Path) -> tuple[Path, ...]:
 
 
 def user_policy_paths() -> tuple[Path, ...]:
-    """User-level files the model must not write: hooks outside any repo, the rules trust list, and
-    the record of approved project hooks (hooks.approval). Empty when no home directory can be
+    """User-level files the model must not write: hooks outside any repo, the rules trust list, the
+    record of approved project hooks (hooks.approval), and the user's own instructions, which every
+    later chat follows. Empty when no home directory can be
     resolved: there is nothing at a home path to protect."""
     try:
         home_sophon = Path.home() / HARNESS_DIRNAME
-        return (home_sophon / HOOKS_FILE, trusted_rules_path(), home_sophon / APPROVALS_FILE)
+        return (
+            home_sophon / HOOKS_FILE,
+            trusted_rules_path(),
+            home_sophon / APPROVALS_FILE,
+            home_sophon / "instructions.md",
+        )
     except RuntimeError:
         return ()
 

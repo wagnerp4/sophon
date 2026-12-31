@@ -5,7 +5,7 @@ Seatbelt). `full` runs a command as the user with nothing in between, so no moun
 there. The guard reads the protected files before a model's shell command and writes back any that
 differ after it exits. It does not cover a process the command leaves running, and it does not run
 for the human's own shell (`!`). Sophon's own writes (option 2, /sandbox persist) happen outside a
-command, so they are never put back.
+command, so they are never put back; what the user can change at any time goes through user_write.
 """
 
 from __future__ import annotations
@@ -14,9 +14,12 @@ import logging
 import os
 import shutil
 import stat
-from collections.abc import Iterable
+import threading
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from weakref import WeakSet
 
 _log = logging.getLogger(__name__)
 
@@ -77,11 +80,32 @@ def _put_back(path: Path, before: _State) -> str:
         return f"{_display(path)}: {exc.strerror or type(exc).__name__}"
 
 
+_WRITING = threading.RLock()
+_guards: WeakSet[PolicyGuard] = WeakSet()
+
+
+@contextmanager
+def user_write(path: Path, data: bytes | None) -> Iterator[None]:
+    """Write a protected file for the user in this block, or remove it for None. A command that runs meanwhile, in any chat
+    of this process, does not make a guard put the old text back."""
+    with _WRITING:
+        yield
+        for guard in _guards:
+            guard.accept(path, _State(_ABSENT) if data is None else _State(_FILE, data))
+
+
 class PolicyGuard:
     """Snapshot of the protected files taken before one shell command."""
 
     def __init__(self, paths: Iterable[Path]) -> None:
-        self._before = tuple((Path(path), _state(Path(path))) for path in paths)
+        with _WRITING:
+            self._before = {Path(path): _state(Path(path)) for path in paths}
+            _guards.add(self)
+
+    def accept(self, path: Path, state: _State) -> None:
+        """This is what the file is to hold now."""
+        if path in self._before:
+            self._before[path] = state
 
     def revert_changes(self) -> str:
         """Put back every protected file that differs from the snapshot. "" when none changed.
@@ -89,9 +113,13 @@ class PolicyGuard:
         The text names the files restored and the ones that could not be, so the model is told
         why a file it wrote is not there.
         """
+        with _WRITING:
+            return self._revert()
+
+    def _revert(self) -> str:
         restored: list[str] = []
         failed: list[str] = []
-        for path, before in self._before:
+        for path, before in self._before.items():
             if _state(path) == before:
                 continue
             problem = _put_back(path, before)

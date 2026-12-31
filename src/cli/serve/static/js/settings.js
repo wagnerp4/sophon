@@ -1,9 +1,9 @@
-// The settings of the app: how to send, the keys, and which tools are on. The server names every
+// The settings of the app: how to send, the user's own instructions, the keys, and which tools are on. The server names every
 // setting and says what it is; a key goes to it once and never comes back.
 
 import { el } from "./render.js";
 
-const SECTIONS = [["general", "General"], ["keys", "Keys"], ["tools", "Tools"], ["about", "About"]];
+const SECTIONS = [["general", "General"], ["instructions", "Instructions"], ["keys", "Keys"], ["tools", "Tools"], ["about", "About"]];
 
 export function keyState(key) {
   if (key.removable) return "Saved";
@@ -25,6 +25,8 @@ export function createSettings({ dialog, onMac, load, save, changed, report }) {
   let entering = ""; // the key whose field is open
   let checking = ""; // the key that is being checked and saved
   let busy = false;
+  let draft = null; // instructions that are not saved yet
+  let began = ""; // what they were when the user began to type
 
   function button(id, className, label, onClick) {
     const node = el("button", className, label);
@@ -49,6 +51,10 @@ export function createSettings({ dialog, onMac, load, save, changed, report }) {
       const answer = await save(kind, name, value);
       data = answer;
       entering = "";
+      if (kind === "instructions") {
+        if (draft === value.text) draft = null;
+        began = data.instructions; // more may have been typed since
+      }
       said = { text: answer.said || "", bad: false, at: name };
       changed(data);
     } catch (error) {
@@ -140,8 +146,32 @@ export function createSettings({ dialog, onMac, load, save, changed, report }) {
     return row(tool.name, about, onOff(tool.name, `set-tool-${tool.id}`, tool.on, () => change("tool", tool.id, !tool.on, `set-tool-${tool.id}`)), tool.id);
   }
 
+  function instructions() {
+    const field = el("textarea", "set-text");
+    field.id = "set-instructions";
+    field.rows = 10;
+    field.maxLength = data.instructions_limit;
+    field.placeholder = "For example: Answer in German. Keep it short. I use Python 3.12.";
+    field.setAttribute("aria-label", "Your instructions for every chat");
+    field.value = draft ?? data.instructions;
+    field.addEventListener("input", () => {
+      if (draft === null) began = data.instructions;
+      draft = field.value;
+    });
+    const actions = el("div", "set-actions");
+    if (said.text && said.at === "instructions") actions.append(note());
+    actions.append(button("set-keep", "btn primary", "Save", () => change("instructions", "instructions", { text: field.value, was: draft === null ? data.instructions : began }, "set-instructions")));
+    return [
+      el("p", "why", `Sophon gets this text with every message, in every chat. It is kept in ${data.instructions_file}. A cloud model gets it too, so put no passwords in it.`),
+      ...(data.instructions_problem ? [el("p", "danger", `About that file: ${data.instructions_problem}. Change it in an editor.`)] : []),
+      field,
+      actions,
+    ];
+  }
+
   const bodies = {
     general,
+    instructions,
     keys: () => [
       el("p", "why", `Keys are kept in ${data.key_file}. A cloud model still asks before a chat goes to it.`),
       ...data.keys.map(keyRow),
@@ -186,6 +216,7 @@ export function createSettings({ dialog, onMac, load, save, changed, report }) {
       data = await load();
       changed(data);
       entering = "";
+      draft = null;
       said = { text: "", bad: false, at: "" };
       if (dialog.open) return; // asked for twice
       draw(null);
