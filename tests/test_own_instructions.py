@@ -27,6 +27,7 @@ from cli.own_instructions import (
 from cli.serve.app_settings import AppSettings
 from cli.serve.controls import ChangeRefused
 from harness.policy import user_policy_paths
+from harness.policy_guard import PolicyGuard
 
 
 class _Home(unittest.TestCase):
@@ -145,19 +146,29 @@ class TurnTests(_Home):
         self.assertIn("not used in this project", self.said[0])
 
     @unittest.skipIf(os.name == "nt", "links need rights there")
-    def test_a_link_counts_with_both_its_ends(self) -> None:
-        outside = self.project / "i.md"
+    def test_a_link_is_not_followed_and_left_alone(self) -> None:
+        outside = self.root / "i.md"
         outside.write_text("Answer in German.", encoding="utf-8")
         instructions_path().parent.mkdir(parents=True)
         instructions_path().symlink_to(outside)
-        for root, used in (
-            (self.home, False),
-            (self.project, False),
-            (self.root, True),
-        ):
-            state = self.new_state()
-            state.project_root = root
-            self.assertEqual(instructions_block(state) is not None, used, root)
+        self.assertIsNone(instructions_block(self.state))
+        self.assertIn("a link", self.command("/instructions"))
+        self.assertIn("could not be saved", self.command("/instructions set new"))
+        self.assertEqual(outside.read_text(encoding="utf-8"), "Answer in German.")
+        self.assertTrue(instructions_path().is_symlink())
+
+    def test_what_the_user_saves_while_a_command_runs_stays(self) -> None:
+        for text in ("new", ""):
+            save_instructions("old")
+            guard = PolicyGuard(user_policy_paths())
+            save_instructions(text)
+            self.assertEqual(guard.revert_changes(), "")
+            self.assertEqual(read_instructions(), text)
+        guard = PolicyGuard(user_policy_paths())
+        save_instructions("new")
+        instructions_path().write_text("by a command", encoding="utf-8")
+        self.assertIn("instructions.md", guard.revert_changes())
+        self.assertEqual(read_instructions(), "new")
 
     def test_a_command_with_full_access_cannot_change_them(self) -> None:
         self.assertIn(instructions_path(), user_policy_paths())

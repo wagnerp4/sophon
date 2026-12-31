@@ -26,6 +26,7 @@ export function createSettings({ dialog, onMac, load, save, changed, report }) {
   let checking = ""; // the key that is being checked and saved
   let busy = false;
   let draft = null; // instructions that are not saved yet
+  let began = ""; // what they were when the user began to type
 
   function button(id, className, label, onClick) {
     const node = el("button", className, label);
@@ -150,10 +151,13 @@ export function createSettings({ dialog, onMac, load, save, changed, report }) {
     field.placeholder = "For example: Answer in German. Keep it short. I use Python 3.12.";
     field.setAttribute("aria-label", "Your instructions for every chat");
     field.value = draft ?? data.instructions;
-    field.addEventListener("input", () => { draft = field.value; });
+    field.addEventListener("input", () => {
+      if (draft === null) began = data.instructions;
+      draft = field.value;
+    });
     const actions = el("div", "set-actions");
     if (said.text && said.at === "instructions") actions.append(note());
-    actions.append(button("set-keep", "btn primary", "Save", () => change("instructions", "instructions", { text: field.value, was: data.instructions }, "set-instructions")));
+    actions.append(button("set-keep", "btn primary", "Save", () => change("instructions", "instructions", { text: field.value, was: draft === null ? data.instructions : began }, "set-instructions")));
     return [
       el("p", "why", `Sophon gets this text with every message, in every chat. It is kept in ${data.instructions_file}. A cloud model gets it too, so put no passwords in it.`),
       ...(data.instructions_problem ? [el("p", "danger", `About that file: ${data.instructions_problem}. Change it in an editor.`)] : []),

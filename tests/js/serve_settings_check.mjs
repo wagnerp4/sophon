@@ -105,6 +105,13 @@ answer = async () => ({ ...base, instructions: "Answer in German.", said: "Saved
 await click("set-keep");
 assert.deepEqual(sent.pop(), ["instructions", "instructions", { text: "Answer in German.", was: "Be brief." }]);
 assert.match(dialog.textContent, /from your next message/);
+type("my draft");
+answer = async () => ({ ...base, instructions: "Changed in the terminal." });
+await click("set-tab-tools");
+await click("set-tool-shell");
+await click("set-tab-instructions");
+await click("set-keep");
+assert.deepEqual(sent.at(-1)[2], { text: "my draft", was: "Answer in German." }, "so the server can see that it changed");
 type("not saved");
 dialog.close();
 await settings.open();

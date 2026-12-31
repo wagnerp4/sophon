@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from harness.policy_guard import user_write
+
 MAX_CHARS = 8_000
 _MAX_BYTES = (
     40_000  # 8,000 characters have at most 32,000, and there is some white space
@@ -41,6 +43,8 @@ def kept_instructions(path: Path | None = None) -> Kept:
     """What the file says now. Never raises."""
     try:
         path = path or instructions_path()
+        if path.is_symlink():  # what a command writes through it could not be undone
+            return Kept("", "it is a link, which is not followed")
         if not path.exists():
             return Kept("")
         if not path.is_file():  # reading a pipe would wait for ever
@@ -88,7 +92,12 @@ def save_instructions(text: str, path: Path | None = None) -> None:
         raise ValueError(f"the instructions are longer than {MAX_CHARS} characters")
     data = text.encode("utf-8")  # half a character raises before the file is touched
     path = path or instructions_path()
-    if not text:
+    with user_write(path):
+        _write(path, data if text else None)
+
+
+def _write(path: Path, data: bytes | None) -> None:
+    if data is None:
         path.unlink(missing_ok=True)
         return
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -110,11 +119,9 @@ def _commands_can_write(state: Any) -> bool:
     from cli.serve.controls import command_folders
 
     try:
-        path = instructions_path()
-        # A link, and where it leads.
-        places = (path.parent.resolve() / path.name, path.resolve())
+        path = instructions_path().resolve()
         return any(
-            at is None or any(place.is_relative_to(at.resolve()) for place in places)
+            at is None or path.is_relative_to(at.resolve())
             for at in command_folders(state)
         )
     except (OSError, RuntimeError):
