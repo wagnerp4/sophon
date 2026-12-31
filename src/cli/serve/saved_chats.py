@@ -213,7 +213,7 @@ class SavedChat:
             ) as file:
                 for line in file:
                     if marks and not any(mark in line for mark in marks):
-                        last_seq += 1
+                        # Its number is not known; that of the record before will do.
                         cut = cut or len(kept) == MAX_RECORDS
                         kept.append({"seq": last_seq, "type": ""})
                         continue

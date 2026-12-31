@@ -22,9 +22,11 @@ export function marked(text, asked) {
 export function createFind({ field, list, chats, ask, open, leave, report, tell }) {
   let timer = 0;
   let asked = "";
+  let answered = ""; // the words that the list is about
   let turn = 0;
 
   function show(found) {
+    answered = asked;
     list.replaceChildren(...found.chats.map(row));
     if (!found.chats.length) list.appendChild(el("li", "found-none", "Nothing found."));
     if (found.cut) list.appendChild(el("li", "found-none", "There may be more. Use more words to find it."));
@@ -106,9 +108,9 @@ export function createFind({ field, list, chats, ask, open, leave, report, tell 
       event.preventDefault();
       const first = list.hidden ? null : list.querySelector("button");
       if (event.key === "Enter") {
-        if (asked === field.value.trim()) return first?.click();
+        if (answered === field.value.trim()) return first?.click();
         clearTimeout(timer); // what shows is the answer to other words
-        look();
+        if (asked !== field.value.trim()) look(); // else the answer is on its way
       } else first?.focus();
     }
   });

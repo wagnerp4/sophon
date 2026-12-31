@@ -40,6 +40,18 @@ field.value = "other words"; // typed just now: Enter must not open the answer t
 press("Enter");
 await settle();
 assert.deepEqual(asked.splice(0).at(-1), "other words");
+let slow;
+const quick = answer;
+answer = () => new Promise((resolve) => { slow = resolve; });
+await type("giraffe");
+const clicked = [];
+list.querySelector("button").click = () => clicked.push("old one");
+press("Enter");
+assert.deepEqual([clicked, asked.splice(0)], [[], ["giraffe"]], "the list is still about other words");
+slow({ chats: [], cut: false });
+await settle();
+answer = quick;
+await type("door");
 list.children[1].querySelector("button")["on click"]();
 assert.deepEqual(opened, [["one", 7], ["two", undefined]]);
 

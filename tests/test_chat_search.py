@@ -195,6 +195,37 @@ class StoreTests(unittest.TestCase):
         [chat] = self.open().search("door")["chats"]
         self.assertEqual(chat["message"]["seq"], 1)
 
+    def test_the_numbers_are_those_of_the_page(self) -> None:
+        """A chat that is only read writes a start each time, and those have the same number."""
+        store = self.open()
+        found = self.say(store, "the red door")
+        store.close()
+        [path] = self.folder.glob("*/records.jsonl")
+        last = json.loads(path.read_text(encoding="utf-8").splitlines()[-1])["seq"]
+
+        def line(seq: int, kind: str, **data: object) -> str:
+            return (
+                json.dumps(
+                    {"seq": seq, "type": kind, "data": data}, separators=(",", ":")
+                )
+                + "\n"
+            )
+
+        with path.open("a", encoding="utf-8") as file:
+            file.write(line(last + 1, "session.start") * 4)
+            file.write(line(last + 2, "message.user", text="a blue door"))
+            file.write(line(last + 3, "tool.call"))
+            file.write(line(last + 4, "message.user", text="a green door"))
+            file.write(line(last + 5, "tool.call"))
+            file.write(line(last + 6, "chat.rewind", to=last + 4))
+        [chat] = self.open().search("door")["chats"]
+        self.assertEqual((chat["id"], chat["count"]), (found, 2))
+        self.assertEqual(chat["message"]["seq"], last + 2)
+        shown = self.open().get(found).bus.read_after(0)[0]
+        self.assertIn(
+            last + 2, [r["seq"] for r in shown if r["type"] == "message.user"]
+        )
+
     def test_damaged_records_raise_nothing(self) -> None:
         store = self.open()
         self.say(store, "the red door")
