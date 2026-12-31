@@ -22,7 +22,7 @@ from serve_fakes import ScriptedEngine
 from cli.serve import chat_search, chats_command
 from cli.serve.app import ServeApp
 from cli.serve.chat_search import Source, search
-from cli.serve.saved_chats import ChatFolder
+from cli.serve.saved_chats import MAX_RECORDS, ChatFolder
 from cli.serve.security import TOKEN_HEADER, RequestRefused
 from cli.serve.sessions import SessionStore
 
@@ -105,6 +105,16 @@ class SearchTests(unittest.TestCase):
         with mock.patch.object(chat_search, "MAX_SECONDS", -1):
             self.assertEqual(search("chat", many), {"chats": [], "cut": True})
 
+    def test_the_time_also_ends_one_long_chat(self) -> None:
+        source = _source(*[("message.user", {"text": "a door"})] * 9)
+        clock = mock.Mock(monotonic=mock.Mock(side_effect=range(99)))
+        limit = mock.patch.object(chat_search, "MAX_SECONDS", 4)
+        with mock.patch.object(chat_search, "time", clock), limit:
+            found = search("door", [source, source])
+        self.assertTrue(found["cut"])
+        [chat] = found["chats"]
+        self.assertEqual((chat["message"]["seq"], chat["count"]), (9, 3))
+
 
 class StoreTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -170,6 +180,21 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.ids(store, "door"), [])
         self.assertEqual(self.ids(store, "window"), [session.session_id])
 
+    def test_a_long_chat_is_searched_as_far_as_it_shows(self) -> None:
+        store = self.open()
+        found = self.say(store, "the red door")
+        store.close()
+        [path] = self.folder.glob("*/records.jsonl")
+        with path.open("a", encoding="utf-8") as file:
+            for number in range(100, 100 + MAX_RECORDS):
+                file.write(f'{{"seq":{number},"type":"tool.call","data":{{}}}}\n')
+        [chat] = self.open().search("door")["chats"]  # by its title
+        self.assertEqual((chat["id"], chat["message"]), (found, None))
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        path.write_text("".join(lines[:-10]), encoding="utf-8")
+        [chat] = self.open().search("door")["chats"]
+        self.assertEqual(chat["message"]["seq"], 1)
+
     def test_damaged_records_raise_nothing(self) -> None:
         store = self.open()
         self.say(store, "the red door")
@@ -203,6 +228,8 @@ class StoreTests(unittest.TestCase):
             self.assertNotIn("\x1b", shown)
             shown = run(chats_command.chats_command, ["search", "window"]).output
             self.assertEqual(shown, "nothing found\n")
+            shown = run(chats_command.chats_command, ["search", "a"]).output
+            self.assertIn("at least 2 characters", shown)
 
     def test_the_route(self) -> None:
         store = self.open()

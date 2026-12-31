@@ -201,7 +201,8 @@ class SavedChat:
 
     def records(self, kinds: frozenset[str] = frozenset()) -> tuple[list[dict[str, Any]], bool]:
         """The newest records without those taken back, and whether older ones were left out. kinds:
-        only records of these types; the others are not parsed, which takes most of the time."""
+        only records of these types; the others are not parsed, which takes most of the time, but
+        they count, so that this reaches back as far as what the page shows."""
         marks = [f'"type":"{kind}"' for kind in (*kinds, REWIND_EVENT)] if kinds else []
         kept: deque[dict[str, Any]] = deque(maxlen=MAX_RECORDS)
         cut = False
@@ -212,6 +213,9 @@ class SavedChat:
             ) as file:
                 for line in file:
                     if marks and not any(mark in line for mark in marks):
+                        last_seq += 1
+                        cut = cut or len(kept) == MAX_RECORDS
+                        kept.append({"seq": last_seq, "type": ""})
                         continue
                     record = _record(_parsed(line), last_seq)
                     if record is not None:
@@ -223,7 +227,7 @@ class SavedChat:
                         kept.append(record)
         except OSError:
             pass  # a chat without records opens empty
-        return list(kept), cut
+        return [record for record in kept if record["type"]], cut
 
     def messages(self) -> list[dict[str, Any]]:
         value = _read_json(self.folder / "messages.json")

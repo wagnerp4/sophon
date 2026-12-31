@@ -298,7 +298,7 @@ From the terminal: `sophon-cli chats list`, `sophon-cli chats search WORDS`, `so
 
 The field above the list searches the titles of this project's chats, what you wrote and what Sophon answered (Cmd+K on macOS, else Ctrl+K). A chat is found when one message, or its title, has all the words; capitals do not matter. A click opens the chat at the newest such message. Esc empties the field and brings the list back.
 
-What tools read or printed is not searched, nor is the text of attached files. Sophon keeps no index: it reads the chats anew, the last used first, for 3 seconds at most, and says when there may be more. Of a very long chat it searches the newest part.
+What tools read or printed is not searched, nor is the text of attached files. Sophon keeps no index: it reads the chats anew, the last used first, for 3 seconds at most, and says when there may be more. Of a very long chat it searches the newest part, the one that the page shows, and of a message the first 16,000 characters, because no more of it is kept.
 
 ## Limits in this version
 

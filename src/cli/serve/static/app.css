@@ -344,7 +344,8 @@ body.mac .details { padding-top: 38px; }
   .brand { padding: 0; }
   .session-list { flex-direction: row; margin: 0; overflow-x: auto; }
   .session-list .chat { max-width: 160px; }
-  .project-place, .new-chat kbd, .find { display: none; }
+  .project-place, .new-chat kbd, .find, #found { display: none; }
+  #session-list[hidden] { display: flex !important; } /* the search that hid it does not show either */
 }
 
 @media (prefers-reduced-motion: reduce) {

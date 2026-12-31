@@ -35,7 +35,10 @@ def list_chats() -> None:
 @click.argument("words", nargs=-1, required=True)
 def search_chats(words: tuple[str, ...]) -> None:
     """Show the chats with a message or a title that has all the words: id, title, and the message."""
-    from cli.serve.chat_search import saved_source, search
+    from cli.serve.chat_search import MIN_CHARS, saved_source, search
+
+    if len(" ".join(words).strip()) < MIN_CHARS:
+        raise click.ClickException(f"type at least {MIN_CHARS} characters")
 
     folder = _folder()
     metas = sorted(folder.all(), key=lambda meta: meta.updated_at, reverse=True)

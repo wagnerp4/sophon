@@ -66,6 +66,18 @@ def _piece(text: str, found: re.Match[str]) -> str:
     return f"{'…' if start else ''}{line}{'…' if start + _LENGTH < len(text) else ''}"
 
 
+def _place(words: list[re.Pattern[str]], text: str) -> re.Match[str] | None:
+    """The first place of one of the words in a text that has them all."""
+    first = None
+    for word in words:
+        place = word.search(text)
+        if place is None:
+            return None
+        if first is None or place.start() < first.start():
+            first = place
+    return first
+
+
 def saved_source(chat: SavedChat, meta: ChatMeta) -> Source:
     """A chat that is not open."""
     return Source(meta.id, meta.title, lambda: chat.records(KINDS)[0])
@@ -84,19 +96,26 @@ def search(asked: str, sources: Iterable[Source]) -> dict[str, Any]:
     for source in sources:
         if len(chats) == MAX_CHATS or time.monotonic() > end:
             return {"chats": chats, "cut": True}
-        count, newest = 0, None
-        for number, who, text in said(source.records()):
-            places = [word.search(text) for word in words]
-            if all(places):
+        count, newest, late = 0, None, False
+        for number, who, text in reversed(list(said(source.records()))):
+            late = time.monotonic() > end
+            if late:
+                break
+            place = _place(words, text)
+            if place is not None:
                 count += 1
-                newest = number, who, text, min(places, key=lambda place: place.start())  # type: ignore[union-attr]
+                newest = newest or (number, who, text, place)
+        if late and newest is None:
+            return {"chats": chats, "cut": True}
         if newest is None and not all(word.search(source.title) for word in words):
             continue
         message = None
         if newest is not None:
             number, who, text, place = newest
-            message = {"seq": number, "who": who, "text": _piece(text, place)}  # type: ignore[arg-type]
+            message = {"seq": number, "who": who, "text": _piece(text, place)}
         chats.append(
             {"id": source.id, "title": source.title, "count": count, "message": message}
         )
+        if late:
+            return {"chats": chats, "cut": True}
     return {"chats": chats, "cut": False}

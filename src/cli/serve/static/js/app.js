@@ -338,7 +338,9 @@ function start() {
       setMode("workspace");
       select(id).catch(report);
     },
+    leave: () => $("message").focus(),
     report: (error) => report(error),
+    tell: (text) => { $("chips-status").textContent = text; },
   });
   review.start();
   map.start();
@@ -418,6 +420,7 @@ function closeStream() {
 }
 
 async function select(id) {
+  if (state.lookFor?.id !== id) state.lookFor = null;
   if (state.currentId === id) return;
   closeStream();
   closeMenu();
@@ -838,10 +841,12 @@ function renderMeter(context) {
 }
 
 function showFound({ id, seq, until }) {
-  if (id !== state.currentId || $("transcript").hidden) return;
+  const late = Date.now() > until;
+  if (late) state.lookFor = null;
+  if (late || id !== state.currentId || $("transcript").hidden) return;
   const node = document.querySelector(`#transcript > [data-item="${seq}"]`);
-  if (node || Date.now() > until) state.lookFor = null;
   if (!node) return;
+  state.lookFor = null;
   node.scrollIntoView({ block: "center" });
   node.classList.add("found-here");
   setTimeout(() => node.classList.remove("found-here"), MARK_MS);

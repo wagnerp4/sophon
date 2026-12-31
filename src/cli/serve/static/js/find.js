@@ -6,6 +6,8 @@ import { el } from "./render.js";
 const PAUSE_MS = 200; // after the last key
 const MIN_CHARS = 2;
 
+const isShort = (text) => [...text].length < MIN_CHARS; // characters, as the server counts
+
 // The text with each of the words marked. Text only, never markup.
 export function marked(text, asked) {
   const words = asked.split(/\s+/).filter(Boolean).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
@@ -15,8 +17,9 @@ export function marked(text, asked) {
 }
 
 // field is the search field, list the place for what is found, chats the list of all chats.
-// ask(words) resolves to { chats, cut }, open(id, seq) shows a chat at a message.
-export function createFind({ field, list, chats, ask, open, report }) {
+// ask(words) resolves to { chats, cut }, open(id, seq) shows a chat at a message, leave() gives the
+// keyboard back when there is nothing to search, tell(text) says it to a screen reader.
+export function createFind({ field, list, chats, ask, open, leave, report, tell }) {
   let timer = 0;
   let asked = "";
   let turn = 0;
@@ -27,6 +30,8 @@ export function createFind({ field, list, chats, ask, open, report }) {
     if (found.cut) list.appendChild(el("li", "found-none", "There may be more. Use more words to find it."));
     list.hidden = false;
     chats.hidden = true;
+    const count = found.chats.length;
+    tell(count ? `${count} chat${count === 1 ? "" : "s"} found. The down arrow goes to them.` : "Nothing found.");
   }
 
   function row(chat) {
@@ -50,7 +55,7 @@ export function createFind({ field, list, chats, ask, open, report }) {
   async function look() {
     const mine = (turn += 1);
     asked = field.value.trim();
-    if (asked.length < MIN_CHARS) return hide();
+    if (isShort(asked)) return hide();
     try {
       const found = await ask(asked);
       if (mine === turn) show(found);
@@ -66,24 +71,45 @@ export function createFind({ field, list, chats, ask, open, report }) {
     list.replaceChildren();
   }
 
+  function clear(event) {
+    event.preventDefault();
+    event.stopPropagation(); // it must not also stop the turn
+    clearTimeout(timer);
+    field.value = "";
+    hide();
+    field.focus();
+  }
+
+  list.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") return clear(event);
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const buttons = [...list.querySelectorAll("button")];
+    (buttons[buttons.indexOf(document.activeElement) + step] || (step < 0 ? field : null))?.focus();
+  });
   field.addEventListener("input", () => {
     clearTimeout(timer);
-    if (field.value.trim().length < MIN_CHARS) return hide();
+    if (isShort(field.value.trim())) return hide();
     timer = setTimeout(look, PAUSE_MS);
   });
   field.addEventListener("keydown", (event) => {
     if (event.isComposing) return;
     if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation(); // it must not also stop the turn
-      clearTimeout(timer);
-      field.value = "";
-      hide();
+      if (field.value) clear(event);
+      else {
+        event.preventDefault();
+        event.stopPropagation();
+        leave();
+      }
     } else if (event.key === "Enter" || event.key === "ArrowDown") {
       event.preventDefault();
       const first = list.hidden ? null : list.querySelector("button");
-      if (event.key === "Enter") first?.click();
-      else first?.focus();
+      if (event.key === "Enter") {
+        if (asked === field.value.trim()) return first?.click();
+        clearTimeout(timer); // what shows is the answer to other words
+        look();
+      } else first?.focus();
     }
   });
 }
