@@ -381,3 +381,13 @@ Span: single event; parent is the run. Written only by `sophon-cli serve`, once 
 | `data` field | Meaning |
 | --- | --- |
 | `text` | The message, redacted and capped like other text. |
+| `files` | The name, size and kind of each attached file. Left out when there is none. |
+| `written` | `true` when Sophon wrote the message for the user, such as a review. Left out otherwise. |
+
+### `chat.rewind`
+
+Span: single event; parent is the run. Written only by `sophon-cli serve`, when the user sends the last message again or a new text for it. The message and all that followed are no longer part of the chat; the next `message.user` takes their place.
+
+| `data` field | Meaning |
+| --- | --- |
+| `to` | The number of the message's record in the chat, as the browser sees it. A log file counts for itself, so it can differ from the `seq` there. |

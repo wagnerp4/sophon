@@ -77,8 +77,16 @@ function fileList(files) {
 function applyMainRecord(view, record, data) {
   switch (record.type) {
     case "message.user":
-      view.items.push({ kind: "user", id: record.seq, text: plainText(data.text), files: fileList(data.files) });
+      // fixed: its text cannot be edited, because Sophon wrote it or the record holds only a part.
+      view.items.push({ kind: "user", id: record.seq, text: plainText(data.text), files: fileList(data.files), fixed: data.written === true || data.text?.truncated === true });
       return view;
+    case "chat.rewind": {
+      // The last message is sent again: it and its answer are no longer part of the chat.
+      const from = view.items.findIndex((item) => item.kind === "user" && item.id === data.to);
+      if (from >= 0) view.items.length = from;
+      view.lastRun = null;
+      return view;
+    }
     case "turn.start":
       view.running = true;
       view.stepAt = timeOf(record);

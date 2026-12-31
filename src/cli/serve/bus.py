@@ -15,6 +15,7 @@ from typing import Any
 
 # Kept as the latest record of their type, so a snapshot can show them without a replay.
 LATEST_TYPES = frozenset({"context.sections", "turn.usage", "run.end"})
+MESSAGE_EVENT = "message.user"
 
 
 class EventBus:
@@ -37,6 +38,7 @@ class EventBus:
         restored = restored or []
         self._records: deque[dict[str, Any]] = deque(restored, maxlen=capacity)
         self._latest = {r["type"]: r for r in restored if r["type"] in LATEST_TYPES}
+        self._message = next((r for r in reversed(restored) if r["type"] == MESSAGE_EVENT), None)
         self._last_seq = restored[-1]["seq"] if restored else 0
         # A new event log counts from 1 again; its records go on from the restored ones.
         self._offset = self._last_seq
@@ -66,6 +68,8 @@ class EventBus:
                 self._live.clear()  # also what a failed turn never gave a record
             if event_type in LATEST_TYPES:
                 self._latest[event_type] = record
+            elif event_type == MESSAGE_EVENT:
+                self._message = record
             self._cond.notify_all()
         if self._on_record is not None:
             self._on_record(record)
@@ -124,6 +128,12 @@ class EventBus:
         """The most recent record of a type in LATEST_TYPES, or None."""
         with self._cond:
             return self._latest.get(event_type)
+
+    def last_message(self) -> tuple[int, dict[str, Any]]:
+        """The number and the data of the user's last message; 0 when there is none."""
+        with self._cond:
+            record = self._message
+        return (int(record["seq"]), record["data"]) if record else (0, {})
 
     def close(self) -> None:
         """No more records. Waiting readers wake and find nothing new."""

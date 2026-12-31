@@ -8,6 +8,7 @@ import { createCommands, restOf } from "./commands.js";
 import { accessLabel, accessRows, askCloud, closeMenu, contextLabel, contextRows, contextUse, keyNote, modelRows, openMenu, openRules, projectRows, reasoningLabel, reasoningRows } from "./controls.js";
 import { createDictation } from "./dictate.js";
 import { renderDetails } from "./details.js";
+import { createEditor } from "./edit.js";
 import { applyRecord, emptyView, pendingApprovals, persistAllowed } from "./model.js";
 import { createReview } from "./review.js";
 import { createQueue } from "./queue.js";
@@ -198,6 +199,15 @@ const queue = createQueue({
   tell: (text) => { $("chips-status").textContent = text; },
 });
 
+const editor = createEditor({
+  box: $("editing"), field: $("message"),
+  chat: () => state.currentId,
+  post: (id, to, text) => sendAgain(id, { to, text }),
+  changed: () => $("message").dispatchEvent(new Event("input")),
+  report: (error) => report(error),
+  tell: (text) => { $("chips-status").textContent = text; },
+});
+
 const commands = createCommands({
   own: [
     { name: "new", about: "Start a new chat", run: () => newChat() },
@@ -218,6 +228,12 @@ const handlers = {
   answer: (requestId, decision) => answerApproval(requestId, decision),
   continue: () => sendText("Continue from where you stopped."),
   readButton: reader.button,
+  edit: (item) => editor.begin(item),
+  again: (item) => {
+    const id = state.currentId;
+    editor.leave();
+    if (!state.posting.has(id)) sendAgain(id, { to: item.id }).catch(report);
+  },
 };
 
 const chatActions = {
@@ -252,6 +268,7 @@ function start() {
   $("composer").addEventListener("submit", (event) => {
     event.preventDefault();
     if (state.mode === "review") return review.ask();
+    if (editor.on()) return void editor.send();
     const text = message.value.trim();
     const files = attachments.ready();
     if (files === null) return notice("A file is still being added.");
@@ -384,6 +401,7 @@ async function select(id) {
   if (state.currentId === id) return;
   closeStream();
   closeMenu();
+  editor.leave();
   const selection = state.selection;
   talk.end();
   reader.stop();
@@ -452,6 +470,13 @@ function addFiles(files) {
 }
 
 const postMessage = (id, text, files) => api("POST", `/api/sessions/${encodeURIComponent(id)}/messages`, files.length ? { text, files } : { text });
+
+// Sends the last message once more: { to: its number, text: a new text, or none }.
+function sendAgain(id, body) {
+  $("notice").hidden = true;
+  state.posting.add(id);
+  return api("POST", `/api/sessions/${encodeURIComponent(id)}/again`, body).finally(() => state.posting.delete(id));
+}
 
 // Does what a "/" command of the page says. False for a message, also one that names a skill.
 // What was written after the command stays in the message box.
@@ -626,7 +651,7 @@ function onKey(event) {
   if (event.key === "Escape") {
     if (event.repeat) return; // held down since it closed a dialog
     // Wherever the focus is: Safari's engine gives none to a button that is clicked.
-    if (reader.stop() || dictation.drop() || talk.escape()) {
+    if (reader.stop() || dictation.drop() || talk.escape() || editor.leave()) {
       event.preventDefault();
     } else if (state.mode === "map" && event.target !== $("message") && map.leave()) {
       event.preventDefault(); // it must not also stop the running turn
@@ -815,6 +840,7 @@ function toggleDetails() {
 
 function setMode(mode) {
   state.mode = ["terminal", "review", "map"].includes(mode) ? mode : "workspace";
+  if (state.mode !== "workspace") editor.leave();
   if (state.mode === "review") review.show(state.facts.get(state.currentId)?.project_root);
   for (const button of document.querySelectorAll("[data-view]")) {
     button.setAttribute("aria-selected", String(button.dataset.view === state.mode));

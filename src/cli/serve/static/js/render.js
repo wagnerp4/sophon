@@ -343,20 +343,28 @@ function safeItemNode(item, handlers) {
   }
 }
 
-function userNode(item) {
-  if (!item.files?.length) return el("div", "msg user", item.text);
-  const node = el("div", "msg user");
-  if (item.text) node.appendChild(el("div", "", item.text));
-  const list = el("ul", "sent-files");
-  for (const file of item.files) list.appendChild(el("li", "", showHidden(file.name)));
-  node.appendChild(list);
+function userNode(item, handlers) {
+  const node = el("div", "user-turn");
+  const said = el("div", "msg user");
+  if (!item.files?.length) said.textContent = item.text;
+  else {
+    if (item.text) said.appendChild(el("div", "", item.text));
+    const list = el("ul", "sent-files");
+    for (const file of item.files) list.appendChild(el("li", "", showHidden(file.name)));
+    said.appendChild(list);
+  }
+  const foot = el("div", "user-foot");
+  if (item.text) foot.appendChild(copyButton(() => item.text));
+  if (item.last && !item.fixed) foot.appendChild(button("link-button", "Edit", () => handlers.edit(item)));
+  if (item.last) foot.appendChild(button("link-button", "Try again", () => handlers.again(item)));
+  node.append(said, foot);
   return node;
 }
 
 function itemNode(item, handlers) {
   switch (item.kind) {
     case "user":
-      return userNode(item);
+      return userNode(item, handlers);
     case "assistant": {
       const node = el("div", "msg assistant");
       renderText(node, item.text);
@@ -386,12 +394,14 @@ function itemNode(item, handlers) {
 export function visibleItems(view) {
   const items = view.gap ? [{ kind: "note", id: "gap", text: GAP_TEXT }] : [];
   let answer = "";
+  const last = view.running ? null : view.items.findLast((item) => item.kind === "user");
   for (const item of view.items) {
     // An open question shows the command itself; once answered, the command's own line says the rest.
     if (item.waiting || (item.kind === "approval" && ["once", "deny"].includes(item.decision))) continue;
     if (item.kind === "user") answer = "";
     if (item.kind === "assistant") answer = item.text;
-    items.push(item.kind === "end" ? { ...item, answer, latest: view.lastRun?.seq === item.id } : item);
+    if (item === last) items.push({ ...item, last: true });
+    else items.push(item.kind === "end" ? { ...item, answer, latest: view.lastRun?.seq === item.id } : item);
   }
   const busy = view.items.some((item) => item.kind === "tool" && item.status === "running");
   if (view.running && view.partial?.text) {

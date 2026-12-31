@@ -4,6 +4,7 @@ import hashlib
 import json
 import sqlite3
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -201,6 +202,26 @@ class SqliteMemoryStore(MemoryStore):
         busy = self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE);").fetchone()[0]
         if busy:
             raise sqlite3.OperationalError("another program is reading the file")
+
+    def forget_exchange(self, scope: MemoryScope, is_it: Callable[[str], bool]) -> bool:
+        """Remove the newest message of the user that is_it knows, and the answer to it. Whether one
+        was found. It looks at the last 20 messages only. Raises sqlite3.Error."""
+        rows = self._conn.execute(
+            "SELECT rowid, role, content FROM messages WHERE session_id = ? "
+            "ORDER BY rowid DESC LIMIT 40;",
+            (scope.session_id,),
+        ).fetchall()
+        after: tuple[int, str] | None = None
+        for rowid, role, content in rows:
+            if role == "user" and is_it(content):
+                answer = [after[0]] if after is not None and after[1] == "assistant" else []
+                self._conn.execute("PRAGMA secure_delete = ON;")
+                self._conn.executemany(
+                    "DELETE FROM messages WHERE rowid = ?;", [(one,) for one in (rowid, *answer)]
+                )
+                return True
+            after = rowid, role
+        return False
 
     def add_episode(self, scope: MemoryScope, summary: str, turn_count: int) -> None:
         text = str(summary or "").strip()

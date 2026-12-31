@@ -32,7 +32,9 @@ MAX_RECORDS = 4000
 _MAX_FILE_BYTES = 200_000_000
 _VERSION = 1
 # They say how the server started, not what happened in the chat; they still name its event log.
+REWIND_EVENT = "chat.rewind"  # the message with the number "to" and what followed are taken back
 _NOT_KEPT = frozenset({"session.start", "session.end"})
+_KEPT_KEYS = ("role", "content", "seq")  # seq: the number of the record that shows the message
 _CLOSED = "Sophon closed before this ended."
 
 
@@ -102,6 +104,12 @@ def _record(value: Any, last_seq: int) -> dict[str, Any] | None:
         **texts,
         "data": data,
     }
+
+
+def _taken_back(record: dict[str, Any]) -> int | None:
+    """From which record on the user took the chat back, for a record that says so."""
+    to = record["data"].get("to") if record["type"] == REWIND_EVENT else None
+    return to if type(to) is int and to > 0 else None
 
 
 def missing_ends(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -181,9 +189,10 @@ class SavedChat:
         )
 
     def records(self) -> tuple[list[dict[str, Any]], bool]:
-        """The newest records, and whether older ones were left out."""
+        """The newest records without those taken back, and whether older ones were left out."""
         kept: deque[dict[str, Any]] = deque(maxlen=MAX_RECORDS)
-        count = last_seq = 0
+        cut = False
+        last_seq = 0
         try:
             with open(
                 self.folder / "records.jsonl", encoding="utf-8", errors="replace"
@@ -191,16 +200,20 @@ class SavedChat:
                 for line in file:
                     record = _record(_parsed(line), last_seq)
                     if record is not None:
-                        count, last_seq = count + 1, record["seq"]
+                        last_seq = record["seq"]
+                        to = _taken_back(record)
+                        while to is not None and kept and kept[-1]["seq"] >= to:
+                            kept.pop()
+                        cut = cut or len(kept) == MAX_RECORDS
                         kept.append(record)
         except OSError:
             pass  # a chat without records opens empty
-        return list(kept), count > len(kept)
+        return list(kept), cut
 
-    def messages(self) -> list[dict[str, str]]:
+    def messages(self) -> list[dict[str, Any]]:
         value = _read_json(self.folder / "messages.json")
         return [
-            {"role": item["role"], "content": item["content"]}
+            {key: item[key] for key in _KEPT_KEYS if key in item}
             for item in (value if isinstance(value, list) else [])
             if isinstance(item, dict)
             and item.get("role") in ("user", "assistant")
@@ -235,7 +248,10 @@ class SavedChat:
             self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
             if messages is not None:
                 texts = [
-                    {"role": item["role"], "content": redact_text(item["content"])}
+                    {
+                        **{key: item[key] for key in _KEPT_KEYS if key in item},
+                        "content": redact_text(item["content"]),
+                    }
                     for item in messages
                     if item.get("role") != "system"
                     and isinstance(item.get("content"), str)

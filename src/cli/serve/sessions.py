@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
 
 from cli.approval_registry import ApprovalRegistry
-from cli.serve.attachments import Attached, Attachments
+from cli.serve.attachments import Attachments
 from cli.serve.bus import LATEST_TYPES, EventBus
 from cli.serve.saved_chats import (
     ChatFolder,
@@ -48,6 +48,14 @@ class SessionEngine(Protocol):
 
     def run_turn(self, text: str) -> None:
         """Run one turn for text, blocking until it ends. Events go to the session's bus."""
+
+    def check_again(self, number: int, *, same: bool) -> None:
+        """Raise CannotRepeat unless the message with this record is the last one and can be sent
+        again: as it was, or with a new text."""
+
+    def take_back(self, number: int) -> Callable[[str | None, str], None]:
+        """Take that message and its answer out of the chat. Returns what sends it again: with a new
+        text and what the chat shows for it, or with None as it was."""
 
     def interrupt(self) -> None:
         """Ask the running turn to stop before its next step. Returns at once."""
@@ -120,14 +128,42 @@ class Session:
             self.updated_at = now()
         self.save()
         taken = self.files.take(files or [], self.chat.folder if self.chat else None)
+        more = {name: value for name, value in (("shown", shown), ("files", taken)) if value}
+        self._start(turn, lambda: self.engine.run_turn(text, **more))
+        return turn
+
+    def again(self, number: int, text: str | None, shown: str = "") -> int:
+        """Send the last message, whose record has this number, once more: with a new text, or with
+        None as it was. Returns the turn number; raises SessionBusy or CannotRepeat."""
+        with self._lock:
+            if self._running:
+                raise SessionBusy(self.session_id)
+            self.engine.check_again(number, same=text is None)
+            before = self.bus.last_message()[1].get("text")
+            if text and isinstance(before, str) and self.title == clean_title(before):
+                self.title = clean_title(shown or text) or self.title  # named after its first message
+            self.engine.begin_turn()
+            self._running = True
+            self.turns += 1
+            turn = self.turns
+            self.updated_at = now()
+
+        def work() -> None:
+            send = self.engine.take_back(number)
+            self.save(messages=True)  # else the old answer comes back after a crash
+            send(text, shown)
+
+        self._start(turn, work)
+        return turn
+
+    def _start(self, turn: int, work: Callable[[], None]) -> None:
         worker = threading.Thread(
             target=self._run_turn,
-            args=(text, shown, taken),
+            args=(work,),
             name=f"sophon-serve-{self.session_id}-turn-{turn}",
             daemon=True,
         )
         worker.start()
-        return turn
 
     def _file_title(self, files: list[str] | None) -> str:
         return clean_title(self.files.name(files[0])) if files else ""
@@ -197,10 +233,9 @@ class Session:
             "last_seq": self.bus.last_seq,
         }
 
-    def _run_turn(self, text: str, shown: str, files: list[Attached]) -> None:
-        more = {name: value for name, value in (("shown", shown), ("files", files)) if value}
+    def _run_turn(self, work: Callable[[], None]) -> None:
         try:
-            self.engine.run_turn(text, **more)
+            work()
         except Exception as exc:  # noqa: BLE001 - a turn runs on its own thread; the error is logged here
             print(
                 f"(serve: turn in {self.session_id} failed: {type(exc).__name__}: {exc})",

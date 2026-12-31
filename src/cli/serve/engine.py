@@ -20,7 +20,7 @@ from typing import Any
 from cli.approval_registry import ApprovalRegistry
 from cli.serve.app_settings import AppSettings
 from cli.serve.attachments import Attached
-from cli.serve.bus import EventBus
+from cli.serve.bus import MESSAGE_EVENT, EventBus
 from cli.serve.controls import (
     Choices,
     change,
@@ -31,11 +31,13 @@ from cli.serve.controls import (
     tuning_facts,
 )
 from cli.serve.file_names import FileNames
+from cli.serve.last_message import CannotRepeat, LastMessage
+from cli.serve.saved_chats import REWIND_EVENT
 from cli.serve.sessions import EngineFactory
+from cli.serve.skill_tasks import COMMAND
 
 NOTE_EVENT = "chat.note"
 _ONE_MAP = threading.Lock()  # reading a large project keeps a processor busy for up to a minute
-MESSAGE_EVENT = "message.user"
 
 
 def chat_engine_factory(
@@ -78,7 +80,7 @@ def chat_engine_factory(
         note = start_with(state, choices, named)
         if note:
             notes(note)
-        return ChatSessionEngine(state, choices)
+        return ChatSessionEngine(state, choices, bus)
 
     return factory
 
@@ -164,8 +166,12 @@ def _git_branch(root: str) -> str | None:
 class ChatSessionEngine:
     """Runs turns and reports facts for one chat session. Satisfies cli.serve.sessions.SessionEngine."""
 
-    def __init__(self, state: object, choices: Choices | None = None) -> None:
+    def __init__(
+        self, state: object, choices: Choices | None = None, bus: EventBus | None = None
+    ) -> None:
         self._state = state
+        self._bus = bus
+        self._last = LastMessage(state)
         self._ran = False
         self._choices = choices or Choices()
         self._abilities: dict[str, Any] = {}
@@ -318,27 +324,78 @@ class ChatSessionEngine:
     def run_turn(self, text: str, shown: str = "", files: Sequence[Attached] = ()) -> None:
         """shown: what the chat shows for a message that Sophon wrote. No @name in such a message
         attaches a file, because it can hold a stranger's text. files: what the user attached."""
-        from cli.chat import prepare_user_message_text, run_chat_generation
+        from cli.chat import prepare_user_message_text
+        from cli.vision_commands import user_message
+
+        state = self._state
+        # A review: its text is not the user's, so there is nothing to edit.
+        written = {"written": True} if shown and not COMMAND.match(shown) else {}
+        data = {"text": shown or text, **_shown_files(files), **written}
+        self._emit(MESSAGE_EVENT, data)
+        waiting = list(getattr(state, "pending_images", None) or [])
+        content = text if shown else prepare_user_message_text(state, text)  # type: ignore[arg-type]
+        content = _with_files(state, content, files)
+        self._answer(user_message(state, content), data, files, waiting)
+
+    def check_again(self, number: int, *, same: bool) -> None:
+        """Raise CannotRepeat unless this is the last message and it can be sent again: as it was, or
+        with a new text."""
+        last, record = self._bus.last_message() if self._bus is not None else (0, {})
+        if not last or number != last:
+            raise CannotRepeat("Only the last message can be sent again.")
+        if not same and record.get("written"):
+            raise CannotRepeat("Sophon wrote this message, so it cannot be edited.")
+        self._last.check(number, record, same=same)
+
+    def take_back(self, number: int) -> Callable[[str | None, str], None]:
+        """Take the last message and its answer out of the chat. Returns what sends it again, with a
+        new text or, for None, as it was; the second value is what the chat shows for the text."""
+        record = dict(self._bus.last_message()[1]) if self._bus is not None else {}
+        waiting = self._last.waiting(number)
+        message, files = self._last.take_back(number)
+        self._emit(REWIND_EVENT, {"to": number})
+
+        def send(text: str | None, shown: str) -> None:
+            if text is None:
+                self._emit(MESSAGE_EVENT, record)
+                self._answer(message, record, files, waiting)
+                return
+            if waiting:
+                self._state.pending_images[:0] = waiting  # type: ignore[attr-defined]
+            self.run_turn(text, shown, files)
+
+        return send
+
+    def _emit(self, kind: str, data: dict[str, Any]) -> None:
+        """The event stream is the only record a browser has of what the user asked."""
         from cli.chat_events import events_of
         from cli.host.event_log import new_span_id
-        from cli.vision_commands import user_message
+
+        events = events_of(self._state)
+        if events is not None:
+            events.log.emit(
+                kind, span_id=new_span_id(), parent_span_id=events.run_span, data=data
+            )
+
+    def _answer(
+        self,
+        message: dict[str, Any],
+        record: dict[str, Any],
+        files: Sequence[Attached],
+        waiting: list[str],
+    ) -> None:
+        """Have the model answer a message whose record is out."""
+        from cli.chat import run_chat_generation
 
         self._ran = True
         state = self._state
-        events = events_of(state)
-        if events is not None:
-            # The event stream is the only record a browser has of what the user asked.
-            events.log.emit(
-                MESSAGE_EVENT,
-                span_id=new_span_id(),
-                parent_span_id=events.run_span,
-                data={"text": shown or text, **_shown_files(files)},
-            )
-        content = text if shown else prepare_user_message_text(state, text)  # type: ignore[arg-type]
-        content = _with_files(state, content, files)
-        state.messages.append(user_message(state, content))  # type: ignore[attr-defined]
+        number = self._bus.last_message()[0] if self._bus is not None else 0
+        self._last.sent(number, message, record, files, waiting)
+        state.messages.append(message)  # type: ignore[attr-defined]
         state.turn_dropped = False  # type: ignore[attr-defined]
         run_chat_generation(state, keep_stop=True)  # type: ignore[arg-type]
+        if state.turn_dropped:  # type: ignore[attr-defined]
+            self._last.dropped()
         kept = state.pending_images if files else []  # type: ignore[attr-defined]
         lost = [file.path.name for file in files if str(file.path) not in kept]
         if lost and state.turn_dropped:  # type: ignore[attr-defined]
@@ -352,17 +409,18 @@ class ChatSessionEngine:
         return edits[0] if len(edits) == 1 else None
 
     def history(self) -> list[dict[str, Any]]:
-        return [
+        known = [
             {"role": item["role"], "content": item["content"]}
             for item in self._state.messages  # type: ignore[attr-defined]
             if item.get("role") in ("user", "assistant")
             and isinstance(item.get("content"), str)
         ]
+        return self._last.marked(known)
 
     def restore(self, messages: list[dict[str, Any]]) -> None:
         state = self._state
         system = [m for m in state.messages if m.get("role") == "system"]  # type: ignore[attr-defined]
-        state.messages = system + messages  # type: ignore[attr-defined]
+        state.messages = system + self._last.restored(messages)  # type: ignore[attr-defined]
 
     def interrupt(self) -> None:
         self._state.turn_cancel.set()  # type: ignore[attr-defined]
