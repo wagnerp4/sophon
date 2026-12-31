@@ -208,6 +208,21 @@ class RouteTests(_Skills):
             return refused.status, str(refused)
         return reply.status, reply.body.decode()
 
+    def test_half_a_character_does_not_stop_the_list(self) -> None:
+        folder = self.home / ".sophon" / "skills" / "odd"
+        folder.mkdir()
+        for key in ("description", "license", "metadata", "compatibility"):
+            lines = {"name": "odd", "description": "x", key: '"a \\uD800 b"'}
+            front = "\n".join(f"{name}: {value}" for name, value in lines.items())
+            (folder / "SKILL.md").write_text(
+                f"---\n{front}\n---\nBody", encoding="utf-8"
+            )
+            status, said = self.call("GET", "skills")
+            self.assertEqual(status, 200)
+            names = [one["name"] for one in json.loads(said)["skills"]]
+            self.assertIn("tidy", names)
+            self.assertEqual("odd" in names, key != "description")
+
     def test_the_chat_shows_what_was_typed(self) -> None:
         status, said = self.call("GET", "skills")
         self.assertEqual((status, json.loads(said)["skills"][0]["name"]), (200, "tidy"))

@@ -12,6 +12,7 @@ assert.equal(commandOf("/3d-print it"), "3d-print");
 assert.deepEqual(["/review look hard\nat this", " /new", "/a/b c"].map(restOf), ["look hard\nat this", "", "/a/b c"]);
 assert.deepEqual(commandAt("/mod", 4), { start: 1, end: 4, part: "mod" });
 assert.deepEqual(commandAt("/mod x", 2), { start: 1, end: 4, part: "m" });
+assert.deepEqual(commandAt("/Fix the bug", 1), { start: 1, end: 1, part: "" });
 for (const [text, caret] of [["/Users/me", 3], ["a /x", 4], ["/x y", 4], ["", 0]]) assert.equal(commandAt(text, caret), null, text);
 
 const did = [];
@@ -52,6 +53,12 @@ assert.deepEqual([press("Enter"), field.value], [false, "/tidy-model"], "Enter s
 await type("/model the rest", 3);
 press("Enter");
 assert.deepEqual([field.value, did.splice(0)], ["the rest", ["model"]]);
+await type("/Fix the bug", 1);
+press("Enter");
+assert.deepEqual([field.value, did.splice(0)], ["Fix the bug", ["model"]], "a slash put before a text");
+await type("/Fix the bug", 1);
+for (const key of ["ArrowDown", "ArrowDown", "Enter"]) press(key);
+assert.deepEqual([field.value, did.splice(0)], ["/tidy-model Fix the bug", []]);
 await type("/tidy-model @a");
 assert.deepEqual([files, box.attributes["aria-label"]], [["a"], "Files of the project"]);
 skills = async () => { throw new Error("offline"); };

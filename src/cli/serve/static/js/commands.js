@@ -16,7 +16,9 @@ export function commandAt(text, caret) {
   const found = /^\/([\w-]*)$/.exec(text.slice(0, caret));
   if (!found) return null;
   const rest = /^[^\s]*/.exec(text.slice(caret))[0];
-  return rest.includes("/") ? null : { start: 1, end: caret + rest.length, part: found[1] };
+  if (rest.includes("/")) return null;
+  // A "/" that was put before a text: its first word is no part of the command.
+  return { start: 1, end: found[1] ? caret + rest.length : caret, part: found[1] };
 }
 
 // own: [{ name, about, run }]. skills() answers [{ name, about }] of the open chat.

@@ -109,6 +109,7 @@ def _parse_skill(text: str) -> tuple[SkillSpec | None, str | None]:
     data, body = split
     name = str(data.get("name") or "").strip()
     description = str(data.get("description") or "").strip()
+    description.encode("utf-8")  # half a character, as "\ud800" gives, cannot be sent or shown
     err = validate_name(name) or validate_description(description)
     if err is not None:
         return None, err
