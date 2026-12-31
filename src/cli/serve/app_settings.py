@@ -1,4 +1,5 @@
-"""The app's own settings: which tools are on, the keys, and which key sends a message.
+"""The app's own settings: which tools are on, the keys, the user's instructions, and which key
+sends a message.
 
 They count for every chat of the app. The page sends the name of a setting from the list here and
 its new value; it never gets a key back, only whether there is one. Tools that are switched on or off
@@ -15,6 +16,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from cli.own_instructions import (
+    MAX_CHARS,
+    instructions_path,
+    read_instructions,
+    save_instructions,
+)
 from cli.serve.app_keys import check_key, key_file, key_rows, remove_key, save_key
 from cli.serve.controls import ChangeRefused
 
@@ -98,6 +105,16 @@ GROUPS = (
 )  # fmt: skip
 
 
+def _keep_instructions(text: str) -> str:
+    try:
+        save_instructions(text)
+    except UnicodeError:
+        raise
+    except ValueError as exc:
+        raise ChangeRefused(str(exc)) from exc
+    return "Saved. They count from your next message." if text.strip() else "Removed."
+
+
 class AppSettings:
     """What the user set in the app, kept in a file. One for each run of the app."""
 
@@ -170,6 +187,9 @@ class AppSettings:
                 }
                 for group in GROUPS
             ],
+            "instructions": read_instructions(),
+            "instructions_file": str(instructions_path()),
+            "instructions_limit": MAX_CHARS,
             "keys": key_rows(),
             "key_file": str(key_file()),
             "settings_file": str(self._path),
@@ -187,6 +207,8 @@ class AppSettings:
                 if kind == "send" and value in SEND_KEYS:
                     self._keep(send=value)
                     return ""
+                if kind == "instructions" and isinstance(value, str):
+                    return _keep_instructions(value)
                 if kind == "key" and value is None:
                     return remove_key(name)
                 if kind == "key" and isinstance(value, str):

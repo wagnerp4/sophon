@@ -8,6 +8,7 @@ from dataclasses import dataclass
 SECTION_NAMES: tuple[str, ...] = (
     "system prompt",
     "tool schemas",
+    "instructions",
     "rules",
     "memory pack",
     "skills catalog",

@@ -24,6 +24,7 @@ assert.equal(keyState({ saved: true, removable: false, outside: "OPENAI_API_KEY"
 
 const base = {
   send: "enter", key_file: "/k/.env", settings_file: "/s.json", version: "1", said: "",
+  instructions: "Be brief.", instructions_file: "/i.md", instructions_limit: 8000,
   tools: [{ id: "shell", name: "Commands", about: "Run.", on: false, needs: "" }, { id: "github", name: "GitHub", about: "Read.", on: true, needs: "Needs a key." }],
   keys: [{ id: "openai", name: "OpenAI", page: "https://x.example/keys", saved: false, removable: false, outside: "" }],
 };
@@ -86,6 +87,33 @@ assert.equal(document.activeElement.id, "set-key-openai");
 assert.match(dialog.textContent, /Saved\./);
 await click("set-drop-openai");
 assert.deepEqual(sent.pop(), ["key", "openai", null]);
+
+// The user's own text: kept while another section is open, and saved as it is.
+await click("set-tab-instructions");
+const type = (text) => { at("set-instructions").value = text; at("set-instructions")["on input"](); };
+assert.equal(at("set-instructions").value, "Be brief.");
+type("Answer in German.");
+await click("set-tab-tools");
+await click("set-tab-instructions");
+assert.equal(at("set-instructions").value, "Answer in German.", "what is typed stays");
+answer = async () => { throw new Error("the disk is full"); };
+await click("set-keep");
+assert.equal(at("set-instructions").value, "Answer in German.", "also after a failure");
+assert.match(dialog.textContent, /the disk is full/);
+answer = async () => ({ ...base, instructions: "Answer in German.", said: "Saved. They count from your next message." });
+await click("set-keep");
+assert.deepEqual(sent.pop(), ["instructions", "instructions", "Answer in German."]);
+assert.match(dialog.textContent, /from your next message/);
+type("not saved");
+dialog.close();
+await settings.open();
+await click("set-tab-instructions");
+assert.equal(at("set-instructions").value, "Be brief.", "closing drops what was not saved");
+answer = async () => ({ ...base, keys: [{ ...base.keys[0], saved: true, removable: true }] });
+await click("set-tab-tools");
+await click("set-tool-shell");
+await click("set-tab-keys");
+sent.length = 0;
 
 // Two quick clicks are one change.
 let finish;

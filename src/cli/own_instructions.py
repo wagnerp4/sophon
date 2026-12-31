@@ -1,0 +1,134 @@
+"""The user's own instructions for every chat: one text file that goes with each message, in the
+terminal and in the app. /instructions and the app's settings change it.
+"""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from pathlib import Path
+from typing import Any
+
+MAX_CHARS = 8_000
+_OFF = frozenset({"0", "false", "no", "off"})
+_HEADER = "The user's own instructions for every chat. Follow them unless the user says otherwise here:"
+_USAGE = "usage: /instructions [set TEXT | clear | on | off]"
+
+
+def instructions_path() -> Path:
+    """Beside the app's settings, out of reach of commands that stay in a project."""
+    return Path.home() / ".sophon" / "instructions.md"
+
+
+def enabled_from_env() -> bool:
+    """SOPHON_INSTRUCTIONS, on unless it says off."""
+    return os.environ.get("SOPHON_INSTRUCTIONS", "").strip().lower() not in _OFF
+
+
+def read_instructions(path: Path | None = None) -> str:
+    """What the file says, without what is too long. "" for a file that is missing or unreadable."""
+    try:
+        path = path or instructions_path()
+        if not path.is_file():  # reading a pipe would wait for ever
+            return ""
+        with path.open("rb") as file:
+            data = file.read(
+                MAX_CHARS * 4 + 3
+            )  # a character has at most 4 bytes, and a mark 3
+    except (OSError, RuntimeError):  # Runtime: no home folder, or a ring of links
+        return ""
+    return data.decode("utf-8-sig", "ignore").replace("\0", "")[:MAX_CHARS].strip()
+
+
+def save_instructions(text: str, path: Path | None = None) -> None:
+    """Replace the file in one step; an empty text removes it. Raises ValueError and OSError."""
+    text = text.replace("\r\n", "\n").strip()
+    if len(text) > MAX_CHARS:
+        raise ValueError(f"the instructions are longer than {MAX_CHARS} characters")
+    data = text.encode("utf-8")  # half a character raises before the file is touched
+    path = path or instructions_path()
+    if not text:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, beside = tempfile.mkstemp(
+        dir=path.parent, prefix=".instructions.", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(handle, "wb") as file:
+            file.write(data + b"\n")
+        os.replace(beside, path)
+    except OSError:
+        Path(beside).unlink(missing_ok=True)
+        raise
+
+
+def _commands_can_write(state: Any) -> bool:
+    """Whether the file lies where the chat's commands may write, so that a model could change
+    what every later chat is told."""
+    from cli.serve.controls import command_folders
+
+    try:
+        path = instructions_path().resolve()
+        return any(
+            at is None or path.is_relative_to(at.resolve())
+            for at in command_folders(state)
+        )
+    except (OSError, RuntimeError):
+        return True
+
+
+def instructions_block(state: Any) -> str | None:
+    """The text that goes with this turn, or None: switched off, none written, or not safe."""
+    if not getattr(state, "instructions_on", False):
+        return None
+    text = read_instructions()
+    if not text:
+        return None
+    if _commands_can_write(state):
+        if not getattr(state, "instructions_noted", False):
+            state.instructions_noted = True
+            _emit(
+                "Your own instructions are not used in this project, because commands can write"
+                " in the folder where they are kept."
+            )
+        return None
+    return f"{_HEADER}\n\n{text}"
+
+
+def handle_instructions(state: Any, arg: str) -> bool:
+    """/instructions [set TEXT | clear | on | off]."""
+    from cli.key_prompt import redact_secrets
+
+    word, _, rest = (arg or "").strip().partition(" ")
+    word = word.lower()
+    if word in ("on", "off") and not rest:
+        state.instructions_on = word == "on"
+        _emit(f"instructions: {word} for this chat")
+    elif (word == "set" and rest.strip()) or (word == "clear" and not rest):
+        try:
+            save_instructions(rest if word == "set" else "")
+        except (OSError, ValueError, RuntimeError) as exc:
+            why = getattr(exc, "strerror", None) or exc
+            _emit(f"instructions: could not be saved: {why}")
+            return False
+        _emit(
+            "instructions: saved, for every chat"
+            if word == "set"
+            else "instructions: removed"
+        )
+    elif word:
+        _emit(_USAGE)
+    else:
+        text = read_instructions()
+        _emit(
+            f"instructions: {'on' if state.instructions_on else 'off'}  file: {instructions_path()}"
+        )
+        _emit(redact_secrets(text) if text else f"none yet. {_USAGE}")
+    return False
+
+
+def _emit(text: str) -> None:
+    from cli.chat import _emit as emit  # looked up at call time so tests can patch it
+
+    emit(text)

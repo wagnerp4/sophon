@@ -35,6 +35,7 @@ from cli.chat_events import (
     model_span,
     turn_span,
 )
+from cli.own_instructions import enabled_from_env, instructions_block
 from cli.session_io import (
     DEFAULT_IO as _DEFAULT_IO,
     ChatIo,
@@ -597,6 +598,7 @@ class _SessionState:
     last_rules: object | None = None
     rules_notified: set[str] = field(default_factory=set)
     rules_trust_codes: dict[str, tuple[str, float]] = field(default_factory=dict)
+    instructions_on: bool = field(default_factory=enabled_from_env)
 
 
 def _format_tool_max_rounds(value: int | None) -> str:
@@ -743,7 +745,7 @@ _HELP_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     (
         "skills",
-        ("skill", "rules"),
+        ("skill", "rules", "instructions"),
     ),
     (
         "eval",
@@ -2132,6 +2134,16 @@ def _cmd_rules(state: _SessionState, arg: str) -> bool:
     from cli.rules_commands import handle_rules
 
     return handle_rules(state, arg)
+
+
+@_register(
+    "instructions",
+    "Your own instructions for every chat: /instructions [set TEXT | clear | on | off].",
+)
+def _cmd_instructions(state: _SessionState, arg: str) -> bool:
+    from cli.own_instructions import handle_instructions
+
+    return handle_instructions(state, arg)
 
 
 @_register(
@@ -4979,12 +4991,14 @@ def _build_call_messages(
     from cli.rules_commands import build_rules_block
 
     rules_block = build_rules_block(state)
+    own_block = instructions_block(state)
     if (
         retrieval is None
         and not memory_turns
         and not pack_has_content
         and not skills_block
         and not rules_block
+        and not own_block
         and not turn_context
     ):
         return list(state.messages), ContextBuildResult(messages=list(state.messages))
@@ -4996,6 +5010,7 @@ def _build_call_messages(
         memory_pack=memory_pack,
         skills_block=skills_block,
         system_text=state.system_text,
+        instructions_block=own_block,
         rules_block=rules_block,
         turn_context=turn_context,
         max_retrieval_chunks=state.retrieval_top_k,
