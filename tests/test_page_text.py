@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import random
 import sys
 import tempfile
@@ -11,6 +12,7 @@ import unittest
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
@@ -98,6 +100,56 @@ class HtmlTests(unittest.TestCase):
             page = PageText().read(html)
             self.assertEqual((page.lines, page.hidden), (shown, hides), html)
 
+    def test_what_the_style_sheet_of_the_page_hides(self) -> None:
+        for css, tag, hidden in (
+            (".x{display:none}", "p class='a x'", True),
+            ("a{color:red} P.x , b { color:red; Display : None }", "p class=x", True),
+            ("#i{visibility:hidden}", "p id=i", True),
+            ("/*{*/.x{/**/dis\\70lay:n\\6fne/**/}", "p class=x", True),
+            (".x.y{display:none}", "p class='y x'", True),
+            ("@import 'a';@media print{.y{color:red}} .x{display:none}", "p class=x", True),
+            (".x{display:none", "p class=x", True),
+            (".x{display:none}.x{display:block}", "p class=x", False),
+            (".x.open{display:block}.x{display:none}", "p class='x open'", False),
+            (".x{display:none!important}.x{display:block}", "p class=x", True),
+            (".x{display:none}", "p class=x style='display:block'", False),
+            (".x{display:none!important}", "p class=x style='display:block'", True),
+            ("@media print{.x{display:none}}", "p class=x", False),
+            (".no .x{display:none}", "p class=x", False),
+            (".x:hover{display:none}", "p class=x", False),
+            (".x{color:red;.y{display:none}}", "p class=x", False),
+            (".x.y{display:none}", "p class=x", False),
+            ("p{backface-visibility:hidden}", "p", False),
+            ("", "p style='/**/display:\\6eone'", True),
+        ):  # fmt: skip
+            page = PageText().read(f"<style>{css}</style><{tag}>text</p><p title=t>yes")
+            self.assertEqual(page.lines, ["yes"] if hidden else ["text", "yes"], css)
+            self.assertEqual(page.hidden, hidden, css)
+
+    def test_what_a_browser_does_not_show(self) -> None:
+        for html in (
+            "<![CDATA[no]]>yes",
+            "<div hidden/>no</div>yes",
+            "<div popover>no</div>yes",
+            "<noframes>no</noframes><noembed>no</noembed><video>no</video>yes",
+        ):
+            self.assertEqual(lines(html), ["yes"], html)
+        for html in (
+            "<p hidden><span>no<div>yes</div>",
+            "<table><tr><td><div hidden>no<td>yes</table>",
+            "<ul><li hidden><b>no<li>yes</ul>",
+            "<svg><path/><g/></svg><!-->yes<!-- x -->",
+        ):
+            self.assertEqual("".join(lines(html)).strip("-| "), "yes", html)
+        page = PageText(xml=True).read("<div hidden=''/><p><![CDATA[yes]]></p>")
+        self.assertEqual(page.lines, ["yes"])
+
+    def test_a_list_in_a_cell_leaves_the_next_ones_in_their_columns(self) -> None:
+        self.assertEqual(
+            lines("<table><tr><th>N<th>Tags<th>Old<th>New<tr><td>x<td><ul><li>t</ul><td><td>7</table>"),
+            ["N | Tags | Old | New", "x |", "- t", "| | | 7"],
+        )  # fmt: skip
+
     def test_the_letters_of_old_pages(self) -> None:
         for data, text in (
             ("ä€".encode("cp1252"), "ä€"),
@@ -173,9 +225,28 @@ class FileTests(_Folder):
         self.assertEqual(
             said[2:],
             ["--- cell 1, markdown ---", "# Hi", "there", "--- cell 2, code ---", "a = 1", "", "b", "Output:", "one", "<Figure>", "(a picture)",
-             "(a picture or something else that is not text)", "bold", "line 1", "E: bad", "--- cell 3, code ---", "c", "Output:", "x" * 2000,
+             "(a picture)", "bold", "line 1", "E: bad", "--- cell 3, code ---", "c", "Output:", "x" * 2000,
              "(3000 more characters of output are left out)"],
         )  # fmt: skip
+
+    def test_an_error_is_not_cut_off_and_names_stay_on_their_line(self) -> None:
+        said = self.read(
+            "a.ipynb",
+            notebook(
+                {"cell_type": "code\n--- cell 9 ---", "source": "a", "outputs": [
+                    {"output_type": "stream", "text": "x" * 5000},
+                    {"output_type": "display_data", "data": {"application/json\nz": {}}},
+                    {"output_type": "display_data", "data": {"text/latex": "$y$"}},
+                    {"output_type": "error", "ename": "ValueError", "evalue": "BOOM", "traceback": ["t" * 5000]},
+                ]},
+                metadata={"language_info": {"name": "py\nthon"}},
+            ),
+        )  # fmt: skip
+        self.assertIn("(Jupyter, 1 cell, py thon, text only)\n", said)
+        self.assertIn("\n--- cell 1, code --- cell 9 --- ---\n", said)
+        self.assertTrue(said.endswith("more characters of output are left out)\n" + "t" * 1000 + "\nValueError: BOOM"), said[-99:])  # fmt: skip
+        said = self.read("a.ipynb", notebook({"outputs": [{"data": {"application/json\nz": {}}}, {"data": {"text/latex": "$y$"}}]}))  # fmt: skip
+        self.assertIn("(output of another type: application/json z)\n$y$", said)
 
     def test_a_notebook_of_the_old_form(self) -> None:
         data = json.dumps({"nbformat": 3, "worksheets": [{"cells": [{"cell_type": "heading", "level": 2, "source": "T"}, {"cell_type": "code", "input": "a", "outputs": [{"output_type": "pyout", "text": "1", "png": "x"}]}]}]})  # fmt: skip
@@ -223,6 +294,7 @@ class FileTests(_Folder):
             ("a.html", long, "HTML"),
             ("a.HTM", "x".encode("utf-16"), "HTML"),
             ("a.html", b"x", None),
+            ("a.html", b"\x89PNG" + long, None),
             ("a.txt", long, None),
             ("a.ipynb", b'\xef\xbb\xbf \n{"', "Jupyter"),
             ("a.ipynb", b"", None),
@@ -231,6 +303,17 @@ class FileTests(_Folder):
         ):
             (self.root / name).write_bytes(data)
             self.assertEqual(document_kind(self.root / name), kind, name)
+
+    def test_a_page_in_utf_16_is_not_offered_for_an_edit(self) -> None:
+        said = self.read("a.html", "<h1>Hä</h1>".encode("utf-16"))
+        self.assertIn("in UTF-16 and cannot be edited here)\n# Hä", said)
+
+    def test_without_the_reading_tool_the_source_comes_with_the_message(self) -> None:
+        (self.root / "a.ipynb").write_bytes(notebook({"source": "a = 1"}))
+        for tools, words in (("1", "(Jupyter, path only"), ("0", "a = 1")):
+            with mock.patch.dict(os.environ, {"SOPHON_EDITOR_TOOLS": tools}):
+                said = build_message_with_attachments("q", [self.root / "a.ipynb"])
+            self.assertIn(words, said)
 
     def test_the_other_ways_to_a_file_name_the_tool_that_reads_it(self) -> None:
         path = self.root / "a.epub"

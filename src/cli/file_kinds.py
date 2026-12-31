@@ -65,6 +65,8 @@ def document_kind(path: Path) -> str | None:
 
 def _long_or_utf_16(path: Path) -> bool:
     head = _head(path)
+    if not_text(path) and not head.startswith(_UTF_16):
+        return False
     try:
         return bool(head) and (
             path.stat().st_size > MAX_CHARS or head.startswith(_UTF_16)

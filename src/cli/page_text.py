@@ -2,7 +2,7 @@
 
 They can come from anyone, so they are parsed in a process of its own, as Office files are
 (cli.office_text): this file, started as a script, gets the bytes on stdin and prints one JSON
-object. It uses only the standard library and two modules of Sophon that do the same.
+object. It uses only the standard library and modules of Sophon that do the same.
 """
 
 from __future__ import annotations
@@ -33,7 +33,10 @@ def read_page(name: str, data: bytes, kind: str, part: int = 1) -> str:
     """The text of one part of a file that holds data. kind: "HTML", "Jupyter" or "EPUB".
 
     Raises ValueError."""
-    note = "" if kind == "EPUB" else "(made from the file; raw=true gives its source, which an edit needs)"  # fmt: skip
+    note = "(made from the file; raw=true gives its source, which an edit needs)"
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        note = "(made from the file, which is in UTF-16 and cannot be edited here)"
+    note = "" if kind == "EPUB" else note
     return read_parts(Path(__file__), name, data, kind, part, note)
 
 
@@ -112,7 +115,7 @@ def _epub(data: bytes) -> tuple[str, Iterator[Line]]:
             if not archive.has(name):
                 yield heading, "(missing in the file)"
                 continue
-            page = PageText().read(decoded(archive.content(name)))
+            page = PageText(xml=True).read(decoded(archive.content(name)))
             yield from ((heading, line) for line in page.lines)
             if page.hidden:
                 yield heading, _HIDDEN
@@ -142,41 +145,64 @@ def _notebook(data: bytes) -> tuple[str, Iterator[Line]]:
     if not cells and "nbformat" not in _dict(book):
         raise OfficeError("the file is not a notebook")
     language = _dict(_dict(_dict(book).get("metadata")).get("language_info")).get("name")  # fmt: skip
+    language = _short(language) if isinstance(language, str) else ""
 
     def lines() -> Iterator[Line]:
         for number, cell in enumerate(map(_dict, cells), start=1):
-            kind = str(cell.get("cell_type") or "code")
+            kind = _short(str(cell.get("cell_type") or "code"))
             heading = f"cell {number}, {kind}"
             source = _text(cell.get("source", cell.get("input")))
             if kind == "heading":
                 source = f"{'#' * min(6, _whole(cell.get('level')))} {source}"
             yield from ((heading, line) for line in source.splitlines())
-            printed = "\n".join(filter(None, map(_output, _list(cell.get("outputs")))))
-            if printed:
+            outputs = [_dict(one) for one in _list(cell.get("outputs"))]
+            printed = "\n".join(filter(None, map(_output, outputs)))
+            errors = [_error(one) for one in outputs if _failed(one)]
+            if printed or errors:
                 yield heading, "Output:"
                 yield from ((heading, line) for line in printed[:_MAX_OUTPUT].splitlines())  # fmt: skip
             if len(printed) > _MAX_OUTPUT:
                 yield heading, f"({len(printed) - _MAX_OUTPUT} more characters of output are left out)"  # fmt: skip
+            # Not cut off by what was printed before.
+            for error in errors[:10]:
+                yield from ((heading, line) for line in error.splitlines())
 
     about = counted(len(cells), "cell")
-    return f"{about}, {language[:40]}" if isinstance(language, str) else about, lines()
+    return f"{about}, {language}" if language else about, lines()
 
 
-def _output(output: object) -> str:
-    found = _dict(output)
-    if found.get("output_type") in ("error", "pyerr"):
-        trace = _COLORS.sub("", "\n".join(map(_text, _list(found.get("traceback")))))
-        # The end of it says what went wrong.
-        said = f"{_text(found.get('ename'))}: {_text(found.get('evalue'))}"
-        return f"{trace[-_MAX_OUTPUT // 2 :]}\n{said}" if said not in trace else trace[-_MAX_OUTPUT:]  # fmt: skip
+def _failed(output: dict) -> bool:
+    return output.get("output_type") in ("error", "pyerr")
+
+
+def _error(output: dict) -> str:
+    """The end of the trace, which says what went wrong."""
+    trace = _COLORS.sub("", "\n".join(map(_text, _list(output.get("traceback")))))
+    said = f"{_text(output.get('ename'))}: {_text(output.get('evalue'))}"
+    end = trace[-_MAX_OUTPUT // 2 :]
+    return end if said in end else f"{end}\n{said[:_MAX_OUTPUT]}"
+
+
+def _output(found: dict) -> str:
+    if _failed(found):
+        return ""
     data = _dict(found.get("data")) or found  # the older form has them side by side
-    for name in ("text/markdown", "text/plain", "text"):
+    picture = any(key.startswith(("image/", "png", "jpeg", "svg")) for key in data)
+    for name in ("text/markdown", "text/plain", "text", "text/latex", "latex"):
         if text := _text(data.get(name)).strip("\n"):
-            picture = any(str(key).startswith(("image/", "png", "jpeg", "svg")) for key in data)  # fmt: skip
             return _COLORS.sub("", text) + ("\n(a picture)" if picture else "")
     if page := _text(data.get("text/html", data.get("html"))):
         return "\n".join(PageText().read(page).lines)
-    return "(a picture or something else that is not text)" if data else ""
+    if picture:
+        return "(a picture)"
+    if "data" in found and data:
+        return f"(output of another type: {_short(', '.join(data))})"
+    return ""
+
+
+def _short(text: str) -> str:
+    """A name from the file, for a line that is not the file's own."""
+    return " ".join(text.split())[:60]
 
 
 def _dict(value: object) -> dict:

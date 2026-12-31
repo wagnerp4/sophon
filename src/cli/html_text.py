@@ -1,6 +1,6 @@
 """The words of an HTML page, line by line, without its scripts, styles and hidden parts.
 
-Used by cli.page_text in a process of its own. It uses only the standard library.
+Used by cli.page_text in a process of its own. It needs only the standard library.
 """
 
 from __future__ import annotations
@@ -10,31 +10,31 @@ import re
 from collections import Counter
 from html.parser import HTMLParser
 
+from cli.css_hiding import Hiding
+
 _VOID = frozenset(["area", "base", "basefont", "br", "col", "embed", "frame", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"])  # fmt: skip
 _BLOCKS = frozenset(["address", "article", "aside", "blockquote", "body", "caption", "center", "dd", "details", "dialog", "dir", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr", "html", "legend", "li", "main", "menu", "nav", "ol", "optgroup", "option", "p", "pre", "section", "summary", "table", "tbody", "td", "tfoot", "th", "thead", "title", "tr", "ul"])  # fmt: skip
-_LEFT_OUT = frozenset(["script", "style", "template", "noscript", "svg", "iframe", "canvas", "datalist", "rt", "rp"])  # fmt: skip
+_LEFT_OUT = frozenset(["script", "style", "template", "noscript", "svg", "iframe", "canvas", "datalist", "rt", "rp", "noframes", "noembed", "video", "audio"])  # fmt: skip
 _HEADINGS = {f"h{level}": "#" * level + " " for level in range(1, 7)}
 _LISTS = frozenset(("ul", "ol", "menu", "dir"))
 # In a cell of a table these begin a line, because the table only makes the layout then.
 _BREAK_A_ROW = frozenset((*_HEADINGS, *_LISTS, "li", "pre", "table", "blockquote"))
 _CELLS = frozenset(("td", "th"))
 _ROWS = _CELLS | {"tr"}
-# Tags that may stay open in HTML: what a new one of the same sort ends.
-_ENDS = {
-    "li": {"li", "p"},
-    "dt": {"dt", "dd", "p"},
-    "dd": {"dt", "dd", "p"},
-    "option": {"option"},
-    "optgroup": {"option"},
-    **dict.fromkeys(("td", "th"), _CELLS | {"p", "li"}),
-    "tr": _ROWS | {"p", "li"},
-    **dict.fromkeys(("tbody", "thead", "tfoot"), _ROWS | {"p", "li", "tbody", "thead", "tfoot", "caption"}),
-    "body": {"head", "title"},
+# Tags that may stay open in HTML: what a new one of the same sort ends, and where to stop looking.
+_LIST_STOPS = _LISTS | _CELLS | {"dl", "table"}
+_ENDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
+    "li": (frozenset(("li",)), _LIST_STOPS),
+    **dict.fromkeys(("dt", "dd"), (frozenset(("dt", "dd")), _LIST_STOPS)),
+    **dict.fromkeys(("option", "optgroup"), (frozenset(("option",)), frozenset(("select",)))),
+    **dict.fromkeys(("td", "th"), (_CELLS, frozenset(("tr", "table")))),
+    "tr": (_ROWS, frozenset(("table",))),
+    **dict.fromkeys(("tbody", "thead", "tfoot"), (_ROWS | {"tbody", "thead", "tfoot", "caption"}, frozenset(("table",)))),
+    "body": (frozenset(("head", "title")), frozenset()),
 }  # fmt: skip
 _END_A_PARAGRAPH = _BLOCKS - {"caption", "li", "dt", "dd", "option", "optgroup", *_ROWS, "tbody", "thead", "tfoot", "html", "body", "title"}  # fmt: skip
-_HIDING = re.compile(
-    r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)", re.IGNORECASE
-)
+_PARAGRAPH = frozenset(("p",))
+_LOOK_BACK = 200  # open tags; more are not nested in a real page
 _UNSEEN = re.compile("[\0\u00ad\u200b\u2060\ufeff]")
 _AROUND = {"del": "~~", "s": "~~", "strike": "~~", "q": '"'}
 _CHARSET = re.compile(
@@ -74,6 +74,7 @@ class _Table:
         self.below: dict[int, int] = {}  # column -> rows that a cell above still covers
         self.wide = 0  # further columns that the last cell covers
         self.whole = True  # if the row is still one line
+        self.data = False  # if a row before was: the table is not there for the layout
 
     def next_row(self) -> None:
         for column, rows in self.below.items():
@@ -86,8 +87,10 @@ class _Table:
 class PageText(HTMLParser):
     """Collects lines and the title. Call read once."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, xml: bool = False) -> None:
         super().__init__(convert_charrefs=True)
+        self._xml = xml  # <p/> is closed and CDATA is text; in HTML neither is so
+        self._hiding = Hiding("")
         self.lines: list[str] = []
         self.title = ""
         self.hidden = False  # if some text was left out because the page hides it
@@ -101,7 +104,10 @@ class PageText(HTMLParser):
         self._tables: list[_Table] = []
 
     def read(self, text: str) -> PageText:
-        self.feed(text)
+        self._xml = self._xml or text.lstrip().startswith("<?xml")
+        self._hiding = Hiding(text)
+        # Some versions of the parser do not see that these two are whole comments.
+        self.feed(re.sub("<!---?>", "<!-- -->", text))
         self.close()
         while self._open:
             self._pop()
@@ -111,23 +117,27 @@ class PageText(HTMLParser):
     # What HTMLParser calls.
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        ends = _ENDS.get(tag, ())
-        while self._open and self._open[-1][0] in ends:
-            self._pop()
-        if tag in _END_A_PARAGRAPH and self._open and self._open[-1][0] == "p":
-            self._pop()
+        if tag in _ENDS:
+            self._end_open(*_ENDS[tag])
+        elif tag in _END_A_PARAGRAPH and self._count["p"]:
+            self._end_open(_PARAGRAPH, _BLOCKS - _PARAGRAPH)
         found = {name: value or "" for name, value in attrs}
         if tag in _VOID:
             if not self._out:
                 self._void(tag, found)
             return
-        hides = tag in _LEFT_OUT or _hides(tag, found)
+        hides = tag in _LEFT_OUT or self._hides(tag, found)
         if not self._out and not hides:
             self._begin(tag, found)
         self._open.append((tag, hides))
         self._count[tag] += 1
         if hides:
             self._out.append(tag)
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.handle_starttag(tag, attrs)
+        if tag not in _VOID and (self._xml or self._out[-1:] == ["svg"]):
+            self.handle_endtag(tag)
 
     def handle_endtag(self, tag: str) -> None:
         if not self._count[tag]:
@@ -150,10 +160,30 @@ class PageText(HTMLParser):
             self._said.append(data)
 
     def unknown_decl(self, data: str) -> None:
-        if data.startswith("CDATA["):  # in XHTML; elsewhere it is a comment
+        if self._xml and data.startswith("CDATA["):
             self.handle_data(data[6:])
 
     # What becomes of them.
+
+    def _end_open(self, ends: frozenset[str], stops: frozenset[str]) -> None:
+        """Closes the outermost open tag of ends, with all that is open in it."""
+        found = None
+        for at in range(len(self._open) - 1, max(-1, len(self._open) - _LOOK_BACK), -1):
+            tag = self._open[at][0]
+            if tag in ends:
+                found = at
+            elif tag in stops:
+                break
+        while found is not None and len(self._open) > found:
+            self._pop()
+
+    def _hides(self, tag: str, attrs: dict[str, str]) -> bool:
+        return (
+            "hidden" in attrs
+            or "popover" in attrs
+            or (tag == "dialog" and "open" not in attrs)
+            or self._hiding.hides(tag, attrs)
+        )
 
     def _void(self, tag: str, attrs: dict[str, str]) -> None:
         if tag in ("br", "hr"):
@@ -194,7 +224,10 @@ class PageText(HTMLParser):
         self._said.append(_AROUND.get(tag, ""))
         if tag in _CELLS and self._tables:
             return
-        if tag == "tr" or tag == "table":
+        if tag in ("tr", "table"):
+            if self._tables:
+                table = self._tables[-1]
+                table.data |= table.whole and table.cells > 1
             self._end_line()
         elif tag == "pre":
             self._end_line(as_is=True)
@@ -241,6 +274,9 @@ class PageText(HTMLParser):
             self._said.append(" | ")
         elif table.cells:
             self._end_line()
+            if table.data:  # what follows keeps its column
+                self._said.append(" | " * table.cells)
+                table.whole = True
         table.cells += 1
 
     def _end_line(self, *, as_is: bool = False) -> None:
@@ -263,14 +299,6 @@ class PageText(HTMLParser):
             inside = inside[2:]
         self.lines.append(f"{inside}{self._mark}{text}")
         self._mark = ""
-
-
-def _hides(tag: str, attrs: dict[str, str]) -> bool:
-    return (
-        "hidden" in attrs
-        or (tag == "dialog" and "open" not in attrs)
-        or bool(_HIDING.search(attrs.get("style", "")))
-    )
 
 
 def _one_line(text: str) -> str:

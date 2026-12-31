@@ -46,8 +46,8 @@ It reads Word, Excel and PowerPoint files (`.docx`, `.xlsx`, `.pptx` and their m
 
 Web pages, notebooks and e-books come as clean text too, in the same way:
 
-- **Web pages** (`.html`, `.htm`, `.xhtml`) **over 11,000 characters:** headings, lists, tables and code, without scripts, styles and what the page hides; that text was hidden is said. The addresses of links and the content of frames are left out. A shorter page comes as its source.
-- **Jupyter notebooks** (`.ipynb`): each cell with its number, its source and the first 2,000 characters of what it printed. Pictures are only mentioned.
+- **Web pages** (`.html`, `.htm`, `.xhtml`) **over 11,000 bytes** or in UTF-16: headings, lists, tables and code, without scripts, styles and text that is marked as hidden, in the page itself or by a plain rule in its own style sheet; that text was hidden is said. Text that is hidden in another way, such as by a style sheet in a file of its own, by its color or by a script, still comes along, so do not take every line for something you could have seen. The addresses of links and the content of frames are left out. A shorter page comes as its source.
+- **Jupyter notebooks** (`.ipynb`): each cell with its number, its source, the first 2,000 characters of what it printed, and the end of an error. Pictures are only mentioned.
 - **E-books** (`.epub`): the title, the author and the text, section by section. A book that its shop locked (DRM) is refused.
 
 A web page and a notebook can be edited. For that the model reads their source with `raw=true`. An e-book can only be read.
