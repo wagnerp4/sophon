@@ -4,6 +4,7 @@
 import { ApiError, api, openEventStream, takeTokenFromLink } from "./api.js";
 import { createAttachments, listen } from "./attach.js";
 import { renderChatList } from "./chats.js";
+import { createCommands } from "./commands.js";
 import { accessLabel, accessRows, askCloud, closeMenu, contextLabel, contextRows, contextUse, keyNote, modelRows, openMenu, openRules, projectRows, reasoningLabel, reasoningRows } from "./controls.js";
 import { createDictation } from "./dictate.js";
 import { renderDetails } from "./details.js";
@@ -197,6 +198,22 @@ const queue = createQueue({
   tell: (text) => { $("chips-status").textContent = text; },
 });
 
+const commands = createCommands({
+  own: [
+    { name: "new", about: "Start a new chat", run: () => newChat() },
+    { name: "model", about: "Choose the model", run: () => $("model-chip").click() },
+    { name: "thinking", about: "Choose how hard the model thinks", run: () => $("reasoning-chip").click() },
+    { name: "context", about: "Choose the context size", run: () => $("context-chip").click() },
+    { name: "access", about: "Choose what commands may do", run: () => $("access-chip").click() },
+    { name: "rules", about: "Read this project's AGENTS.md, and follow it or not", run: () => showRules() },
+    { name: "review", about: "Look at changes and have them reviewed", run: () => setMode("review") },
+    { name: "map", about: "Look at the project's code as a city", run: () => setMode("map") },
+    { name: "instructions", about: "Your own instructions for every chat", run: () => settings.open("instructions").catch(report) },
+    { name: "settings", about: "Keys, tools and more", run: () => settings.open().catch(report) },
+  ],
+  skills: async () => (await api("GET", `/api/sessions/${encodeURIComponent(state.currentId)}/skills`)).skills,
+});
+
 const handlers = {
   answer: (requestId, decision) => answerApproval(requestId, decision),
   continue: () => sendText("Continue from where you stopped."),
@@ -252,6 +269,7 @@ function start() {
   const mentions = createMentions({
     field: message, box: $("mentions"), changed: fitMessage,
     takes: () => Boolean(state.currentId) && state.mode !== "review",
+    commands: (part) => commands.find(part),
     find: async (part) => (await api("GET", `/api/sessions/${encodeURIComponent(state.currentId)}/names?part=${encodeURIComponent(part)}`)).names,
     tell: (text) => { $("chips-status").textContent = text; },
   });
@@ -435,9 +453,10 @@ function addFiles(files) {
 
 const postMessage = (id, text, files) => api("POST", `/api/sessions/${encodeURIComponent(id)}/messages`, files.length ? { text, files } : { text });
 
+// Does what a "/" command of the page says. False for a message, also one that names a skill.
 function isCommand(text) {
-  if (!text.startsWith("/")) return false;
-  notice("Slash commands work in the terminal (sophon-cli chat), not here yet.");
+  if (!commands.run(text)) return false;
+  messageLeft(text);
   return true;
 }
 
@@ -554,6 +573,7 @@ async function showRules() {
   try {
     const { rules } = await api("GET", `/api/sessions/${encodeURIComponent(id)}/options`);
     if (id !== state.currentId) return;
+    if (!rules.found) return notice("This project has no AGENTS.md.");
     openRules($("rules"), rules, (trusted) => changeSetting(id, "rules", { root: rules.root, trusted }));
   } catch (error) {
     report(error);

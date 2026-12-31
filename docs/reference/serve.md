@@ -152,6 +152,15 @@ Enter also sends while a reply is written: the message waits above the message b
 
 Each chat has its own, and it also goes while you look at another chat. It waits in the page, so it is gone when you close or reload the window before the reply is done.
 
+## Commands and skills
+
+Type `/` at the start of a message for a list; arrow keys choose, Enter or Tab takes one.
+
+- **Commands** open what the page has: `/new`, `/model`, `/thinking`, `/context`, `/access`, `/rules`, `/review`, `/map`, `/instructions` and `/settings`. They are done at once, and nothing goes to the model.
+- **Skills** stand below them, by the name in their `SKILL.md`. `/name` and what you write after it is one message: the model is told to follow the skill for it. The chat shows what you typed. Skills of the project are there only when you trust its `AGENTS.md`.
+
+A word that is neither is refused, and your text stays. A path such as `/Users/me/a.pdf` is an ordinary message.
+
 ## Attached files
 
 The **+** under the message box, dropping files on the chat, or pasting a picture adds files to the next message: 10 at most, 25 MB each, and 200 MB for all that wait in one chat. A message can also be files alone. Each chat keeps its own until you send them, and a chip shows what each one is.
@@ -274,6 +283,6 @@ From the terminal: `sophon-cli chats list`, `sophon-cli chats rename ID "New tit
 
 ## Limits in this version
 
-- Slash commands (`/model`, `/energy`, `/backend`, and the rest) run in the terminal only. The browser refuses them.
+- Of the terminal's slash commands, the page has only [the ones it lists](#commands-and-skills).
 - The inspector's context-by-section numbers come from the last finished turn, not a live count.
 - The approval prompt and the Textual app are unchanged; the terminal still answers its own approvals, and its edits still wait in Review for `/assist accept`.

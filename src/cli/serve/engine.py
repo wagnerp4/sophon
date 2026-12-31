@@ -300,6 +300,18 @@ class ChatSessionEngine:
         task, left_out = model_task(found, window=window, focus=focus)
         return task, shown_task(found, left_out, focus)
 
+    def skills(self) -> list[dict[str, str]]:
+        """The skills that "/name" in the message box can mean."""
+        from cli.serve.skill_tasks import skills_of
+
+        return skills_of(self._state)
+
+    def skill_task(self, name: str, rest: str) -> str:
+        """The message for "/name rest". Raises NoSkill."""
+        from cli.serve.skill_tasks import skill_task
+
+        return skill_task(self._state, name, rest)
+
     def _root(self) -> Path:
         return Path(self._state.project_root)  # type: ignore[attr-defined]
 

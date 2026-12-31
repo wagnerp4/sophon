@@ -226,7 +226,8 @@ export function createSettings({ dialog, onMac, load, save, changed, report, inA
   }
 
   return {
-    async open() {
+    // at: the section to show, or the one from the last time.
+    async open(at = section) {
       if (dialog.open) return;
       data = await load();
       changed(data);
@@ -234,6 +235,7 @@ export function createSettings({ dialog, onMac, load, save, changed, report, inA
       draft = null;
       said = { text: "", bad: false, at: "" };
       if (dialog.open) return; // asked for twice
+      section = at;
       draw(null);
       dialog.showModal();
       document.getElementById(`set-tab-${section}`)?.focus();
