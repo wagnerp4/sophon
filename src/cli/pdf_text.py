@@ -35,6 +35,10 @@ class PdfError(ValueError):
     """The document cannot be read. The text says why."""
 
 
+class SlowError(PdfError):
+    """The parser was stopped after TIMEOUT_S."""
+
+
 def is_pdf(path: Path) -> bool:
     """Whether the file starts as a PDF does. False for anything that cannot be opened."""
     try:
@@ -75,9 +79,17 @@ def read_pdf_pages(
 ) -> tuple[str, dict[int, str]]:
     """What read_pdf returns, and pictures (JPEG, in base64) of the scanned pages in it by their
     number. It ends before there are more of them than pictures."""
-    found = _extract(_content(path, "PDF"), first, pictures)
+    data = content(path, "PDF")
+    try:
+        found = _extract(data, first, pictures)
+    except SlowError:
+        if not pictures:
+            raise
+        found = _extract(data, first)  # one page that takes long to draw must not cost the text
     count = found["pages"]
-    lines = [f"{path.name} (PDF, {count} page{'' if count == 1 else 's'}, text only)"]
+    pages = f"{count} page{'' if count == 1 else 's'}"
+    seen = bool(found.get("pictures"))
+    lines = [f"{path.name} (PDF, {pages}{'' if seen else ', text only'})"]
     for number, text in enumerate(found["text"], start=first):
         lines += [_page_mark(number), text]
     if found["cut"]:
@@ -90,20 +102,14 @@ def read_pdf_pages(
 
 def page_as_picture(path: Path, number: int) -> tuple[str, dict[int, str]]:
     """One page as it looks, for a chart or a layout. Raises as read_pdf."""
-    data = _content(path, "PDF")
+    data = content(path, "PDF")
     found = run_parser(Path(__file__), data, number, "PDF", _is_picture, "page")
     text = f"{path.name} (PDF, page {number} of {found['pages']} is shown as a picture with this result)"
     return text, {number: found["picture"]}
 
 
-def picture_of(path: Path) -> str:
-    """An image file of any size or type that can be opened, as a JPEG in base64 that a model
-    takes. Raises as read_pdf."""
-    data = _content(path, "image")
-    return run_parser(Path(__file__), data, 1, "image", _is_picture, "image")["picture"]
-
-
-def _content(path: Path, what: str) -> bytes:
+def content(path: Path, what: str) -> bytes:
+    """The bytes of a file. what: the word for it. Raises PdfError when it is too large."""
     with path.open("rb") as handle:
         data = handle.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
@@ -150,7 +156,7 @@ def run_parser(
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except subprocess.TimeoutExpired as exc:
-        raise PdfError(
+        raise SlowError(
             f"reading the {what} took longer than {TIMEOUT_S:g} seconds"
         ) from exc
     try:
@@ -208,14 +214,14 @@ def _pages(
     data: bytes, first: int, limit: int, mode: str = "text", pictures: int = 0
 ) -> dict[str, Any]:
     """What the child prints: the page count and the text of the pages that fit, or an error. Mode
-    "page" and "image" give one picture instead."""
+    "page" gives one picture instead."""
     try:
         import pymupdf
     except ImportError:
         return {
             "error": "reading a PDF needs pymupdf. Install the tui extra (uv sync --extra tui)"
         }
-    doc = pymupdf.open(stream=data, filetype="" if mode == "image" else "pdf")
+    doc = pymupdf.open(stream=data, filetype="pdf")
     if doc.needs_pass:
         return {"error": "the PDF is locked with a password"}
     count = doc.page_count
@@ -292,8 +298,7 @@ def _child() -> None:
         )
     # Whatever fails in the parser is the file's fault, and the user is told.
     except Exception as exc:  # noqa: BLE001
-        what = "image" if mode == "image" else "PDF"
-        found = {"error": f"the {what} could not be read ({type(exc).__name__})"}
+        found = {"error": f"the PDF could not be read ({type(exc).__name__})"}
     with os.fdopen(answer, "w", encoding="utf-8") as out:
         json.dump(found, out)
 

@@ -255,7 +255,7 @@ def _execute_read(state: object, arguments: dict[str, Any]) -> str:
             return truncate_text(read_document(path, kind, arguments.get("page"), text))
         if what := not_text(path):
             if what == IMAGE:
-                return show_image(state, path)
+                return show_image(state, path, page_number(arguments.get("page")))
             return f"error: {path} is {what}, so it cannot be read as text"
         text = current_file_text(state, path)
         number = page_number(arguments.get("page"))

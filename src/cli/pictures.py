@@ -11,7 +11,8 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from cli.pdf_text import PdfError, page_as_picture, picture_of, read_pdf_pages
+from cli import image_copy
+from cli.pdf_text import PdfError, content, page_as_picture, read_pdf_pages, run_parser
 
 MAX_PICTURES = 3  # in one answer
 _folder: Path | None = None
@@ -45,20 +46,34 @@ def read_pdf_for(state: object, path: Path, page: int, look: bool) -> str:
     return text
 
 
-def show_image(state: object, path: Path) -> str:
-    """Leaves an image file for the model. Raises ValueError and OSError."""
+def show_image(state: object, path: Path, page: int = 1) -> str:
+    """Leaves an image file for the model. page: of a TIFF. Raises ValueError and OSError."""
     from processing.vision.images import attach
 
     if not pictures_wanted(state):
         raise PdfError(
             f"{path} is an image, so it cannot be read as text, and this model is not sent images"
         )
-    if not attach(path):
+    # A file too large for a model's API, a type that it does not take, or a name that says another.
+    mode = "copy" if attach(path) else "check"
+    found = run_parser(
+        Path(image_copy.__file__),
+        content(path, "image"),
+        page,
+        "image",
+        image_copy.is_answer,
+        mode,
+    )
+    if found["picture"] is None and mode == "check":
         state.tool_images = [str(path)]
         return f"{path.name} (image, shown with this result)"
-    # Too large for a model's API, a type that it does not take, or a name that says another type.
-    state.tool_images = [_keep(f"{path.name[:80]}.jpg", picture_of(path))]
-    return f"{path.name} (image, a copy that you can see is shown with this result)"
+    if found["picture"] is None:
+        raise PdfError("the image is damaged and could not be read")
+    state.tool_images = [_keep(f"{path.name[:80]}.jpg", found["picture"])]
+    said = f"{path.name} (image, a copy that you can see is shown with this result)"
+    if found["pages"] > 1:
+        said += f"\n(page {page} of {found['pages']}; call editor_read with page= for another)"
+    return said
 
 
 def _keep(name: str, picture: str) -> str:

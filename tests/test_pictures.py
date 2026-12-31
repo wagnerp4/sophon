@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import io
 import os
 import subprocess
 import sys
@@ -15,6 +16,8 @@ from unittest import mock
 _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
+
+from PIL import Image
 
 from cli import pdf_text, pictures
 from cli.assist_tools import execute_editor_tool
@@ -71,6 +74,48 @@ class ImageFileTests(_Folder):
         said = build_message_with_attachments("q", [self.root / "a.png"])
         self.assertIn("(an image, path only; editor_read shows it if you can see", said)
 
+    def test_a_damaged_image_is_not_sent(self) -> None:
+        # A backend refuses the whole request for one of these, and the turn is lost.
+        whole = io.BytesIO()
+        Image.effect_noise((200, 200), 90).save(whole, "PNG")
+        for name, data in {
+            "cut.png": whole.getvalue()[:300],
+            "mark.png": b"\x89PNG\r\n\x1a\n",
+            "bad.tif": b"II*\0 no more",
+        }.items():
+            (self.root / name).write_bytes(data)
+            self.assertRegex(
+                self.read(name), "^error: the image could not be read", name
+            )
+            self.assertEqual(self.state.tool_images, [])
+
+    def test_an_image_with_too_many_dots_is_shown_smaller(self) -> None:
+        Image.new("L", (100, 8001)).save(self.root / "long.png")
+        self.assertIn("a copy that you can see", self.read("long.png"))
+        with Image.open(self.state.tool_images[0]) as copy:
+            self.assertEqual(copy.size, (20, 1600))
+        Image.new("1", (15_000, 15_000)).save(self.root / "huge.png")
+        self.assertIn("too large (15000 x 15000 dots)", self.read("huge.png"))
+
+    def test_every_kind_of_dot_becomes_a_copy(self) -> None:
+        for mode in ("1", "L", "LA", "P", "RGB", "RGBA", "CMYK", "I;16", "I", "F"):
+            Image.new(mode, (30, 20)).save(self.root / "a.tif")
+            self.assertIn("a copy that you can see", self.read("a.tif"), mode)
+            self.assertEqual(attach(self.state.tool_images[0]), "")
+        Image.new("RGB", (30, 20)).save(self.root / "a.webp")
+        (self.root / "b.png").write_bytes((self.root / "a.webp").read_bytes())
+        self.assertIn("shown with this result", self.read("a.webp"))
+        self.assertIn("a copy that you can see", self.read("b.png"))
+
+    def test_a_tiff_is_shown_page_by_page(self) -> None:
+        pages = [Image.new("L", (30 + i, 20), 80 * i) for i in range(3)]
+        pages[0].save(self.root / "a.tif", save_all=True, append_images=pages[1:])
+        self.assertIn("(page 1 of 3; call editor_read", self.read("a.tif"))
+        self.assertIn("(page 3 of 3;", self.read("a.tif", page=3))
+        with Image.open(self.state.tool_images[0]) as copy:
+            self.assertEqual(copy.size, (32, 20))
+        self.assertIn("error: the image has only 3 pages", self.read("a.tif", page=4))
+
     def test_what_the_parser_prints_is_checked(self) -> None:
         (self.root / "a.tif").write_bytes(b"II*\0" + b"x" * 50)
         for printed in (b"", b"{}", b'{"pages": 1, "picture": ""}', b'{"pages": 1, "picture": "%%"}', b'{"pages": 1, "picture": 5}'):  # fmt: skip
@@ -113,6 +158,7 @@ class RenderedTests(_Folder):
         self.pdf("words", "scan", "stamped")
         said = self.read("a.pdf")
         self.assertIn("--- page 1 ---\nwords\n--- page 2 ---\n(this page is shown as a picture with this result)", said)  # fmt: skip
+        self.assertTrue(said.startswith("a.pdf (PDF, 3 pages)\n"), said)
         self.assertIn("--- page 3 ---\npage 7\n(this page is shown", said)
         names = [Path(path).name for path in self.state.tool_images]
         self.assertEqual(names, ["a.pdf-page-2.jpg", "a.pdf-page-3.jpg"])
@@ -162,9 +208,21 @@ class RenderedTests(_Folder):
         with mock.patch("processing.vision.images.MAX_IMAGE_BYTES", 100):
             self.read("a.png")
         self.assertEqual(self.shown(), [(1600, 800)])
-        (self.root / "bad.png").write_bytes(b"\x89PNG\r\n\x1a\n")
-        (self.root / "bad.tif").write_bytes(b"II*\0 no more")
-        self.assertRegex(self.read("bad.tif"), "^error: the image")
+
+    def test_a_slow_drawing_does_not_cost_the_text(self) -> None:
+        self.pdf("words", "scan")
+        run = pdf_text.subprocess.run
+
+        def slow(argv: list[str], **more: object) -> object:
+            if "text" in argv:
+                raise subprocess.TimeoutExpired("python", 20)
+            return run(argv, **more)
+
+        with mock.patch.object(pdf_text.subprocess, "run", side_effect=slow):
+            said = self.read("a.pdf")
+        self.assertIn("words\n--- page 2 ---\n(no text on this page", said)
+        self.assertIn(", text only)", said)
+        self.assertEqual(self.state.tool_images, [])
 
     def test_the_copies_are_for_the_user_only(self) -> None:
         self.pdf("scan")
