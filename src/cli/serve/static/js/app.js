@@ -188,6 +188,7 @@ const queue = createQueue({
       notice("There are too many files for one message. Remove some of them first.");
       return false;
     }
+    if (editor.on() && !editor.leave()) return false; // else Cancel would take this text away too
     attachments.giveBack(id, files);
     const message = $("message");
     message.value = [text, message.value].filter(Boolean).join("\n\n");
@@ -268,7 +269,11 @@ function start() {
   $("composer").addEventListener("submit", (event) => {
     event.preventDefault();
     if (state.mode === "review") return review.ask();
-    if (editor.on()) return void editor.send();
+    if (editor.on()) {
+      return void editor.send().then((sent) => {
+        if (sent && attachments.ready()?.length !== 0) notice("The files you added are not part of the edited message. They go with your next one.");
+      });
+    }
     const text = message.value.trim();
     const files = attachments.ready();
     if (files === null) return notice("A file is still being added.");

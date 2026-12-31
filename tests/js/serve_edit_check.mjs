@@ -58,6 +58,6 @@ add("message.user", { text: "three", written: true });
 add("chat.rewind", { to: 3 });
 assert.deepEqual(kinds().length, 3, "a number that is not here changes nothing");
 assert.deepEqual([view.items[0].fixed, view.items[2].fixed], [false, true]);
-add("message.user", { text: { text: "long", truncated: true, chars: 9 } });
+add("message.user", { text: "long\n[truncated: 12 chars omitted]" });
 assert.equal(view.items.at(-1).fixed, true);
 console.log("edit OK");

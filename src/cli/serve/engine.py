@@ -390,12 +390,14 @@ class ChatSessionEngine:
         self._ran = True
         state = self._state
         number = self._bus.last_message()[0] if self._bus is not None else 0
-        self._last.sent(number, message, record, files, waiting)
+        self._last.sent(number, message, files, waiting)
         state.messages.append(message)  # type: ignore[attr-defined]
         state.turn_dropped = False  # type: ignore[attr-defined]
-        run_chat_generation(state, keep_stop=True)  # type: ignore[arg-type]
-        if state.turn_dropped:  # type: ignore[attr-defined]
-            self._last.dropped()
+        try:
+            run_chat_generation(state, keep_stop=True)  # type: ignore[arg-type]
+        finally:
+            if state.turn_dropped:  # type: ignore[attr-defined]
+                self._last.dropped()
         kept = state.pending_images if files else []  # type: ignore[attr-defined]
         lost = [file.path.name for file in files if str(file.path) not in kept]
         if lost and state.turn_dropped:  # type: ignore[attr-defined]

@@ -24,7 +24,6 @@ class _Sent:
 
     number: int
     message: dict[str, Any]
-    record: dict[str, Any]
     files: list[Attached]
     waiting: list[str] = field(
         default_factory=list
@@ -59,15 +58,14 @@ class LastMessage:
         self,
         number: int,
         message: dict[str, Any],
-        record: dict[str, Any],
         files: Sequence[Attached],
         waiting: list[str],
     ) -> None:
-        """A message goes to the model now. number and record: of its record; 0 without one."""
+        """A message goes to the model now. number: of its record; 0 without one."""
         self._before = self._kept
         self._kept = number
         # A copy: a hook writes into the message itself, and would do it again.
-        self._sent = _Sent(number, dict(message), record, list(files), waiting)
+        self._sent = _Sent(number, dict(message), list(files), waiting)
 
     def dropped(self) -> None:
         """It got no answer, so it is not in the memory."""
@@ -106,7 +104,10 @@ class LastMessage:
         if open_here:
             return
         # The chat was closed since. The files are not known any more, only what was read of them.
-        files = record.get("files") or []
+        listed = record.get("files")
+        files = (
+            listed if isinstance(listed, list) else []
+        )  # the saved chat can be damaged
         images = any(
             isinstance(file, dict) and file.get("kind") == "image" for file in files
         )
@@ -133,8 +134,14 @@ class LastMessage:
         if self._kept == number:
             at = _newest(state.messages)
             message = dict(state.messages[at])
+            answered = any(
+                item.get("role") == "assistant" for item in state.messages[at:]
+            )
             del state.messages[at:]
-            self._forget(str(message.get("content") or ""))
+            if (
+                answered
+            ):  # else that memory never got it, and an older one can have the same text
+                self._forget(str(message.get("content") or ""))
             self._kept = 0
         if sent is None:
             return message, []

@@ -205,6 +205,30 @@ class AgainTests(_Case):
             self.again("five")
         self.assertEqual(self.said(self.chat)[-2], "five +hook")
 
+    def test_the_same_text_further_back_stays_in_that_memory(self) -> None:
+        store, scope = SqliteMemoryStore(":memory:"), MemoryScope("s")
+        self.addCleanup(store.close)
+        self.chat.state.memory, self.chat.state.memory_scope = store, scope
+        for role, text in (("user", "go on"), ("assistant", "old"), ("user", "x")):
+            store.append_turn(scope, role, text)
+        self.assertFalse(store.forget_exchange(scope, lambda text: text == "go on"))
+        store.append_turn(scope, "user", "go on")
+        # Sophon was closed while it worked on the second one, so only the chat has that.
+        self.chat.state.messages.append({"role": "user", "content": "go on"})
+        self.chat.engine._last._kept = self.last()
+        self.chat.engine.take_back(self.last())
+        self.assertEqual(len(store.load_recent_turns(scope, 9)), 4)
+
+    def test_a_damaged_record_raises_nothing_else(self) -> None:
+        last = self.chat.engine._last
+        last._sent = None
+        for files in (5, True, 1.5, "x", {}, None, [5, None]):
+            for same in (True, False):
+                try:
+                    last.check(self.last(), {"files": files}, same=same)
+                except CannotRepeat:
+                    pass
+
     def test_a_message_without_an_answer_is_sent_again(self) -> None:
         self.chat.answers = False
         self.send("three")

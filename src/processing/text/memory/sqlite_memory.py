@@ -204,8 +204,8 @@ class SqliteMemoryStore(MemoryStore):
             raise sqlite3.OperationalError("another program is reading the file")
 
     def forget_exchange(self, scope: MemoryScope, is_it: Callable[[str], bool]) -> bool:
-        """Remove the newest message of the user that is_it knows, and the answer to it. Whether one
-        was found. It looks at the last 20 messages only. Raises sqlite3.Error."""
+        """Remove the newest message of the user and the answer to it, if is_it knows that message.
+        An older one with the same text stays. Whether it was removed. Raises sqlite3.Error."""
         rows = self._conn.execute(
             "SELECT rowid, role, content FROM messages WHERE session_id = ? "
             "ORDER BY rowid DESC LIMIT 40;",
@@ -213,7 +213,9 @@ class SqliteMemoryStore(MemoryStore):
         ).fetchall()
         after: tuple[int, str] | None = None
         for rowid, role, content in rows:
-            if role == "user" and is_it(content):
+            if role == "user":
+                if not is_it(content):
+                    return False
                 answer = [after[0]] if after is not None and after[1] == "assistant" else []
                 self._conn.execute("PRAGMA secure_delete = ON;")
                 self._conn.executemany(
