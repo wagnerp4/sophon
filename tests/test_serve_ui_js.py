@@ -47,6 +47,9 @@ class UiScriptTests(unittest.TestCase):
     def test_conversation(self) -> None:
         self._run("serve_talk_check.mjs")
 
+    def test_the_message_that_waits(self) -> None:
+        self._run("serve_queue_check.mjs")
+
     def test_file_suggestions(self) -> None:
         self._run("serve_mentions_check.mjs")
 

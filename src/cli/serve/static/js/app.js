@@ -9,6 +9,7 @@ import { createDictation } from "./dictate.js";
 import { renderDetails } from "./details.js";
 import { applyRecord, emptyView, pendingApprovals, persistAllowed } from "./model.js";
 import { createReview } from "./review.js";
+import { createQueue } from "./queue.js";
 import { createReader } from "./speak.js";
 import { createTalk } from "./talk.js";
 import { createMap } from "./map.js";
@@ -144,6 +145,28 @@ const talk = createTalk({
   tell: (text) => { $("chips-status").textContent = text; },
 });
 
+const queue = createQueue({
+  box: $("next"),
+  chat: () => state.currentId,
+  isBusy: (id) => (id === state.currentId && isRunning(currentView())) || state.sessions.some((session) => session.id === id && session.running),
+  post: async (id, text, files) => {
+    await postMessage(id, text, files.map((file) => file.id));
+    // The list says that the chat is idle until it is read again.
+    const session = state.sessions.find((entry) => entry.id === id);
+    if (session) session.running = true;
+  },
+  stop: (id) => { if (id === state.currentId) interrupt(); },
+  edit: (id, text, files) => {
+    attachments.giveBack(id, files);
+    const message = $("message");
+    message.value = [text, message.value].filter(Boolean).join("\n\n");
+    message.dispatchEvent(new Event("input"));
+    message.focus();
+  },
+  report: (error) => (typeof error === "string" ? notice(error) : report(error)),
+  tell: (text) => { $("chips-status").textContent = text; },
+});
+
 const handlers = {
   answer: (requestId, decision) => answerApproval(requestId, decision),
   continue: () => sendText("Continue from where you stopped."),
@@ -188,10 +211,14 @@ function start() {
     if (files === null) return notice("A file is still being added.");
     if (!text && !files.length) return;
     if (state.mode === "map") setMode("workspace"); // the reply shows there
-    sendText(text, files);
+    if (isRunning(currentView()) || queue.waits(state.currentId)) sendLater(text, files);
+    else sendText(text, files, sendLater);
   });
   listen({ page: document, zone: document.querySelector(".main"), input: $("attach-input"), button: $("attach"), field: message, add: addFiles, takes: () => state.mode !== "review" && !document.querySelector("dialog[open]") });
-  message.addEventListener("input", fitMessage);
+  message.addEventListener("input", () => {
+    fitMessage();
+    renderStatus(); // there is something to send, or no more
+  });
   const mentions = createMentions({
     field: message, box: $("mentions"), changed: fitMessage,
     takes: () => Boolean(state.currentId) && state.mode !== "review",
@@ -254,6 +281,7 @@ function applySettings(data) {
 async function loadSessions() {
   const data = await api("GET", "/api/sessions");
   state.sessions = data.sessions;
+  queue.all().forEach((id) => queue.next(id));
   talk.polled(state.sessions.some((session) => session.id === state.currentId && session.running));
   renderList();
   renderStatus();
@@ -282,6 +310,7 @@ async function changeChat(id, action, body) {
       state.views.delete(id);
       state.facts.delete(id);
       attachments.forget(id);
+      queue.forget(id);
     }
     await loadSessions();
     if (action === "delete" && id === state.currentId) newChat();
@@ -337,6 +366,9 @@ function onFrame(id, frame) {
   if (record.type === "approval.request") state.focusRequest = String(record.data.request_id);
   if (record.type === "turn.end") {
     if (id === state.currentId) $("notice").hidden = true;
+    const session = state.sessions.find((entry) => entry.id === id);
+    if (session && !view.running) session.running = false; // newer than the list
+    queue.next(id);
     refreshFacts(id);
     loadSessions().catch(report);
   }
@@ -363,26 +395,47 @@ function addFiles(files) {
   attachments.add(files).catch(report);
 }
 
-// Resolves true once the server took the message.
-function sendText(text, files = []) {
+const postMessage = (id, text, files) => api("POST", `/api/sessions/${encodeURIComponent(id)}/messages`, files.length ? { text, files } : { text });
+
+function isCommand(text) {
+  if (!text.startsWith("/")) return false;
+  notice("Slash commands work in the terminal (sophon-cli chat), not here yet.");
+  return true;
+}
+
+function messageLeft(text) {
+  if ($("message").value.trim() === text) $("message").value = "";
+  $("message").dispatchEvent(new Event("input")); // for its height, and the @names start afresh
+  $("message").focus();
+}
+
+// Keeps the message until the running reply is done.
+function sendLater(text, files) {
   const id = state.currentId;
-  if (!id) return Promise.resolve(false);
-  if (text.startsWith("/")) {
-    notice("Slash commands work in the terminal (sophon-cli chat), not here yet.");
-    return Promise.resolve(false);
-  }
+  if (!id || isCommand(text)) return;
+  const taken = attachments.take(id, files);
+  if (!queue.add(id, text, taken)) return void attachments.giveBack(id, taken);
   $("notice").hidden = true;
-  return api("POST", `/api/sessions/${encodeURIComponent(id)}/messages`, files.length ? { text, files } : { text })
+  talk.end(); // it would read the reply aloud while the next one is on its way
+  messageLeft(text);
+}
+
+// Resolves true once the server took the message. busy(text, files) takes one that came too early.
+function sendText(text, files = [], busy = null) {
+  const id = state.currentId;
+  if (!id || isCommand(text)) return Promise.resolve(false);
+  $("notice").hidden = true;
+  return postMessage(id, text, files)
     .then(() => {
       attachments.sent(id, files);
-      if ($("message").value.trim() === text) $("message").value = "";
-      $("message").dispatchEvent(new Event("input")); // for its height, and the @names start afresh
-      $("message").focus();
+      messageLeft(text);
       $("transcript").scrollTop = $("transcript").scrollHeight;
       return true;
     })
     .catch((error) => {
-      if (error instanceof ApiError && error.status === 409) {
+      if (error instanceof ApiError && error.status === 409 && busy && id === state.currentId) {
+        busy(text, files);
+      } else if (error instanceof ApiError && error.status === 409) {
         notice("Sophon is still working on the last message. Stop it first, or wait for the reply.");
       } else {
         if (error instanceof ApiError && error.status === 410) attachments.lost(id, files);
@@ -396,6 +449,7 @@ function interrupt() {
   if (!state.currentId) return;
   $("run-status").textContent = "Stopping";
   talk.stopped();
+  queue.hold(state.currentId);
   api("POST", `/api/sessions/${encodeURIComponent(state.currentId)}/interrupt`, {}).catch(report);
   $("message").focus();
 }
@@ -570,6 +624,7 @@ function renderAll() {
   renderList();
   renderSettings(facts);
   attachments.draw();
+  queue.draw();
   if (!view) return;
   const terminal = state.mode === "terminal";
   const reviewing = state.mode === "review";
@@ -599,7 +654,8 @@ function renderStatus() {
   if (status.textContent !== label) status.textContent = label;
   status.dataset.state = asking ? "attention" : running ? "running" : "idle";
   $("interrupt").hidden = !running;
-  $("send").hidden = running;
+  // Both while there is something to send: it waits for the end of the reply.
+  $("send").hidden = running && !$("message").value.trim() && attachments.ready()?.length === 0;
   $("title").textContent = chatTitle(state.sessions.find((session) => session.id === state.currentId));
 }
 
