@@ -203,6 +203,11 @@ class HtmlTests(unittest.TestCase):
             "<p>yes<noscript><div>no</div></p>no</noscript>",
             "<ul><li>yes<template><li>no</template></ul>",
             "<svg><path/><g/></svg><!-->yes<!-- x -->",
+            "<div><video src=a controls /></div><p>yes",
+            "<table><tr><td><canvas></td><td>yes</table>",
+            "<p><audio src=a /><p>yes",
+            "<svg><defs><style/></defs><path/></svg><p>yes",
+            "<ruby><rt>no</ruby>yes",
         ):
             self.assertEqual("".join(lines(html)).strip("-| "), "yes", html)
         page = PageText(xml=True).read("<div hidden=''/><p><![CDATA[yes]]></p>")
@@ -368,9 +373,18 @@ class FileTests(_Folder):
             (self.root / name).write_bytes(data)
             self.assertEqual(document_kind(self.root / name), kind, name)
 
+    def test_a_style_sheet_that_is_too_large_is_said(self) -> None:
+        style = "<style>" + "p.a{display:none}" * 6000 + "</style>"
+        said = self.read("a.html", f"{style}<p class=a>x".encode())
+        self.assertIn("style sheet is too large: hidden text may", said)
+        style = "<style>" + "p{display:block}" * 4000 + "</style>"
+        said = self.read("a.html", (style + "<p>x" * 900).encode(), page=1)
+        self.assertIn("style sheet is too large: hidden text may", said)
+
     def test_the_ending_says_that_empty_tags_are_closed(self) -> None:
         data = f"<html><div hidden=''/><p>yes</p>{LONG}</html>".encode()
         self.assertIn("\nyes\n", self.read("a.xhtml", data))
+        self.assertIn("\nyes\n", self.read("a.xhtml", b"\xef\xbb\xbf" + data))
         self.assertNotIn("\nyes\n", self.read("a.html", data))
 
     def test_a_page_in_utf_16_is_not_offered_for_an_edit(self) -> None:

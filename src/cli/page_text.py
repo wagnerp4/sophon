@@ -25,7 +25,6 @@ from cli.html_text import PageText, decoded
 from cli.office_text import Archive, Line, OfficeError, counted, cut_part, read_parts
 
 _MAX_OUTPUT = 2_000  # characters of what one cell of a notebook printed
-_HIDDEN = "(text that the page hides is left out)"
 _COLORS = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
 
@@ -37,8 +36,9 @@ def read_page(name: str, data: bytes, kind: str, part: int = 1) -> str:
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
         note = "(made from the file, which is in UTF-16 and cannot be edited here)"
     note = "" if kind == "EPUB" else note
-    if name.lower().endswith(".xhtml") and data.lstrip()[:1] == b"<":
-        data = b"<?xml?>" + data  # which it may leave out, but the parser goes by it
+    plain = data.removeprefix(b"\xef\xbb\xbf").lstrip()
+    if name.lower().endswith(".xhtml") and plain[:1] == b"<":
+        data = b"<?xml?>" + plain  # which it may leave out, but the parser goes by it
     return read_parts(Path(__file__), name, data, kind, part, note)
 
 
@@ -54,8 +54,7 @@ def _html(data: bytes) -> tuple[str, Iterator[Line]]:
         yield from (("", line) for line in page.lines)
         if not page.lines:
             yield "", "(no text in this page; it may need its scripts to show any)"
-        if page.hidden:
-            yield "", _HIDDEN
+        yield from (("", line) for line in page.remarks())
 
     return "", lines()
 
@@ -119,8 +118,7 @@ def _epub(data: bytes) -> tuple[str, Iterator[Line]]:
                 continue
             page = PageText(xml=True).read(decoded(archive.content(name)))
             yield from ((heading, line) for line in page.lines)
-            if page.hidden:
-                yield heading, _HIDDEN
+            yield from ((heading, line) for line in page.remarks())
 
     return counted(len(names), "section"), lines()
 
@@ -195,7 +193,7 @@ def _output(found: dict) -> str:
             return _COLORS.sub("", text) + ("\n(a picture)" if picture else "")
     if page := _text(data.get("text/html", data.get("html"))):
         shown = PageText().read(page)
-        return "\n".join([*shown.lines, *([_HIDDEN] if shown.hidden else [])])
+        return "\n".join([*shown.lines, *shown.remarks()])
     if picture:
         return "(a picture)"
     if "data" in found and data:

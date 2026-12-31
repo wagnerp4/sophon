@@ -34,8 +34,8 @@ _ENDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
 }  # fmt: skip
 _END_A_PARAGRAPH = _BLOCKS - {"caption", "li", "dt", "dd", "option", "optgroup", *_ROWS, "tbody", "thead", "tfoot", "html", "body", "title"}  # fmt: skip
 _PARAGRAPH = frozenset(("p",))
-# What is in them never ends a tag around them. An svg that stays open does end.
-_WALLS = _LEFT_OUT - {"svg"}
+# What is in them never ends a tag around them. Others, such as a video, can stay open by mistake.
+_WALLS = frozenset(("script", "style", "template", "noscript", "iframe", "noframes", "noembed"))  # fmt: skip
 _MAYBE = "[the page may hide this:"
 _LOOK_BACK = 200  # open tags; more are not nested in a real page
 _UNSEEN = re.compile("[\0\u00ad\u200b\u2060\ufeff]")
@@ -119,6 +119,13 @@ class PageText(HTMLParser):
         self._end_line()
         return self
 
+    def remarks(self) -> list[str]:
+        """What the reader should know about text that is hidden."""
+        said = ["(text that the page hides is left out)"] if self.hidden else []
+        if self._hiding.cut:
+            said.append("(the page's style sheet is too large: hidden text may stand here without a note)")  # fmt: skip
+        return said
+
     # What HTMLParser calls.
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -143,7 +150,7 @@ class PageText(HTMLParser):
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self.handle_starttag(tag, attrs)
-        if tag not in _VOID and (self._xml or self._out[-1:] == ["svg"]):
+        if tag not in _VOID and (self._xml or self._count["svg"]):
             self.handle_endtag(tag)
 
     def handle_endtag(self, tag: str) -> None:

@@ -44,6 +44,7 @@ class Hiding:
         # what an element must have -> for each property: how strong, and if it hides
         self._rules: dict[str, list[tuple[frozenset[str], str, Order, bool]]] = {}
         self._tries = 0
+        self.cut = False  # if the style sheet was too large to look at all of it
         count = 0
         for style in _STYLE.finditer(page):
             if _PRINT.search(style[1]):
@@ -53,7 +54,8 @@ class Hiding:
                 for selector in selectors.split(",") if found else ():
                     needs = _needs(selector.strip())
                     count += bool(needs)
-                    if not needs or count > _MAX_RULES:
+                    self.cut |= count > _MAX_RULES
+                    if not needs or self.cut:
                         continue
                     exact = tuple(
                         sum(one[0] == mark for one in needs) for mark in "#.<"
@@ -69,6 +71,7 @@ class Hiding:
 
     def may_hide(self, tag: str, attrs: dict[str, str]) -> bool:
         """If the page's style sheet hides the element, unless something shows it after all."""
+        self.cut |= self._tries > _MAX_TRIES
         if not self._rules or tag in ("html", "body") or self._tries > _MAX_TRIES:
             return False  # the whole page is only hidden until its script runs
         has = {
