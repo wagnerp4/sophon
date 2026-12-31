@@ -10,7 +10,9 @@ from typing import Any
 from AppKit import (
     NSAppearance,
     NSAppearanceNameDarkAqua,
+    NSApplication,
     NSColor,
+    NSInformationalRequest,
     NSMakeRect,
     NSView,
     NSViewMaxYMargin,
@@ -46,6 +48,19 @@ def add_drag_strip(window: Any) -> None:
     web view takes the clicks of the title bar above it, so the strip has to lie on the web view.
     """
     AppHelper.callAfter(_add_strip, window.native.contentView())
+
+
+def show_at_dock(count: int, news: bool) -> None:
+    """A number at the app's icon in the Dock, none for 0; news: the icon also jumps once. macOS
+    leaves that out while the app is in front. Safe to call from any thread."""
+    AppHelper.callAfter(_show_at_dock, count, news)
+
+
+def _show_at_dock(count: int, news: bool) -> None:
+    app = NSApplication.sharedApplication()
+    app.dockTile().setBadgeLabel_(str(count) if count else None)
+    if news:
+        app.requestUserAttention_(NSInformationalRequest)
 
 
 def _extend(native: Any) -> None:

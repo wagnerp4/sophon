@@ -83,7 +83,7 @@ All paths are under `/api`. Replies are JSON unless noted. Every API request nee
 | `GET /api/dictation` | | `{"state", "done", "size", "error"}`: if the speech model is `ready`, `missing` or `loading`, and how many bytes of it are here |
 | `POST /api/dictation` | `{"do": "download"}` or `{"do": "prepare"}` | The same. Fetches the model, or loads it into memory |
 | `POST /api/dictation/audio` | Sound as `application/octet-stream`: 16 bits, one channel, 16 000 samples in a second, 5 minutes at most | `{"text": "..."}`, empty when nobody spoke. `409` when the model is not here |
-| `GET /api/sessions` | | `{"sessions": [{id, title, running, asking, turns, updated_at, open}]}`, the last used first. `asking`: an approval waits for an answer. `open`: false for a saved chat that is closed; any other request for it opens it, or answers `409` when 8 chats are open and all of them work. |
+| `GET /api/sessions` | | `{"sessions": [{id, title, running, asking, question, turns, updated_at, open}]}`, the last used first. `asking`: an approval waits for an answer; `question` is its id, else empty. `open`: false for a saved chat that is closed; any other request for it opens it, or answers `409` when 8 chats are open and all of them work. |
 | `POST /api/sessions` | `{"title": "..."}` (optional, 80 characters at most) | `201 {id, title}`. `409` at the session limit (8), when none of the open ones can close: see [Saved chats](#saved-chats). |
 | `POST /api/sessions/{id}/rename` | `{"title": "..."}` | `200 {ok, title}` with the title as it was cleaned. |
 | `POST /api/sessions/{id}/delete` | `{}` | `200 {ok}`. `409` while a turn runs, `500` when something could not be removed; the chat then stays. |
@@ -204,13 +204,22 @@ A name is looked for in the open project first, and a name without a folder also
 
 **Settings** at the bottom left, or Cmd+, (Ctrl+, on Windows and Linux). They count for every chat of the app, also the open ones.
 
-- **General.** Whether Enter sends a message, or Cmd+Enter (Ctrl+Enter) does and Enter starts a new line.
+- **General.** Whether Enter sends a message, or Cmd+Enter (Ctrl+Enter) does and Enter starts a new line. And whether Sophon [tells you](#when-another-window-is-in-front) that a chat is ready.
 - **Instructions.** Your own text for every chat, such as "Answer in German, and keep it short". It goes with each message, up to 8,000 characters, and counts from the next one. It is kept in `~/.sophon/instructions.md`, and the terminal uses the same file ([`/instructions`](setup.md#your-own-instructions)).
 - **Keys.** Add, replace or remove the keys for GitHub, Hugging Face, OpenAI, Anthropic, Gemini and Obsidian. A key goes into the `.env` file that the page names, as with `/key` in the terminal. The page never gets a key back. GitHub and Hugging Face are asked whether a key is valid. A key that they refuse changes nothing; when they do not answer, the key is saved. No key is saved in a file that git does not ignore. A key that was set where Sophon was started is shown by the name of its variable and cannot be removed here.
 - **Tools.** Which groups of tools the model can use, and what a group still needs. Commands are off until you switch them on here or with `SOPHON_SHELL_TOOLS=1`. A switch takes effect at the next tool call. It does not change what needs your permission.
 - **About.** The version and where the settings are kept.
 
 The switches and the send key are kept in `~/.sophon/app-preferences.json`, and a switch there wins over the same setting in `.env`. When that file lies in the open project or its workspace, it only switches tools off, because commands may write there. With Full access a command that you allow can write any file, this one too. The terminal does not read it.
+
+## When another window is in front
+
+Sophon tells you when a reply is ready or a chat waits for your answer, also in a chat that is not open:
+
+- **App on macOS:** the icon in the Dock jumps once and shows how many chats want you. On Windows the entry in the taskbar flashes. On Linux the desktop shows a message, if `notify-send` is installed.
+- **Browser:** a message with the name of the chat, once you have switched it on in the settings and the browser has your permission.
+
+The title of the page shows how many chats want you. Nothing of the reply is shown. A chat that you gave no name is called after your first message, so a browser's message shows the start of that. A page in the background can notice it up to a minute late. **Tell me when Sophon is ready** in the settings turns it off.
 
 ## Model, access and AGENTS.md
 

@@ -105,6 +105,7 @@ class ServeAppTests(unittest.TestCase):
         self.assertEqual([s["id"] for s in listing], [session_id])
         self.assertEqual(listing[0]["title"], "one")
         self.assertIs(listing[0]["asking"], False)
+        self.assertEqual(listing[0]["question"], "")
         snap = json.loads(self.call("GET", f"/api/sessions/{session_id}/snapshot").body)
         self.assertEqual(snap["facts"]["sandbox_profile"], "full")
         self.assertFalse(snap["session"]["running"])
@@ -264,6 +265,8 @@ class ServeAppTests(unittest.TestCase):
         request_id = self._pending_request_id(session_id)
         listing = json.loads(self.call("GET", "/api/sessions").body)["sessions"]
         self.assertIs(listing[0]["asking"], True)
+        [waiting] = self.store.all()[0].approvals.pending_ids()
+        self.assertEqual(listing[0]["question"], waiting)
         self.assertIsInstance(
             self.call("POST", f"/api/approval/{request_id}", body={"decision": "once"}),
             Reply,

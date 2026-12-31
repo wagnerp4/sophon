@@ -83,6 +83,7 @@ class ServeApp:
         port: int,
         store: SessionStore,
         on_quit: Callable[[], None] | None = None,
+        on_attention: Callable[[int, bool], None] | None = None,
         projects: Projects | None = None,
         settings: AppSettings | None = None,
         dictation: Dictation | None = None,
@@ -92,6 +93,7 @@ class ServeApp:
         self.store = store
         # Set only by the native window (sophon-cli app): plain serve has no quit route.
         self.on_quit = on_quit
+        self.on_attention = on_attention  # as above: a browser shows a message itself
         self.projects = projects
         self.settings = settings
         self.dictation = dictation or shared_dictation()
@@ -125,6 +127,8 @@ class ServeApp:
             return self._approval(method, parts[1], headers, rfile)
         if parts == ["app", "quit"] and self.on_quit is not None:
             return self._quit(method, headers, rfile, self.on_quit)
+        if parts == ["app", "attention"] and self.on_attention is not None:
+            return self._attention(method, headers, rfile, self.on_attention)
         if parts == ["app", "project"] and self.projects is not None:
             return self._project(method, headers, rfile, self.projects)
         if parts == ["settings"] and self.settings is not None:
@@ -145,6 +149,24 @@ class ServeApp:
         check_json_post(headers, self.port)
         read_json_body(rfile, headers)
         on_quit()
+        return json_reply(200, {"ok": True})
+
+    def _attention(
+        self,
+        method: str,
+        headers: Mapping[str, str],
+        rfile: BinaryIO,
+        show: Callable[[int, bool], None],
+    ) -> Reply:
+        """How many chats want the user, who is in another window; 0 when there is none any more."""
+        if method != "POST":
+            raise RequestRefused(405, "method not allowed")
+        check_json_post(headers, self.port)
+        body = read_json_body(rfile, headers)
+        count, news = body.get("count"), body.get("news")
+        if type(count) is not int or not 0 <= count < 1000 or not isinstance(news, bool):
+            raise RequestRefused(400, "count and news are needed")
+        show(count, news)
         return json_reply(200, {"ok": True})
 
     def _project(
@@ -215,7 +237,8 @@ class ServeApp:
                 "title": s.title,
                 "running": s.running,
                 # A chat the page does not have open can still wait for an answer.
-                "asking": bool(s.approvals.pending_ids()),
+                "asking": bool(waiting := s.approvals.pending_ids()),
+                "question": waiting[-1] if waiting else "",  # so that a new one is seen
                 "turns": s.turns,
                 "updated_at": s.updated_at,
                 "open": True,
@@ -228,6 +251,7 @@ class ServeApp:
                 "title": meta.title,
                 "running": False,
                 "asking": False,
+                "question": "",
                 "turns": meta.turns,
                 "updated_at": meta.updated_at,
                 "open": False,

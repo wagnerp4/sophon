@@ -2,6 +2,7 @@
 // setting and says what it is; a key goes to it once and never comes back.
 
 import { el } from "./render.js";
+import { permission } from "./tell.js";
 
 const SECTIONS = [["general", "General"], ["instructions", "Instructions"], ["keys", "Keys"], ["tools", "Tools"], ["about", "About"]];
 
@@ -18,7 +19,7 @@ export function sends(event, choice, onMac) {
 
 // load() and save(kind, name, value) answer with all settings. changed(settings) runs after each,
 // and report(text) when a change fails after the dialog was closed.
-export function createSettings({ dialog, onMac, load, save, changed, report }) {
+export function createSettings({ dialog, onMac, load, save, changed, report, inApp = false }) {
   let data = null;
   let section = SECTIONS[0][0];
   let said = { text: "", bad: false, at: "" };
@@ -95,7 +96,21 @@ export function createSettings({ dialog, onMac, load, save, changed, report }) {
     const command = onMac ? "⌘Enter" : "Ctrl+Enter";
     const on = data.send === "command";
     const about = `Enter then starts a new line. Off: Enter sends, and Shift+Enter starts a new line.`;
-    return [row(`Send with ${command}`, about, onOff(`Send with ${command}`, "set-send", on, () => change("send", "send", on ? "enter" : "command", "set-send")), "send")];
+    return [row(`Send with ${command}`, about, onOff(`Send with ${command}`, "set-send", on, () => change("send", "send", on ? "enter" : "command", "set-send")), "send"), tellRow()];
+  }
+
+  // A browser asks the user first whether this page may show messages.
+  function tellRow() {
+    const allowed = inApp || permission() === "granted";
+    const on = data.tell && allowed;
+    let about = inApp ? "Sophon's icon asks for your attention when a reply is ready or a question waits, and another window is in front." : "Shows a message when a reply is ready or a question waits, and another window is in front.";
+    if (!inApp && permission() === "denied") about += " The browser does not allow it: change that in its settings for this page.";
+    const control = onOff("Tell me when Sophon is ready", "set-tell", on, async () => {
+      if (!on && !inApp && permission() === "default") await Notification.requestPermission();
+      if (on || inApp || permission() === "granted") await change("tell", "tell", !on, "set-tell");
+      else draw("set-tell");
+    });
+    return row("Tell me when Sophon is ready", about, control, "tell");
   }
 
   function keyRow(key) {

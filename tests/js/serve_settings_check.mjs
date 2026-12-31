@@ -23,7 +23,7 @@ assert.equal(sends(press({ ctrlKey: true }), "command", false), true);
 assert.equal(keyState({ saved: true, removable: false, outside: "OPENAI_API_KEY" }), "Set as OPENAI_API_KEY where Sophon was started");
 
 const base = {
-  send: "enter", key_file: "/k/.env", settings_file: "/s.json", version: "1", said: "",
+  send: "enter", tell: true, key_file: "/k/.env", settings_file: "/s.json", version: "1", said: "",
   instructions: "Be brief.", instructions_file: "/i.md", instructions_limit: 8000,
   tools: [{ id: "shell", name: "Commands", about: "Run.", on: false, needs: "" }, { id: "github", name: "GitHub", about: "Read.", on: true, needs: "Needs a key." }],
   keys: [{ id: "openai", name: "OpenAI", page: "https://x.example/keys", saved: false, removable: false, outside: "" }],
@@ -50,6 +50,23 @@ await click("set-send");
 assert.deepEqual(sent.pop(), ["send", "send", "command"]);
 assert.equal(at("set-send").attributes["aria-checked"], "true");
 assert.equal(seen.at(-1), "command");
+
+// A browser asks before the switch counts, and a refusal changes nothing.
+let answered = "denied";
+globalThis.Notification = class { static permission = "default"; static async requestPermission() { this.permission = answered; } };
+await click("set-tab-general");
+assert.equal(at("set-tell").attributes["aria-checked"], "false", "not allowed yet");
+sent.length = 0;
+await click("set-tell");
+assert.equal(sent.length, 0);
+assert.match(dialog.textContent, /browser does not allow it/);
+[Notification.permission, answered] = ["default", "granted"];
+answer = async () => base;
+await click("set-tell");
+assert.deepEqual(sent.pop(), ["tell", "tell", true]);
+assert.equal(at("set-tell").attributes["aria-checked"], "true");
+await click("set-tell");
+assert.deepEqual(sent.pop(), ["tell", "tell", false]);
 
 await click("set-tab-tools");
 assert.match(dialog.textContent, /Needs a key/);

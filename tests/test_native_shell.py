@@ -313,6 +313,68 @@ class QuitAndMissingShellTests(unittest.TestCase):
         closer.request_close()
         self.assertTrue(window.destroyed)
 
+    def test_the_icon_asks_for_attention(self) -> None:
+        closer = shell.WindowCloser()
+        closer.ask_for_attention(1, True)  # no window yet
+        closer.window = FakeWindow("Sophon")
+        macos = mock.Mock()
+        with (
+            mock.patch.object(shell.sys, "platform", "darwin"),
+            mock.patch.object(shell, "_macos", return_value=macos),
+        ):
+            closer.ask_for_attention(2, True)
+            closer.ask_for_attention(0, False)
+        self.assertEqual(
+            macos.show_at_dock.call_args_list, [mock.call(2, True), mock.call(0, False)]
+        )
+        with (
+            mock.patch.object(shell.sys, "platform", "linux"),
+            mock.patch.object(shell.subprocess, "run", side_effect=FileNotFoundError) as run,
+        ):
+            closer.ask_for_attention(0, False)
+            run.assert_not_called()
+            closer.ask_for_attention(1, True)
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[0][:3], ["notify-send", "--app-name=Sophon", "Sophon"])
+            self.assertEqual(run.call_args.kwargs["timeout"], 5)
+
+    def test_the_taskbar_entry_flashes_on_windows(self) -> None:
+        import ctypes
+
+        told = []
+        window = mock.Mock()
+        window.native.Handle.ToInt64.return_value = 0x1_2345_6789
+        windll = mock.Mock()
+
+        def flash(info: object) -> None:
+            told.append((info._obj.hwnd, info._obj.dwFlags))  # type: ignore[attr-defined]
+
+        windll.user32.FlashWindowEx.side_effect = flash
+        closer = shell.WindowCloser()
+        closer.window = window
+        with (
+            mock.patch.object(shell.sys, "platform", "win32"),
+            mock.patch.object(ctypes, "windll", windll, create=True),
+        ):
+            closer.ask_for_attention(1, True)
+            closer.ask_for_attention(0, False)
+        self.assertEqual(told, [(0x1_2345_6789, 15)])
+
+    @unittest.skipUnless(sys.platform == "darwin", "the Dock is on macOS")
+    def test_the_dock_shows_a_number_and_jumps_for_news(self) -> None:
+        try:
+            from cli.native import macos
+        except ImportError:
+            self.skipTest("pyobjc is not installed")
+        app = mock.Mock()
+        with mock.patch.object(macos, "NSApplication") as known:
+            known.sharedApplication.return_value = app
+            macos._show_at_dock(3, True)
+            macos._show_at_dock(0, False)
+        labels = [call.args[0] for call in app.dockTile().setBadgeLabel_.call_args_list]
+        self.assertEqual(labels, ["3", None])
+        app.requestUserAttention_.assert_called_once()
+
     def test_a_missing_webview_names_the_install_command(self) -> None:
         with (
             mock.patch.object(shell, "name_macos_app"),
