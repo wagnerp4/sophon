@@ -147,7 +147,7 @@ When the engine would run a call that needs a person's answer, it emits `approva
 The **+** under the message box, dropping files on the chat, or pasting a picture adds files to the next message: 10 at most, 25 MB each, and 200 MB for all that wait in one chat. A message can also be files alone. Each chat keeps its own until you send them, and a chip shows what each one is.
 
 - **Text** in UTF-8. The model gets it with the message, as with a file named with `@`: 24 000 characters for all files together. It reads the rest of a longer file with its reading tool.
-- **Documents.** PDF, Word, Excel, PowerPoint, e-books (`.epub`), Jupyter notebooks and long web pages: the model is told where the file is and opens it with its reading tool, part by part. "Read and edit files" must be on in the [settings](#settings). [What it reads of them](setup.md).
+- **Documents.** PDF, Word, Excel, PowerPoint, e-books (`.epub`), Jupyter notebooks and long web pages: the model is told where the file is and opens it with its reading tool, part by part. A model that can see also gets the scanned pages of a PDF as pictures. "Read and edit files" must be on in the [settings](#settings). [What it reads of them](setup.md).
 - **Images.** png, jpg, gif and webp go to a model that can see. The last ones you sent stay with it, for questions that follow. The page makes a picture over 2 MB smaller, and turns other formats into JPEG when the browser can open them. When the model cannot see, the chip says so and the model only learns that an image was there. [Who gets images](../integrations/vision/README.md#who-gets-images).
 - **Other files,** such as audio or archives: the model gets only the place of the file. The chip says so.
 

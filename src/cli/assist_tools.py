@@ -17,8 +17,9 @@ from cli.code_assist import (
     unified_diff_text,
     unsaved_text,
 )
-from cli.file_kinds import SOURCE_KINDS, document_kind, not_text, read_document
+from cli.file_kinds import IMAGE, SOURCE_KINDS, document_kind, not_text, read_document
 from cli.pdf_text import MAX_CHARS, page_number
+from cli.pictures import read_pdf_for, show_image
 from cli.session_io import active_io
 from cli.text_parts import text_part
 
@@ -35,6 +36,7 @@ EDITOR_READ_TOOL: dict[str, Any] = {
         "description": (
             "Read a text file, a PDF, a Word, Excel or PowerPoint file (.docx, .xlsx, .pptx), "
             "a notebook (.ipynb), a web page (.html) or an e-book (.epub). "
+            "If you can see images, it also shows you image files and the scanned pages of a PDF. "
             "Documents come back as their text. A long file comes in parts: ask for the next with page. "
             "A text file is read as the editor sees it: the open buffer when that "
             "file is open, then any pending proposal, then disk. Empty path reads the open file."
@@ -55,6 +57,13 @@ EDITOR_READ_TOOL: dict[str, Any] = {
                     "description": (
                         "For a notebook or a web page: its source instead of its text. "
                         "Needed before an edit."
+                    ),
+                },
+                "picture": {
+                    "type": "boolean",
+                    "description": (
+                        "For a PDF: show the page itself instead of its text, "
+                        "for a chart, a drawing or a layout."
                     ),
                 },
             },
@@ -238,10 +247,15 @@ def _execute_read(state: object, arguments: dict[str, Any]) -> str:
     try:
         path = resolve_assist_path(state, str(arguments.get("path") or ""))
         kind = document_kind(path)
+        if kind == "PDF":
+            page = page_number(arguments.get("page"))
+            return truncate_text(read_pdf_for(state, path, page, _yes(arguments.get("picture"))))
         if kind and not (kind in SOURCE_KINDS and _yes(arguments.get("raw"))):
             text = unsaved_text(state, path) if kind in SOURCE_KINDS else None
             return truncate_text(read_document(path, kind, arguments.get("page"), text))
         if what := not_text(path):
+            if what == IMAGE:
+                return show_image(state, path)
             return f"error: {path} is {what}, so it cannot be read as text"
         text = current_file_text(state, path)
         number = page_number(arguments.get("page"))

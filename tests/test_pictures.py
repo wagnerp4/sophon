@@ -1,0 +1,179 @@
+"""Image files and scanned PDF pages, shown to a model that can see."""
+
+from __future__ import annotations
+
+import base64
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+_SRC = Path(__file__).resolve().parents[1] / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+from cli import pdf_text, pictures
+from cli.assist_tools import execute_editor_tool
+from cli.tui.paste_drop import build_message_with_attachments
+from processing.vision.images import attach
+
+try:
+    import pymupdf
+except ImportError:
+    pymupdf = None
+
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")  # fmt: skip
+
+
+class _Folder(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        self.state = SimpleNamespace(
+            project_root=self.root,
+            editor_workspace=None,
+            backend_id="ollama",
+            vision="on",
+            tool_images=[],
+        )
+        self.enterContext(mock.patch.dict(os.environ, {"SOPHON_IMAGE_KEEP": "3"}))
+
+    def read(self, name: str, **more: object) -> str:
+        self.state.tool_images = []
+        return execute_editor_tool(self.state, "editor_read", {"path": name, **more})
+
+
+class ImageFileTests(_Folder):
+    def test_an_image_is_shown_as_it_is(self) -> None:
+        (self.root / "a.png").write_bytes(PNG)
+        self.assertEqual(self.read("a.png"), "a.png (image, shown with this result)")
+        self.assertEqual(self.state.tool_images, [str(self.root / "a.png")])
+
+    def test_a_model_that_cannot_see_is_told_so(self) -> None:
+        (self.root / "a.png").write_bytes(PNG)
+        self.state.vision = "off"
+        self.assertRegex(self.read("a.png"), "^error: .*is not sent images")
+        self.assertEqual(self.state.tool_images, [])
+        self.state.vision = "on"
+        with mock.patch.dict(os.environ, {"SOPHON_IMAGE_KEEP": "0"}):
+            self.assertRegex(self.read("a.png"), "^error: .*is not sent images")
+        del self.state.tool_images
+        said = execute_editor_tool(self.state, "editor_read", {"path": "a.png"})
+        self.assertRegex(said, "^error: .*is not sent images")
+
+    def test_a_message_names_the_tool_that_shows_it(self) -> None:
+        (self.root / "a.png").write_bytes(PNG)
+        said = build_message_with_attachments("q", [self.root / "a.png"])
+        self.assertIn("(an image, path only; editor_read shows it if you can see", said)
+
+    def test_what_the_parser_prints_is_checked(self) -> None:
+        (self.root / "a.tif").write_bytes(b"II*\0" + b"x" * 50)
+        for printed in (b"", b"{}", b'{"pages": 1, "picture": ""}', b'{"pages": 1, "picture": "%%"}', b'{"pages": 1, "picture": 5}'):  # fmt: skip
+            done = SimpleNamespace(stdout=printed, returncode=0)
+            with mock.patch.object(pdf_text.subprocess, "run", return_value=done):
+                self.assertIn("the image is damaged", self.read("a.tif"))
+        stalled = subprocess.TimeoutExpired("python", 20)
+        with mock.patch.object(pdf_text.subprocess, "run", side_effect=stalled):
+            self.assertIn("reading the image took longer", self.read("a.tif"))
+        self.assertEqual(self.state.tool_images, [])
+
+
+@unittest.skipIf(pymupdf is None, "needs pymupdf")
+class RenderedTests(_Folder):
+    def dots(self, width: int, height: int) -> pymupdf.Pixmap:
+        dots = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, width, height))
+        dots.clear_with(200)
+        return dots
+
+    def pdf(self, *pages: str) -> None:
+        """Pages by what is on them: "scan", "stamped" (a scan with a little text), or a text."""
+        doc = pymupdf.open()
+        for what in pages:
+            page = doc.new_page()
+            if what in ("scan", "stamped"):
+                page.insert_image(page.rect, pixmap=self.dots(60, 80))
+            if what != "scan":
+                page.insert_text((72, 72), "page 7" if what == "stamped" else what)
+        doc.save(self.root / "a.pdf")
+
+    def shown(self) -> list[tuple[int, int]]:
+        sizes = []
+        for path in self.state.tool_images:
+            self.assertEqual(attach(path), "")
+            image = pymupdf.Pixmap(path)
+            sizes.append((image.width, image.height))
+        return sizes
+
+    def test_scanned_pages_are_shown_and_the_others_read(self) -> None:
+        self.pdf("words", "scan", "stamped")
+        said = self.read("a.pdf")
+        self.assertIn("--- page 1 ---\nwords\n--- page 2 ---\n(this page is shown as a picture with this result)", said)  # fmt: skip
+        self.assertIn("--- page 3 ---\npage 7\n(this page is shown", said)
+        names = [Path(path).name for path in self.state.tool_images]
+        self.assertEqual(names, ["a.pdf-page-2.jpg", "a.pdf-page-3.jpg"])
+        for width, height in self.shown():
+            self.assertEqual(height, 1600)
+            self.assertLess(width, 1300)
+
+    def test_no_more_pictures_than_a_model_keeps(self) -> None:
+        self.pdf(*["scan"] * 5)
+        self.assertIn("call editor_read again with page=4)", self.read("a.pdf"))
+        self.assertEqual(len(self.shown()), 3)
+        self.assertNotIn("follow", self.read("a.pdf", page=4).partition("\n")[2][-60:])
+        self.assertEqual(len(self.shown()), 2)
+        with mock.patch.dict(os.environ, {"SOPHON_IMAGE_KEEP": "1"}):
+            self.assertIn("page=2)", self.read("a.pdf"))
+        self.assertEqual(len(self.shown()), 1)
+
+    def test_a_page_that_does_not_fit_sends_no_picture(self) -> None:
+        self.pdf("words", "scan")
+        with mock.patch.object(pdf_text, "MAX_CHARS", 40):
+            self.assertIn("page=2)", self.read("a.pdf"))
+        self.assertEqual(self.state.tool_images, [])
+
+    def test_without_sight_a_scan_is_only_named(self) -> None:
+        self.pdf("scan")
+        self.state.vision = "off"
+        self.assertIn("(no text on this page; it may be a scan)", self.read("a.pdf"))
+        self.assertEqual(self.state.tool_images, [])
+        self.assertIn("error: this model is not sent", self.read("a.pdf", picture=True))
+
+    def test_a_page_with_text_is_shown_when_asked_for(self) -> None:
+        self.pdf("one", "two")
+        said = self.read("a.pdf", page=2, picture=True)
+        self.assertIn("(PDF, page 2 of 2 is shown as a picture", said)
+        self.assertEqual(len(self.shown()), 1)
+        self.assertIn("only 2 pages", self.read("a.pdf", page=3, picture=True))
+
+    def test_images_that_no_model_takes_become_ones_that_do(self) -> None:
+        dots = self.dots(3000, 1500)
+        dots.save(self.root / "a.png")
+        (self.root / "wrong.jpg").write_bytes((self.root / "a.png").read_bytes())
+        dots.pil_image().save(self.root / "a.tif")
+        dots.pil_image().save(self.root / "a.bmp")
+        for name in ("wrong.jpg", "a.tif", "a.bmp"):
+            self.assertIn("a copy that you can see is shown", self.read(name), name)
+            self.assertEqual(self.shown(), [(1600, 800)])
+        with mock.patch("processing.vision.images.MAX_IMAGE_BYTES", 100):
+            self.read("a.png")
+        self.assertEqual(self.shown(), [(1600, 800)])
+        (self.root / "bad.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        (self.root / "bad.tif").write_bytes(b"II*\0 no more")
+        self.assertRegex(self.read("bad.tif"), "^error: the image")
+
+    def test_the_copies_are_for_the_user_only(self) -> None:
+        self.pdf("scan")
+        self.read("a.pdf")
+        path = Path(self.state.tool_images[0])
+        self.assertEqual(path.parent.parent, pictures._folder)
+        if os.name == "posix":
+            self.assertEqual(path.parent.stat().st_mode & 0o077, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -10,11 +10,21 @@ The model can be sent images: files you attach, and what a tool's result shows. 
 | `/image` | Lists what is waiting. `/image clear` empties it |
 | `/vision [on\|off\|auto]` | Whether this model is sent images, and why |
 
-A tool's executor can leave the files its result shows on the session (`tool_images`). The tool loop pins them as `/image` does, when the tool returns, and attaches them to that tool message, and the model sees them in the same round. No tool does that on `main` yet: the desktop VM's screenshot tools come with their own PR.
+A tool's executor can leave the files its result shows on the session (`tool_images`). The tool loop pins them as `/image` does, when the tool returns, and attaches them to that tool message, and the model sees them in the same round. The desktop VM's screenshot tools do that, and `editor_read`.
 
 `/image` refuses, with the reason, a path it cannot look at (an unbalanced quote, an unknown `~user`, a name too long, a folder without permission), a file it cannot read, and a file whose first bytes are not the image type its name says. The session goes on.
 
 `/image` reads each file once and records the hash of its bytes. A later call sends the file only if it still has those bytes, read without following a final link. A file that was edited, deleted or swapped for a link since, for example by a command in a confined shell, becomes a note instead. Images waiting for the next message are dropped whenever the conversation starts over: `/reset`, `/clear`, `/system`, and a backend or model switch. A turn that fails or is cancelled gives its images back.
+
+## Files that the model opens
+
+`editor_read` shows a model that takes images:
+
+- **An image file** that is named in the chat or lies in the project. One that is too large, or a TIFF or BMP, is shown as a JPEG copy of at most 1,600 dots on its longer side.
+- **Scanned pages of a PDF**, those without text or with a few words on a large image. Up to 3 come with one answer, or fewer when `SOPHON_IMAGE_KEEP` is lower; the model asks for the next ones by page. Older ones become a note, so for a long scan it has to write down what it read.
+- **Any page of a PDF** that it asks for with `picture=true`, for a chart or a drawing.
+
+The page and the copy are made in the process that reads PDFs, which needs the `tui` extra. Copies lie in a temporary folder that only you can read, until Sophon ends. A cloud model is sent these pictures as it is sent the text of a file. Small print can be misread; check numbers that matter.
 
 ## Who gets images
 

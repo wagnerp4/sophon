@@ -6,7 +6,7 @@ import re
 import shlex
 from pathlib import Path
 
-from cli.file_kinds import SOURCE_KINDS, document_kind, not_text
+from cli.file_kinds import IMAGE, SOURCE_KINDS, document_kind, not_text
 
 _TEXT_SUFFIXES = {
     ".c",
@@ -209,7 +209,8 @@ def build_message_with_attachments(
             sections.append(f"\n--- file: {path} ({kind}, path only; editor_read reads its text) ---")
             continue
         if what := not_text(path):
-            sections.append(f"\n--- file: {path} ({what}, path only) ---")
+            tool = "; editor_read shows it if you can see images" if what == IMAGE else ""
+            sections.append(f"\n--- file: {path} ({what}, path only{tool}) ---")
             continue
         if not looks_like_text(path):
             sections.append(f"\n--- file: {path} (binary/unsupported, path only) ---")
