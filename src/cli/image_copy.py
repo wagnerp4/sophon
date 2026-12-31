@@ -68,8 +68,10 @@ def _jpeg(image: Any) -> str:
         clear = image.convert("RGBA")
         image = Image.new("RGB", clear.size, "white")
         image.paste(clear, mask=clear.getchannel("A"))
+    image = image.convert("RGB")
+    image.info = {}  # a comment in the file would be saved again
     out = io.BytesIO()
-    image.convert("RGB").save(out, "JPEG", quality=90)
+    image.save(out, "JPEG", quality=90)
     return base64.b64encode(out.getvalue()).decode("ascii")
 
 

@@ -109,7 +109,9 @@ class ImageFileTests(_Folder):
     def test_a_copy_does_not_say_where_a_photo_was_taken(self) -> None:
         data = Image.Exif()
         data[0x010E] = "a secret place"
-        Image.new("RGB", (30, 20)).save(self.root / "a.jpg", exif=data)
+        Image.new("RGB", (30, 20)).save(
+            self.root / "a.jpg", exif=data, comment=b"a secret place"
+        )
         self.read("a.jpg")
         self.assertNotIn(b"secret", Path(self.state.tool_images[0]).read_bytes())
 
