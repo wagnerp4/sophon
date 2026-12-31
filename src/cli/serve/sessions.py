@@ -12,11 +12,13 @@ import sys
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from typing import TYPE_CHECKING, Any, Protocol
 
 from cli.approval_registry import ApprovalRegistry
 from cli.serve.attachments import Attachments
 from cli.serve.bus import LATEST_TYPES, EventBus
+from cli.serve.chat_search import Source, saved_source, search
 from cli.serve.saved_chats import (
     ChatFolder,
     ChatMeta,
@@ -24,6 +26,7 @@ from cli.serve.saved_chats import (
     clean_title,
     missing_ends,
     now,
+    without_taken_back,
 )
 
 if TYPE_CHECKING:
@@ -251,6 +254,10 @@ class Session:
                     self._running = False
 
 
+def _records_of(bus: EventBus) -> list[dict[str, Any]]:
+    return without_taken_back(bus.read_after(0)[0])
+
+
 class SessionStore:
     """Creates, finds and closes sessions. Thread-safe; one approval timeout for every session.
 
@@ -385,6 +392,21 @@ class SessionStore:
         with self._lock:
             is_open = set(self._sessions)
         return [meta for meta in self._chats.all() if meta.id not in is_open]
+
+    def search(self, asked: str) -> dict[str, Any]:
+        """The chats of this project that have the words, the last used first."""
+        found: list[tuple[str, Source]] = []
+        for session in self.all():
+            if session.turns:
+                records = partial(_records_of, session.bus)
+                found.append(
+                    (session.updated_at, Source(session.session_id, session.title, records))
+                )
+        for meta in self.saved():
+            assert self._chats is not None  # it named the chat
+            found.append((meta.updated_at, saved_source(self._chats.chat(meta.id), meta)))
+        found.sort(key=lambda one: one[0], reverse=True)
+        return search(asked, [source for _, source in found])
 
     def rename(self, session_id: str, title: str) -> bool:
         """Give a chat a title. False when there is no such chat."""

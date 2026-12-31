@@ -9,6 +9,7 @@ import { accessLabel, accessRows, askCloud, closeMenu, contextLabel, contextRows
 import { createDictation } from "./dictate.js";
 import { renderDetails } from "./details.js";
 import { createEditor } from "./edit.js";
+import { createFind } from "./find.js";
 import { applyRecord, emptyView, pendingApprovals, persistAllowed } from "./model.js";
 import { createReview } from "./review.js";
 import { createQueue } from "./queue.js";
@@ -23,6 +24,8 @@ import { el, renderTerminal, renderTranscript, showQuestion, tickTimers } from "
 const $ = (id) => document.getElementById(id);
 const REFRESH_LIST_MS = 5000;
 const RENDER_BATCH_MS = 16;
+const FIND_MS = 10000; // for a found message to come with its chat
+const MARK_MS = 2000;
 const TITLE_CHARS = 80;
 const STRAY_KEY_MS = 600;
 const ON_MAC = /Mac/.test(navigator.platform);
@@ -40,6 +43,7 @@ const state = {
   mode: "workspace",
   renderQueued: false,
   focusRequest: null,
+  lookFor: null, // the found message to show: { id, seq, until }
   cardFocusedAt: 0,
   send: "enter", // or "command"
   listAsked: 0, // how often the list of chats was asked for, and which of them shows
@@ -263,6 +267,7 @@ function start() {
     $("project-card").addEventListener("click", () => chooseProject());
   }
   $("new-key").textContent = ON_MAC ? "⌘N" : "Ctrl N";
+  $("find").title = `Search all chats of this project (${ON_MAC ? "⌘K" : "Ctrl K"})`;
   $("settings-key").textContent = ON_MAC ? "⌘," : "Ctrl ,";
   $("open-settings").addEventListener("click", () => settings.open().catch(report));
   api("GET", "/api/settings").then(applySettings).catch(report);
@@ -324,6 +329,16 @@ function start() {
   $("rules-later").addEventListener("click", () => {
     state.rulesLater.add(state.facts.get(state.currentId)?.rules?.root);
     renderAll();
+  });
+  createFind({
+    field: $("find"), list: $("found"), chats: $("session-list"),
+    ask: (words) => api("GET", `/api/search?q=${encodeURIComponent(words)}`),
+    open: (id, seq) => {
+      state.lookFor = seq ? { id, seq, until: Date.now() + FIND_MS } : null;
+      setMode("workspace");
+      select(id).catch(report);
+    },
+    report: (error) => report(error),
   });
   review.start();
   map.start();
@@ -641,6 +656,10 @@ function onKey(event) {
     if (letter === ",") {
       event.preventDefault();
       settings.open().catch(report);
+    } else if (letter === "k") {
+      event.preventDefault();
+      $("find").focus();
+      $("find").select();
     } else if (letter === "n") {
       event.preventDefault();
       newChat();
@@ -743,6 +762,7 @@ function renderAll() {
   else renderTranscript($("transcript"), view, handlers);
   if (!$("details").hidden) renderDetails(view, facts);
   if (state.focusRequest) focusApproval(state.focusRequest);
+  if (state.lookFor) showFound(state.lookFor);
   renderStatus();
 }
 
@@ -815,6 +835,16 @@ function renderMeter(context) {
   meter.style.setProperty("--share", use.share.toFixed(1));
   meter.title = use.title;
   meter.setAttribute("aria-label", `Context: ${use.title}`);
+}
+
+function showFound({ id, seq, until }) {
+  if (id !== state.currentId || $("transcript").hidden) return;
+  const node = document.querySelector(`#transcript > [data-item="${seq}"]`);
+  if (node || Date.now() > until) state.lookFor = null;
+  if (!node) return;
+  node.scrollIntoView({ block: "center" });
+  node.classList.add("found-here");
+  setTimeout(() => node.classList.remove("found-here"), MARK_MS);
 }
 
 function focusApproval(requestId) {
