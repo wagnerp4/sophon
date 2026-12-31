@@ -27,7 +27,7 @@ from cli.own_instructions import (
 from cli.serve.app_settings import AppSettings
 from cli.serve.controls import ChangeRefused
 from harness.policy import user_policy_paths
-from harness.policy_guard import PolicyGuard
+from harness.policy_guard import PolicyGuard, user_write
 
 
 class _Home(unittest.TestCase):
@@ -164,6 +164,11 @@ class TurnTests(_Home):
             save_instructions(text)
             self.assertEqual(guard.revert_changes(), "")
             self.assertEqual(read_instructions(), text)
+        guard = PolicyGuard(user_policy_paths())
+        with user_write(instructions_path(), b"new\n"):
+            instructions_path().write_text("by a command", encoding="utf-8")
+        self.assertIn("instructions.md", guard.revert_changes(), "only the text itself")
+        self.assertEqual(read_instructions(), "new")
         guard = PolicyGuard(user_policy_paths())
         save_instructions("new")
         instructions_path().write_text("by a command", encoding="utf-8")

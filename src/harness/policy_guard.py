@@ -85,13 +85,13 @@ _guards: WeakSet[PolicyGuard] = WeakSet()
 
 
 @contextmanager
-def user_write(path: Path) -> Iterator[None]:
-    """Write a protected file for the user in this block. A command that runs meanwhile, in any chat
+def user_write(path: Path, data: bytes | None) -> Iterator[None]:
+    """Write a protected file for the user in this block, or remove it for None. A command that runs meanwhile, in any chat
     of this process, does not make a guard put the old text back."""
     with _WRITING:
         yield
         for guard in _guards:
-            guard.accept(path)
+            guard.accept(path, _State(_ABSENT) if data is None else _State(_FILE, data))
 
 
 class PolicyGuard:
@@ -102,10 +102,10 @@ class PolicyGuard:
             self._before = {Path(path): _state(Path(path)) for path in paths}
             _guards.add(self)
 
-    def accept(self, path: Path) -> None:
-        """What the file holds now is right."""
+    def accept(self, path: Path, state: _State) -> None:
+        """This is what the file is to hold now."""
         if path in self._before:
-            self._before[path] = _state(path)
+            self._before[path] = state
 
     def revert_changes(self) -> str:
         """Put back every protected file that differs from the snapshot. "" when none changed.

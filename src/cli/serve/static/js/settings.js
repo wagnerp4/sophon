@@ -51,7 +51,10 @@ export function createSettings({ dialog, onMac, load, save, changed, report }) {
       const answer = await save(kind, name, value);
       data = answer;
       entering = "";
-      if (kind === "instructions" && draft === value.text) draft = null;
+      if (kind === "instructions") {
+        if (draft === value.text) draft = null;
+        began = data.instructions; // more may have been typed since
+      }
       said = { text: answer.said || "", bad: false, at: name };
       changed(data);
     } catch (error) {

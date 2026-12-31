@@ -90,10 +90,11 @@ def save_instructions(text: str, path: Path | None = None) -> None:
     text = text.replace("\r\n", "\n").strip()
     if len(text) > MAX_CHARS:
         raise ValueError(f"the instructions are longer than {MAX_CHARS} characters")
-    data = text.encode("utf-8")  # half a character raises before the file is touched
+    # Half a character raises here, before the file is touched.
+    data = text.encode("utf-8") + b"\n" if text else None
     path = path or instructions_path()
-    with user_write(path):
-        _write(path, data if text else None)
+    with user_write(path, data):
+        _write(path, data)
 
 
 def _write(path: Path, data: bytes | None) -> None:
@@ -106,7 +107,7 @@ def _write(path: Path, data: bytes | None) -> None:
     )
     try:
         with os.fdopen(handle, "wb") as file:
-            file.write(data + b"\n")
+            file.write(data)
         os.replace(beside, path)
     except OSError:
         Path(beside).unlink(missing_ok=True)
