@@ -36,7 +36,7 @@ SOPHON_SKILL_TOOLS=1
 
 A text file over 11,000 characters comes in parts, with the line numbers of each, so the model can read a long file to its end.
 
-`editor_read` also reads PDFs: name the file in the chat and the model gets its text, page by page, about 11,000 characters at a time. It needs the `tui` extra. Pictures and scanned pages have no text to read, a PDF with a password or over 64 MB is refused, and a PDF cannot be edited. The parser runs in a process of its own and is stopped after 20 seconds.
+`editor_read` also reads PDFs: name the file in the chat and the model gets its text, page by page, about 11,000 characters at a time. It needs the `tui` extra. A page without text, such as a scan, is shown to a [model that can see](../integrations/vision/README.md#files-that-the-model-opens); other models only learn that it is there. A PDF with a password or over 64 MB is refused, and a PDF cannot be edited. The parser runs in a process of its own and is stopped after 20 seconds.
 
 It reads Word, Excel and PowerPoint files (`.docx`, `.xlsx`, `.pptx` and their macro and template forms) the same way, without any extra: in parts of about 11,000 characters, in a process of its own with the same limits. Macros are never run.
 

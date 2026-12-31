@@ -20,11 +20,15 @@ _WEB = (".html", ".htm", ".xhtml")
 SOURCE_KINDS = frozenset(("HTML", "Jupyter"))
 _ZIP, _LEGACY = b"PK\x03\x04", b"\xd0\xcf\x11\xe0"
 _UTF_16 = (b"\xff\xfe", b"\xfe\xff")
-_WORDS = (b"GIF8", b"ID3", b"fLaC", b"OggS")  # a text can start with these too
+_WORDS = (b"GIF8", b"BM", b"ID3", b"fLaC", b"OggS")  # a text can start with these too
+IMAGE = "an image"
 _STARTS = (
-    (b"\x89PNG", "an image"),
-    (b"\xff\xd8\xff", "an image"),
-    (b"GIF8", "an image"),
+    (b"\x89PNG", IMAGE),
+    (b"\xff\xd8\xff", IMAGE),
+    (b"GIF8", IMAGE),
+    (b"II*\0", IMAGE),
+    (b"MM\0*", IMAGE),
+    (b"BM", IMAGE),
     (b"ID3", "an audio file"),
     (b"fLaC", "an audio file"),
     (b"OggS", "an audio file"),
@@ -93,7 +97,7 @@ def not_text(path: Path) -> str | None:
         if head.startswith(start) and (start not in _WORDS or b"\0" in head):
             return name
     if head[:4] == b"RIFF" and head[8:12] in (b"WEBP", b"WAVE"):
-        return "an image" if head[8:12] == b"WEBP" else "an audio file"
+        return IMAGE if head[8:12] == b"WEBP" else "an audio file"
     if head.startswith(_UTF_16):
         return "in UTF-16 and not in UTF-8"
     return "a binary file" if b"\0" in head else None
