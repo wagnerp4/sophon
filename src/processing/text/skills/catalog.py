@@ -80,19 +80,17 @@ def resolve_roots(project_root: Path) -> list[SkillRoot]:
 def _scan_root(root: SkillRoot) -> list[SkillEntry]:
     entries: list[SkillEntry] = []
     base = root.path
-    if not base.is_dir():
-        return entries
     try:
+        if not base.is_dir():
+            return entries
         children = sorted(base.iterdir())
     except OSError:
         return entries
     for child in children:
-        if not child.is_dir():
-            continue
         skill_md = child / "SKILL.md"
-        if not skill_md.is_file():
-            continue
         try:
+            if not skill_md.is_file():
+                continue
             text = skill_md.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue

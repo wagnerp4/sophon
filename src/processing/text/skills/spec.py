@@ -90,7 +90,19 @@ _KNOWN_KEYS = frozenset(
 )
 
 
+# What yaml raises besides its own error, for a date or a number that is none or for deep nesting.
+_BAD_VALUES = (ValueError, LookupError, TypeError, AttributeError, ArithmeticError, RecursionError)
+
+
 def parse_skill(text: str) -> tuple[SkillSpec | None, str | None]:
+    """The skill in a SKILL.md, or None and what is wrong. Never raises for any text."""
+    try:
+        return _parse_skill(text)
+    except _BAD_VALUES as exc:
+        return None, f"unreadable YAML frontmatter ({type(exc).__name__})"
+
+
+def _parse_skill(text: str) -> tuple[SkillSpec | None, str | None]:
     split = split_frontmatter(text)
     if split is None:
         return None, "missing YAML frontmatter"

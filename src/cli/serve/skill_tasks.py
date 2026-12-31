@@ -6,7 +6,7 @@ import re
 from typing import Any
 
 # A "/word" that starts a message. "/Users/me/a.pdf" is a path and no command.
-COMMAND = re.compile(r"\s*/([A-Za-z][\w-]*)(?=\s|$)")
+COMMAND = re.compile(r"\s*/([A-Za-z0-9][A-Za-z0-9_-]*)(?=\s|$)")
 MAX_SKILL_CHARS = 60_000
 _MAX_ABOUT_CHARS = 200
 

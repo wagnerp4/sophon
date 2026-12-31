@@ -1,6 +1,7 @@
 // The message that waits for the end of the running reply: one for each chat. It is kept in the page
 // and sent by it. More text that is sent meanwhile joins it, so the model gets one message.
 
+import { commandOf } from "./commands.js";
 import { el, showHidden } from "./render.js";
 
 const RETRY_MS = 400; // the server saves the chat before it takes the next message
@@ -22,6 +23,10 @@ export function createQueue({ box, chat, isBusy, post, stop, edit, leave, report
       return false;
     }
     if (old?.sending) return false; // on its way: this one comes after it
+    if (old && (commandOf(old.text) || commandOf(text))) {
+      report("A message with a skill goes alone. Send this one when the waiting one is on its way.");
+      return false;
+    }
     waiting.set(id, { text: [old?.text, text].filter(Boolean).join("\n\n"), files: [...(old?.files || []), ...files], held: false, sending: false, tries: old?.tries || 0, timer: old?.timer || 0 });
     draw();
     tell("Your message is sent when the reply is done.");

@@ -30,6 +30,7 @@ from cli.serve.skill_tasks import (
     skills_of,
 )
 from processing.text.skills.catalog import SkillCatalog
+from processing.text.skills.spec import parse_skill
 
 PORT = 8123
 
@@ -114,10 +115,43 @@ class SkillTests(_Skills):
                 json.dumps(one).encode("utf-8")
                 skill_task(self.state, one["name"], "x")
 
+    def test_a_damaged_skill_does_not_hide_the_others(self) -> None:
+        skills = self.home / ".sophon" / "skills"
+        words = (
+            "2026-02-30", "0x_", "!!int foo", "!!float x", "!!timestamp foo", "!!bool maybe",
+            "{!!bool maybe: 1}", "[" * 5000, "&a [*a]", "!!binary ü", "0x" + "f" * 6000, "? [1]",
+        )  # fmt: skip
+        for number, word in enumerate(words):
+            for key in ("updated", "name", "description", "metadata", "license"):
+                folder = skills / f"bad-{number}-{key}"
+                folder.mkdir()
+                text = f"---\nname: bad\ndescription: x\n{key}: {word}\n---\nBody\n"
+                (folder / "SKILL.md").write_text(text, encoding="utf-8")
+        closed = skills / "closed"
+        closed.mkdir()
+        closed.chmod(0)
+        self.addCleanup(closed.chmod, 0o700)
+        self.assertIn("tidy", [one["name"] for one in skills_of(self.state)])
+        self.assertIn("Follow the skill", skill_task(self.state, "tidy", "x"))
+
+    def test_no_front_matter_raises(self) -> None:
+        dice = random.Random(5)
+        parts = [
+            "a: ", "!!", "int ", "bool ", "timestamp ", "2026-02-30", "0x_", "[", "{", "&a ", "*a",
+            "\n", "- ", "? ", ": ", "name: tidy\n", "description: x\n", "metadata: ", "ü", "\t", "'",
+        ]  # fmt: skip
+        for _ in range(10_000):
+            text = "".join(dice.choices(parts, k=dice.randrange(1, 14)))
+            spec, error = parse_skill(
+                f"---\nname: t\ndescription: d\n{text}\n---\nBody"
+            )
+            self.assertEqual(spec is None, error is not None)
+
     def test_a_path_is_no_command(self) -> None:
-        for text in ("/Users/me/a.pdf what", "see /tidy", "/", "//tidy", "/1"):
+        for text in ("/Users/me/a.pdf what", "see /tidy", "/", "//tidy", "/größe"):
             self.assertIsNone(COMMAND.match(text), text)
         self.assertEqual(COMMAND.match(" /tidy-up\nnow")[1], "tidy-up")
+        self.assertEqual(COMMAND.match("/3d-print it")[1], "3d-print")
 
 
 class _Engine(ScriptedEngine):

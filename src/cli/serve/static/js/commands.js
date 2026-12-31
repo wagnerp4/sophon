@@ -3,7 +3,12 @@
 
 // The word after a "/" that starts the message. A path such as /Users/me/a.pdf is none.
 export function commandOf(text) {
-  return /^\s*\/([a-z][\w-]*)(?=\s|$)/i.exec(text)?.[1].toLowerCase() || "";
+  return /^\s*\/([a-z0-9][\w-]*)(?=\s|$)/i.exec(text)?.[1].toLowerCase() || "";
+}
+
+// What stands after that word.
+export function restOf(text) {
+  return commandOf(text) ? text.replace(/^\s*\/\S+\s*/, "") : text;
 }
 
 // The "/word" at the start of the text that the caret is in, as nameAt gives the @name.
@@ -17,14 +22,14 @@ export function commandAt(text, caret) {
 // own: [{ name, about, run }]. skills() answers [{ name, about }] of the open chat.
 export function createCommands({ own, skills }) {
   return {
-    // Those whose name starts with the part, then those that hold it.
+    // The one with this name, then those whose name starts with the part, then those that hold it.
     async find(part) {
       const known = await skills().catch(() => []); // the page's own work without them
       const wanted = part.toLowerCase();
       const names = new Set(own.map((one) => one.name));
       const all = [...own, ...known.filter((one) => !names.has(one.name))];
-      const rank = (one) => (one.name.startsWith(wanted) ? 0 : one.name.includes(wanted) ? 1 : 2);
-      return all.filter((one) => rank(one) < 2).sort((a, b) => rank(a) - rank(b));
+      const rank = (one) => (one.name === wanted ? 0 : one.name.startsWith(wanted) ? 1 : one.name.includes(wanted) ? 2 : 3);
+      return all.filter((one) => rank(one) < 3).sort((a, b) => rank(a) - rank(b));
     },
     // Does what the text says when it is a command of the page. The server knows the skills.
     run(text) {

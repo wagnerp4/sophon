@@ -4,7 +4,7 @@
 import { ApiError, api, openEventStream, takeTokenFromLink } from "./api.js";
 import { createAttachments, listen } from "./attach.js";
 import { renderChatList } from "./chats.js";
-import { createCommands } from "./commands.js";
+import { createCommands, restOf } from "./commands.js";
 import { accessLabel, accessRows, askCloud, closeMenu, contextLabel, contextRows, contextUse, keyNote, modelRows, openMenu, openRules, projectRows, reasoningLabel, reasoningRows } from "./controls.js";
 import { createDictation } from "./dictate.js";
 import { renderDetails } from "./details.js";
@@ -202,8 +202,8 @@ const commands = createCommands({
   own: [
     { name: "new", about: "Start a new chat", run: () => newChat() },
     { name: "model", about: "Choose the model", run: () => $("model-chip").click() },
-    { name: "thinking", about: "Choose how hard the model thinks", run: () => $("reasoning-chip").click() },
-    { name: "context", about: "Choose the context size", run: () => $("context-chip").click() },
+    { name: "thinking", about: "Choose how hard the model thinks", run: () => press("reasoning-chip") },
+    { name: "context", about: "Choose the context size", run: () => press("context-chip") },
     { name: "access", about: "Choose what commands may do", run: () => $("access-chip").click() },
     { name: "rules", about: "Read this project's AGENTS.md, and follow it or not", run: () => showRules() },
     { name: "review", about: "Look at changes and have them reviewed", run: () => setMode("review") },
@@ -454,14 +454,20 @@ function addFiles(files) {
 const postMessage = (id, text, files) => api("POST", `/api/sessions/${encodeURIComponent(id)}/messages`, files.length ? { text, files } : { text });
 
 // Does what a "/" command of the page says. False for a message, also one that names a skill.
+// What was written after the command stays in the message box.
 function isCommand(text) {
   if (!commands.run(text)) return false;
-  messageLeft(text);
+  messageLeft(text, restOf(text));
   return true;
 }
 
-function messageLeft(text) {
-  if ($("message").value.trim() === text) $("message").value = "";
+function press(chip) {
+  if ($(chip).hidden) notice("There is nothing to choose for this model.");
+  else $(chip).click();
+}
+
+function messageLeft(text, rest = "") {
+  if ($("message").value.trim() === text) $("message").value = rest;
   $("message").dispatchEvent(new Event("input")); // for its height, and the @names start afresh
   $("message").focus();
 }

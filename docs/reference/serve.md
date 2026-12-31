@@ -156,10 +156,10 @@ Each chat has its own, and it also goes while you look at another chat. It waits
 
 Type `/` at the start of a message for a list; arrow keys choose, Enter or Tab takes one.
 
-- **Commands** open what the page has: `/new`, `/model`, `/thinking`, `/context`, `/access`, `/rules`, `/review`, `/map`, `/instructions` and `/settings`. They are done at once, and nothing goes to the model.
-- **Skills** stand below them, by the name in their `SKILL.md`. `/name` and what you write after it is one message: the model is told to follow the skill for it. The chat shows what you typed. Skills of the project are there only when you trust its `AGENTS.md`.
+- **Commands** open what the page has: `/new`, `/model`, `/thinking`, `/context`, `/access`, `/rules`, `/review`, `/map`, `/instructions` and `/settings`. They are done at once, and nothing goes to the model. What you wrote after one stays in the message box.
+- **Skills** stand below them, by the name in their `SKILL.md`. `/name` and what you write after it is one message: the model is told to follow the skill for it. The chat shows what you typed. A skill with the name of a command, such as `review`, cannot be started here. While a reply is written, a message with a skill waits alone: nothing joins it. Skills of the project are there only when you trust its `AGENTS.md`.
 
-A word that is neither is refused, and your text stays. A path such as `/Users/me/a.pdf` is an ordinary message.
+A word that is neither is refused, and your text stays; `/tmp` alone counts as such a word. A longer path such as `/Users/me/a.pdf` is an ordinary message.
 
 ## Attached files
 
