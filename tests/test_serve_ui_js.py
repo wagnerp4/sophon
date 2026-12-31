@@ -56,6 +56,9 @@ class UiScriptTests(unittest.TestCase):
     def test_telling_that_a_chat_is_ready(self) -> None:
         self._run("serve_tell_check.mjs")
 
+    def test_find(self) -> None:
+        self._run("serve_find_check.mjs")
+
     def test_edit(self) -> None:
         self._run("serve_edit_check.mjs")
 

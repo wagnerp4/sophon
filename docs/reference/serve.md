@@ -84,6 +84,7 @@ All paths are under `/api`. Replies are JSON unless noted. Every API request nee
 | `POST /api/dictation` | `{"do": "download"}` or `{"do": "prepare"}` | The same. Fetches the model, or loads it into memory |
 | `POST /api/dictation/audio` | Sound as `application/octet-stream`: 16 bits, one channel, 16 000 samples in a second, 5 minutes at most | `{"text": "..."}`, empty when nobody spoke. `409` when the model is not here |
 | `GET /api/sessions` | | `{"sessions": [{id, title, running, asking, question, turns, updated_at, open}]}`, the last used first. `asking`: an approval waits for an answer; `question` is its id, else empty. `open`: false for a saved chat that is closed; any other request for it opens it, or answers `409` when 8 chats are open and all of them work. |
+| `GET /api/search?q=...` | | `{"chats": [{id, title, count, message}], "cut"}`: the chats that have all the words, at most 30. `message` is the newest one that has them, `{seq, who, text}`, or `null` when only the title does; `count` says how many do. `cut`: there may be more. |
 | `POST /api/sessions` | `{"title": "..."}` (optional, 80 characters at most) | `201 {id, title}`. `409` at the session limit (8), when none of the open ones can close: see [Saved chats](#saved-chats). |
 | `POST /api/sessions/{id}/rename` | `{"title": "..."}` | `200 {ok, title}` with the title as it was cleaned. |
 | `POST /api/sessions/{id}/delete` | `{}` | `200 {ok}`. `409` while a turn runs, `500` when something could not be removed; the chat then stays. |
@@ -291,7 +292,13 @@ A chat is saved from its first message on, by `serve` and by the app. It is in t
 - A reopened chat uses the model and the access level chosen last. Do not work in the same chat from two servers at once.
 - `SOPHON_SAVE_CHATS=0` turns saving off. Chats that were saved before then do not show. Delete then only closes a chat; the memory of past chats keeps its turns.
 
-From the terminal: `sophon-cli chats list`, `sophon-cli chats rename ID "New title"`, `sophon-cli chats delete ID`.
+From the terminal: `sophon-cli chats list`, `sophon-cli chats search WORDS`, `sophon-cli chats rename ID "New title"`, `sophon-cli chats delete ID`.
+
+### Search
+
+The field above the list searches the titles of this project's chats, what you wrote and what Sophon answered (Cmd+K on macOS, else Ctrl+K). A chat is found when one message, or its title, has all the words; capitals do not matter. A click opens the chat at the newest such message. Esc empties the field and brings the list back.
+
+What tools read or printed is not searched, nor is the text of attached files. Sophon keeps no index: it reads the chats anew, the last used first, for 3 seconds at most, and says when there may be more. Of a very long chat it searches the newest part, the one that the page shows, and of a message the first 16,000 characters, because no more of it is kept.
 
 ## Limits in this version
 

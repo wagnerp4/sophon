@@ -112,6 +112,17 @@ def _taken_back(record: dict[str, Any]) -> int | None:
     return to if type(to) is int and to > 0 else None
 
 
+def without_taken_back(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The records of an open chat that the page still shows."""
+    kept: list[dict[str, Any]] = []
+    for record in records:
+        to = _taken_back(record)
+        while to is not None and kept and kept[-1]["seq"] >= to:
+            kept.pop()
+        kept.append(record)
+    return kept
+
+
 def missing_ends(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """What the records lack when Sophon stopped in the middle of a turn: the ends of all that ran."""
     turns: dict[Any, dict] = {}
@@ -188,8 +199,11 @@ class SavedChat:
             self.folder.name, title, texts[1], texts[2], texts[3], max(1, turns)
         )
 
-    def records(self) -> tuple[list[dict[str, Any]], bool]:
-        """The newest records without those taken back, and whether older ones were left out."""
+    def records(self, kinds: frozenset[str] = frozenset()) -> tuple[list[dict[str, Any]], bool]:
+        """The newest records without those taken back, and whether older ones were left out. kinds:
+        only records of these types; the others are not parsed, which takes most of the time, but
+        they count, so that this reaches back as far as what the page shows."""
+        marks = [f'"type":"{kind}"' for kind in (*kinds, REWIND_EVENT)] if kinds else []
         kept: deque[dict[str, Any]] = deque(maxlen=MAX_RECORDS)
         cut = False
         last_seq = 0
@@ -198,6 +212,11 @@ class SavedChat:
                 self.folder / "records.jsonl", encoding="utf-8", errors="replace"
             ) as file:
                 for line in file:
+                    if marks and not any(mark in line for mark in marks):
+                        # Its number is not known; that of the record before will do.
+                        cut = cut or len(kept) == MAX_RECORDS
+                        kept.append({"seq": last_seq, "type": ""})
+                        continue
                     record = _record(_parsed(line), last_seq)
                     if record is not None:
                         last_seq = record["seq"]
@@ -208,7 +227,7 @@ class SavedChat:
                         kept.append(record)
         except OSError:
             pass  # a chat without records opens empty
-        return list(kept), cut
+        return [record for record in kept if record["type"]], cut
 
     def messages(self) -> list[dict[str, Any]]:
         value = _read_json(self.folder / "messages.json")

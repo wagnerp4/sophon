@@ -58,6 +58,17 @@ code, pre, kbd { font-family: var(--mono); }
 kbd { font-size: 11px; color: var(--muted); }
 .session-list { flex: 1; min-height: 0; overflow-y: auto; margin: 12px 0; display: flex; flex-direction: column; gap: 2px; }
 .session-list li { position: relative; }
+.find { margin-top: 8px; padding: 6px 8px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--text); font: inherit; font-size: 13px; }
+.find:hover { background: var(--raised); }
+.find:focus { border-color: var(--line-strong); background: var(--raised); outline: none; }
+.found { display: grid; gap: 1px; width: 100%; padding: 6px 8px; border: 0; border-radius: 7px; background: none; text-align: left; }
+.found:hover { background: var(--hover); }
+.found-title { overflow: hidden; color: var(--text); text-overflow: ellipsis; white-space: nowrap; }
+.found-text { display: -webkit-box; overflow: hidden; color: var(--soft); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.found-who, .found-more, .found-none { color: var(--muted); font-size: 12px; }
+.found-none { padding: 6px 8px; }
+.found mark { background: none; color: var(--blue-text); font-weight: 600; }
+.found-here { outline: 2px solid var(--blue-text); outline-offset: 6px; border-radius: 8px; }
 .session-list .chat { position: relative; width: 100%; padding: 6px 24px 6px 8px; border: 0; border-radius: 7px; background: none; color: var(--soft); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-list .chat:hover { background: var(--raised); }
 .session-list .chat[aria-current="true"] { background: var(--hover); color: var(--text); }
@@ -333,7 +344,8 @@ body.mac .details { padding-top: 38px; }
   .brand { padding: 0; }
   .session-list { flex-direction: row; margin: 0; overflow-x: auto; }
   .session-list .chat { max-width: 160px; }
-  .project-place, .new-chat kbd { display: none; }
+  .project-place, .new-chat kbd, .find, #found { display: none; }
+  #session-list[hidden] { display: flex !important; } /* the search that hid it does not show either */
 }
 
 @media (prefers-reduced-motion: reduce) {

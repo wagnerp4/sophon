@@ -20,7 +20,9 @@
       <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
       <span>New chat</span><kbd id="new-key">Ctrl N</kbd>
     </button>
+    <input type="search" class="find" id="find" placeholder="Search chats" aria-label="Search chats" autocomplete="off" spellcheck="false">
     <ul class="session-list" id="session-list"></ul>
+    <ul class="session-list" id="found" aria-label="Found chats" hidden></ul>
     <div class="project-place"><button type="button" class="project-card" id="project-card" aria-haspopup="menu" aria-expanded="false" disabled>
       <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5v8h12v-6.500H8L6.500 4.500Z"/></svg>
       <div>

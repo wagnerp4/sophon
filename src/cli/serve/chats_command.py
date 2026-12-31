@@ -16,7 +16,7 @@ def _folder() -> ChatFolder:
 
 @click.group("chats", context_settings={"help_option_names": ["-h", "--help"]})
 def chats_command() -> None:
-    """List, rename and delete the chats that the app and serve saved for this project."""
+    """List, search, rename and delete the chats that the app and serve saved for this project."""
 
 
 @chats_command.command("list")
@@ -29,6 +29,29 @@ def list_chats() -> None:
         )
     if not metas:
         click.echo("no saved chats in this project")
+
+
+@chats_command.command("search")
+@click.argument("words", nargs=-1, required=True)
+def search_chats(words: tuple[str, ...]) -> None:
+    """Show the chats with a message or a title that has all the words: id, title, and the message."""
+    from cli.serve.chat_search import MIN_CHARS, saved_source, search
+
+    if len(" ".join(words).strip()) < MIN_CHARS:
+        raise click.ClickException(f"type at least {MIN_CHARS} characters")
+
+    folder = _folder()
+    metas = sorted(folder.all(), key=lambda meta: meta.updated_at, reverse=True)
+    found = search(" ".join(words), [saved_source(folder.chat(meta.id), meta) for meta in metas])
+    for chat in found["chats"]:
+        click.echo(f"{chat['id']}  {chat['title']}")
+        if chat["message"] is not None:
+            who = "you" if chat["message"]["who"] == "you" else "Sophon"
+            click.echo(f"    {who}: {chat['message']['text']}")
+    if not found["chats"]:
+        click.echo("nothing found")
+    if found["cut"]:
+        click.echo("there may be more: use more words")
 
 
 @chats_command.command("rename")

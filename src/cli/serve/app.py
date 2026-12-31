@@ -120,6 +120,10 @@ class ServeApp:
             if method == "GET":
                 return self._list_sessions()
             return self._create_session(method, headers, rfile)
+        if parts == ["search"]:
+            if method != "GET":
+                raise RequestRefused(405, "method not allowed")
+            return json_reply(200, self.store.search(query.get("q", [""])[0]))
         if len(parts) >= 2 and parts[0] == "sessions":
             session_id, action = parts[1], parts[2:]
             return self._session_route(

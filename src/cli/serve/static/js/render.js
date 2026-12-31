@@ -445,6 +445,7 @@ export function renderTranscript(container, view, handlers) {
     const node = kept?.live && item.kind === "assistant" ? updateReply(kept, made, item.live) : made;
     node.live = item.live === true;
     node.dataset.key = key;
+    node.dataset.item = String(item.id);
     node.signature = signature;
     node.frame = frame;
     return node;
