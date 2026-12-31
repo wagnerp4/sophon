@@ -153,7 +153,9 @@ Text that Sophon should follow in every chat, such as "Answer in German" or "I u
 /instructions clear      remove them
 ```
 
-They are kept in `~/.sophon/instructions.md`, a plain text file that you can also edit yourself, and in the app under **Settings**, **Instructions**. Up to 8,000 characters go with each message, before a project's `AGENTS.md`. `/tokens` shows what they cost. Subagents do not get them. A cloud model gets them as it gets your messages. `SOPHON_INSTRUCTIONS=0` switches them off for a run. When commands can write in the folder where the file lies, for example because your home folder is the open project, they are not used, and the chat says so.
+They are kept in `~/.sophon/instructions.md`, a plain text file that you can also edit yourself, and in the app under **Settings**, **Instructions**. Up to 8,000 characters go with each message, before a project's `AGENTS.md`. `/tokens` shows what they cost. Subagents do not get them. A cloud model gets them as it gets your messages. `SOPHON_INSTRUCTIONS=0` switches them off for a run. A file that is not UTF-8 text is not used, and of a longer one only the start; `/instructions` and the settings say so and then leave the file alone.
+
+Because every later chat follows this file, the model may not change it. The editor tools refuse it, and what a command does to it is undone when the command ends, but not what a program does that keeps running after its command. When your home folder is the open project, the instructions are not used, and the chat says so.
 
 ### Troubleshooting: Windows Terminal 0x8007010b
 

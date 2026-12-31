@@ -43,6 +43,7 @@ class PolicyPathTests(unittest.TestCase):
 
     def test_user_hooks_and_rules_trust_list_are_protected(self) -> None:
         self.assertTrue(is_policy_path(self.home / ".sophon" / "hooks.yaml", self.root))
+        self.assertTrue(is_policy_path(self.home / ".sophon" / "instructions.md", self.root))
         self.assertTrue(
             is_policy_path(self.home / ".sophon" / "trusted-rules.txt", self.root)
         )

@@ -6,10 +6,14 @@ from __future__ import annotations
 
 import os
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 MAX_CHARS = 8_000
+_MAX_BYTES = (
+    40_000  # 8,000 characters have at most 32,000, and there is some white space
+)
 _OFF = frozenset({"0", "false", "no", "off"})
 _HEADER = "The user's own instructions for every chat. Follow them unless the user says otherwise here:"
 _USAGE = "usage: /instructions [set TEXT | clear | on | off]"
@@ -25,19 +29,56 @@ def enabled_from_env() -> bool:
     return os.environ.get("SOPHON_INSTRUCTIONS", "").strip().lower() not in _OFF
 
 
-def read_instructions(path: Path | None = None) -> str:
-    """What the file says, without what is too long. "" for a file that is missing or unreadable."""
+@dataclass(frozen=True)
+class Kept:
+    """What the file says. problem: why text is not all of it, or ""."""
+
+    text: str
+    problem: str = ""
+
+
+def kept_instructions(path: Path | None = None) -> Kept:
+    """What the file says now. Never raises."""
     try:
         path = path or instructions_path()
+        if not path.exists():
+            return Kept("")
         if not path.is_file():  # reading a pipe would wait for ever
-            return ""
+            return Kept("", "it is not a file")
         with path.open("rb") as file:
-            data = file.read(
-                MAX_CHARS * 4 + 3
-            )  # a character has at most 4 bytes, and a mark 3
-    except (OSError, RuntimeError):  # Runtime: no home folder, or a ring of links
-        return ""
-    return data.decode("utf-8-sig", "ignore").replace("\0", "")[:MAX_CHARS].strip()
+            data = file.read(_MAX_BYTES + 1)
+        text = data[:_MAX_BYTES].decode(
+            "utf-8-sig", "strict" if len(data) <= _MAX_BYTES else "ignore"
+        )
+    except UnicodeDecodeError:
+        return Kept("", "it is not UTF-8 text")
+    except (
+        OSError,
+        RuntimeError,
+    ) as exc:  # Runtime: no home folder, or a ring of links
+        return Kept("", f"it cannot be read ({type(exc).__name__})")
+    text = text.replace("\r\n", "\n").replace("\0", "").strip()
+    if len(text) > MAX_CHARS or len(data) > _MAX_BYTES:
+        return Kept(text[:MAX_CHARS], f"only its first {MAX_CHARS} characters are used")
+    return Kept(text)
+
+
+def read_instructions(path: Path | None = None) -> str:
+    """The text that is used, "" when there is none."""
+    return kept_instructions(path).text
+
+
+def replace_instructions(text: str, was: str) -> None:
+    """Save what the user made of the text was. Raises ValueError when the file says more than that
+    or something else by now, so that nothing is lost, and what save_instructions raises."""
+    kept = kept_instructions()
+    if kept.problem:
+        raise ValueError(f"{kept.problem}. Change {instructions_path()} in an editor.")
+    if kept.text != was:
+        raise ValueError(
+            "they were changed elsewhere meanwhile. Copy your text and open this again."
+        )
+    save_instructions(text)
 
 
 def save_instructions(text: str, path: Path | None = None) -> None:
@@ -69,9 +110,11 @@ def _commands_can_write(state: Any) -> bool:
     from cli.serve.controls import command_folders
 
     try:
-        path = instructions_path().resolve()
+        path = instructions_path()
+        # A link, and where it leads.
+        places = (path.parent.resolve() / path.name, path.resolve())
         return any(
-            at is None or path.is_relative_to(at.resolve())
+            at is None or any(place.is_relative_to(at.resolve()) for place in places)
             for at in command_folders(state)
         )
     except (OSError, RuntimeError):
@@ -100,14 +143,17 @@ def handle_instructions(state: Any, arg: str) -> bool:
     """/instructions [set TEXT | clear | on | off]."""
     from cli.key_prompt import redact_secrets
 
-    word, _, rest = (arg or "").strip().partition(" ")
+    word, rest = [*(arg or "").split(maxsplit=1), "", ""][:2]
     word = word.lower()
     if word in ("on", "off") and not rest:
         state.instructions_on = word == "on"
         _emit(f"instructions: {word} for this chat")
     elif (word == "set" and rest.strip()) or (word == "clear" and not rest):
         try:
-            save_instructions(rest if word == "set" else "")
+            if word == "set":
+                replace_instructions(rest, read_instructions())
+            else:
+                save_instructions("")
         except (OSError, ValueError, RuntimeError) as exc:
             why = getattr(exc, "strerror", None) or exc
             _emit(f"instructions: could not be saved: {why}")
@@ -120,11 +166,13 @@ def handle_instructions(state: Any, arg: str) -> bool:
     elif word:
         _emit(_USAGE)
     else:
-        text = read_instructions()
+        kept = kept_instructions()
         _emit(
             f"instructions: {'on' if state.instructions_on else 'off'}  file: {instructions_path()}"
         )
-        _emit(redact_secrets(text) if text else f"none yet. {_USAGE}")
+        if kept.problem:
+            _emit(f"instructions: {kept.problem}")
+        _emit(redact_secrets(kept.text) if kept.text else f"none yet. {_USAGE}")
     return False
 
 

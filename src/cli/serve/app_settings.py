@@ -19,8 +19,8 @@ from typing import Any
 from cli.own_instructions import (
     MAX_CHARS,
     instructions_path,
-    read_instructions,
-    save_instructions,
+    kept_instructions,
+    replace_instructions,
 )
 from cli.serve.app_keys import check_key, key_file, key_rows, remove_key, save_key
 from cli.serve.controls import ChangeRefused
@@ -105,13 +105,16 @@ GROUPS = (
 )  # fmt: skip
 
 
-def _keep_instructions(text: str) -> str:
+def _keep_instructions(value: dict[str, Any]) -> str:
+    text, was = value.get("text"), value.get("was")
+    if not isinstance(text, str) or not isinstance(was, str):
+        raise ChangeRefused("no such setting")
     try:
-        save_instructions(text)
+        replace_instructions(text, was)
     except UnicodeError:
         raise
     except ValueError as exc:
-        raise ChangeRefused(str(exc)) from exc
+        raise ChangeRefused(f"Not saved: {exc}") from exc
     return "Saved. They count from your next message." if text.strip() else "Removed."
 
 
@@ -174,7 +177,7 @@ class AppSettings:
         """Everything the settings page shows. No key is in it."""
         from utils.device.env_bootstrap import sophon_version_string
 
-        kept = self._read()
+        kept, instructions = self._read(), kept_instructions()
         return {
             "send": kept["send"],
             "tools": [
@@ -187,7 +190,8 @@ class AppSettings:
                 }
                 for group in GROUPS
             ],
-            "instructions": read_instructions(),
+            "instructions": instructions.text,
+            "instructions_problem": instructions.problem,
             "instructions_file": str(instructions_path()),
             "instructions_limit": MAX_CHARS,
             "keys": key_rows(),
@@ -207,7 +211,7 @@ class AppSettings:
                 if kind == "send" and value in SEND_KEYS:
                     self._keep(send=value)
                     return ""
-                if kind == "instructions" and isinstance(value, str):
+                if kind == "instructions" and isinstance(value, dict):
                     return _keep_instructions(value)
                 if kind == "key" and value is None:
                     return remove_key(name)

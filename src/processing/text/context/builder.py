@@ -136,8 +136,8 @@ def build_messages_for_model(
     Compose the message list passed to generate_response for this turn only.
 
     The returned list is a fresh copy of base_messages. With the stable prefix (default), the
-    system text, the user's instructions, rules and skills catalog come first, then the conversation, and every block that
-    changes per turn (memory, retrieval, turn_context) is placed in front of the last user message.
+    system text, the user's instructions, rules and skills catalog come first, then the
+    conversation, and every block that changes per turn (memory, retrieval, turn_context) is placed in front of the last user message.
     The prefix then stays byte-identical across turns, so the runtime can reuse its KV cache.
     With stable_prefix=False (SOPHON_STABLE_PREFIX=0) those blocks are system messages between the
     rules and the conversation, as before.

@@ -20,11 +20,13 @@ from cli.own_instructions import (
     MAX_CHARS,
     instructions_block,
     instructions_path,
+    kept_instructions,
     read_instructions,
     save_instructions,
 )
 from cli.serve.app_settings import AppSettings
 from cli.serve.controls import ChangeRefused
+from harness.policy import user_policy_paths
 
 
 class _Home(unittest.TestCase):
@@ -34,6 +36,8 @@ class _Home(unittest.TestCase):
         self.home = Path(folder.name).resolve() / "home"
         self.project = Path(folder.name).resolve() / "project"
         self.project.mkdir()
+        self.root = Path(folder.name).resolve() / "another"
+        self.root.mkdir()
         env = {k: v for k, v in os.environ.items() if k != "SOPHON_INSTRUCTIONS"}
         self.said: list[str] = []
         for patch in (
@@ -94,9 +98,10 @@ class FileTests(_Home):
         dice = random.Random(5)
         for _ in range(3000):
             path.write_bytes(dice.randbytes(dice.randrange(200)))
-            text = read_instructions()
-            text.encode("utf-8")
-            self.assertNotIn("\0", text)
+            kept = kept_instructions()
+            kept.text.encode("utf-8")
+            self.assertNotIn("\0", kept.text)
+            self.assertTrue(kept.text == "" or not kept.problem)
         path.write_bytes(b"\xef\xbb\xbf" + b"y" * 100_000)
         self.assertEqual(read_instructions(), "y" * MAX_CHARS)
         if hasattr(os, "mkfifo"):
@@ -139,6 +144,24 @@ class TurnTests(_Home):
         self.assertEqual(len(self.said), 1, "said once")
         self.assertIn("not used in this project", self.said[0])
 
+    @unittest.skipIf(os.name == "nt", "links need rights there")
+    def test_a_link_counts_with_both_its_ends(self) -> None:
+        outside = self.project / "i.md"
+        outside.write_text("Answer in German.", encoding="utf-8")
+        instructions_path().parent.mkdir(parents=True)
+        instructions_path().symlink_to(outside)
+        for root, used in (
+            (self.home, False),
+            (self.project, False),
+            (self.root, True),
+        ):
+            state = self.new_state()
+            state.project_root = root
+            self.assertEqual(instructions_block(state) is not None, used, root)
+
+    def test_a_command_with_full_access_cannot_change_them(self) -> None:
+        self.assertIn(instructions_path(), user_policy_paths())
+
 
 class CommandTests(_Home):
     def test_show_set_and_clear(self) -> None:
@@ -162,9 +185,35 @@ class CommandTests(_Home):
 
 
 class SettingsTests(_Home):
+    def test_a_file_that_cannot_be_shown_whole_is_left_alone(self) -> None:
+        settings = AppSettings(self.home / ".sophon" / "app-preferences.json")
+        path = instructions_path()
+        path.parent.mkdir(parents=True)
+        for data, problem in (
+            (b"x" * (MAX_CHARS + 1), "only its first"),
+            (b"y" * 100_000, "only its first"),
+            ("Größe".encode("latin-1"), "not UTF-8"),
+        ):
+            path.write_bytes(data)
+            shown = settings.data()
+            self.assertIn(problem, shown["instructions_problem"])
+            self.assertIn(problem, self.command("/instructions"))
+            value = {"text": "new", "was": shown["instructions"]}
+            with self.assertRaisesRegex(ChangeRefused, problem):
+                settings.change("instructions", "instructions", value)
+            self.assertIn("could not be saved", self.command("/instructions set new"))
+            self.assertEqual(path.read_bytes(), data)
+        self.command("/instructions clear")
+        self.assertFalse(path.exists())
+
     def test_the_app_shows_and_changes_them(self) -> None:
         settings = AppSettings(self.home / ".sophon" / "app-preferences.json")
-        said = settings.change("instructions", "instructions", "Be brief.")
+
+        def save(text: object, was: object) -> str:
+            value = {"text": text, "was": was}
+            return settings.change("instructions", "instructions", value)
+
+        said = save("Be brief.", "")
         self.assertIn("next message", said)
         self.assertEqual(settings.data()["instructions"], "Be brief.")
         self.assertIsNotNone(
@@ -172,10 +221,14 @@ class SettingsTests(_Home):
         )
         for wrong in ("x" * (MAX_CHARS + 1), "\ud800", 5, None):
             with self.assertRaises(ChangeRefused):
+                save(wrong, "Be brief.")
+        for wrong in ("text", None, {}, {"text": "a"}, {"text": "a", "was": 1}):
+            with self.assertRaises(ChangeRefused):
                 settings.change("instructions", "instructions", wrong)
-        self.assertEqual(
-            settings.change("instructions", "instructions", " "), "Removed."
-        )
+        self.command("/instructions set Use cm.")
+        with self.assertRaisesRegex(ChangeRefused, "changed elsewhere"):
+            save("Be brief, please.", "Be brief.")
+        self.assertEqual(save(" ", "Use cm."), "Removed.")
         self.assertEqual(settings.data()["instructions"], "")
 
 

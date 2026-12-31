@@ -50,7 +50,7 @@ export function createSettings({ dialog, onMac, load, save, changed, report }) {
       const answer = await save(kind, name, value);
       data = answer;
       entering = "";
-      if (kind === "instructions" && draft === value) draft = null;
+      if (kind === "instructions" && draft === value.text) draft = null;
       said = { text: answer.said || "", bad: false, at: name };
       changed(data);
     } catch (error) {
@@ -153,9 +153,10 @@ export function createSettings({ dialog, onMac, load, save, changed, report }) {
     field.addEventListener("input", () => { draft = field.value; });
     const actions = el("div", "set-actions");
     if (said.text && said.at === "instructions") actions.append(note());
-    actions.append(button("set-keep", "btn primary", "Save", () => change("instructions", "instructions", field.value, "set-instructions")));
+    actions.append(button("set-keep", "btn primary", "Save", () => change("instructions", "instructions", { text: field.value, was: data.instructions }, "set-instructions")));
     return [
       el("p", "why", `Sophon gets this text with every message, in every chat. It is kept in ${data.instructions_file}. A cloud model gets it too, so put no passwords in it.`),
+      ...(data.instructions_problem ? [el("p", "danger", `About that file: ${data.instructions_problem}. Change it in an editor.`)] : []),
       field,
       actions,
     ];

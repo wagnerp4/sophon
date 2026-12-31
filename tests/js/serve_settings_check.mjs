@@ -92,6 +92,7 @@ assert.deepEqual(sent.pop(), ["key", "openai", null]);
 await click("set-tab-instructions");
 const type = (text) => { at("set-instructions").value = text; at("set-instructions")["on input"](); };
 assert.equal(at("set-instructions").value, "Be brief.");
+assert.doesNotMatch(dialog.textContent, /About that file/);
 type("Answer in German.");
 await click("set-tab-tools");
 await click("set-tab-instructions");
@@ -102,7 +103,7 @@ assert.equal(at("set-instructions").value, "Answer in German.", "also after a fa
 assert.match(dialog.textContent, /the disk is full/);
 answer = async () => ({ ...base, instructions: "Answer in German.", said: "Saved. They count from your next message." });
 await click("set-keep");
-assert.deepEqual(sent.pop(), ["instructions", "instructions", "Answer in German."]);
+assert.deepEqual(sent.pop(), ["instructions", "instructions", { text: "Answer in German.", was: "Be brief." }]);
 assert.match(dialog.textContent, /from your next message/);
 type("not saved");
 dialog.close();
