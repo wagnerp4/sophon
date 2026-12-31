@@ -87,4 +87,8 @@ assert.deepEqual([field.value, list.hidden, chats.hidden, list.children.length],
 answer = async () => { throw new Error("gone"); };
 await type("door");
 assert.deepEqual([said, list.hidden], [["gone"], true]);
+asked.length = 0;
+press("Enter");
+await settle();
+assert.deepEqual(asked, ["door"], "Enter tries once more");
 console.log("find OK");

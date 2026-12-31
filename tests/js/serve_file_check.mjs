@@ -56,7 +56,6 @@ assert.deepEqual([start.textContent, shownLines.children[2].className], ["Show f
 await start["on click"]();
 await settle();
 assert.deepEqual([asked.at(-1), dialog.children[1].children.length], [["big.log", 1, 0], 1]);
-dialog.close();
 const late = view.open("late.py");
 view.stop();
 await late;

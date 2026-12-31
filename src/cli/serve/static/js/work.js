@@ -29,7 +29,7 @@ export function inProject(path, root) {
     if (part === "..") {
       if (!parts.length || parts.at(-1) === "..") return path;
       parts.pop();
-    } else if (part !== "." && (part || !parts.length)) parts.push(part);
+    } else if (part !== "." && (part || (!parts.length && path.startsWith("/") && !inside))) parts.push(part);
   }
   return parts.join("/");
 }
@@ -54,8 +54,10 @@ export function workOf({ items, running, root }, find = () => null) {
     found.delete(path); // the one used last is the last one in the map
     found.set(path, file);
     file.uses.push(at);
-    if (item.status === "running") file.now = at < turn ? file.now : item.waiting ? "ask" : writes ? "edit" : "read";
-    else if (item.status !== "done") file.failed += 1;
+    if (item.status === "running") {
+      if (at < turn) file.failed += 1;
+      else file.now = item.waiting ? "ask" : writes ? "edit" : "read";
+    } else if (item.status !== "done") file.failed += 1;
     else if (!writes) file.reads += 1;
     else if (applied) file.edits += 1;
     else file.proposed += 1;
@@ -84,7 +86,7 @@ export function workSummary(work, { items, running }) {
   const [edited, read] = [work.filter((file) => file.edits).length, work.filter((file) => file.reads).length];
   const so = work.length ? `${files(read)} read, ${files(edited)} edited.` : "No file read or edited yet.";
   if (!running) return so;
-  const now = items.findLast((item) => item.kind === "tool" && item.status === "running");
+  const now = items.slice(items.findLastIndex((item) => item.kind === "user") + 1).findLast((item) => item.kind === "tool" && item.status === "running");
   const file = work.find((entry) => entry.now);
   const doing = items.some((item) => item.kind === "approval" && item.state === "pending")
     ? "Sophon needs your answer in the chat"

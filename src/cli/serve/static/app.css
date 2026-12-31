@@ -363,7 +363,7 @@ body .file-name { -webkit-user-select: text !important; user-select: text !impor
 .file-body pre { padding: 10px 14px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.55; color: var(--soft); }
 .file-body img { display: block; max-width: 100%; margin: auto; }
 .file-lines { display: grid; grid-template-columns: max-content minmax(0, 1fr); padding: 10px 0; font: 12px/1.55 var(--mono); color: var(--soft); }
-.file-lines .number { padding: 0 12px 0 14px; color: var(--muted); text-align: right; user-select: none; }
+.file-lines .number { padding: 0 12px 0 14px; color: var(--muted); text-align: right; -webkit-user-select: none; user-select: none; }
 .file-lines .line { padding-right: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .file-lines .here { background: var(--hover); color: var(--text); }
 .file-more { margin: 4px 14px 14px; }
