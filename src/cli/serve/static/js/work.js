@@ -13,15 +13,17 @@ const READ = "#4f7fd6";
 const LISTED = 40; // in one part of the list
 const NAMED = 5; // files with a name in the city, besides those in use
 const TRAIL = 6; // steps from file to file that are drawn
+const STEPS_READ = 50; // calls of one file that are looked at for them
 const NOTE = "Files that a command reads or writes are not known here.";
 
 const times = (value) => (value === 1 ? "once" : `${value.toLocaleString("en")} times`);
 const files = (value) => `${value.toLocaleString("en")} file${value === 1 ? "" : "s"}`;
 
-// A path as seen from the top of the project, or as it is when it lies elsewhere.
+// A path as seen from the top of the project, or as it is when it lies elsewhere. "" is the top.
 export function inProject(path, root) {
-  let rest = path;
-  if (root && path.startsWith(`${root}/`)) rest = path.slice(root.length + 1);
+  const top = root.replace(/\/+$/, "");
+  const inside = Boolean(top) && path.startsWith(`${top}/`);
+  const rest = inside ? path.slice(top.length).replace(/^\/+/, "") : path;
   const parts = [];
   for (const part of rest.split("/")) {
     if (part === "..") {
@@ -33,22 +35,29 @@ export function inProject(path, root) {
 }
 
 // The files that Sophon used in a chat, the one used last first. find(path) gives the block of a path.
-// { path, block, reads, edits, proposed, failed, now }; now is "read" or "edit" while it happens.
+// { path, block, reads, edits, proposed, failed, now, uses }; now is "read" or "edit" while it happens,
+// or "ask" while the user is asked about it; uses are the numbers of its calls.
 export function workOf({ items, running, root }, find = () => null) {
   const found = new Map();
-  for (const item of items) {
+  // A call of an earlier turn whose end never came is not in use any more.
+  const turn = running ? items.findLastIndex((item) => item.kind === "user") : items.length;
+  for (const [at, item] of items.entries()) {
     const writes = WRITE_TOOLS.has(item.name);
     if (item.kind !== "tool" || !(writes || READ_TOOLS.has(item.name)) || typeof item.args?.path !== "string" || !item.args.path) continue;
     const seen = inProject(item.args.path, root);
+    const applied = item.name === "write_file" || item.result?.startsWith("applied:");
+    // An edit that changes nothing, or drops a proposal, is done too. The top is a folder.
+    if (!seen || (writes && item.status === "done" && !applied && !item.result?.startsWith("pending "))) continue;
     const block = find(seen);
     const path = block ? block.path : seen;
-    const file = found.get(path) || { path, block, reads: 0, edits: 0, proposed: 0, failed: 0, now: "" };
+    const file = found.get(path) || { path, block, reads: 0, edits: 0, proposed: 0, failed: 0, now: "", uses: [] };
     found.delete(path); // the one used last is the last one in the map
     found.set(path, file);
-    if (item.status === "running") file.now = running ? (writes ? "edit" : "read") : file.now;
+    file.uses.push(at);
+    if (item.status === "running") file.now = at < turn ? file.now : item.waiting ? "ask" : writes ? "edit" : "read";
     else if (item.status !== "done") file.failed += 1;
     else if (!writes) file.reads += 1;
-    else if (item.name === "write_file" || item.result?.startsWith("applied:")) file.edits += 1;
+    else if (applied) file.edits += 1;
     else file.proposed += 1;
   }
   return [...found.values()].reverse();
@@ -56,12 +65,19 @@ export function workOf({ items, running, root }, find = () => null) {
 
 export function workFacts(file) {
   return [
-    ...(file.now ? [file.now === "edit" ? "Sophon is editing it now" : "Sophon is reading it now"] : []),
+    ...(file.now ? [{ edit: "Sophon is editing it now", read: "Sophon is reading it now", ask: "Waits for your answer in the chat" }[file.now]] : []),
     ...(file.edits ? [`Edited ${times(file.edits)}`] : []),
     ...(file.proposed ? [`An edit was proposed ${times(file.proposed)}`] : []),
     ...(file.reads ? [`Read ${times(file.reads)}`] : []),
     ...(file.failed ? [`Not done ${times(file.failed)}`] : []),
   ];
+}
+
+// The last steps from file to file, the newest first. Each is a block.
+export function stepsOf(work) {
+  const uses = work.flatMap((file) => (file.block ? file.uses.slice(-STEPS_READ).map((at) => [at, file.block]) : []));
+  const way = uses.sort((a, b) => b[0] - a[0]).map(([, block]) => block);
+  return way.filter((block, at) => block !== way[at - 1]).slice(0, TRAIL + 1);
 }
 
 export function workSummary(work, { items, running }) {
@@ -87,32 +103,18 @@ export function createWork({ stage, town, chat, openFile, covered, refresh }) {
   let work = [];
   let latest = null; // the block used last while Sophon works; most reads are over at once
   let blocks = new Map(); // file in the city -> what Sophon did with it
+  let steps = []; // the blocks of the last steps, the newest first
   let picked = ""; // the path of the chosen file
+  let place = 0; // how far down the list was when the inside of a file opened from it
   let shown = ""; // what is on the page, to draw only what is new
   let owner = null; // whose list shows
 
-  // A model can leave out the folder it is in: then a file counts when only one ends like that.
-  // Kept for one city, because the page asks again with every word of a reply.
-  let known = { city: null, find: null };
-  function finder() {
-    if (known.city !== town.city) known = { city: town.city, find: makeFinder() };
-    return known.find;
-  }
-
-  function makeFinder() {
-    const seen = new Map();
-    const all = (town.city?.blocks || []).map((block) => block.file);
-    const whole = new Map(all.map((file) => [file.path, file]));
-    const look = (path) => {
-      if (whole.has(path)) return whole.get(path);
-      if (path.startsWith("/")) return null;
-      const ends = all.filter((file) => file.path.endsWith(`/${path}`));
-      return ends.length === 1 ? ends[0] : null;
-    };
-    return (path) => {
-      if (!seen.has(path)) seen.set(path, look(path));
-      return seen.get(path);
-    };
+  // The engine takes a path as it is, from the top of the project, so nothing is guessed here. Kept for
+  // one city, because the page asks again with every word of a reply.
+  let known = { city: null, files: new Map() };
+  function find(path) {
+    if (known.city !== town.city) known = { city: town.city, files: new Map((town.city?.blocks || []).map(({ file }) => [file.path, file])) };
+    return known.files.get(path) || null;
   }
 
   function colorFor(file) {
@@ -133,7 +135,7 @@ export function createWork({ stage, town, chat, openFile, covered, refresh }) {
     anyLit: () => blocks.size > 0,
     // The way from file to file, the last steps only.
     lines(pen, over) {
-      const way = work.filter((file) => file.block).slice(0, TRAIL + 1).map((file) => over(file.block));
+      const way = steps.map(over).filter(Boolean); // a city that was just read again has other blocks
       drawArcs(pen, PICKED, false, way.slice(1).map((from, at) => [from, way[at]]));
     },
     names(pointed) {
@@ -148,8 +150,9 @@ export function createWork({ stage, town, chat, openFile, covered, refresh }) {
 
   function read() {
     const now = chat();
-    work = workOf(now, finder());
-    latest = (now.running && work.find((file) => file.block)?.block) || null;
+    work = workOf(now, find);
+    steps = stepsOf(work);
+    latest = (now.running && steps[0]) || null;
     blocks = new Map(work.filter((file) => file.block).map((file) => [file.block, file]));
     if (!work.some((file) => file.path === picked)) picked = "";
     return now;
@@ -177,7 +180,7 @@ export function createWork({ stage, town, chat, openFile, covered, refresh }) {
     shown = lookOf(now);
     $("map-sum").textContent = workSummary(work, now);
     const box = $("map-files");
-    const [top, focused] = [owner === now.id && box.children[0]?.isWork ? box.scrollTop : 0, [...box.children].find((row) => row.file && row.firstChild === document.activeElement)?.file];
+    const [top, focused] = [owner === now.id && box.children[0]?.isWork ? box.scrollTop : owner === now.id ? place : 0, [...box.children].find((row) => row.file && row.firstChild === document.activeElement)?.file];
     const rows = list();
     rows[0].isWork = true; // else the list of another view was there
     owner = now.id;
@@ -239,10 +242,16 @@ export function createWork({ stage, town, chat, openFile, covered, refresh }) {
       if (!isOpen) return;
       isOpen = false;
       picked = shown = "";
+      owner = null;
+      place = 0;
       $("map-back").hidden = true;
       refresh();
     },
-    enter: () => picked && openFile(picked),
+    enter() {
+      if (!picked) return;
+      place = $("map-files").scrollTop;
+      openFile(picked);
+    },
     picked: () => picked,
   };
 }
