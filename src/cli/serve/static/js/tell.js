@@ -1,9 +1,10 @@
 // Tells the user, while another window is in front, that a reply is ready or that a chat waits for
-// an answer. It names the chat and nothing of what was said: others may see the screen.
+// an answer. It names the chat and shows nothing of the reply: others may see the screen.
 
 // away() says whether the user looks elsewhere. holds(id): the chat goes on by itself, with a
-// message that waited. show(count, text) shows it, and show(0, "") takes it away.
-export function createTeller({ away, holds, show }) {
+// message that waited. stuck(id): such a message could not be sent. show(count, text) shows it, and
+// show(0, "") takes it away.
+export function createTeller({ away, holds, stuck, show }) {
   let before = new Map();
   let wants = new Map(); // the chats that want the user, with what to say about each
 
@@ -14,7 +15,7 @@ export function createTeller({ away, holds, show }) {
   return {
     // The list of chats as the server sees it now. What was so when the page opened is no news.
     seen(sessions) {
-      const now = new Map(sessions.map((session) => [session.id, { running: session.running, asking: Boolean(session.asking) }]));
+      const now = new Map(sessions.map((session) => [session.id, { running: session.running, asking: Boolean(session.asking), turns: session.turns, stuck: stuck(session.id) }]));
       const count = wants.size;
       let news = "";
       for (const session of sessions) {
@@ -22,7 +23,8 @@ export function createTeller({ away, holds, show }) {
         const said = wants.get(session.id);
         let text = "";
         if (session.asking) text = `"${session.title}" needs your answer.`;
-        else if (old?.running && !session.running && !holds(session.id)) text = `"${session.title}" is ready.`;
+        // A short turn can start and end between two lists; its number shows that it was there.
+        else if (old && !session.running && !holds(session.id) && (old.running || session.turns > old.turns || (stuck(session.id) && !old.stuck))) text = `"${session.title}" has finished.`;
         if (text && old && away()) {
           if (session.asking && old.asking) continue; // known
           wants.set(session.id, text);
@@ -38,6 +40,33 @@ export function createTeller({ away, holds, show }) {
       wants = new Map();
       draw("");
     },
+  };
+}
+
+// Shows it. The app's window has the system do it: its icon asks for attention. A browser shows a
+// message. The title of the page says it in both. post(body) tells the app, one after the other,
+// because the last one must win.
+export function createNews({ inApp, post }) {
+  let last = Promise.resolve();
+  let message = null;
+  return (count, text) => {
+    document.title = count ? `(${count}) Sophon` : "Sophon";
+    if (inApp) {
+      last = last.then(() => post({ count, news: Boolean(text) })).catch(() => {}); // only a hint
+      return;
+    }
+    if (!count) {
+      message?.close();
+      message = null;
+    }
+    if (!text || permission() !== "granted") return;
+    // One message at a time. A new one is heard again, also where the last one still lies.
+    const shown = new Notification("Sophon", { body: text, tag: "sophon", renotify: true });
+    shown.addEventListener("click", () => {
+      focus();
+      shown.close();
+    });
+    message = shown;
   };
 }
 

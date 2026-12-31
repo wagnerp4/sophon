@@ -217,9 +217,9 @@ The switches and the send key are kept in `~/.sophon/app-preferences.json`, and 
 Sophon tells you when a reply is ready or a chat waits for your answer, also in a chat that is not open:
 
 - **App on macOS:** the icon in the Dock jumps once and shows how many chats want you. On Windows the entry in the taskbar flashes. On Linux the desktop shows a message, if `notify-send` is installed.
-- **Browser:** a message with the name of the chat, once you have switched it on in the settings and the browser has your permission. The title of the page shows how many chats want you.
+- **Browser:** a message with the name of the chat, once you have switched it on in the settings and the browser has your permission.
 
-Nothing of what was said is shown. A page in the background can notice it up to a minute late. **Tell me when Sophon is ready** in the settings turns it off.
+The title of the page shows how many chats want you. Nothing of the reply is shown. A chat that you gave no name is called after your first message, so a browser's message shows the start of that. A page in the background can notice it up to a minute late. **Tell me when Sophon is ready** in the settings turns it off.
 
 ## Model, access and AGENTS.md
 

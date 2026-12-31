@@ -15,7 +15,7 @@ import { createTalk } from "./talk.js";
 import { createMap } from "./map.js";
 import { createMentions } from "./mentions.js";
 import { createSettings, sends } from "./settings.js";
-import { createTeller, permission } from "./tell.js";
+import { createNews, createTeller, permission } from "./tell.js";
 import { el, renderTerminal, renderTranscript, showQuestion, tickTimers } from "./render.js";
 
 const $ = (id) => document.getElementById(id);
@@ -40,6 +40,8 @@ const state = {
   focusRequest: null,
   cardFocusedAt: 0,
   send: "enter", // or "command"
+  listAsked: 0, // how often the list of chats was asked for, and which of them shows
+  listShown: 0,
   posting: new Set(), // chats whose message is on its way to the server
   tell: true, // when a reply is ready and another window is in front
   rulesLater: new Set(), // projects whose AGENTS.md question was put off in this window
@@ -90,9 +92,11 @@ const settings = createSettings({
 });
 
 const teller = createTeller({
-  away: () => state.tell && !document.hasFocus(),
+  // A browser that may not show messages: the switch in the settings is off then.
+  away: () => state.tell && (IN_APP || permission() === "granted") && !document.hasFocus(),
   holds: (id) => queue.waits(id), // the next message goes by itself
-  show: showNews,
+  stuck: (id) => queue.has(id) && !queue.waits(id),
+  show: createNews({ inApp: IN_APP, post: (body) => api("POST", "/api/app/attention", body) }),
 });
 addEventListener("focus", () => teller.back());
 
@@ -303,21 +307,13 @@ function applySettings(data) {
   $("message").title = `${data.send === "command" ? `${ON_MAC ? "⌘Enter" : "Ctrl+Enter"} sends, Enter` : "Enter sends, Shift+Enter"} starts a new line, Esc stops`;
 }
 
-// The app's window has the system do it: its icon asks for attention. A browser shows a message
-// when the user allowed that, and the title of the page says it in any case.
-function showNews(count, text) {
-  document.title = count ? `(${count}) Sophon` : "Sophon";
-  if (IN_APP) api("POST", "/api/app/attention", { count, news: Boolean(text) }).catch(() => {}); // only a hint
-  else if (text && permission() === "granted") {
-    const message = new Notification("Sophon", { body: text, tag: "sophon" });
-    message.addEventListener("click", () => { focus(); message.close(); });
-  }
-}
-
 // ---- Chats ----
 
 async function loadSessions() {
+  const asked = (state.listAsked += 1);
   const data = await api("GET", "/api/sessions");
+  if (asked < state.listShown) return; // a newer list was faster
+  state.listShown = asked;
   state.sessions = data.sessions;
   teller.seen(state.sessions);
   queue.all().forEach((id) => queue.next(id));
