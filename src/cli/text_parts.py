@@ -31,6 +31,19 @@ def text_part(text: str, number: int, limit: int) -> TextPart:
     raise ValueError(f"the file has only {count} part{'' if count == 1 else 's'}")
 
 
+def part_with(text: str, line: int, limit: int) -> int:
+    """The number of the part where a line (from 1) begins; 1 when there is no such line."""
+    at = 0
+    for _ in range(line - 1):
+        at = text.find("\n", at) + 1
+        if not at:
+            return 1
+    for number, (start, end) in enumerate(_bounds(text, limit), 1):
+        if start <= at < end:
+            return number
+    return 1
+
+
 def _lines(text: str) -> int:
     return text.count("\n") + (not text.endswith("\n"))
 

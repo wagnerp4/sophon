@@ -93,7 +93,7 @@ All paths are under `/api`. Replies are JSON unless noted. Every API request nee
 | `POST /api/sessions/{id}/again` | `{"to": N}`, and `"text": "..."` for a new text | `202 {"turn": n}`. Sends the last message once more. `N` is the `seq` of its `message.user` record. `409` while a turn runs, `400` with the reason when it cannot be sent again. |
 | `GET /api/sessions/{id}/skills` | | `{"skills": [{name, about}]}`: the skills that `/name` can start |
 | `GET /api/sessions/{id}/names?part=...` | | `{"names": [...]}`: up to 8 files of the project for an @name |
-| `GET /api/sessions/{id}/file?path=...&part=N` | | A file of the project to look at: `{path, part, kind, text, next}`. `kind` is `text` (with `line`, the number of its first line, and `lines`, of the whole file), `document` or `image` (with `picture`, a JPEG in base64, and no `text`). `next` is the part that follows, or `null`. `400` with the reason when it cannot be shown. |
+| `GET /api/sessions/{id}/file?path=...&part=N` or `&line=N` | | A file of the project to look at: `{path, part, kind, text, next}`. `kind` is `text` (with `line`, the number of its first line, and `lines`, of the whole file), `document` or `image` (with `picture`, a JPEG in base64, and no `text`). `next` is the part that follows, or `null`. `line` asks for the part of a text that has this line. `400` with the reason when it cannot be shown. |
 | `POST /api/sessions/{id}/files?name=...` | The bytes of one file, as `application/octet-stream` | `201 {"id", "name", "size", "kind", "readable"}`. The file waits for a message that names its id |
 | `POST /api/sessions/{id}/files/{file}/remove` | `{}` | `200`. Drops a file that waits |
 | `GET /api/sessions/{id}/events?after=N` | | Server-Sent Events, described below. `Last-Event-ID` is used when present. |
@@ -227,7 +227,7 @@ A name is looked for in the open project first, and a name without a folder also
 
 A file name in the chat opens the file: in the line of a tool that read or changed it, under Changes in Details, and in a reply when the model writes it as code, such as `src/app.py:12`, which opens at that line. The end of a path is enough when only one file of the project has it.
 
-You see source text with line numbers, the text of a PDF, an Office file, an e-book or a notebook, or a picture. Long files come in parts. **Mention in the message** puts the name into the message box. Nothing can be changed here. Files outside the project and `.env` files are not shown, and keys are masked.
+You see source text with line numbers, the text of a PDF, an Office file, an e-book or a notebook, or a picture. Long files come in parts; one opened at a line starts with the part that has it, and **Show from the start** goes to its beginning. **Mention in the message** puts the name into the message box. Nothing can be changed here. Files outside the project and `.env` files are not shown, and keys are masked.
 
 ## Settings
 

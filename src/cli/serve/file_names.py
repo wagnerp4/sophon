@@ -42,7 +42,7 @@ class FileNames:
 
     def ending(self, root: Path, end: str) -> list[str]:
         """The files whose path ends with these parts, such as "serve/app.py". Never raises."""
-        return [name for name in _ends_with(self._all(root), end) if _is_there(root, name)]
+        return [name for name in _ends_with(self._all(root), end) if name.isprintable() and _is_there(root, name)]
 
     def _all(self, root: Path) -> list[str]:
         with self._lock:

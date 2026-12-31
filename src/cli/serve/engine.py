@@ -266,12 +266,12 @@ class ChatSessionEngine:
         """The project's files that an @name with this part can mean."""
         return self._file_names.find(self._root(), part)
 
-    def view_file(self, name: str, part: int) -> dict[str, Any]:
-        """A file of the project for the page to show. Raises NoView."""
+    def view_file(self, name: str, part: int, line: int = 0) -> dict[str, Any]:
+        """A file of the project for the page to show: a part, or the one with a line. Raises NoView."""
         from cli.serve.file_view import view_file
 
         root = self._root()
-        return view_file(root, name, part, lambda end: self._file_names.ending(root, end))
+        return view_file(root, name, part, lambda end: self._file_names.ending(root, end), line)
 
     def pulls(self) -> list[dict[str, Any]]:
         """The open pull requests of the project on GitHub. Raises DiffError."""

@@ -354,6 +354,7 @@ body.mac .details { padding-top: 38px; }
 
 /* A file to look at */
 .file-name { padding: 0; border: 0; background: none; color: var(--blue-text); font-family: var(--mono); text-align: left; overflow-wrap: anywhere; }
+body .file-name { -webkit-user-select: text !important; user-select: text !important; } /* it is a part of a reply that can be copied */
 .file-name:hover { text-decoration: underline; text-underline-offset: 2px; }
 .msg.assistant .file-name { font-size: 0.87em; }
 .file-view { width: min(980px, calc(100vw - 48px)); height: calc(100vh - 48px); }

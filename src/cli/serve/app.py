@@ -361,10 +361,13 @@ class ServeApp:
             if method != "GET":
                 raise RequestRefused(405, "method not allowed")
             part = query.get("part", ["1"])[0]
-            if not re.fullmatch(r"[1-9][0-9]{0,8}", part):
-                raise RequestRefused(400, "part must be a number from 1 on")
+            line = query.get("line", ["1"])[0]
+            if not all(re.fullmatch(r"[1-9][0-9]{0,8}", number) for number in (part, line)):
+                raise RequestRefused(400, "part and line must be numbers from 1 on")
+            wanted = int(line) if "line" in query else 0
             try:
-                return json_reply(200, session.engine.view_file(query.get("path", [""])[0], int(part)))
+                found = session.engine.view_file(query.get("path", [""])[0], int(part), wanted)
+                return json_reply(200, found)
             except NoView as exc:
                 raise RequestRefused(400, str(exc)) from exc
         if action == ["map"]:

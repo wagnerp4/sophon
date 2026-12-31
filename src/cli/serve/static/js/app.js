@@ -216,7 +216,7 @@ const editor = createEditor({
 
 const fileView = createFileView({
   dialog: $("file"),
-  get: (path, part) => api("GET", `/api/sessions/${encodeURIComponent(state.currentId)}/file?path=${encodeURIComponent(path)}&part=${part}`),
+  get: (path, part, line) => api("GET", `/api/sessions/${encodeURIComponent(state.currentId)}/file?path=${encodeURIComponent(path)}&part=${part}${line ? `&line=${line}` : ""}`),
   mention: (path) => {
     const message = $("message");
     message.value = `${message.value}${/\S$/.test(message.value) ? " " : ""}${/\s/.test(path) ? `"${path}"` : `@${path}`} `; // an @name ends at a space
@@ -447,6 +447,7 @@ async function select(id) {
   const selection = state.selection;
   talk.end();
   reader.stop();
+  fileView.stop();
   state.currentId = id;
   if (!state.views.has(id)) state.views.set(id, Object.assign(emptyView(), { id }));
   renderAll();

@@ -3,7 +3,8 @@
 
 import { el, showHidden } from "./render.js";
 
-// get(path, part) resolves to a part of the file, mention(path) puts it into the message.
+// get(path, part, line) resolves to a part of the file, or for a line that is not 0 to the one that
+// has it. mention(path) puts it into the message.
 export function createFileView({ dialog, get, mention, report }) {
   let turn = 0;
 
@@ -21,7 +22,9 @@ export function createFileView({ dialog, get, mention, report }) {
     texts.forEach((text, index) => {
       const number = shown.line + index;
       const here = number === line ? " here" : "";
-      box.append(el("span", `number${here}`, String(number)), el("span", `line${here}`, text || " "));
+      const count = el("span", `number${here}`, String(number));
+      count.setAttribute("aria-hidden", "true");
+      box.append(count, el("span", `line${here}`, text || " "));
     });
     return box;
   }
@@ -42,6 +45,7 @@ export function createFileView({ dialog, get, mention, report }) {
         if (mine !== turn) return;
         more.remove();
         add(body, next, line);
+        body.focus({ preventScroll: true }); // the button that had it is gone
       } catch (error) {
         more.disabled = false;
         report(error);
@@ -50,42 +54,44 @@ export function createFileView({ dialog, get, mention, report }) {
     body.appendChild(more);
   }
 
+  // Shows a file; line: the one to bring into view, or 0.
+  async function open(path, line = 0) {
+    const mine = (turn += 1);
+    let shown;
+    const body = el("div", "file-body");
+    body.tabIndex = 0;
+    body.setAttribute("role", "region");
+    body.setAttribute("aria-labelledby", "file-title");
+    try {
+      shown = await get(path, 1, line);
+      if (mine !== turn) return;
+      if (shown.part > 1) body.appendChild(button("btn file-more", "Show from the start", () => open(shown.path)));
+      add(body, shown, line);
+    } catch (error) {
+      if (mine === turn) report(error);
+      return;
+    }
+    const title = el("h2", "", showHidden(shown.path));
+    title.id = "file-title";
+    const actions = el("div", "actions");
+    actions.append(
+      button("btn", "Mention in the message", () => {
+        dialog.close();
+        mention(shown.path);
+      }),
+      button("btn primary", "Close", () => dialog.close()),
+    );
+    dialog.replaceChildren(title, body, actions);
+    if (!dialog.open) dialog.showModal();
+    body.focus();
+    body.querySelector(".here")?.scrollIntoView({ block: "center" });
+  }
+
   return {
-    // Shows a file; line: the one to bring into view, or 0.
-    async open(path, line = 0) {
-      const mine = (turn += 1);
-      let shown;
-      const body = el("div", "file-body");
-      body.tabIndex = 0;
-      try {
-        shown = await get(path, 1);
-        if (mine !== turn) return;
-        add(body, shown, line);
-        // The line can lie in a later part. Each one is asked for only when it is needed.
-        for (let last = shown; last.kind === "text" && last.next && line >= last.line + last.text.split("\n").length - 1 && line <= last.lines;) {
-          last = await get(shown.path, last.next);
-          if (mine !== turn) return;
-          body.children[body.children.length - 1].remove();
-          add(body, last, line);
-        }
-      } catch (error) {
-        if (mine === turn) report(error);
-        return;
-      }
-      const title = el("h2", "", showHidden(shown.path));
-      title.id = "file-title";
-      const actions = el("div", "actions");
-      actions.append(
-        button("btn", "Mention in the message", () => {
-          dialog.close();
-          mention(shown.path);
-        }),
-        button("btn primary", "Close", () => dialog.close()),
-      );
-      dialog.replaceChildren(title, body, actions);
-      if (!dialog.open) dialog.showModal();
-      body.focus();
-      body.querySelector(".here")?.scrollIntoView({ block: "center" });
+    open,
+    // Another chat is open: a file that is on its way does not show there.
+    stop() {
+      turn += 1;
     },
   };
 }

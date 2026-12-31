@@ -26,6 +26,7 @@ from cli.serve.engine import ChatSessionEngine
 from cli.serve.file_view import NoView
 from cli.serve.security import TOKEN_HEADER, RequestRefused
 from cli.serve.sessions import SessionStore
+from cli.text_parts import part_with, text_part
 
 PORT = 8123
 
@@ -78,6 +79,7 @@ class ViewTests(_Project):
         (self.root / "secrets").symlink_to(self.root / ".env")
         os.mkfifo(self.root / "pipe")
         (self.root / "data.bin").write_bytes(b"\0\1\2" * 50)
+        same_case = (self.root / ".ENV").exists()  # as on most Macs and on Windows
         for name, reason in {
             "": "not the name",
             "x" * 2000: "not the name",
@@ -91,6 +93,7 @@ class ViewTests(_Project):
             "link.py": "not in the project",
             ".env": "secrets",
             "secrets": "secrets",
+            **({".ENV": "secrets", "./.Env": "secrets"} if same_case else {}),
             "data.bin": "binary",
         }.items():
             with self.assertRaisesRegex(NoView, reason, msg=name[:30]):
@@ -111,6 +114,25 @@ class ViewTests(_Project):
         self.assertEqual(got, text)
         with self.assertRaisesRegex(NoView, "part"):
             self.view("long.txt", 99)
+
+    def test_the_part_with_a_line(self) -> None:
+        text = "".join(f"line {number}\n" for number in range(1, 20_001)) + "end"
+        (self.root / "long.txt").write_text(text, encoding="utf-8")
+        for line in (1, 5_555, 19_999, 20_001):
+            shown = self.engine.view_file("long.txt", 1, line)
+            at = shown["text"].split("\n")[line - shown["line"]]
+            self.assertEqual(at, "end" if line == 20_001 else f"line {line}")
+            self.assertEqual(self.view("long.txt", shown["part"]), shown)
+        self.assertEqual(self.engine.view_file("long.txt", 1, 10**8)["part"], 1)
+        dice = random.Random(3)
+        for _ in range(3000):
+            text = "".join(dice.choices("ab\n", k=dice.randrange(30)))
+            limit, line = dice.randrange(1, 8), dice.randrange(1, 12)
+            found = text_part(text, part_with(text, line, limit), limit)
+            if line <= text.count("\n") and line > 1:
+                self.assertTrue(
+                    found.first_line <= line <= found.last_line, (text, line)
+                )
 
     def test_keys_are_masked(self) -> None:
         key = "sk-" + "a1B2c3D4" * 5
@@ -216,6 +238,8 @@ class RouteTests(_Project):
         self.assertEqual(ask(), 400)
         for part in ("0", "-1", "x", "", "²", "9" * 5000):
             self.assertEqual(ask(path="src/app.py", part=part), 400, part[:9])
+        self.assertEqual(ask(path="src/app.py", line="2"), 200)
+        self.assertEqual(ask(path="src/app.py", line="0"), 400)
         self.assertEqual(ask("POST", path="src/app.py"), 405)
 
 
