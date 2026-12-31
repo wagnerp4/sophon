@@ -20,11 +20,11 @@ A tool's executor can leave the files its result shows on the session (`tool_ima
 
 `editor_read` shows a model that takes images:
 
-- **An image file** that is named in the chat or lies in the project. One that is too large (over 3.75 MB or 8,000 dots on a side), or a TIFF or BMP, is shown as a JPEG copy of at most 1,600 dots on its longer side. A TIFF with several pages is shown page by page. A damaged image is refused with an error.
+- **An image file** that is named in the chat or lies in the project. Also TIFF and BMP. The model gets a JPEG copy of at most 1,600 dots on its longer side, without what a photo says about where it was taken. A TIFF with several pages is shown page by page. A damaged image is refused with an error.
 - **Scanned pages of a PDF**, those without text or with a few words on a large image. Up to 3 come with one answer, or fewer when `SOPHON_IMAGE_KEEP` is lower; the model asks for the next ones by page. Older ones become a note, so for a long scan it has to write down what it read.
 - **Any page of a PDF** that it asks for with `picture=true`, for a chart or a drawing.
 
-Pages and copies are made in a process of their own with a time limit; pages of a PDF need the `tui` extra. When drawing the pages takes too long, the model gets the text alone. Copies lie in a temporary folder that only you can read. Sophon removes it when it ends; if it is killed or its terminal window is closed, the folder stays until the system clears its temporary files. A cloud model is sent these pictures as it is sent the text of a file. Small print can be misread; check numbers that matter.
+Pages and copies are made in a process of their own with a time limit; pages of a PDF need the `tui` extra. When drawing the pages takes longer than 20 seconds, the model gets the text alone, for which there are 20 more. Copies lie in a temporary folder that only you can read. Sophon removes it when it ends; if it is killed or its terminal window is closed, the folder stays until the system clears its temporary files. A cloud model is sent these pictures as it is sent the text of a file. Small print can be misread; check numbers that matter.
 
 ## Who gets images
 

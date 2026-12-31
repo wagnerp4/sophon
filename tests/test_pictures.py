@@ -52,10 +52,13 @@ class _Folder(unittest.TestCase):
 
 
 class ImageFileTests(_Folder):
-    def test_an_image_is_shown_as_it_is(self) -> None:
+    def test_an_image_is_shown_as_a_copy(self) -> None:
         (self.root / "a.png").write_bytes(PNG)
         self.assertEqual(self.read("a.png"), "a.png (image, shown with this result)")
-        self.assertEqual(self.state.tool_images, [str(self.root / "a.png")])
+        (copy,) = self.state.tool_images
+        self.assertEqual(attach(copy), "")
+        with Image.open(copy) as image:
+            self.assertEqual((image.format, image.size), ("JPEG", (1, 1)))
 
     def test_a_model_that_cannot_see_is_told_so(self) -> None:
         (self.root / "a.png").write_bytes(PNG)
@@ -89,9 +92,38 @@ class ImageFileTests(_Folder):
             )
             self.assertEqual(self.state.tool_images, [])
 
+    def test_a_file_that_some_backend_cannot_decode_becomes_one_that_all_can(
+        self,
+    ) -> None:
+        frames = [Image.new("RGB", (30, 20), color) for color in ("red", "blue")]
+        frames[0].save(self.root / "a.webp", save_all=True, append_images=frames[1:])
+        whole = io.BytesIO()
+        frames[0].save(whole, "PNG")
+        (self.root / "no-end.png").write_bytes(whole.getvalue()[:-12])
+        for name in ("a.webp", "no-end.png"):
+            self.assertIn("shown with this result", self.read(name))
+            with Image.open(self.state.tool_images[0]) as copy:
+                self.assertEqual(copy.format, "JPEG")
+                copy.load()
+
+    def test_a_copy_does_not_say_where_a_photo_was_taken(self) -> None:
+        data = Image.Exif()
+        data[0x010E] = "a secret place"
+        Image.new("RGB", (30, 20)).save(self.root / "a.jpg", exif=data)
+        self.read("a.jpg")
+        self.assertNotIn(b"secret", Path(self.state.tool_images[0]).read_bytes())
+
+    def test_a_scan_in_black_and_white_is_made_smaller_smoothly(self) -> None:
+        dots = Image.new("1", (3200, 3200), 1)
+        dots.paste(0, (0, 0, 3200, 1))
+        dots.save(self.root / "a.tif")
+        self.read("a.tif")
+        with Image.open(self.state.tool_images[0]) as copy:
+            self.assertTrue(30 < copy.convert("L").getpixel((800, 0)) < 225)
+
     def test_an_image_with_too_many_dots_is_shown_smaller(self) -> None:
         Image.new("L", (100, 8001)).save(self.root / "long.png")
-        self.assertIn("a copy that you can see", self.read("long.png"))
+        self.assertIn("shown with this result", self.read("long.png"))
         with Image.open(self.state.tool_images[0]) as copy:
             self.assertEqual(copy.size, (20, 1600))
         Image.new("1", (15_000, 15_000)).save(self.root / "huge.png")
@@ -100,12 +132,12 @@ class ImageFileTests(_Folder):
     def test_every_kind_of_dot_becomes_a_copy(self) -> None:
         for mode in ("1", "L", "LA", "P", "RGB", "RGBA", "CMYK", "I;16", "I", "F"):
             Image.new(mode, (30, 20)).save(self.root / "a.tif")
-            self.assertIn("a copy that you can see", self.read("a.tif"), mode)
+            self.assertIn("shown with this result", self.read("a.tif"), mode)
             self.assertEqual(attach(self.state.tool_images[0]), "")
         Image.new("RGB", (30, 20)).save(self.root / "a.webp")
         (self.root / "b.png").write_bytes((self.root / "a.webp").read_bytes())
         self.assertIn("shown with this result", self.read("a.webp"))
-        self.assertIn("a copy that you can see", self.read("b.png"))
+        self.assertIn("shown with this result", self.read("b.png"))
 
     def test_a_tiff_is_shown_page_by_page(self) -> None:
         pages = [Image.new("L", (30 + i, 20), 80 * i) for i in range(3)]
@@ -203,11 +235,8 @@ class RenderedTests(_Folder):
         dots.pil_image().save(self.root / "a.tif")
         dots.pil_image().save(self.root / "a.bmp")
         for name in ("wrong.jpg", "a.tif", "a.bmp"):
-            self.assertIn("a copy that you can see is shown", self.read(name), name)
+            self.assertIn("shown with this result", self.read(name), name)
             self.assertEqual(self.shown(), [(1600, 800)])
-        with mock.patch("processing.vision.images.MAX_IMAGE_BYTES", 100):
-            self.read("a.png")
-        self.assertEqual(self.shown(), [(1600, 800)])
 
     def test_a_slow_drawing_does_not_cost_the_text(self) -> None:
         self.pdf("words", "scan")

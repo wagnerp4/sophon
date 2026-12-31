@@ -47,30 +47,20 @@ def read_pdf_for(state: object, path: Path, page: int, look: bool) -> str:
 
 
 def show_image(state: object, path: Path, page: int = 1) -> str:
-    """Leaves an image file for the model. page: of a TIFF. Raises ValueError and OSError."""
-    from processing.vision.images import attach
-
+    """Leaves a copy of an image file for the model. page: of a TIFF. Raises ValueError and OSError."""
     if not pictures_wanted(state):
         raise PdfError(
             f"{path} is an image, so it cannot be read as text, and this model is not sent images"
         )
-    # A file too large for a model's API, a type that it does not take, or a name that says another.
-    mode = "copy" if attach(path) else "check"
     found = run_parser(
         Path(image_copy.__file__),
         content(path, "image"),
         page,
         "image",
         image_copy.is_answer,
-        mode,
     )
-    if found["picture"] is None and mode == "check":
-        state.tool_images = [str(path)]
-        return f"{path.name} (image, shown with this result)"
-    if found["picture"] is None:
-        raise PdfError("the image is damaged and could not be read")
     state.tool_images = [_keep(f"{path.name[:80]}.jpg", found["picture"])]
-    said = f"{path.name} (image, a copy that you can see is shown with this result)"
+    said = f"{path.name} (image, shown with this result)"
     if found["pages"] > 1:
         said += f"\n(page {page} of {found['pages']}; call editor_read with page= for another)"
     return said
