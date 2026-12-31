@@ -100,7 +100,7 @@ class TextPartsTests(unittest.TestCase):
 
     @unittest.skipIf(sys.platform == "win32", "Windows has no such long paths")
     def test_a_long_path_does_not_cut_the_part(self) -> None:
-        folder = self.root.joinpath(*["d" * 200] * 4)
+        folder = self.root.joinpath(*["d" * 200] * 4, "d" * 100)
         folder.mkdir(parents=True)
         (folder / "a.py").write_text("line\n" * 6000, encoding="utf-8")
         said = execute_editor_tool(self.state, "editor_read", {"path": str(folder / "a.py")})  # fmt: skip
