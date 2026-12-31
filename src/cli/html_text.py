@@ -101,6 +101,7 @@ class PageText(HTMLParser):
         # The open tags, and if one leaves its content out.
         self._open: list[tuple[str, bool]] = []
         self._maybe = 0  # the open tag that the style sheet may hide, counted from 1
+        self._noted = False  # if the text says so already
         self._count: Counter[str] = Counter()  # of the open tags
         self._out: list[str] = []  # the open tags that leave their content out
         self._lists: list[int | None] = []  # open lists: the next number, or None
@@ -135,7 +136,6 @@ class PageText(HTMLParser):
             self._begin(tag, found)
             if not self._maybe and self._hiding.may_hide(tag, found):
                 self._maybe = len(self._open) + 1
-                self._said.append(f" {_MAYBE} ")
         self._open.append((tag, hides))
         self._count[tag] += 1
         if hides:
@@ -164,7 +164,7 @@ class PageText(HTMLParser):
         elif self._open and self._open[-1][0] == "title":
             self.title = self.title or _one_line(data)
         else:
-            self._said.append(data)
+            self._say(data)
 
     def unknown_decl(self, data: str) -> None:
         if self._xml and data.startswith("CDATA["):
@@ -196,7 +196,7 @@ class PageText(HTMLParser):
         if tag in ("br", "hr"):
             self._break(tag)
         elif tag == "img" and (words := _one_line(attrs.get("alt", ""))):
-            self._said.append(f"[image: {words}]")
+            self._say(f"[image: {words}]")
 
     def _begin(self, tag: str, attrs: dict[str, str]) -> None:
         if tag in _CELLS and self._tables:
@@ -229,7 +229,6 @@ class PageText(HTMLParser):
         if self._out or hides:
             return
         if self._maybe > len(self._open):
-            self._maybe = 0
             self._end_maybe()
         self._said.append(_AROUND.get(tag, ""))
         if tag in _CELLS and self._tables:
@@ -250,16 +249,19 @@ class PageText(HTMLParser):
         elif tag == "table" and self._tables:
             self._tables.pop()
 
+    def _say(self, text: str) -> None:
+        if self._maybe and not self._noted and text.strip():
+            self._noted = True
+            self._said.append(f" {_MAYBE} ")
+        self._said.append(text)
+
     def _end_maybe(self) -> None:
-        """Closes the note, or takes it back when there was nothing to hide."""
-        while self._said and not self._said[-1].strip():
-            self._said.pop()
-        if self._said and self._said[-1].strip() == _MAYBE:
-            self._said[-1] = " "
-        elif self._said or not self.lines:
+        self._maybe = 0
+        if not self._noted:
+            return
+        self._noted = False
+        if any(piece.strip() for piece in self._said) or not self.lines:
             self._said.append("] ")
-        elif self.lines[-1].endswith(_MAYBE):
-            self.lines.pop()
         else:
             self.lines[-1] += "]"
 

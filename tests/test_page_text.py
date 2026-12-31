@@ -6,6 +6,7 @@ import io
 import json
 import os
 import random
+import re
 import sys
 import tempfile
 import unittest
@@ -142,13 +143,49 @@ class HtmlTests(unittest.TestCase):
         for html, shown in (
             ("a<b class=x>b<i class=x>c</i></b> d", ["a [the page may hide this: bc] d"]),
             ("a <b class=x> </b>c<div class=x><div></div></div>", ["a c"]),
-            ("<div class=x><h2>T</h2><ul><li>two</ul></div>e", ["[the page may hide this:", "## T", "- two]", "e"]),
+            ("<div class=x><h2>T</h2><ul><li>two</ul></div>e", ["## [the page may hide this: T", "- two]", "e"]),
             ("<table><tr><td>a<td class=x>b<td>c</table>", ["a | [the page may hide this: b] | c"]),
             ("<ul><li class=x>b<li>c</ul>", ["- [the page may hide this: b]", "- c"]),
             ("<div class=x>open", ["[the page may hide this: open]"]),
             ("<div class=x hidden>no</div>a", ["a"]),
+            ("price 5 <span class=x><div></div></span> after", ["price 5", "after"]),
+            ("<h2>Title <span class=x><div></div></span></h2>", ["## Title"]),
+            ("<table><tr><td>a<td>b<td class=x><ul></ul><td>c</table>", ["a | b |", "c"]),
+            ("<table><tr class=x><td>a<td></table>", ["[the page may hide this: a | ]"]),
         ):  # fmt: skip
             self.assertEqual(lines(style + html), shown, html)
+
+    def test_a_style_sheet_never_makes_words_disappear(self) -> None:
+        pick = random.Random(3)
+        tags = [
+            "p",
+            "div",
+            "span",
+            "b",
+            "ul",
+            "li",
+            "table",
+            "tr",
+            "td",
+            "h2",
+            "pre",
+            "br",
+            "section",
+            "sup",
+        ]
+        notes = 0
+        for _ in range(3000):
+            html = ""
+            for at in range(pick.randrange(2, 14)):
+                tag = pick.choice(tags)
+                html += pick.choice((f"<{tag}>", f"<{tag} class=x>", f"</{tag}>", f"w{at} ", " "))  # fmt: skip
+            plain = " ".join(lines(html))
+            styled = " ".join(lines(f"<style>.x{{display:none}}</style>{html}"))
+            notes += styled.count("may hide")
+            self.assertEqual(styled.count("[the page"), styled.count("]"), html)
+            styled = styled.replace("[the page may hide this:", " ").replace("]", " ")
+            self.assertEqual(re.findall(r"w\d+", styled), re.findall(r"w\d+", plain), html)  # fmt: skip
+        self.assertGreater(notes, 500)
 
     def test_what_a_browser_does_not_show(self) -> None:
         for html in (
