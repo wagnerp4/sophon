@@ -138,8 +138,11 @@ class SkillCatalog:
         untrusted: list[str] = []
         for root in resolve_roots(self.project_root):
             if root.project_local and not self.project_trusted:
-                if root.path.is_dir():
-                    untrusted.append(str(root.path))
+                try:
+                    if root.path.is_dir():
+                        untrusted.append(str(root.path))
+                except OSError:
+                    pass  # a folder that nobody may look into has no skills to name
                 continue
             for entry in _scan_root(root):
                 existing = by_name.get(entry.name)

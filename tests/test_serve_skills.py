@@ -134,6 +134,13 @@ class SkillTests(_Skills):
         self.assertIn("tidy", [one["name"] for one in skills_of(self.state)])
         self.assertIn("Follow the skill", skill_task(self.state, "tidy", "x"))
 
+    def test_a_closed_project_folder_does_not_hide_the_others(self) -> None:
+        closed = self.project / ".sophon"
+        closed.mkdir(exist_ok=True)
+        closed.chmod(0)
+        self.addCleanup(closed.chmod, 0o700)
+        self.assertIn("tidy", [one["name"] for one in skills_of(self.state)])
+
     def test_no_front_matter_raises(self) -> None:
         dice = random.Random(5)
         parts = [
