@@ -89,9 +89,10 @@ export function createFileView({ dialog, get, mention, report }) {
 
   return {
     open,
-    // Another chat is open: a file that is on its way does not show there.
+    // Another chat is open: this file is not one of it, and one that is on its way does not show there.
     stop() {
       turn += 1;
+      if (dialog.open) dialog.close();
     },
   };
 }

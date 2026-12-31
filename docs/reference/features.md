@@ -14,7 +14,7 @@ What Sophon can do beyond the chat, and how to turn each part on or off. The [re
 sophon-cli app [--project FOLDER] [--model M]   # the chat in its own window (needs --extra app)
 sophon-cli serve [--port N] [--no-open]         # the same chat in a browser on this machine
 sophon-cli chat [--windows] [--preset gemma4_12b_it] [--interface repl|toad|inline]
-sophon-cli chats list|rename|delete             # the saved chats of this project
+sophon-cli chats list|search|rename|delete      # the saved chats of this project
 sophon-cli map [FOLDER] [--svg FILE]            # where the code is large, complex and busy, see code-map.md
 sophon-cli map [FOLDER] --folders               # which folders use which, and what goes against the others
 sophon-cli map [FOLDER] --improve               # what is hard to change: functions, files, uses between folders

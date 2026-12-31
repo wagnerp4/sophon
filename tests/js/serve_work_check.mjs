@@ -12,7 +12,7 @@ const tool = (name, path, status = "done", more = {}) => ({ kind: "tool", name, 
 for (const [path, seen] of [
   ["/work/demo/a/b.py", "a/b.py"], ["./a//b.py", "a/b.py"], ["a/../b.py", "b.py"], ["../x.py", "../x.py"],
   ["/work/demolition/a.py", "/work/demolition/a.py"], ["/etc/hosts", "/etc/hosts"], ["/work/demo/../x", "/work/demo/../x"],
-  ["/work/demo//a.py", "a.py"], [".", ""], ["a/..", ""], ["/work/demo/", ""],
+  ["/work/demo//a.py", "a.py"], [".", ""], ["a/..", ""], ["/work/demo/", ""], [".//a.py", "a.py"], ["a/..//b.py", "b.py"], ["//a.py", "/a.py"],
 ]) assert.equal(inProject(path, ROOT), seen, path);
 assert.equal(inProject("/work/demo/a.py", `${ROOT}/`), "a.py");
 assert.equal(inProject("/a.py", ""), "/a.py");
@@ -43,6 +43,9 @@ assert.match(said([...items, { kind: "approval", state: "pending" }]), /^Sophon 
 const cut = [{ kind: "user" }, tool("read_file", "a.py", "running"), { kind: "user" }, tool("write_file", "b.py", "running", { waiting: true })];
 assert.deepEqual(workOf({ items: cut, running: true, root: ROOT }).map((file) => file.now), ["ask", ""]);
 assert.deepEqual(workFacts(workOf({ items: cut, running: true, root: ROOT })[0]), ["Waits for your answer in the chat"]);
+
+assert.match(said([...cut.slice(0, 2), { kind: "user" }]), /^Thinking\./);
+assert.deepEqual(workFacts(workOf({ items: cut, running: true, root: ROOT })[1]), ["Not done once"]);
 
 // The steps go back and forth as they were.
 const walked = workOf({ items: ["a", "b", "b", "a", "x", "c"].map((path) => tool("read_file", path)), running: false, root: ROOT }, (path) => (path === "x" ? null : { path }));

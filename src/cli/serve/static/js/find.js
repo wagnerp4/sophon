@@ -62,12 +62,15 @@ export function createFind({ field, list, chats, ask, open, leave, report, tell 
       const found = await ask(asked);
       if (mine === turn) show(found);
     } catch (error) {
-      if (mine === turn) report(error);
+      if (mine !== turn) return;
+      asked = ""; // Enter tries once more
+      report(error);
     }
   }
 
   function hide() {
     turn += 1; // an answer that is on its way comes too late
+    asked = answered = "";
     list.hidden = true;
     chats.hidden = false;
     list.replaceChildren();

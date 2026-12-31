@@ -161,7 +161,7 @@ Each chat has its own, and it also goes while you look at another chat. It waits
 The links appear below a message when the pointer or the keyboard is there.
 
 - **Copy** takes the text of any of your messages. Below a reply it takes the reply.
-- **Edit** puts your last message back into the message box. Send it, and the new text takes the place of the old one and its answer. Its files go along. Esc or **Cancel** brings back what you were writing before.
+- **Edit** puts your last message back into the message box. Send it, and the new text takes the place of the old one and its answer. Its files go along. A chat that is named after this message gets the new name. A message too long to be kept whole has no Edit. Esc or **Cancel** brings back what you were writing before.
 - **Try again** sends your last message as it was, for another answer.
 
 Both work for the last message only, and not while Sophon works. The model forgets the old message and its answer, also in the memory of past chats. **What it did stays done:** files that it changed, commands that it ran and notes that it wrote are not undone. After Sophon was closed, a message with pictures cannot be sent again, one with other files cannot be edited, and one that got no answer can only be edited. A review that Sophon wrote for you can be tried again but not edited. A key in the message shows as `[redacted]` when you edit it, so type it again if the model needs it.
