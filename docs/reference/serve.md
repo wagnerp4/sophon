@@ -148,7 +148,7 @@ Enter also sends while a reply is written: the message waits above the message b
 
 - **Send now** stops the reply and sends the message at once.
 - **Edit** puts it back into the message box, with its files.
-- **Stop** or Esc keeps the message from going: it then stays until you press **Send** or **Edit**.
+- **Stop** or Esc keeps the message from going: it then stays until you press **Send** or **Edit**, or send more text while another reply is written: the two then go together.
 
 Each chat has its own, and it also goes while you look at another chat. It waits in the page, so it is gone when you close or reload the window before the reply is done.
 

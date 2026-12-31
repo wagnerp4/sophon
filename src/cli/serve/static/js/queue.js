@@ -4,12 +4,14 @@
 import { el, showHidden } from "./render.js";
 
 const RETRY_MS = 400; // the server saves the chat before it takes the next message
+const SLOWEST_MS = 5000; // each try waits longer than the one before
 const MAX_FILES = 10; // as many as the server takes with one message
 
 // box is the bar above the message field. chat() is the open chat, isBusy(chat) if a turn runs there,
 // post(chat, text, files) sends and throws an error whose status is 409 while the server is busy,
-// stop(chat) ends the turn, edit(chat, text, files) puts the message back into the field.
-export function createQueue({ box, chat, isBusy, post, stop, edit, report, tell }) {
+// stop(chat) ends the turn, edit(chat, text, files) puts the message back into the field or answers
+// false, and leave() gives the keyboard to the field, before a pressed button is gone.
+export function createQueue({ box, chat, isBusy, post, stop, edit, leave, report, tell }) {
   const waiting = new Map();
   let drawn = "";
 
@@ -20,7 +22,7 @@ export function createQueue({ box, chat, isBusy, post, stop, edit, report, tell 
       return false;
     }
     if (old?.sending) return false; // on its way: this one comes after it
-    waiting.set(id, { text: [old?.text, text].filter(Boolean).join("\n\n"), files: [...(old?.files || []), ...files], held: false, sending: false });
+    waiting.set(id, { text: [old?.text, text].filter(Boolean).join("\n\n"), files: [...(old?.files || []), ...files], held: false, sending: false, tries: old?.tries || 0, timer: old?.timer || 0 });
     draw();
     tell("Your message is sent when the reply is done.");
     return true;
@@ -38,27 +40,41 @@ export function createQueue({ box, chat, isBusy, post, stop, edit, report, tell 
     } catch (error) {
       entry.sending = false;
       if (error.status === 409) {
-        setTimeout(() => next(id), RETRY_MS);
+        again(id, entry);
       } else {
         entry.held = true; // not again and again
         report(error);
+        tell("Your message was not sent.");
       }
     }
     draw();
   }
 
+  function again(id, entry) {
+    if (entry.timer) return;
+    entry.timer = setTimeout(() => {
+      const now = waiting.get(id); // more text may have joined it
+      if (!now) return;
+      now.timer = 0;
+      next(id);
+    }, Math.min(RETRY_MS * 1.5 ** entry.tries, SLOWEST_MS));
+    entry.tries += 1;
+  }
+
   function hold(id) {
     const entry = waiting.get(id);
-    if (!entry || entry.sending) return;
+    if (!entry || entry.sending || entry.held) return;
     entry.held = true;
     draw();
+    tell("Your message is kept and not sent.");
   }
 
   function now(id) {
     const entry = waiting.get(id);
     if (!entry || entry.sending) return;
     if (isBusy(id)) stop(id);
-    entry.held = false;
+    [entry.held, entry.tries] = [false, 0];
+    leave();
     draw();
     next(id);
   }
@@ -66,9 +82,9 @@ export function createQueue({ box, chat, isBusy, post, stop, edit, report, tell 
   function back(id) {
     const entry = waiting.get(id);
     if (!entry || entry.sending) return;
+    if (edit(id, entry.text, entry.files) === false) return;
     waiting.delete(id);
     draw();
-    edit(id, entry.text, entry.files);
   }
 
   function draw() {

@@ -14,12 +14,16 @@ const edits = [];
 const said = [];
 let post = async (...message) => { sent.push(message); };
 const later = [];
+const told = [];
+let fits = true;
+let left = 0;
 globalThis.setTimeout = (run, ms) => later.push([run, ms]);
 const queue = createQueue({
   box, chat: () => chat, isBusy: (id) => busy.has(id), post: (...message) => post(...message),
   stop: (id) => { said.push(`stop ${id}`); queue.hold(id); },
-  edit: (...message) => edits.push(message),
-  report: (error) => said.push(error.message || error), tell: () => {},
+  edit: (...message) => fits && Boolean(edits.push(message)),
+  leave: () => { left += 1; },
+  report: (error) => said.push(error.message || error), tell: (text) => told.push(text),
 });
 const words = () => box.children[0]?.children.map((item) => item.textContent);
 const press = (name) => box.children.find((item) => item.textContent === name)["on click"]();
@@ -57,6 +61,23 @@ busy.delete("two");
 post = async () => { throw Object.assign(new Error("busy"), { status: 409 }); };
 await queue.next("two");
 assert.deepEqual([later.length, later[0][1], words()[0], said], [1, 400, "Next message", []]);
+await queue.next("two");
+assert.equal(later.length, 1, "one timer for a message");
+const waits = [];
+for (let i = 0; i < 9; i += 1) {
+  const [run, ms] = later.pop();
+  waits.push(ms);
+  run();
+  await settle();
+}
+assert.deepEqual([waits[1], waits.at(-1)], [600, 5000], "each try waits longer");
+queue.hold("two");
+later.pop()[0]();
+await settle();
+assert.deepEqual([later.length, sent, told.at(-1)], [0, [], "Your message is kept and not sent."], "Esc keeps it also between two tries");
+press("Send");
+await settle();
+assert.deepEqual([later.length, later[0][1], left], [1, 400, 1]);
 post = async (...message) => { sent.push(message); };
 later.pop()[0]();
 await settle();
@@ -106,6 +127,10 @@ assert.deepEqual(sent.splice(0), [["two", "a\n\nb", []]]);
 // Edit gives it back.
 busy.add("two");
 queue.add("two", "again", [file]);
+fits = false;
+press("Edit");
+assert.deepEqual([edits, queue.has("two")], [[], true], "it stays when its files do not fit");
+fits = true;
 press("Edit");
 assert.deepEqual([edits, queue.all(), box.hidden], [[["two", "again", [file]]], [], true]);
 queue.add("two", "gone", []);
@@ -119,3 +144,4 @@ const taken = files.take("one", ["a"]);
 assert.deepEqual([taken.map((one) => one.name), files.ready()], [["a"], ["b"]]);
 files.giveBack("one", taken);
 assert.deepEqual(files.ready(), ["a", "b"]);
+assert.deepEqual([files.fits(8), files.fits(9)], [true, false]);

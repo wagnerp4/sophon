@@ -37,6 +37,7 @@ const state = {
   focusRequest: null,
   cardFocusedAt: 0,
   send: "enter", // or "command"
+  posting: new Set(), // chats whose message is on its way to the server
   rulesLater: new Set(), // projects whose AGENTS.md question was put off in this window
 };
 
@@ -123,6 +124,10 @@ const talk = createTalk({
   ready: async () => {
     dictation.drop();
     reader.stop();
+    if (queue.has(state.currentId)) {
+      notice("A message still waits above the message box. Send it or take it back first.");
+      return false;
+    }
     const here = await dictation.ready();
     if (here) api("POST", "/api/dictation", { do: "prepare" }).catch(() => {}); // else it loads after the first sentence
     return here;
@@ -148,7 +153,11 @@ const talk = createTalk({
 const queue = createQueue({
   box: $("next"),
   chat: () => state.currentId,
-  isBusy: (id) => (id === state.currentId && isRunning(currentView())) || state.sessions.some((session) => session.id === id && session.running),
+  // The open chat says at once when its reply is done; the list can be older than that.
+  isBusy: (id) => id === state.currentId && state.streamState === "live"
+    ? isRunning(currentView())
+    : state.sessions.some((session) => session.id === id && session.running),
+  leave: () => $("message").focus(),
   post: async (id, text, files) => {
     await postMessage(id, text, files.map((file) => file.id));
     // The list says that the chat is idle until it is read again.
@@ -157,11 +166,16 @@ const queue = createQueue({
   },
   stop: (id) => { if (id === state.currentId) interrupt(); },
   edit: (id, text, files) => {
+    if (!attachments.fits(files.length)) {
+      notice("There are too many files for one message. Remove some of them first.");
+      return false;
+    }
     attachments.giveBack(id, files);
     const message = $("message");
     message.value = [text, message.value].filter(Boolean).join("\n\n");
     message.dispatchEvent(new Event("input"));
     message.focus();
+    return true;
   },
   report: (error) => (typeof error === "string" ? notice(error) : report(error)),
   tell: (text) => { $("chips-status").textContent = text; },
@@ -418,14 +432,18 @@ function sendLater(text, files) {
   $("notice").hidden = true;
   talk.end(); // it would read the reply aloud while the next one is on its way
   messageLeft(text);
+  queue.next(id); // the reply may be done already
 }
 
 // Resolves true once the server took the message. busy(text, files) takes one that came too early.
 function sendText(text, files = [], busy = null) {
   const id = state.currentId;
   if (!id || isCommand(text)) return Promise.resolve(false);
+  if (state.posting.has(id)) return Promise.resolve(false); // Enter was pressed twice
   $("notice").hidden = true;
+  state.posting.add(id);
   return postMessage(id, text, files)
+    .finally(() => state.posting.delete(id))
     .then(() => {
       attachments.sent(id, files);
       messageLeft(text);
@@ -565,6 +583,9 @@ function onKey(event) {
     } else if (isRunning(view)) {
       event.preventDefault();
       interrupt();
+    } else if (queue.waits(state.currentId)) {
+      event.preventDefault(); // the reply is done, but the message is not on its way yet
+      queue.hold(state.currentId);
     }
     return;
   }

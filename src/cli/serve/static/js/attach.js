@@ -132,6 +132,7 @@ export function createAttachments({ box, chat, send, drop, seesImages, takes, re
       chats.set(id, mine(id).filter((file) => file.state !== "failed" && !ids.includes(file.id)));
       draw();
     },
+    fits: (count) => mine().length + count <= MAX_FILES,
     // Files that go with a message that waits leave the list, and can come back to it.
     take(id, ids) {
       const taken = mine(id).filter((file) => ids.includes(file.id));
