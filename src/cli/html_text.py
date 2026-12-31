@@ -1,0 +1,282 @@
+"""The words of an HTML page, line by line, without its scripts, styles and hidden parts.
+
+Used by cli.page_text in a process of its own. It uses only the standard library.
+"""
+
+from __future__ import annotations
+
+import codecs
+import re
+from collections import Counter
+from html.parser import HTMLParser
+
+_VOID = frozenset(["area", "base", "basefont", "br", "col", "embed", "frame", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"])  # fmt: skip
+_BLOCKS = frozenset(["address", "article", "aside", "blockquote", "body", "caption", "center", "dd", "details", "dialog", "dir", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr", "html", "legend", "li", "main", "menu", "nav", "ol", "optgroup", "option", "p", "pre", "section", "summary", "table", "tbody", "td", "tfoot", "th", "thead", "title", "tr", "ul"])  # fmt: skip
+_LEFT_OUT = frozenset(["script", "style", "template", "noscript", "svg", "iframe", "canvas", "datalist", "rt", "rp"])  # fmt: skip
+_HEADINGS = {f"h{level}": "#" * level + " " for level in range(1, 7)}
+_LISTS = frozenset(("ul", "ol", "menu", "dir"))
+# In a cell of a table these begin a line, because the table only makes the layout then.
+_BREAK_A_ROW = frozenset((*_HEADINGS, *_LISTS, "li", "pre", "table", "blockquote"))
+_CELLS = frozenset(("td", "th"))
+_ROWS = _CELLS | {"tr"}
+# Tags that may stay open in HTML: what a new one of the same sort ends.
+_ENDS = {
+    "li": {"li", "p"},
+    "dt": {"dt", "dd", "p"},
+    "dd": {"dt", "dd", "p"},
+    "option": {"option"},
+    "optgroup": {"option"},
+    **dict.fromkeys(("td", "th"), _CELLS | {"p", "li"}),
+    "tr": _ROWS | {"p", "li"},
+    **dict.fromkeys(("tbody", "thead", "tfoot"), _ROWS | {"p", "li", "tbody", "thead", "tfoot", "caption"}),
+    "body": {"head", "title"},
+}  # fmt: skip
+_END_A_PARAGRAPH = _BLOCKS - {"caption", "li", "dt", "dd", "option", "optgroup", *_ROWS, "tbody", "thead", "tfoot", "html", "body", "title"}  # fmt: skip
+_HIDING = re.compile(
+    r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)", re.IGNORECASE
+)
+_UNSEEN = re.compile("[\0\u00ad\u200b\u2060\ufeff]")
+_AROUND = {"del": "~~", "s": "~~", "strike": "~~", "q": '"'}
+_CHARSET = re.compile(
+    rb"(?:charset|encoding)\s*=\s*[\"']?\s*([\w.:-]{1,40})", re.IGNORECASE
+)
+_MAX_SPAN = 100
+
+
+def decoded(data: bytes) -> str:
+    """The characters of a page: by its mark, as UTF-8, by what it says, or as Windows-1252."""
+    for mark, name in (
+        (codecs.BOM_UTF8, "utf-8"),
+        (codecs.BOM_UTF16_LE, "utf-16-le"),
+        (codecs.BOM_UTF16_BE, "utf-16-be"),
+    ):
+        if data.startswith(mark):
+            return data[len(mark) :].decode(name, "replace")
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    said = _CHARSET.search(data[:4096])
+    name = said[1].decode("ascii", "replace").lower() if said else "cp1252"
+    if name in ("iso-8859-1", "latin1", "latin-1", "us-ascii", "ascii"):
+        name = "cp1252"  # what every browser takes it for
+    try:
+        return data.decode(name, "replace")
+    except (LookupError, ValueError):
+        return data.decode("cp1252", "replace")
+
+
+class _Table:
+    """Where the next cell of an open table stands."""
+
+    def __init__(self) -> None:
+        self.cells = 0  # that this row has so far
+        self.below: dict[int, int] = {}  # column -> rows that a cell above still covers
+        self.wide = 0  # further columns that the last cell covers
+        self.whole = True  # if the row is still one line
+
+    def next_row(self) -> None:
+        for column, rows in self.below.items():
+            # Right of the last cell, where nothing asked for them.
+            if column >= self.cells + self.wide and rows:
+                self.below[column] = rows - 1
+        self.cells, self.wide, self.whole = 0, 0, True
+
+
+class PageText(HTMLParser):
+    """Collects lines and the title. Call read once."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.lines: list[str] = []
+        self.title = ""
+        self.hidden = False  # if some text was left out because the page hides it
+        self._said: list[str] = []  # of the line that is being made
+        # The open tags, and if one leaves its content out.
+        self._open: list[tuple[str, bool]] = []
+        self._count: Counter[str] = Counter()  # of the open tags
+        self._out: list[str] = []  # the open tags that leave their content out
+        self._lists: list[int | None] = []  # open lists: the next number, or None
+        self._mark = ""  # what the next line starts with
+        self._tables: list[_Table] = []
+
+    def read(self, text: str) -> PageText:
+        self.feed(text)
+        self.close()
+        while self._open:
+            self._pop()
+        self._end_line()
+        return self
+
+    # What HTMLParser calls.
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        ends = _ENDS.get(tag, ())
+        while self._open and self._open[-1][0] in ends:
+            self._pop()
+        if tag in _END_A_PARAGRAPH and self._open and self._open[-1][0] == "p":
+            self._pop()
+        found = {name: value or "" for name, value in attrs}
+        if tag in _VOID:
+            if not self._out:
+                self._void(tag, found)
+            return
+        hides = tag in _LEFT_OUT or _hides(tag, found)
+        if not self._out and not hides:
+            self._begin(tag, found)
+        self._open.append((tag, hides))
+        self._count[tag] += 1
+        if hides:
+            self._out.append(tag)
+
+    def handle_endtag(self, tag: str) -> None:
+        if not self._count[tag]:
+            return
+        for at in range(len(self._open) - 1, -1, -1):
+            if self._open[at][0] == tag:
+                while len(self._open) > at:
+                    self._pop()
+                return
+            # A tag in a cell does not end what stands around the table.
+            if self._open[at][0] == "table":
+                return
+
+    def handle_data(self, data: str) -> None:
+        if self._out:
+            self.hidden |= self._out[-1] not in _LEFT_OUT and bool(data.strip())
+        elif self._open and self._open[-1][0] == "title":
+            self.title = self.title or _one_line(data)
+        else:
+            self._said.append(data)
+
+    def unknown_decl(self, data: str) -> None:
+        if data.startswith("CDATA["):  # in XHTML; elsewhere it is a comment
+            self.handle_data(data[6:])
+
+    # What becomes of them.
+
+    def _void(self, tag: str, attrs: dict[str, str]) -> None:
+        if tag in ("br", "hr"):
+            self._break(tag)
+        elif tag == "img" and (words := _one_line(attrs.get("alt", ""))):
+            self._said.append(f"[image: {words}]")
+
+    def _begin(self, tag: str, attrs: dict[str, str]) -> None:
+        if tag in _CELLS and self._tables:
+            self._cell(attrs)
+        elif tag in _BLOCKS:
+            self._break(tag)
+        if tag in _HEADINGS:
+            self._mark = _HEADINGS[tag]
+        elif tag in _LISTS:
+            start = attrs.get("start", "")
+            first = int(start) if re.fullmatch(r"[0-9]{1,9}", start) else 1
+            self._lists.append(first if tag == "ol" else None)
+        elif tag == "li":
+            self._item()
+        elif tag == "table":
+            if self._tables:
+                self._tables[-1].whole = False
+            self._tables.append(_Table())
+        elif tag == "tr" and self._tables:
+            self._tables[-1].next_row()
+        elif tag == "sup":
+            self._said.append("^")  # 10^6 must not turn into 106
+        self._said.append(_AROUND.get(tag, ""))
+
+    def _pop(self) -> None:
+        tag, hides = self._open.pop()
+        self._count[tag] -= 1
+        if hides:
+            self._out.pop()
+        if self._out or hides:
+            return
+        self._said.append(_AROUND.get(tag, ""))
+        if tag in _CELLS and self._tables:
+            return
+        if tag == "tr" or tag == "table":
+            self._end_line()
+        elif tag == "pre":
+            self._end_line(as_is=True)
+        elif tag in _BLOCKS:
+            self._break(tag)
+        if tag in _LISTS and self._lists:
+            self._lists.pop()
+        if tag in _LISTS or tag == "li" or tag in _HEADINGS:
+            self._mark = ""
+        elif tag == "table" and self._tables:
+            self._tables.pop()
+
+    def _item(self) -> None:
+        number = self._lists[-1] if self._lists else None
+        self._mark = "- " if number is None else f"{number}. "
+        if number is not None:
+            self._lists[-1] = number + 1
+
+    def _break(self, tag: str) -> None:
+        """A new line, or a space where a line would tear the row of a table."""
+        if self._count["pre"]:
+            self._said.append("\n")
+        elif self._tables and self._tables[-1].cells and tag not in _BREAK_A_ROW:
+            self._said.append(" ")
+        else:
+            self._end_line()
+
+    def _cell(self, attrs: dict[str, str]) -> None:
+        table = self._tables[-1]
+        for _ in range(table.wide):
+            self._next_cell(table)
+        while table.below.get(table.cells, 0) > 0:  # covered by a cell above
+            table.below[table.cells] -= 1
+            self._next_cell(table)
+        self._next_cell(table)
+        wide, high = _span(attrs.get("colspan")), _span(attrs.get("rowspan"))
+        first = table.cells - 1
+        for column in range(first, first + wide):
+            table.below[column] = high - 1
+        table.wide = wide - 1
+
+    def _next_cell(self, table: _Table) -> None:
+        if table.cells and table.whole:
+            self._said.append(" | ")
+        elif table.cells:
+            self._end_line()
+        table.cells += 1
+
+    def _end_line(self, *, as_is: bool = False) -> None:
+        text, self._said = _UNSEEN.sub("", "".join(self._said)), []
+        inside = "  " * min(len(self._lists), 20)
+        if as_is:
+            rows = text.expandtabs(4).splitlines()
+            while rows and not rows[0].strip():
+                rows.pop(0)
+            self.lines += [f"{inside}{row}".rstrip() for row in rows]
+            return
+        text = " ".join(text.split())
+        if self._tables and self._tables[-1].cells and text:
+            if not text.strip("| "):
+                return
+            self._tables[-1].whole = False
+        if not text:
+            return
+        if self._mark:
+            inside = inside[2:]
+        self.lines.append(f"{inside}{self._mark}{text}")
+        self._mark = ""
+
+
+def _hides(tag: str, attrs: dict[str, str]) -> bool:
+    return (
+        "hidden" in attrs
+        or (tag == "dialog" and "open" not in attrs)
+        or bool(_HIDING.search(attrs.get("style", "")))
+    )
+
+
+def _one_line(text: str) -> str:
+    return " ".join(_UNSEEN.sub("", text).split())
+
+
+def _span(value: str | None) -> int:
+    text = (value or "").strip()
+    return min(_MAX_SPAN, max(1, int(text))) if re.fullmatch(r"[0-9]{1,9}", text) else 1

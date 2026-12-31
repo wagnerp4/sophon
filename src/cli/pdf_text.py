@@ -89,11 +89,23 @@ def _extract(data: bytes, first: int) -> dict[str, Any]:
 
 
 def run_parser(
-    script: Path, data: bytes, page: int, what: str, is_answer: Callable[[object], bool]
+    script: Path,
+    data: bytes,
+    page: int,
+    what: str,
+    is_answer: Callable[[object], bool],
+    *more: str,
 ) -> dict[str, Any]:
     """What the script prints for a file, when run in a process of its own that gets the file on
-    stdin, the page and how much text fits. what: the word for the file. Raises PdfError."""
-    argv = [sys.executable, "-I", str(script.resolve()), str(page), str(MAX_CHARS)]
+    stdin, the page, how much text fits, and more. what: the word for the file. Raises PdfError."""
+    argv = [
+        sys.executable,
+        "-I",
+        str(script.resolve()),
+        str(page),
+        str(MAX_CHARS),
+        *more,
+    ]
     try:
         done = subprocess.run(
             argv,

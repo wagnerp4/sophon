@@ -58,22 +58,38 @@ def read_office(path: Path, kind: str, part: int = 1) -> str:
     """The text of one part of the file, as much as fits, with a note on how to read the next.
 
     Raises ValueError, and OSError when the file cannot be opened."""
-    from cli.pdf_text import MAX_BYTES, run_parser
+    return read_parts(Path(__file__), path.name, file_bytes(path), kind, part)
+
+
+def file_bytes(path: Path) -> bytes:
+    """What the file holds. Raises OfficeError when that is too much, and OSError."""
+    from cli.pdf_text import MAX_BYTES
 
     with path.open("rb") as handle:
         data = handle.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
         raise OfficeError(f"the file is larger than {MAX_BYTES // (1024 * 1024)} MB")
-    found = run_parser(Path(__file__), data, part, f"{kind} file", _is_answer)
+    return data
+
+
+def read_parts(
+    script: Path, name: str, data: bytes, kind: str, part: int, note: str = ""
+) -> str:
+    """What read_office returns, for a script that answers as this one does. note: a line of its own
+    below the name. Raises ValueError."""
+    from cli.pdf_text import run_parser
+
+    found = run_parser(script, data, part, f"{kind} file", is_answer, kind)
     about = "".join(f", {word}" for word in [found["about"]] if word)
     place = f", part {part}" if part > 1 or found["more"] else ""
-    lines = [f"{path.name} ({kind}{about}{place}, text only)", found["text"]]
+    lines = [f"{name} ({kind}{about}{place}, text only)", *([note] if note else [])]
+    lines.append(found["text"])
     if found["more"]:
         lines.append(f"(more follows: call editor_read again with page={part + 1})")
     return "\n".join(lines)
 
 
-def _is_answer(found: object) -> bool:
+def is_answer(found: object) -> bool:
     return (
         isinstance(found, dict)
         and isinstance(found.get("text"), str)
@@ -85,7 +101,7 @@ def _is_answer(found: object) -> bool:
 # From here on: what runs in the child.
 
 
-class _Archive:
+class Archive:
     """The parts of the file, with a cap on what they unpack to."""
 
     def __init__(self, data: bytes) -> None:
@@ -100,6 +116,23 @@ class _Archive:
     def has(self, name: str) -> bool:
         return name.lower() in self._names
 
+    def content(self, name: str) -> bytes:
+        """One part as it is, for a reader that does not want its tags."""
+        return b"".join(self._unpacked(name))
+
+    def _unpacked(self, name: str) -> Iterator[bytes]:
+        info = self._names[name.lower()]
+        if info.flag_bits & 1:
+            raise OfficeError("the file is locked with a password")
+        if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+            raise OfficeError("the file is packed in a way this kind does not use")
+        with self._zip.open(info) as part:
+            while piece := part.read(_CHUNK):
+                self._left -= len(piece)
+                if self._left < 0:
+                    raise OfficeError(f"the file unpacks to more than {MAX_UNPACKED // (1024 * 1024)} MB")  # fmt: skip
+                yield piece
+
     def walk(
         self,
         name: str,
@@ -109,11 +142,6 @@ class _Archive:
     ) -> Iterator[None]:
         """Parses one part and calls back for each tag, named without its namespace. Stops after
         each piece, so that the caller can take what it got."""
-        info = self._names[name.lower()]
-        if info.flag_bits & 1:
-            raise OfficeError("the file is locked with a password")
-        if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
-            raise OfficeError("the file is packed in a way Office does not use")
         parser = expat.ParserCreate()
         parser.buffer_text = True
         parser.StartDoctypeDeclHandler = _no_doctype
@@ -143,16 +171,12 @@ class _Archive:
 
         parser.StartElementHandler, parser.EndElementHandler = opened, closed
         parser.CharacterDataHandler = said
-        with self._zip.open(info) as part:
-            while piece := part.read(_CHUNK):
-                self._left -= len(piece)
-                if self._left < 0:
-                    raise OfficeError(f"the file unpacks to more than {MAX_UNPACKED // (1024 * 1024)} MB")  # fmt: skip
-                quiet += len(piece)  # since the last tag or text ended
-                if quiet > _MAX_TAG:
-                    raise OfficeError(_ODD)
-                parser.Parse(piece)
-                yield
+        for piece in self._unpacked(name):
+            quiet += len(piece)  # since the last tag or text ended
+            if quiet > _MAX_TAG:
+                raise OfficeError(_ODD)
+            parser.Parse(piece)
+            yield
         parser.Parse(b"", True)
         yield
 
@@ -316,7 +340,7 @@ class _Text:
             self.done.append(text)
 
 
-def _paragraph_styles(archive: _Archive, name: str) -> dict[str, str]:
+def _paragraph_styles(archive: Archive, name: str) -> dict[str, str]:
     """What stands before the paragraphs of a style. Each language has its own ids for the
     headings, but Word always writes the English name beside them."""
     found: dict[str, str] = {}
@@ -339,7 +363,7 @@ def _paragraph_styles(archive: _Archive, name: str) -> dict[str, str]:
     return found
 
 
-def _paragraphs(archive: _Archive, name: str, heading: str, styles: dict[str, str] | None = None) -> Iterator[Line]:  # fmt: skip
+def _paragraphs(archive: Archive, name: str, heading: str, styles: dict[str, str] | None = None) -> Iterator[Line]:  # fmt: skip
     found = _Text(styles)
     for _ in archive.walk(name, found.start, found.end, found.text):
         yield from ((heading, text) for text in found.take())
@@ -347,7 +371,7 @@ def _paragraphs(archive: _Archive, name: str, heading: str, styles: dict[str, st
         yield heading, "(text that the file hides is left out)"
 
 
-def _word(archive: _Archive, main: str) -> tuple[str, Iterator[Line]]:
+def _word(archive: Archive, main: str) -> tuple[str, Iterator[Line]]:
     def lines() -> Iterator[Line]:
         linked = dict(archive.links(main).values())
         styles = _paragraph_styles(archive, linked.get("styles", ""))
@@ -359,7 +383,7 @@ def _word(archive: _Archive, main: str) -> tuple[str, Iterator[Line]]:
     return "", lines()
 
 
-def _powerpoint(archive: _Archive, main: str) -> tuple[str, Iterator[Line]]:
+def _powerpoint(archive: Archive, main: str) -> tuple[str, Iterator[Line]]:
     links = archive.links(main)
     slides: list[str] = []
 
@@ -394,10 +418,10 @@ def _powerpoint(archive: _Archive, main: str) -> tuple[str, Iterator[Line]]:
                 if kind == "notesSlide" and archive.has(notes):
                     yield from _paragraphs(archive, notes, f"notes of slide {number}")
 
-    return _count(len(slides), "slide"), lines()
+    return counted(len(slides), "slide"), lines()
 
 
-def _excel(archive: _Archive, main: str) -> tuple[str, Iterator[Line]]:
+def _excel(archive: Archive, main: str) -> tuple[str, Iterator[Line]]:
     links = archive.links(main)
     linked = dict(links.values())
     sheets: list[tuple[str, str]] = []
@@ -430,10 +454,10 @@ def _excel(archive: _Archive, main: str) -> tuple[str, Iterator[Line]]:
             if empty:
                 yield title, "(no cells with text; a chart has none)"
 
-    return _count(len(sheets), "sheet"), lines()
+    return counted(len(sheets), "sheet"), lines()
 
 
-def _shared_strings(archive: _Archive, name: str) -> list[str]:
+def _shared_strings(archive: Archive, name: str) -> list[str]:
     found: list[str] = []
     state = {"text": False, "skip": False}
     parts: list[str] = []
@@ -469,7 +493,7 @@ def _shared_strings(archive: _Archive, name: str) -> list[str]:
     return found
 
 
-def _date_styles(archive: _Archive, name: str) -> dict[int, str]:
+def _date_styles(archive: Archive, name: str) -> dict[int, str]:
     """The cell styles that show a number as a "date" (or time) or as "hours", which can pass 24."""
     own: dict[int, str] = {}
     styles: list[int] = []
@@ -637,14 +661,14 @@ def _letters(column: int) -> str:
     return found
 
 
-def _count(number: int, word: str) -> str:
+def counted(number: int, word: str) -> str:
     return f"{number} {word}{'' if number == 1 else 's'}"
 
 
 _READERS = {"document": _word, "workbook": _excel, "presentation": _powerpoint}
 
 
-def _find(archive: _Archive) -> tuple[str, Iterator[Line]]:
+def _find(archive: Archive) -> tuple[str, Iterator[Line]]:
     """The reader that fits what the file holds, whatever its name says."""
     main = next((name for kind, name in archive.links("").values() if kind == "officeDocument"), "")  # fmt: skip
     if not archive.has(main):
@@ -656,7 +680,7 @@ def _find(archive: _Archive) -> tuple[str, Iterator[Line]]:
     return _READERS[root[0]](archive, main)
 
 
-def _part(lines: Iterator[Line], wanted: int, limit: int) -> tuple[str, bool]:
+def cut_part(lines: Iterator[Line], wanted: int, limit: int) -> tuple[str, bool]:
     """The text of one part, and if there is more. A line that is longer than a part is split."""
     part, room = 1, limit
     kept: list[str] = []
@@ -666,7 +690,7 @@ def _part(lines: Iterator[Line], wanted: int, limit: int) -> tuple[str, bool]:
         for heading, line in lines:
             line = line.replace("\0", "").encode("utf-8", "replace").decode("utf-8")
             size = max(1, limit - 200)  # beside a heading
-            for at in range(0, len(line), size):
+            for at in range(0, max(1, len(line)), size):
                 yield heading[:150], line[at : at + size]
 
     for heading, line in pieces():
@@ -683,14 +707,14 @@ def _part(lines: Iterator[Line], wanted: int, limit: int) -> tuple[str, bool]:
         room -= size
         before = heading
     if part < wanted:
-        raise OfficeError(f"the file has only {_count(part, 'part')}")
+        raise OfficeError(f"the file has only {counted(part, 'part')}")
     return "\n".join(kept) or "(no text in this file)", False
 
 
 def _child(data: bytes, part: int, limit: int) -> dict[str, object]:
     try:
-        about, lines = _find(_Archive(data))
-        text, more = _part(lines, part, limit)
+        about, lines = _find(Archive(data))
+        text, more = cut_part(lines, part, limit)
     except OfficeError as exc:
         return {"error": str(exc)}
     except (zipfile.BadZipFile, expat.ExpatError, EOFError):

@@ -44,6 +44,14 @@ It reads Word, Excel and PowerPoint files (`.docx`, `.xlsx`, `.pptx` and their m
 - **Excel:** every sheet, hidden ones marked, each row with its number and ` | ` between the cells. Dates and times are written out, other number formats are not: 12.5% is `0.125`. A formula shows its last result, or itself when no program has worked it out yet. Charts and cell comments are left out.
 - **PowerPoint:** the text and speaker notes of each slide, hidden ones marked. Pictures, charts and SmartArt are left out.
 
+Web pages, notebooks and e-books come as clean text too, in the same way:
+
+- **Web pages** (`.html`, `.htm`, `.xhtml`) **over 11,000 characters:** headings, lists, tables and code, without scripts, styles and what the page hides; that text was hidden is said. The addresses of links and the content of frames are left out. A shorter page comes as its source.
+- **Jupyter notebooks** (`.ipynb`): each cell with its number, its source and the first 2,000 characters of what it printed. Pictures are only mentioned.
+- **E-books** (`.epub`): the title, the author and the text, section by section. A book that its shop locked (DRM) is refused.
+
+A web page and a notebook can be edited. For that the model reads their source with `raw=true`. An e-book can only be read.
+
 The old formats (`.doc`, `.xls`, `.ppt`), files with a password and other binary files are refused with a reason instead of being shown as unreadable characters.
 
 On Windows, `shell_exec` uses PowerShell. TUI screens (**Dashboard** / **Editor** / **Chat** via `Ctrl+D` / `Ctrl+E` / `Ctrl+G`) are UI layouts. Editor uses the project tree for `.py` / `.md` / `.svg` / `.stl` / tables / `.ipynb` / `.pdf` / images (Python full-width with syntax highlighting when `textual[syntax]` is installed; Markdown, SVG, STL, CSV/TSV/JSONL/XLSX, notebooks, PDFs, and PNG/JPG/WebP use a preview pane). PDF preview defaults to page text. Raster is the current page only, via Sixel/Kitty when the host terminal supports it. The editor Terminal tab and chat shell tools share the same runner.

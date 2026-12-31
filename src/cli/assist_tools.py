@@ -15,8 +15,9 @@ from cli.code_assist import (
     resolve_assist_path,
     truncate_text,
     unified_diff_text,
+    unsaved_text,
 )
-from cli.file_kinds import document_kind, not_text, read_document
+from cli.file_kinds import SOURCE_KINDS, document_kind, not_text, read_document
 from cli.pdf_text import MAX_CHARS, page_number
 from cli.session_io import active_io
 from cli.text_parts import text_part
@@ -32,7 +33,8 @@ EDITOR_READ_TOOL: dict[str, Any] = {
     "function": {
         "name": EDITOR_READ,
         "description": (
-            "Read a text file, a PDF, or a Word, Excel or PowerPoint file (.docx, .xlsx, .pptx). "
+            "Read a text file, a PDF, a Word, Excel or PowerPoint file (.docx, .xlsx, .pptx), "
+            "a notebook (.ipynb), a web page (.html) or an e-book (.epub). "
             "Documents come back as their text. A long file comes in parts: ask for the next with page. "
             "A text file is read as the editor sees it: the open buffer when that "
             "file is open, then any pending proposal, then disk. Empty path reads the open file."
@@ -47,6 +49,13 @@ EDITOR_READ_TOOL: dict[str, Any] = {
                 "page": {
                     "type": "integer",
                     "description": "For a long file: the page or part to start at. Default 1.",
+                },
+                "raw": {
+                    "type": "boolean",
+                    "description": (
+                        "For a notebook or a web page: its source instead of its text. "
+                        "Needed before an edit."
+                    ),
                 },
             },
             "additionalProperties": False,
@@ -228,8 +237,10 @@ def _workspace(state: object):
 def _execute_read(state: object, arguments: dict[str, Any]) -> str:
     try:
         path = resolve_assist_path(state, str(arguments.get("path") or ""))
-        if kind := document_kind(path):
-            return truncate_text(read_document(path, kind, arguments.get("page")))
+        kind = document_kind(path)
+        if kind and not (kind in SOURCE_KINDS and _yes(arguments.get("raw"))):
+            text = unsaved_text(state, path) if kind in SOURCE_KINDS else None
+            return truncate_text(read_document(path, kind, arguments.get("page"), text))
         if what := not_text(path):
             return f"error: {path} is {what}, so it cannot be read as text"
         text = current_file_text(state, path)
@@ -243,21 +254,28 @@ def _execute_read(state: object, arguments: dict[str, Any]) -> str:
     about = f"{'pending proposal' if pending is not None else 'editor/disk'}, {len(text)} chars"
     if number == 1 and not part.more:
         return truncate_text(f"{path} ({about})\n{text}")
+    raw = " and raw=true" if kind else ""
     lines = f"lines {part.first_line} to {part.last_line} of {part.lines}"
     body, after = part.text, ""
     if part.more:
         ends = body.endswith("\n")
         body = body if ends else f"{body}\n"
         what = "more" if ends else f"the rest of line {part.last_line}"
-        after = f"({what} follows: call editor_read again with page={number + 1})"
+        after = f"({what} follows: call editor_read again with page={number + 1}{raw})"
     return truncate_text(f"{path} ({about}, part {number}, {lines})\n{body}{after}")
+
+
+def _yes(value: object) -> bool:
+    return str(value).strip().lower() in ("true", "1", "yes")
 
 
 def _execute_propose(state: object, arguments: dict[str, Any]) -> str:
     try:
         path = resolve_assist_path(state, str(arguments.get("path") or ""))
-        if kind := document_kind(path):
-            return f"error: {path} is a {kind} file. It can be read, but not edited as text."
+        kind = document_kind(path)
+        if kind and kind not in SOURCE_KINDS:
+            article = "an" if kind[0] in "AEIOU" else "a"
+            return f"error: {path} is {article} {kind} file. It can be read, but not edited as text."
         if what := not_text(path):
             return f"error: {path} is {what}, so it cannot be edited as text"
         current = current_file_text(state, path)
@@ -277,7 +295,8 @@ def _execute_propose(state: object, arguments: dict[str, Any]) -> str:
             try:
                 after = apply_old_new(current, old_string, new_string)
             except ValueError as exc:
-                return f"error: {exc}"
+                hint = ". Read its source with raw=true first" if kind else ""
+                return f"error: {exc}{hint}"
     if current == after:
         return f"no change: {path}"
     # TODO: apply unified_diff arguments from the model

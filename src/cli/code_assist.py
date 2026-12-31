@@ -248,7 +248,8 @@ def resolve_assist_path(state: object, raw: str) -> Path:
         return candidate
 
 
-def current_file_text(state: object, path: Path) -> str:
+def unsaved_text(state: object, path: Path) -> str | None:
+    """The text of a pending proposal or of the open buffer, or None when the disk has the last."""
     controller = ensure_assist(state)
     pending = controller.pending_edit(path)
     if pending is not None:
@@ -262,6 +263,13 @@ def current_file_text(state: object, path: Path) -> str:
         except OSError:
             if Path(str(open_path)) == path:
                 return str(open_text)
+    return None
+
+
+def current_file_text(state: object, path: Path) -> str:
+    unsaved = unsaved_text(state, path)
+    if unsaved is not None:
+        return unsaved
     if path.is_file():
         return path.read_text(encoding="utf-8", errors="replace")
     return ""

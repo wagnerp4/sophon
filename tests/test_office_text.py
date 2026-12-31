@@ -330,7 +330,7 @@ class RefusedTests(_Folder):
             mock.patch.object(office_text, "MAX_UNPACKED", 1000),
             self.assertRaisesRegex(office_text.OfficeError, "unpacks to more"),
         ):
-            archive = office_text._Archive(word(p("x" * 5000)))
+            archive = office_text.Archive(word(p("x" * 5000)))
             archive.read("word/document.xml", lambda *_: None)
 
     def test_a_file_made_to_fill_the_memory_is_refused(self) -> None:
@@ -420,7 +420,7 @@ class RefusedTests(_Folder):
             if pick.random() < 0.3:
                 data[pick.randrange(len(data))] = pick.randrange(256)
             found = office_text._child(bytes(data), pick.choice((1, 1, 2)), 300)
-            self.assertTrue(office_text._is_answer(found) or isinstance(found.get("error"), str))  # fmt: skip
+            self.assertTrue(office_text.is_answer(found) or isinstance(found.get("error"), str))  # fmt: skip
             self.assertNotRegex(str(found.get("error")), r"could not be read \((Type|Attribute|Index|Key|Name)Error")  # fmt: skip
             answers += "text" in found
         self.assertGreater(answers, 40)
