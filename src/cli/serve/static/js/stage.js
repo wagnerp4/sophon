@@ -12,16 +12,18 @@ export const REST = "#4a505c"; // what is not lit; seen through, so that no towe
 const GROUND = ["#141922", "#1b212c", "#222a37"];
 const CLICK_PIXELS = 5; // a hand moves a little during a click
 
-const LEGENDS = ["map-by-color", "map-by-change", "map-by-part", "map-by-folder", "map-by-work", "map-by-step"];
+const LEGENDS = ["map-by-color", "map-by-change", "map-by-part", "map-by-folder", "map-by-work", "map-by-step", "map-by-work-now"];
 
-// Shows what the colors mean, for one of the views.
+// Shows what the colors mean, for one of the views. Each calls it when it shows, so the button that
+// only Sophon at work has goes here too.
 export function legend(id) {
   for (const other of LEGENDS) document.getElementById(other).hidden = other !== id;
+  document.getElementById("map-look").hidden = id !== "map-by-work-now";
 }
 
 // Shows or hides the buttons that lead from the city to another view.
 export function choices(on) {
-  for (const id of ["map-folders", "map-improve", "map-steps"]) document.getElementById(id).hidden = !on;
+  for (const id of ["map-folders", "map-improve", "map-work", "map-steps"]) document.getElementById(id).hidden = !on;
 }
 
 // scene() gives what shows now, or null: { city, look, district (stands after a district's name), color(file), outlined(file), lit(file),

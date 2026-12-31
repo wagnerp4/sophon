@@ -86,6 +86,10 @@ const map = createMap({
     review.reveal(at);
   },
   report: (error) => report(error),
+  chat: () => {
+    const view = currentView();
+    return { id: state.currentId, items: view?.items || [], running: isRunning(view), root: state.facts.get(state.currentId)?.project_root || "" };
+  },
 });
 
 const settings = createSettings({
@@ -297,7 +301,7 @@ function start() {
     if (files === null) return notice("A file is still being added.");
     if (!text && !files.length) return;
     if (state.posting.has(state.currentId)) return; // Enter was pressed twice
-    if (state.mode === "map") setMode("workspace"); // the reply shows there
+    if (state.mode === "map" && !map.isFollowing()) setMode("workspace"); // the reply shows there
     if (isRunning(currentView()) || queue.waits(state.currentId)) sendLater(text, files);
     else sendText(text, files, sendLater);
   });
@@ -783,6 +787,7 @@ function renderAll() {
   $("terminal-view").hidden = !terminal;
   if (terminal) renderTerminal($("terminal-view"), view);
   else renderTranscript($("transcript"), view, handlers);
+  if (mapping) map.follow();
   if (!$("details").hidden) renderDetails(view, facts);
   if (state.focusRequest) focusApproval(state.focusRequest);
   if (state.lookFor) showFound(state.lookFor);

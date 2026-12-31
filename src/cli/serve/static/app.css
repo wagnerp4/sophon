@@ -424,7 +424,9 @@ body .file-name { -webkit-user-select: text !important; user-select: text !impor
 .map-changed.far { background: #8a7440; }
 .map-changed.new { margin-left: 10px; background: #ff5d5d; }
 #map-by-folder .map-changed:last-of-type { margin-left: 10px; }
-.map-changed.seen { margin-left: 10px; background: #4f7fd6; }
+.map-changed.seen, .map-changed.read { margin-left: 10px; background: #4f7fd6; }
+.map-changed.now { background: #f3c969; }
+.map-changed.now + .map-changed { margin-left: 10px; }
 .map-step { flex: 0 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; max-height: 62%; border-top: 1px solid var(--line); background: var(--bg); }
 .map-step[hidden], .map-step [hidden] { display: none; }
 .step-head { flex: none; max-height: 74px; overflow-y: auto; padding: 10px 16px 4px; font-size: 13px; overflow-wrap: anywhere; }

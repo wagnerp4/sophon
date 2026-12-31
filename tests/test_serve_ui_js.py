@@ -62,6 +62,9 @@ class UiScriptTests(unittest.TestCase):
     def test_file(self) -> None:
         self._run("serve_file_check.mjs")
 
+    def test_work(self) -> None:
+        self._run("serve_work_check.mjs")
+
     def test_edit(self) -> None:
         self._run("serve_edit_check.mjs")
 
