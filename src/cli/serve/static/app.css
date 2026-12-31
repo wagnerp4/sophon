@@ -352,6 +352,22 @@ body.mac .details { padding-top: 38px; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 
+/* A file to look at */
+.file-name { padding: 0; border: 0; background: none; color: var(--blue-text); font-family: var(--mono); text-align: left; overflow-wrap: anywhere; }
+body .file-name { -webkit-user-select: text !important; user-select: text !important; } /* it is a part of a reply that can be copied */
+.file-name:hover { text-decoration: underline; text-underline-offset: 2px; }
+.msg.assistant .file-name { font-size: 0.87em; }
+.file-view { width: min(980px, calc(100vw - 48px)); height: calc(100vh - 48px); }
+.file-view h2 { overflow-wrap: anywhere; font: 600 14px/1.4 var(--mono); }
+.file-body { flex: 1; min-height: 0; overflow: auto; border-radius: 8px; background: var(--side); }
+.file-body pre { padding: 10px 14px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.55; color: var(--soft); }
+.file-body img { display: block; max-width: 100%; margin: auto; }
+.file-lines { display: grid; grid-template-columns: max-content minmax(0, 1fr); padding: 10px 0; font: 12px/1.55 var(--mono); color: var(--soft); }
+.file-lines .number { padding: 0 12px 0 14px; color: var(--muted); text-align: right; user-select: none; }
+.file-lines .line { padding-right: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.file-lines .here { background: var(--hover); color: var(--text); }
+.file-more { margin: 4px 14px 14px; }
+
 /* Review */
 .review { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .review[hidden] { display: none; }

@@ -3,6 +3,7 @@
 // types are ignored, so a newer server does not break this page.
 
 export const WRITE_TOOLS = new Set(["write_file", "editor_propose_edit"]);
+export const READ_TOOLS = new Set(["read_file", "editor_read"]);
 
 // Words for the run-end banner: the same vocabulary as the terminal and headless runs.
 export const RUN_END = {

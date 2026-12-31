@@ -2,7 +2,7 @@
 // textContent, never as markup, and markdown becomes elements rather than HTML.
 
 import { parseBlocks, parseInline } from "./markdown.js";
-import { RUN_END, pendingApprovals, persistAllowed } from "./model.js";
+import { READ_TOOLS, RUN_END, WRITE_TOOLS, pendingApprovals, persistAllowed } from "./model.js";
 
 const SHELL_TOOLS = new Set(["shell_exec", "shell"]);
 const EDIT = "apply_edit";
@@ -60,7 +60,7 @@ function renderInline(parent, text) {
     if (piece.type === "text") {
       parent.appendChild(document.createTextNode(piece.text));
     } else if (piece.type === "code") {
-      parent.appendChild(el("code", "", piece.text));
+      parent.appendChild(fileOf(piece.text) ? fileButton(piece.text, "file-name") : el("code", "", piece.text));
     } else if (piece.type === "link") {
       const link = el("a", "", piece.text);
       // Opens in the system browser. The title shows where it goes, whatever its text says.
@@ -146,6 +146,27 @@ function rowNode(cells, tag) {
   return row;
 }
 
+// A word that names a file, as { path, line }: it has a folder or a known ending. Else null.
+const FILE = /^((?:\.?\/)?(?:[\p{L}\p{N}_@.+\-]+\/)*[\p{L}\p{N}_@.+\-]*\.([A-Za-z][A-Za-z0-9]{0,7}))(?::(\d{1,7})(?:[:\-]\d+)?)?$/u;
+const NO_FILE = /^(node|next|vue|nuxt|express|three)\.js$/i; // names of programs
+const ENDINGS = new Set("c cc cpp css csv docx go h hpp html ini ipynb java jpeg jpg js json jsx kt lua md mjs pdf php png pptx ps1 py rb rs rst scss sh sql svelte swift toml ts tsx txt vue xlsx xml yaml yml".split(" "));
+
+export function fileOf(text) {
+  const found = text.length < 400 && FILE.exec(text);
+  if (!found || NO_FILE.test(text) || (!found[1].includes("/") && !ENDINGS.has(found[2].toLowerCase()))) return null;
+  return { path: found[1], line: Number(found[3]) || 0 };
+}
+
+// What names a file opens it. The page listens for a click on data-file.
+export function fileButton(text, className, file = fileOf(text)) {
+  const node = el("button", className, showHidden(text));
+  node.type = "button";
+  node.title = "Look at this file";
+  node.dataset.file = file.path;
+  if (file.line) node.dataset.line = String(file.line);
+  return node;
+}
+
 function codeNode(block) {
   const box = el("div", "code-block");
   const head = el("div", "code-head");
@@ -219,7 +240,10 @@ function toolNode(item) {
   const head = el(output ? "summary" : "div", "tool-head");
   head.appendChild(icon("chevron"));
   head.appendChild(el("span", "verb", verb(item)));
-  head.appendChild(el("code", "detail", showHidden(callDetail(item))));
+  const path = item.args?.path;
+  const isFile = READ_TOOLS.has(item.name) || WRITE_TOOLS.has(item.name); // others mean a folder, or a file that lies elsewhere
+  if (isFile && typeof path === "string" && path === callDetail(item)) head.appendChild(fileButton(path, "detail file-name", { path }));
+  else head.appendChild(el("code", "detail", showHidden(callDetail(item))));
   head.appendChild(toolState(item));
   node.appendChild(head);
   if (output) node.appendChild(el("pre", "result", tail(output, RESULT_LINES)));
