@@ -15,7 +15,7 @@ export function createTeller({ away, holds, stuck, show }) {
   return {
     // The list of chats as the server sees it now. What was so when the page opened is no news.
     seen(sessions) {
-      const now = new Map(sessions.map((session) => [session.id, { running: session.running, asking: Boolean(session.asking), turns: session.turns, stuck: stuck(session.id) }]));
+      const now = new Map(sessions.map((session) => [session.id, { running: session.running, question: session.asking ? session.question : "", turns: session.turns, stuck: stuck(session.id) }]));
       const count = wants.size;
       let news = "";
       for (const session of sessions) {
@@ -26,7 +26,7 @@ export function createTeller({ away, holds, stuck, show }) {
         // A short turn can start and end between two lists; its number shows that it was there.
         else if (old && !session.running && !holds(session.id) && (old.running || session.turns > old.turns || (stuck(session.id) && !old.stuck))) text = `"${session.title}" has finished.`;
         if (text && old && away()) {
-          if (session.asking && old.asking) continue; // known
+          if (session.asking && old.question === session.question) continue; // known
           wants.set(session.id, text);
           news = text;
         } else if (said && session.running && !session.asking) wants.delete(session.id); // it works again

@@ -7,7 +7,7 @@ const held = new Set();
 const unsent = new Set();
 const shown = [];
 const teller = createTeller({ away: () => away, holds: (id) => held.has(id), stuck: (id) => unsent.has(id), show: (...what) => shown.push(what) });
-const chat = (id, state = "", turns = 1) => ({ id, title: `Chat ${id}`, turns, running: state !== "", asking: state === "asking" });
+const chat = (id, state = "", turns = 1) => ({ id, title: `Chat ${id}`, turns, running: state !== "", asking: state.startsWith("asking"), question: state.startsWith("asking") ? state : "" });
 const seen = (...chats) => { shown.length = 0; teller.seen(chats); return shown.slice(); };
 
 assert.deepEqual(seen(chat("a", "asking"), chat("b", "running")), [], "what was so before is no news");
@@ -82,4 +82,11 @@ inWindow(0, "");
 await new Promise((done) => setTimeout(done, 60));
 assert.deepEqual(heard, [[1, true], [0, false]]);
 assert.equal(messages.length, 2);
+
+away = false;
+seen(chat("b", "asking 1"));
+away = true;
+assert.deepEqual(seen(chat("b", "asking 1")), [], "the user saw it");
+assert.deepEqual(seen(chat("b", "asking 2")), [[1, '"Chat b" needs your answer.']], "the next question came between two lists");
+assert.deepEqual(seen(chat("b", "asking 2")), []);
 console.log("tell OK");

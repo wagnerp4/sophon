@@ -237,7 +237,8 @@ class ServeApp:
                 "title": s.title,
                 "running": s.running,
                 # A chat the page does not have open can still wait for an answer.
-                "asking": bool(s.approvals.pending_ids()),
+                "asking": bool(waiting := s.approvals.pending_ids()),
+                "question": waiting[-1] if waiting else "",  # so that a new one is seen
                 "turns": s.turns,
                 "updated_at": s.updated_at,
                 "open": True,
@@ -250,6 +251,7 @@ class ServeApp:
                 "title": meta.title,
                 "running": False,
                 "asking": False,
+                "question": "",
                 "turns": meta.turns,
                 "updated_at": meta.updated_at,
                 "open": False,

@@ -83,7 +83,7 @@ All paths are under `/api`. Replies are JSON unless noted. Every API request nee
 | `GET /api/dictation` | | `{"state", "done", "size", "error"}`: if the speech model is `ready`, `missing` or `loading`, and how many bytes of it are here |
 | `POST /api/dictation` | `{"do": "download"}` or `{"do": "prepare"}` | The same. Fetches the model, or loads it into memory |
 | `POST /api/dictation/audio` | Sound as `application/octet-stream`: 16 bits, one channel, 16 000 samples in a second, 5 minutes at most | `{"text": "..."}`, empty when nobody spoke. `409` when the model is not here |
-| `GET /api/sessions` | | `{"sessions": [{id, title, running, asking, turns, updated_at, open}]}`, the last used first. `asking`: an approval waits for an answer. `open`: false for a saved chat that is closed; any other request for it opens it, or answers `409` when 8 chats are open and all of them work. |
+| `GET /api/sessions` | | `{"sessions": [{id, title, running, asking, question, turns, updated_at, open}]}`, the last used first. `asking`: an approval waits for an answer; `question` is its id, else empty. `open`: false for a saved chat that is closed; any other request for it opens it, or answers `409` when 8 chats are open and all of them work. |
 | `POST /api/sessions` | `{"title": "..."}` (optional, 80 characters at most) | `201 {id, title}`. `409` at the session limit (8), when none of the open ones can close: see [Saved chats](#saved-chats). |
 | `POST /api/sessions/{id}/rename` | `{"title": "..."}` | `200 {ok, title}` with the title as it was cleaned. |
 | `POST /api/sessions/{id}/delete` | `{}` | `200 {ok}`. `409` while a turn runs, `500` when something could not be removed; the chat then stays. |
