@@ -88,7 +88,8 @@ All paths are under `/api`. Replies are JSON unless noted. Every API request nee
 | `POST /api/sessions/{id}/rename` | `{"title": "..."}` | `200 {ok, title}` with the title as it was cleaned. |
 | `POST /api/sessions/{id}/delete` | `{}` | `200 {ok}`. `409` while a turn runs, `500` when something could not be removed; the chat then stays. |
 | `GET /api/sessions/{id}` | | `{id, title}` |
-| `POST /api/sessions/{id}/messages` | `{"text": "...", "files": ["att_..."]}`, 16 000 characters and 10 files at most; `files` can be left out | `202 {"turn": n}`. `409` while a turn runs. `410` for a file that does not wait any more. `400` for an empty text without files, or a slash command, which runs in the terminal only. |
+| `POST /api/sessions/{id}/messages` | `{"text": "...", "files": ["att_..."]}`, 16 000 characters and 10 files at most; `files` can be left out | `202 {"turn": n}`. `409` while a turn runs. `410` for a file that does not wait any more. `400` for an empty text without files, or when it starts with a `/word` that names no skill. |
+| `GET /api/sessions/{id}/skills` | | `{"skills": [{name, about}]}`: the skills that `/name` can start |
 | `GET /api/sessions/{id}/names?part=...` | | `{"names": [...]}`: up to 8 files of the project for an @name |
 | `POST /api/sessions/{id}/files?name=...` | The bytes of one file, as `application/octet-stream` | `201 {"id", "name", "size", "kind", "readable"}`. The file waits for a message that names its id |
 | `POST /api/sessions/{id}/files/{file}/remove` | `{}` | `200`. Drops a file that waits |
@@ -151,6 +152,15 @@ Enter also sends while a reply is written: the message waits above the message b
 - **Stop** or Esc keeps the message from going: it then stays until you press **Send** or **Edit**, or send more text while another reply is written: the two then go together.
 
 Each chat has its own, and it also goes while you look at another chat. It waits in the page, so it is gone when you close or reload the window before the reply is done.
+
+## Commands and skills
+
+Type `/` at the start of a message for a list; arrow keys choose, Enter or Tab takes one.
+
+- **Commands** open what the page has: `/new`, `/model`, `/thinking`, `/context`, `/access`, `/rules`, `/review`, `/map`, `/instructions` and `/settings`. They are done at once, and nothing goes to the model. What you wrote after one stays in the message box.
+- **Skills** stand below them, by the name in their `SKILL.md`. `/name` and what you write after it is one message: the model is told to follow the skill for it. The chat shows what you typed. A skill with the name of a command, such as `review`, cannot be started here. While a reply is written, a message with a skill waits alone: nothing joins it. Skills of the project are there only when you trust its `AGENTS.md`.
+
+A word that is neither is refused, and your text stays; `/tmp` alone counts as such a word. A longer path such as `/Users/me/a.pdf` is an ordinary message.
 
 ## Attached files
 
@@ -274,6 +284,6 @@ From the terminal: `sophon-cli chats list`, `sophon-cli chats rename ID "New tit
 
 ## Limits in this version
 
-- Slash commands (`/model`, `/energy`, `/backend`, and the rest) run in the terminal only. The browser refuses them.
+- Of the terminal's slash commands, the page has only [the ones it lists](#commands-and-skills).
 - The inspector's context-by-section numbers come from the last finished turn, not a live count.
 - The approval prompt and the Textual app are unchanged; the terminal still answers its own approvals, and its edits still wait in Review for `/assist accept`.

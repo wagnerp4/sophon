@@ -1,5 +1,7 @@
-// Suggests the project's files while an @name is typed in the message box.
+// Suggests the project's files while an @name is typed in the message box, and the commands after
+// a "/" at its start.
 
+import { commandAt } from "./commands.js";
 import { el, showHidden } from "./render.js";
 
 const PAUSE_MS = 80; // between the last letter and the question
@@ -12,17 +14,23 @@ export function nameAt(text, caret) {
   return { start, end: caret + /^[^\s]*/.exec(text.slice(caret))[0].length, part: found[1] };
 }
 
-// field is the message box, box the list, find(part) answers the names, takes() if an @name counts
-// here, changed() is told when the text did, tell(text) a screen reader.
-export function createMentions({ field, box, find, takes, changed, tell }) {
+// field is the message box, box the list, find(part) answers the names, commands(part) the commands
+// as [{ name, about, run }], takes() if an @name counts here, changed() is told when the text did,
+// tell(text) a screen reader.
+export function createMentions({ field, box, find, commands = async () => [], takes, changed, tell }) {
   let names = [];
+  let found = []; // the commands of these names, or none for files
   let shownFor = ""; // the part that they were found for
   let at = 0;
   let asked = 0;
   let timer = 0;
   let closedAt = -1; // where the @name starts whose list was closed with Esc
 
-  const now = () => (takes() && field.selectionStart === field.selectionEnd ? nameAt(field.value, field.selectionStart) : null);
+  const now = () => {
+    if (!takes() || field.selectionStart !== field.selectionEnd) return null;
+    const command = commandAt(field.value, field.selectionStart);
+    return command ? { ...command, sign: "/" } : nameAt(field.value, field.selectionStart);
+  };
 
   function close() {
     asked += 1; // an answer that is on its way comes too late
@@ -40,15 +48,18 @@ export function createMentions({ field, box, find, takes, changed, tell }) {
     box.children[at].scrollIntoView?.({ block: "nearest" });
   }
 
-  function show(found, part) {
-    names = found;
-    shownFor = part;
+  function show(place, answer) {
+    found = place.sign ? answer : [];
+    names = place.sign ? answer.map((one) => one.name) : answer;
+    shownFor = place.part;
+    box.setAttribute("aria-label", place.sign ? "Commands" : "Files of the project");
     box.replaceChildren(...names.map((name, i) => {
       const row = el("li", "mention");
       row.id = `mention-${i}`;
       row.setAttribute("role", "option");
       const cut = name.lastIndexOf("/") + 1;
-      row.append(el("span", "mention-name", showHidden(name.slice(cut))), el("span", "mention-folder", showHidden(name.slice(0, cut))));
+      const [title, more] = place.sign ? [`/${name}`, found[i].about] : [name.slice(cut), name.slice(0, cut)];
+      row.append(el("span", "mention-name", showHidden(title)), el("span", "mention-folder", showHidden(more)));
       row.addEventListener("mousedown", (event) => {
         event.preventDefault(); // the message box keeps the keyboard
         choose(i);
@@ -57,14 +68,20 @@ export function createMentions({ field, box, find, takes, changed, tell }) {
     }));
     box.hidden = false;
     mark(0);
-    tell(`${names.length} ${names.length === 1 ? "file" : "files"}. Arrow keys choose, Enter or Tab takes one.`);
+    tell(`${names.length} ${place.sign ? "command" : "file"}${names.length === 1 ? "" : "s"}. Arrow keys choose, Enter or Tab takes one.`);
   }
 
   function choose(i) {
     const place = now();
     const name = names[i];
+    const run = found[i]?.run;
     close();
     if (!place) return;
+    if (run) {
+      field.value = field.value.slice(place.end).trimStart(); // what follows is no part of it
+      changed();
+      return void run();
+    }
     const rest = field.value.slice(place.end);
     const text = name + (/^\s/.test(rest) ? "" : " ");
     field.value = field.value.slice(0, place.start) + text + rest;
@@ -85,16 +102,17 @@ export function createMentions({ field, box, find, takes, changed, tell }) {
     const mine = (asked += 1);
     clearTimeout(timer);
     timer = setTimeout(async () => {
-      let found = [];
+      let answer = [];
       try {
-        found = await find(place.part);
+        answer = await (place.sign ? commands(place.part) : find(place.part));
       } catch {
         // Without suggestions the name can still be typed.
       }
       if (mine !== asked) return;
       const same = now();
-      if (!same || same.part !== place.part || !found.length || (found.length === 1 && found[0] === same.part)) close();
-      else show(found, same.part);
+      const whole = !place.sign && answer.length === 1 && answer[0] === place.part;
+      if (!same || same.sign !== place.sign || same.part !== place.part || !answer.length || whole) close();
+      else show(same, answer);
     }, PAUSE_MS);
   }
 
@@ -111,7 +129,7 @@ export function createMentions({ field, box, find, takes, changed, tell }) {
     }
     if (event.key === "ArrowDown") mark((at + 1) % names.length);
     else if (event.key === "ArrowUp") mark((at + names.length - 1) % names.length);
-    else if (event.key === "Enter" && names[at] === place.part) return close(), false; // it is written out: send
+    else if (event.key === "Enter" && names[at] === place.part && !found[at]?.run) return close(), false; // it is written out: send
     else if (event.key === "Enter" || event.key === "Tab") choose(at);
     else if (event.key === "Escape") {
       closedAt = place?.start ?? -1;

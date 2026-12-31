@@ -6,6 +6,7 @@ import threading
 from types import SimpleNamespace
 
 from cli.serve.bus import EventBus
+from cli.serve.skill_tasks import NoSkill
 
 
 class ScriptedEngine:
@@ -51,6 +52,12 @@ class ScriptedEngine:
             return
         self._publish("model.response", text="hi")
         self._publish("run.end", status="completed")
+
+    def skills(self) -> list[dict]:
+        return []
+
+    def skill_task(self, name: str, rest: str) -> str:
+        raise NoSkill(f"no skill {name}")
 
     def pending_edit(self) -> None:
         return None

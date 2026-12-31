@@ -42,6 +42,15 @@ assert.equal(queue.add("one", "", Array(10).fill({})), false);
 assert.deepEqual(said.splice(0), ["A message can take 10 files."]);
 assert.equal(queue.waits("one"), true);
 
+// A skill counts only at the start of a message, so a message with one is not joined.
+assert.equal(queue.add("one", "/tidy the readme", []), false);
+assert.match(said.splice(0)[0], /goes alone/);
+assert.deepEqual(words(), ["Next message", "first\n\nsecond · 1 file"]);
+queue.add("three", "/tidy the readme", []);
+assert.equal(queue.add("three", "thanks", []), false);
+said.length = 0;
+queue.forget("three");
+
 // Another chat has its own.
 chat = "two";
 queue.draw();

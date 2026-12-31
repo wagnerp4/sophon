@@ -29,6 +29,7 @@ from cli.serve.security import (
     token_matches,
 )
 from cli.serve.sessions import Session, SessionBusy, SessionLimit, SessionStore
+from cli.serve.skill_tasks import COMMAND, NoSkill
 from cli.serve.static import read_asset
 
 MAX_MESSAGE_CHARS = 16_000
@@ -318,10 +319,15 @@ class ServeApp:
             if not isinstance(files, list) or not all(isinstance(i, str) for i in files):
                 raise RequestRefused(400, "files must be a list of ids")
             text = _message_text(body, may_be_empty=bool(files))
+            word = COMMAND.match(text)
             try:
-                turn = session.submit(text, files=files)
+                # "/name" can only be a skill here; the page does its own commands itself.
+                task = session.engine.skill_task(word[1], text[word.end() :]) if word else text
+                turn = session.submit(task, text if word else "", files)
             except FileRefused as exc:
                 raise _refused(exc) from exc
+            except NoSkill as exc:
+                raise RequestRefused(400, str(exc)) from exc
             except SessionBusy as exc:
                 raise RequestRefused(
                     409, "a turn is already running in this session"
@@ -331,6 +337,10 @@ class ServeApp:
             return self._files(method, session, action[1:], headers, rfile, query)
         if action in (["review"], ["pulls"]):
             return self._review(method, session, action[0], headers, rfile, query)
+        if action == ["skills"]:
+            if method != "GET":
+                raise RequestRefused(405, "method not allowed")
+            return json_reply(200, {"skills": session.engine.skills()})
         if action == ["names"]:
             if method != "GET":
                 raise RequestRefused(405, "method not allowed")
@@ -520,10 +530,6 @@ def _message_text(body: dict[str, Any], *, may_be_empty: bool = False) -> str:
     if len(text) > MAX_MESSAGE_CHARS:
         raise RequestRefused(
             413, f"message is longer than {MAX_MESSAGE_CHARS} characters"
-        )
-    if text.lstrip().startswith("/"):
-        raise RequestRefused(
-            400, "slash commands run in the terminal, not in the browser"
         )
     return text
 
