@@ -89,6 +89,7 @@ All paths are under `/api`. Replies are JSON unless noted. Every API request nee
 | `POST /api/sessions/{id}/delete` | `{}` | `200 {ok}`. `409` while a turn runs, `500` when something could not be removed; the chat then stays. |
 | `GET /api/sessions/{id}` | | `{id, title}` |
 | `POST /api/sessions/{id}/messages` | `{"text": "...", "files": ["att_..."]}`, 16 000 characters and 10 files at most; `files` can be left out | `202 {"turn": n}`. `409` while a turn runs. `410` for a file that does not wait any more. `400` for an empty text without files, or when it starts with a `/word` that names no skill. |
+| `POST /api/sessions/{id}/again` | `{"to": N}`, and `"text": "..."` for a new text | `202 {"turn": n}`. Sends the last message once more. `N` is the `seq` of its `message.user` record. `409` while a turn runs, `400` with the reason when it cannot be sent again. |
 | `GET /api/sessions/{id}/skills` | | `{"skills": [{name, about}]}`: the skills that `/name` can start |
 | `GET /api/sessions/{id}/names?part=...` | | `{"names": [...]}`: up to 8 files of the project for an @name |
 | `POST /api/sessions/{id}/files?name=...` | The bytes of one file, as `application/octet-stream` | `201 {"id", "name", "size", "kind", "readable"}`. The file waits for a message that names its id |
@@ -152,6 +153,16 @@ Enter also sends while a reply is written: the message waits above the message b
 - **Stop** or Esc keeps the message from going: it then stays until you press **Send** or **Edit**, or send more text while another reply is written: the two then go together.
 
 Each chat has its own, and it also goes while you look at another chat. It waits in the page, so it is gone when you close or reload the window before the reply is done.
+
+## Copy, edit and try again
+
+The links appear below a message when the pointer or the keyboard is there.
+
+- **Copy** takes the text of any of your messages. Below a reply it takes the reply.
+- **Edit** puts your last message back into the message box. Send it, and the new text takes the place of the old one and its answer. Its files go along. Esc or **Cancel** brings back what you were writing before.
+- **Try again** sends your last message as it was, for another answer.
+
+Both work for the last message only, and not while Sophon works. The model forgets the old message and its answer, also in the memory of past chats. **What it did stays done:** files that it changed, commands that it ran and notes that it wrote are not undone. After Sophon was closed, a message with pictures cannot be sent again, one with other files cannot be edited, and one that got no answer can only be edited. A review that Sophon wrote for you can be tried again but not edited. A key in the message shows as `[redacted]` when you edit it, so type it again if the model needs it.
 
 ## Commands and skills
 

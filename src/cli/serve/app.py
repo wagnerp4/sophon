@@ -17,6 +17,7 @@ from cli.serve.app_settings import AppSettings
 from cli.serve.attachments import MAX_FILE_BYTES, FileGone, FileRefused
 from cli.serve.controls import ChangeRefused
 from cli.serve.dictation import Dictation, shared_dictation
+from cli.serve.last_message import CannotRepeat
 from cli.serve.saved_chats import MAX_TITLE_CHARS, clean_title
 from cli.serve.security import (
     TOKEN_HEADER,
@@ -333,6 +334,11 @@ class ServeApp:
                     409, "a turn is already running in this session"
                 ) from exc
             return json_reply(202, {"turn": turn})
+        if action == ["again"]:
+            if method != "POST":
+                raise RequestRefused(405, "method not allowed")
+            check_json_post(headers, self.port)
+            return self._again(session, read_json_body(rfile, headers))
         if action[:1] == ["files"]:
             return self._files(method, session, action[1:], headers, rfile, query)
         if action in (["review"], ["pulls"]):
@@ -396,6 +402,22 @@ class ServeApp:
             read_json_body(rfile, headers)
             return json_reply(200, {"running": session.interrupt()})
         raise RequestRefused(404, "no such route")
+
+    def _again(self, session: Session, body: dict[str, Any]) -> Reply:
+        """Send the last message once more: "to" is the number of its record, "text" a new text."""
+        number = body.get("to")
+        if type(number) is not int:
+            raise RequestRefused(400, "to must be the number of a message")
+        text = _message_text(body) if "text" in body else None
+        word = COMMAND.match(text) if text else None
+        try:
+            task = session.engine.skill_task(word[1], text[word.end() :]) if word and text else text
+            turn = session.again(number, task, text if word and text else "")
+        except (NoSkill, CannotRepeat) as exc:
+            raise RequestRefused(400, str(exc)) from exc
+        except SessionBusy as exc:
+            raise RequestRefused(409, "a turn is already running in this session") from exc
+        return json_reply(202, {"turn": turn})
 
     def _files(
         self,

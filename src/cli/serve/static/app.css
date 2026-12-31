@@ -112,7 +112,10 @@ kbd { font-size: 11px; color: var(--muted); }
 .transcript { flex: 1; min-height: 0; overflow-y: auto; padding: 24px max(24px, calc((100% - var(--column)) / 2)) 12px; }
 .transcript > * + * { margin-top: 14px; }
 .transcript > .tool + .tool { margin-top: 2px; }
-.transcript > .msg.user:not(:first-child) { margin-top: 30px; }
+.transcript > .user-turn:not(:first-child) { margin-top: 30px; }
+.user-foot { display: flex; justify-content: flex-end; gap: 14px; margin-top: 5px; padding-right: 4px; opacity: 0; }
+.user-turn:hover .user-foot, .user-foot:focus-within { opacity: 1; }
+@media (hover: none) { .user-foot { opacity: 1; } }
 .msg { overflow-wrap: anywhere; }
 .msg.user { width: fit-content; max-width: 85%; margin-left: auto; padding: 9px 14px; border-radius: 16px 16px 4px 16px; background: #1c2a4a; white-space: pre-wrap; }
 .msg.assistant { font-size: 15px; line-height: 1.65; }
