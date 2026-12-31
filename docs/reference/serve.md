@@ -142,6 +142,16 @@ The snapshot does not carry the sandbox rule text, the harness file contents, or
 
 When the engine would run a call that needs a person's answer, it emits `approval.request` with a `request_id`, the tool, a summary, the reason, the risk (`in-project-undoable` or `leaves-sandbox-or-irreversible`), and the persist rules when they are offered. A proposed edit asks as the tool `apply_edit`, with the diff as its summary. The browser answers with `POST /api/approval/{request_id}`. The `persist` choice is offered only where the engine offers it. Nothing is answered for the browser: if nobody answers within `--approval-timeout`, the engine records `approval.decision` with `decision: timeout` and the call is denied.
 
+## Write while Sophon works
+
+Enter also sends while a reply is written: the message waits above the message box and goes when the reply is done. More text that you send meanwhile joins it.
+
+- **Send now** stops the reply and sends the message at once.
+- **Edit** puts it back into the message box, with its files.
+- **Stop** or Esc keeps the message from going: it then stays until you press **Send** or **Edit**, or send more text while another reply is written: the two then go together.
+
+Each chat has its own, and it also goes while you look at another chat. It waits in the page, so it is gone when you close or reload the window before the reply is done.
+
 ## Attached files
 
 The **+** under the message box, dropping files on the chat, or pasting a picture adds files to the next message: 10 at most, 25 MB each, and 200 MB for all that wait in one chat. A message can also be files alone. Each chat keeps its own until you send them, and a chip shows what each one is.
