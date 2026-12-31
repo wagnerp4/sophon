@@ -234,7 +234,9 @@ def _execute_read(state: object, arguments: dict[str, Any]) -> str:
             return f"error: {path} is {what}, so it cannot be read as text"
         text = current_file_text(state, path)
         number = page_number(arguments.get("page"))
-        part = text_part(text, number, MAX_CHARS)
+        # A very long path in the header must not push the end of the part over the cap.
+        room = max(1_000, MAX_CHARS - max(0, len(str(path)) - 500))
+        part = text_part(text, number, room)
     except (OSError, ValueError) as exc:
         return f"error: {exc}"
     pending = ensure_assist(state).pending_edit(path)
@@ -242,8 +244,12 @@ def _execute_read(state: object, arguments: dict[str, Any]) -> str:
     if number == 1 and not part.more:
         return truncate_text(f"{path} ({about})\n{text}")
     lines = f"lines {part.first_line} to {part.last_line} of {part.lines}"
-    after = f"(more follows: call editor_read again with page={number + 1})" if part.more else ""
-    body = part.text if part.text.endswith("\n") or not after else f"{part.text}\n"
+    body, after = part.text, ""
+    if part.more:
+        ends = body.endswith("\n")
+        body = body if ends else f"{body}\n"
+        what = "more" if ends else f"the rest of line {part.last_line}"
+        after = f"({what} follows: call editor_read again with page={number + 1})"
     return truncate_text(f"{path} ({about}, part {number}, {lines})\n{body}{after}")
 
 

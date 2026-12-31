@@ -333,7 +333,7 @@ class ModelTests(unittest.TestCase):
         files.append(self.files.add("last.pdf", b"%PDF-1.4"))
         said = engine._with_files(self.state, "look", files)
         self.assertEqual(said.count("x" * 1000 + "\n--- end"), 2)
-        self.assertIn("1.md truncated", said)
+        self.assertIn("1.md (truncated; editor_read reads the rest)", said)
         self.assertIn("2.md (path only, no room left", said)
         self.assertIn("last.pdf", said)
 
