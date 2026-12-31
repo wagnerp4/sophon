@@ -31,7 +31,7 @@ Done vs open is listed in [TODO.md](../TODO.md) (Overleaf write, tags/graph/rece
 - **Propose then accept.** Models do not `open().write` on the project tree. Same path for swarm CodeAgents.
 - **Preview is not execution.** Notebooks do not start kernels. STL/PDF raster must not block the UI (Windows: no CSI autodetect).
 - **Trees are views, not mounts.** Switching to vault or Drive does not `chdir`. Shell tab stays on project root unless the user types a `cd`.
-- **Size limits.** `editor_read` truncates (`code_assist` caps). Huge files are grep/search, not full buffer.
+- **Size limits.** `editor_read` gives a long file in parts of about 11,000 characters. Huge files are grep/search, not full buffer.
 - **Binary and generated dirs.** `.venv`, `models/`, `node_modules` stay out of default tree walk where already ignored.
 - **Cross-OS paths.** Display with `/` in tool output. Windows deploy tree and WSL checkout are different roots. Editor on Windows sees `C:\Software\...`. Do not write WSL paths into Windows files.
 

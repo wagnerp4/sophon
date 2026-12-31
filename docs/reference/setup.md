@@ -34,6 +34,8 @@ SOPHON_SKILL_TOOLS=1
 
 `editor_read` / `editor_propose_edit` / `editor_status` queue a combined changeset. In the editor, open the **Review** tab (View → Code Review) to see affected vs edited files, then **Accept all** / **Decline all**. **Undo batch** / **Redo batch** revert or re-apply the last accepted set. Slash commands: `/assist status|accept|decline|undo|redo`.
 
+A text file over 11,000 characters comes in parts, with the line numbers of each, so the model can read a long file to its end.
+
 `editor_read` also reads PDFs: name the file in the chat and the model gets its text, page by page, about 11,000 characters at a time. It needs the `tui` extra. Pictures and scanned pages have no text to read, a PDF with a password or over 64 MB is refused, and a PDF cannot be edited. The parser runs in a process of its own and is stopped after 20 seconds.
 
 It reads Word, Excel and PowerPoint files (`.docx`, `.xlsx`, `.pptx` and their macro and template forms) the same way, without any extra: in parts of about 11,000 characters, in a process of its own with the same limits. Macros are never run.
