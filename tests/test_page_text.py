@@ -120,11 +120,35 @@ class HtmlTests(unittest.TestCase):
             (".x{color:red;.y{display:none}}", "p class=x", False),
             (".x.y{display:none}", "p class=x", False),
             ("p{backface-visibility:hidden}", "p", False),
-            ("", "p style='/**/display:\\6eone'", True),
+            (".x{display:block;display:none}", "p class=x", True),
+            (".x{display:none;display:block}", "p class=x", False),
+            (".x{display:none;display:foo}", "p class=x", True),
+            ("<!-- .x{display:none} -->", "p class=x", True),
+            ("<![CDATA[ .x{display:none} ]]>", "p class=x", True),
+            ("}.x{display:none}", "p class=x", True),
+            (".a{content:'}'}.x{display:none}", "p class=x", True),
         ):  # fmt: skip
             page = PageText().read(f"<style>{css}</style><{tag}>text</p><p title=t>yes")
-            self.assertEqual(page.lines, ["yes"] if hidden else ["text", "yes"], css)
-            self.assertEqual(page.hidden, hidden, css)
+            text = "[the page may hide this: text]" if hidden else "text"
+            self.assertEqual((page.lines, page.hidden), ([text, "yes"], False), css)
+        for html in (
+            "<style media='print'>.x{display:none}</style><p class=x>text",
+            "<style>body{display:none}html{visibility:hidden}</style><html><body>text",
+        ):
+            self.assertEqual(lines(html), ["text"], html)
+
+    def test_how_the_note_on_hidden_text_stands_in_the_text(self) -> None:
+        style = "<style>.x{display:none}</style>"
+        for html, shown in (
+            ("a<b class=x>b<i class=x>c</i></b> d", ["a [the page may hide this: bc] d"]),
+            ("a <b class=x> </b>c<div class=x><div></div></div>", ["a c"]),
+            ("<div class=x><h2>T</h2><ul><li>two</ul></div>e", ["[the page may hide this:", "## T", "- two]", "e"]),
+            ("<table><tr><td>a<td class=x>b<td>c</table>", ["a | [the page may hide this: b] | c"]),
+            ("<ul><li class=x>b<li>c</ul>", ["- [the page may hide this: b]", "- c"]),
+            ("<div class=x>open", ["[the page may hide this: open]"]),
+            ("<div class=x hidden>no</div>a", ["a"]),
+        ):  # fmt: skip
+            self.assertEqual(lines(style + html), shown, html)
 
     def test_what_a_browser_does_not_show(self) -> None:
         for html in (
@@ -138,6 +162,9 @@ class HtmlTests(unittest.TestCase):
             "<p hidden><span>no<div>yes</div>",
             "<table><tr><td><div hidden>no<td>yes</table>",
             "<ul><li hidden><b>no<li>yes</ul>",
+            "<p style='/**/display:\\6eone'>no<p>yes",
+            "<p>yes<noscript><div>no</div></p>no</noscript>",
+            "<ul><li>yes<template><li>no</template></ul>",
             "<svg><path/><g/></svg><!-->yes<!-- x -->",
         ):
             self.assertEqual("".join(lines(html)).strip("-| "), "yes", html)
@@ -304,6 +331,11 @@ class FileTests(_Folder):
             (self.root / name).write_bytes(data)
             self.assertEqual(document_kind(self.root / name), kind, name)
 
+    def test_the_ending_says_that_empty_tags_are_closed(self) -> None:
+        data = f"<html><div hidden=''/><p>yes</p>{LONG}</html>".encode()
+        self.assertIn("\nyes\n", self.read("a.xhtml", data))
+        self.assertNotIn("\nyes\n", self.read("a.html", data))
+
     def test_a_page_in_utf_16_is_not_offered_for_an_edit(self) -> None:
         said = self.read("a.html", "<h1>Hä</h1>".encode("utf-16"))
         self.assertIn("in UTF-16 and cannot be edited here)\n# Hä", said)
@@ -329,7 +361,7 @@ class DamagedTests(unittest.TestCase):
         pick = random.Random(7)
         page = "<title>t</title><ul><li hidden>a<li>b</ul><table><tr><td rowspan=2>x<td colspan=3>y<tr><td><pre>z</pre></table><h1>q</h1>"  # fmt: skip
         book = notebook({"cell_type": "code", "source": ["a"], "outputs": [{"data": {"text/plain": "x"}}, {"output_type": "error", "traceback": ["t"]}]})  # fmt: skip
-        tags = [b"<", b">", b"</", b"<td>", b"</table>", b"<table>", b"<li>", b"</li>", b"<pre>", b"</pre>", b"<!", b"<![CDATA[", b"&#0;", b"\xff", b"</ul>", b"<div hidden>", b"</div>", b"<svg>"]  # fmt: skip
+        tags = [b"<", b">", b"</", b"<td>", b"</table>", b"<table>", b"<li>", b"</li>", b"<pre>", b"</pre>", b"<!", b"<![CDATA[", b"&#0;", b"\xff", b"</ul>", b"<div hidden>", b"</div>", b"<svg>", b"<style>", b"</style>", b".x{display:none}", b"{", b"}", b" class=x "]  # fmt: skip
         json_bits = [b"null", b"[]", b"{}", b"1", b'"a"', b",", b"true", b"-1", b""]
         answers = 0
         for _ in range(3000):

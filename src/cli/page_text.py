@@ -37,6 +37,8 @@ def read_page(name: str, data: bytes, kind: str, part: int = 1) -> str:
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
         note = "(made from the file, which is in UTF-16 and cannot be edited here)"
     note = "" if kind == "EPUB" else note
+    if name.lower().endswith(".xhtml") and data.lstrip()[:1] == b"<":
+        data = b"<?xml?>" + data  # which it may leave out, but the parser goes by it
     return read_parts(Path(__file__), name, data, kind, part, note)
 
 
@@ -192,7 +194,8 @@ def _output(found: dict) -> str:
         if text := _text(data.get(name)).strip("\n"):
             return _COLORS.sub("", text) + ("\n(a picture)" if picture else "")
     if page := _text(data.get("text/html", data.get("html"))):
-        return "\n".join(PageText().read(page).lines)
+        shown = PageText().read(page)
+        return "\n".join([*shown.lines, *([_HIDDEN] if shown.hidden else [])])
     if picture:
         return "(a picture)"
     if "data" in found and data:

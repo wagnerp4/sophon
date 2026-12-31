@@ -34,6 +34,9 @@ _ENDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
 }  # fmt: skip
 _END_A_PARAGRAPH = _BLOCKS - {"caption", "li", "dt", "dd", "option", "optgroup", *_ROWS, "tbody", "thead", "tfoot", "html", "body", "title"}  # fmt: skip
 _PARAGRAPH = frozenset(("p",))
+# What is in them never ends a tag around them. An svg that stays open does end.
+_WALLS = _LEFT_OUT - {"svg"}
+_MAYBE = "[the page may hide this:"
 _LOOK_BACK = 200  # open tags; more are not nested in a real page
 _UNSEEN = re.compile("[\0\u00ad\u200b\u2060\ufeff]")
 _AROUND = {"del": "~~", "s": "~~", "strike": "~~", "q": '"'}
@@ -97,6 +100,7 @@ class PageText(HTMLParser):
         self._said: list[str] = []  # of the line that is being made
         # The open tags, and if one leaves its content out.
         self._open: list[tuple[str, bool]] = []
+        self._maybe = 0  # the open tag that the style sheet may hide, counted from 1
         self._count: Counter[str] = Counter()  # of the open tags
         self._out: list[str] = []  # the open tags that leave their content out
         self._lists: list[int | None] = []  # open lists: the next number, or None
@@ -129,6 +133,9 @@ class PageText(HTMLParser):
         hides = tag in _LEFT_OUT or self._hides(tag, found)
         if not self._out and not hides:
             self._begin(tag, found)
+            if not self._maybe and self._hiding.may_hide(tag, found):
+                self._maybe = len(self._open) + 1
+                self._said.append(f" {_MAYBE} ")
         self._open.append((tag, hides))
         self._count[tag] += 1
         if hides:
@@ -148,7 +155,7 @@ class PageText(HTMLParser):
                     self._pop()
                 return
             # A tag in a cell does not end what stands around the table.
-            if self._open[at][0] == "table":
+            if self._open[at][0] == "table" or self._open[at][0] in _WALLS:
                 return
 
     def handle_data(self, data: str) -> None:
@@ -172,7 +179,7 @@ class PageText(HTMLParser):
             tag = self._open[at][0]
             if tag in ends:
                 found = at
-            elif tag in stops:
+            elif tag in stops or tag in _WALLS:
                 break
         while found is not None and len(self._open) > found:
             self._pop()
@@ -221,6 +228,9 @@ class PageText(HTMLParser):
             self._out.pop()
         if self._out or hides:
             return
+        if self._maybe > len(self._open):
+            self._maybe = 0
+            self._end_maybe()
         self._said.append(_AROUND.get(tag, ""))
         if tag in _CELLS and self._tables:
             return
@@ -239,6 +249,19 @@ class PageText(HTMLParser):
             self._mark = ""
         elif tag == "table" and self._tables:
             self._tables.pop()
+
+    def _end_maybe(self) -> None:
+        """Closes the note, or takes it back when there was nothing to hide."""
+        while self._said and not self._said[-1].strip():
+            self._said.pop()
+        if self._said and self._said[-1].strip() == _MAYBE:
+            self._said[-1] = " "
+        elif self._said or not self.lines:
+            self._said.append("] ")
+        elif self.lines[-1].endswith(_MAYBE):
+            self.lines.pop()
+        else:
+            self.lines[-1] += "]"
 
     def _item(self) -> None:
         number = self._lists[-1] if self._lists else None

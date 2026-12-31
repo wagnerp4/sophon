@@ -1,8 +1,9 @@
-"""Which elements the style sheet inside an HTML page hides, as far as plain selectors say so.
+"""Which elements an HTML page may hide: for sure by their own style, or by the page's style sheet
+as far as plain selectors say so.
 
-Text that is hidden this way can be meant for a machine that reads the page and not for the person
-who looks at it. What a style sheet of its own, a selector with several steps or a script hides is
-not found. It uses only the standard library.
+Text that is hidden can be meant for a machine that reads the page and not for the person who looks
+at it. The style sheet is only a hint: another rule, a script or a wide window may show the element
+after all. It needs only the standard library.
 """
 
 from __future__ import annotations
@@ -10,8 +11,14 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
-_STYLE = re.compile(r"<style\b[^>]*>(.*?)(?:</style\b|\Z)", re.IGNORECASE | re.DOTALL)
-_COMMENT = re.compile(r"/\*.*?(?:\*/|\Z)", re.DOTALL)
+_STYLE = re.compile(
+    r"<style\b([^<>]*)>(.*?)(?:</style\b|\Z)", re.IGNORECASE | re.DOTALL
+)
+_PRINT = re.compile(r"\bmedia\s*=\s*[\"']?\s*(?:only\s+)?print\b[^,]*$", re.IGNORECASE)
+# Comments, texts, and marks around a style sheet for programs that are long gone.
+_NOISE = re.compile(
+    r"/\*.*?(?:\*/|\Z)|\"[^\"\n]*\"|'[^'\n]*'|<!--|-->|<!\[CDATA\[|\]\]>", re.DOTALL
+)
 _ESCAPE = re.compile(r"\\([0-9a-fA-F]{1,6})\s?")
 _SIMPLE = re.compile(r"(\*|[a-z][\w-]*)?((?:[.#][\w-]+)*)", re.IGNORECASE)
 _STEP = re.compile(r"[.#][\w-]+")
@@ -21,6 +28,11 @@ _SHOWS = re.compile(
 )
 _BRACE = re.compile(r"[{}]")
 _MAX_RULES = 5_000
+_MAX_TRIES = 3_000_000  # comparisons for one page
+_DISPLAYS = re.compile(
+    r"none|block|inline|flex|grid|contents|flow|list-item|ruby|table|initial|unset|revert|inherit|-webkit-|-ms-"
+)
+_VISIBLE = frozenset(("visible", "auto", "initial", "unset", "revert", "inherit"))
 
 Order = tuple[
     bool, tuple[int, int, int], int
@@ -31,9 +43,12 @@ class Hiding:
     def __init__(self, page: str) -> None:
         # what an element must have -> for each property: how strong, and if it hides
         self._rules: dict[str, list[tuple[frozenset[str], str, Order, bool]]] = {}
+        self._tries = 0
         count = 0
         for style in _STYLE.finditer(page):
-            for selectors, body in _blocks(_clean(style[1])):
+            if _PRINT.search(style[1]):
+                continue
+            for selectors, body in _blocks(_clean(style[2])):
                 found = list(_said(body))
                 for selector in selectors.split(",") if found else ():
                     needs = _needs(selector.strip())
@@ -49,9 +64,13 @@ class Hiding:
                         self._rules.setdefault(key, []).append(rule)
 
     def hides(self, tag: str, attrs: dict[str, str]) -> bool:
-        """If the element itself is hidden, by its own style or by the page's."""
-        if not self._rules and "style" not in attrs:
-            return False
+        """If the element's own style hides it."""
+        return any(_own_style(attrs).values())
+
+    def may_hide(self, tag: str, attrs: dict[str, str]) -> bool:
+        """If the page's style sheet hides the element, unless something shows it after all."""
+        if not self._rules or tag in ("html", "body") or self._tries > _MAX_TRIES:
+            return False  # the whole page is only hidden until its script runs
         has = {
             f"<{tag}",
             "<*",
@@ -61,17 +80,27 @@ class Hiding:
             has.add(f"#{attrs['id']}")
         best: dict[str, tuple[Order, bool]] = {}
         for key in has:
-            for needs, name, order, hides in self._rules.get(key, ()):
-                if needs <= has and (name not in best or order > best[name][0]):
+            rules = self._rules.get(key, ())
+            self._tries += len(rules)
+            for needs, name, order, hides in rules:
+                if needs <= has and (name not in best or order >= best[name][0]):
                     best[name] = order, hides
-        for name, hides, important in _said(_clean(attrs.get("style", ""))):
-            if important or name not in best or not best[name][0][0]:
-                best[name] = (important, (9, 9, 9), 0), hides
-        return any(hides for _, hides in best.values())
+        own = _own_style(attrs)
+        return any(
+            hides
+            for name, (order, hides) in best.items()
+            if order[0] or name not in own
+        )
+
+
+def _own_style(attrs: dict[str, str]) -> dict[str, bool]:
+    if "style" not in attrs:
+        return {}
+    return {name: hides for name, hides, _ in _said(_clean(attrs["style"]))}
 
 
 def _clean(css: str) -> str:
-    return _ESCAPE.sub(_letter, _COMMENT.sub(" ", css))
+    return _ESCAPE.sub(_letter, _NOISE.sub(" ", css))
 
 
 def _letter(match: re.Match[str]) -> str:
@@ -84,7 +113,7 @@ def _blocks(css: str) -> Iterator[tuple[str, str]]:
     those inside of another rule are for selectors with several steps."""
     at = 0
     while (start := css.find("{", at)) >= 0:
-        head = css[at:start].rpartition(";")[2].strip()
+        head = re.split("[;}]", css[at:start])[-1].strip()
         depth, end = 1, len(css)
         for brace in _BRACE.finditer(css, start + 1):
             depth += 1 if brace[0] == "{" else -1
@@ -111,9 +140,12 @@ def _said(body: str) -> Iterator[tuple[str, bool, bool]]:
     """Each property that can hide: its name, if it does, and if it is marked as important."""
     for found in _SHOWS.finditer(body):
         name, value = found[1].lower(), found[2].lower()
-        hides = (
-            value == "none" if name == "display" else value in ("hidden", "collapse")
+        hides = value in ("none", "hidden", "collapse")
+        known = (
+            _DISPLAYS.match(value) if name == "display" else hides or value in _VISIBLE
         )
+        if not known:
+            continue  # a browser passes over it too
         yield name, hides, bool(found[3])
 
 
