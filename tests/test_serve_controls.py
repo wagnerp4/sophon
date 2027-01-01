@@ -49,6 +49,8 @@ class ControlsTests(unittest.TestCase):
             "USERPROFILE": str(self.root),
             "SOPHON_EVENT_LOG": "0",
             "SOPHON_CHAT_BACKEND": "ollama",
+            # A developer's own .env is loaded with override and would replace the values above.
+            "SOPHON_SKIP_DOTENV": "1",
         }
         for patch in (
             mock.patch.dict(os.environ, env),
