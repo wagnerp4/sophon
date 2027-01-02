@@ -22,8 +22,8 @@ if (-not $ProfileOnly) {
     $Cli = Join-Path $Root ".venv\Scripts\sophon-cli.exe"
     $NeedSync = $SyncVenv -or (-not $SkipVenv -and -not (Test-Path -LiteralPath $Cli))
     if ($NeedSync) {
-        Write-Host "uv sync --extra tui --extra finetune (root=$Root)"
-        uv sync --extra tui --extra finetune
+        Write-Host "uv sync --extra tui --extra finetune --extra app (root=$Root)"
+        uv sync --extra tui --extra finetune --extra app
         if ($LASTEXITCODE -ne 0) {
             throw "uv sync failed with exit $LASTEXITCODE"
         }

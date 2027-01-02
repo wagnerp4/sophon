@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import shutil
 import subprocess
 import sys
@@ -94,23 +95,34 @@ def run_store_pwsh(command: str, *, windows_cwd: str) -> int:
     cmd = shutil.which("cmd.exe")
     if cmd is None:
         raise RuntimeError("cmd.exe is not on PATH. Cannot invoke Store PowerShell from WSL.")
-    script = f"$ErrorActionPreference = 'Stop'; Set-Location -LiteralPath '{windows_cwd.replace(chr(39), chr(39)+chr(39))}'; {command}; if ($LASTEXITCODE -ne $null) {{ exit $LASTEXITCODE }}"
-    line = subprocess.list2cmdline(
+    root = windows_cwd.replace("'", "''")
+    script = (
+        f"$ErrorActionPreference = 'Stop'; Set-Location -LiteralPath '{root}'; {command}; "
+        "if ($LASTEXITCODE -ne $null) { exit $LASTEXITCODE }"
+    )
+    # Encoded, because WSL quotes arguments again on the way to cmd.exe. A plain -Command then
+    # reaches PowerShell as a string, which it prints and exits 0 without running anything.
+    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    proc = subprocess.run(
         [
+            cmd,
+            "/c",
             "pwsh.exe",
             "-NoLogo",
             "-NoProfile",
             "-ExecutionPolicy",
             "Bypass",
-            "-Command",
-            script,
-        ]
-    )
-    proc = subprocess.run(
-        [cmd, "/c", line],
+            "-OutputFormat",
+            "Text",
+            "-EncodedCommand",
+            encoded,
+        ],
+        check=False,
         cwd="/mnt/c/Windows",
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     if proc.stdout:
         sys.stdout.write(proc.stdout)
@@ -142,7 +154,7 @@ def _windows_uv_command() -> str:
     return "uv"
 
 
-def sync_windows_venv(*, extras: tuple[str, ...] = ("tui", "finetune")) -> int:
+def sync_windows_venv(*, extras: tuple[str, ...] = ("tui", "finetune", "app")) -> int:
     extra_flags = " ".join(f"--extra {name}" for name in extras)
     uv = _windows_uv_command().replace("'", "''")
     command = (

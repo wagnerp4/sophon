@@ -20,7 +20,7 @@ uv sync --extra tui --extra finetune
 sophon-cli deploy-windows
 ```
 
-That rsyncs source onto `C:\Software\Python\NLP\Personal\sophon` (keeps Windows `.venv` and `models`), writes the Windows Terminal **sophon** profile (Store `pwsh.exe` + `scripts\start-sophon-chat.ps1 -Foreground`), and runs `uv sync` on Windows if `sophon-chat-tui.exe` is missing.
+That rsyncs source onto `C:\Software\Python\NLP\Personal\sophon` (keeps Windows `.venv` and `models`), writes the Windows Terminal **sophon** profile (Store `pwsh.exe` + `scripts\start-sophon-chat.ps1 -Foreground`), and runs `uv sync` on Windows if `sophon-chat-tui.exe` is missing. The sync installs the `tui`, `finetune` and `app` extras. To run it again, for example after the required Python version changed, add `--sync-venv`.
 
 Open the **sophon** profile in Windows Terminal, or:
 
