@@ -1,6 +1,6 @@
 # Nemotron 4B eval with the root-create allow default
 
-A measurement of the agent eval on `origin/main` as of 2026-12-27, with the same model and settings as the
+A measurement of the agent eval on `origin/main` of 2026-12-26, with the same model and settings as the
 [baseline](nemotron-4b-baseline.md). It runs two arms on one commit, `f2521b3`: the write tool off,
 then on. The commit includes the root-create allow default (#104), the sandbox root guard (#99,
 #100), the refusal line and per-path guard (#101, #102), the write tip (#103), and the `write_file`
