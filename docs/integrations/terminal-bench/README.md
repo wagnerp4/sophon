@@ -123,6 +123,10 @@ LM Studio. Names starting with a cloud provider (`openai/`, `anthropic/`, ...) a
 The run allows the five eval rules (`shell_exec`, `shell_pwd`, `shell_cd`, `shell_ls`,
 `shell_read`). There are no prompts, so anything else is denied.
 
+## Compare with other agents
+
+To run Sophon, Terminus 2, OpenCode and Pi on the same tasks with the same local model, see [Compare Sophon with other agents](compare-agents.md).
+
 ## Smoke and full runs
 
 - Smoke: 10 tasks, 1 attempt: add `-l 10 -k 1`. `-l 10` takes the first 10 tasks Harbor lists, which
@@ -174,7 +178,7 @@ The install tests run the real setup script under bash with stub interpreters, t
 Python it picks and the uv fallback:
 
 ```bash
-uv run --with pytest pytest -q tests/test_terminal_bench_command.py tests/test_terminal_bench_install.py tests/test_terminal_bench_agent.py
+uv run --with pytest pytest -q tests/test_terminal_bench_command.py tests/test_terminal_bench_install.py tests/test_terminal_bench_agent.py tests/test_terminal_bench_compare.py
 ```
 
 The agent tests need Harbor (Python 3.12) and skip without it:
