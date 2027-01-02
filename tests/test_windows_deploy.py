@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import base64
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -63,6 +65,30 @@ class StorePwshTests(unittest.TestCase):
         self.assertIn(
             "sync --extra tui --extra finetune --extra app", run.call_args.args[0]
         )
+
+
+@unittest.skipUnless(shutil.which("rsync"), "rsync is not installed")
+class SourceCopyTests(unittest.TestCase):
+    def test_a_deploy_keeps_what_the_windows_app_saved(self) -> None:
+        kept = (
+            "data/chats/ses_0123456789ab/records.jsonl",
+            "data/chat_logs/log.txt",
+            "data/chat_audio/reply.wav",
+            "data/memory/chat.sqlite",
+            ".env",
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source, dest = Path(temp_dir) / "wsl", Path(temp_dir) / "windows"
+            (source / "src").mkdir(parents=True)
+            (source / "src/new.py").write_text("", encoding="utf-8")
+            for name in (*kept, "src/removed.py"):
+                (dest / name).parent.mkdir(parents=True, exist_ok=True)
+                (dest / name).write_text("windows", encoding="utf-8")
+            windows_deploy.rsync_source_to_windows(source, dest)
+            for name in kept:
+                self.assertTrue((dest / name).is_file(), name)
+            self.assertTrue((dest / "src/new.py").is_file())
+            self.assertFalse((dest / "src/removed.py").exists())
 
 
 if __name__ == "__main__":
