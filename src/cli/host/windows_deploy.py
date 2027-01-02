@@ -32,6 +32,7 @@ RSYNC_EXCLUDES = (
     "models/",
     "data/chat_logs/",
     "data/chat_audio/",
+    "data/chats/",
     "data/memory/",
     "evaluation_runs/",
     # State the Windows TUI writes. Excluded paths are also safe from --delete, so a deploy no
