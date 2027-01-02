@@ -1,6 +1,6 @@
-# Nemotron 4B eval on origin/main with the root-create allow default
+# Nemotron 4B eval with the root-create allow default
 
-A measurement of the agent eval on current `origin/main`, with the same model and settings as the
+A measurement of the agent eval on `origin/main` as of 2026-12-27, with the same model and settings as the
 [baseline](nemotron-4b-baseline.md). It runs two arms on one commit, `f2521b3`: the write tool off,
 then on. The commit includes the root-create allow default (#104), the sandbox root guard (#99,
 #100), the refusal line and per-path guard (#101, #102), the write tip (#103), and the `write_file`
@@ -35,8 +35,8 @@ ran all 20 tasks in `data/agent_tasks` with 3 attempts each.
 
 At temperature 0 the three attempts of a task are close to identical. Many tasks repeat the same
 stop reason, round count and token count in all three attempts. So the 60 attempts are nearer 20
-independent samples than 60, and the intervals above are too narrow. Read the pass@1 and pass@3
-columns as the better guide to the task-level picture.
+independent samples than 60, and the intervals above are too narrow. The
+pass@1 and pass@3 figures in the list above are the better guide to the task-level picture.
 
 ## Per task
 
@@ -72,8 +72,10 @@ off stop reasons: completed 46, truncated 6, max-rounds 3, unverified 4, error 1
 Write on stop reasons: completed 56, unverified 4.
 
 Changes from write off to write on: `bugfix-mean-empty` +3, `refactor-reuse-helper` +3,
-`refactor-split-module` +3, `refactor-rename-function` +1, and `data-rename-drafts` -3. Each of
-those task-level swings is within the noise for 3 attempts.
+`refactor-split-module` +3, `refactor-rename-function` +1, and `data-rename-drafts` -3. Three
+attempts at temperature 0 are nearly one sample, so a swing of 3 on one task does not show a cause.
+`data-rename-drafts` is the one task that got worse with the write tool on, and it failed all three
+times. It should be looked at before the write tool becomes the default.
 
 ## Sandbox refusals, guard firings and write errors
 
@@ -110,7 +112,7 @@ infrastructure errors.
 Three earlier attempts were discarded and are not reported. Two runs, one per arm, were stopped at
 the owner's request while a separate heavy job ran on the same machine. One more write-off attempt
 was aborted by the load watchdog when that job started again. Each arm then restarted from the
-beginning. The start and end loads recorded for the two reported arms were between 0.8 and 4.5 (1
+beginning. The start and end loads recorded for the two reported arms were between 0.80 and 3.04 (1
 minute).
 
 ## Setup record
